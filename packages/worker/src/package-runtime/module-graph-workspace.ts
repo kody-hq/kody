@@ -205,6 +205,22 @@ export type ComposedCredentialPins = ReadonlyMap<
 	}
 >
 
+export function composedCredentialImportEvidence(
+	artifact: NonNullable<ReturnType<ComposedCredentialPins['get']>>,
+): Pick<StagedCredentialImport, 'embeddedImports' | 'embeddedPins'> {
+	return artifact.credentialImports !== undefined
+		? { embeddedImports: artifact.credentialImports }
+		: {
+				embeddedPins: artifact.dependencies.map(
+					({ sourceId, publishedCommit, packageName }) => ({
+						sourceId,
+						publishedCommit,
+						packageName,
+					}),
+				),
+			}
+}
+
 async function observeStagedCredentialImports(input: {
 	rootSpecifiers: ReadonlySet<string>
 	loadedPackages?: Map<string, LoadedDependencyPackage>
@@ -231,19 +247,7 @@ async function observeStagedCredentialImports(input: {
 				publishedCommit: embedded?.publishedCommit ?? publishedCommit,
 				packageName: loaded.row.name,
 			},
-			...(embedded?.credentialImports !== undefined
-				? {
-						embeddedImports: embedded.credentialImports,
-					}
-				: embedded && {
-						embeddedPins: embedded.dependencies.map(
-							({ sourceId, publishedCommit, packageName }) => ({
-								sourceId,
-								publishedCommit,
-								packageName,
-							}),
-						),
-					}),
+			...(embedded && composedCredentialImportEvidence(embedded)),
 		})
 		if (embedded || visited.has(specifier)) continue
 		visited.add(specifier)

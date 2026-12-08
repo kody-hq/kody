@@ -5,7 +5,10 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { canonicalJsonStringify } from '@kody-internal/shared/canonical-json.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
-import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
+import {
+	normalizePackageExportKey,
+	parseAuthoredPackageJson,
+} from '#worker/package-registry/manifest.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
 import {
 	parseKodyPackageSpecifier,
@@ -430,6 +433,8 @@ async function loadDependencyCredentialNeeds(input: {
 
 export class StagedCredentialVerificationError extends Error {}
 
+export class StagedCredentialEvidenceReadError extends Error {}
+
 export class UnresolvedStagedCredentialDependencyError extends StagedCredentialVerificationError {
 	constructor(packageName: string) {
 		super(
@@ -484,11 +489,32 @@ export async function preparePinnedStagedCredentialNeeds(input: {
 	return { needs, digest: await sha256Hex(canonicalJsonStringify(needs)) }
 }
 
+export async function canVerifyComposedCredentialImport(input: {
+	env: Env
+	userId: string
+	edge: StagedCredentialImport
+}) {
+	try {
+		await verifyStagedCredentialImports({
+			env: input.env,
+			userId: input.userId,
+			graphs: [[input.edge]],
+		})
+		return true
+	} catch (error) {
+		if (error instanceof StagedCredentialVerificationError) return false
+		throw new StagedCredentialEvidenceReadError(
+			'Could not read staged credential evidence.',
+			{ cause: error },
+		)
+	}
+}
+
 async function verifyStagedCredentialImports(input: {
 	env: Env
 	userId: string
 	graphs: ReadonlyArray<ReadonlyArray<StagedCredentialImport>>
-	supplierSemanticsEnabled: boolean
+	supplierSemanticsEnabled?: boolean
 }) {
 	const badSnapshot = (name: string) =>
 		new StagedCredentialVerificationError(
@@ -499,7 +525,6 @@ async function verifyStagedCredentialImports(input: {
 		Promise<{
 			files: Record<string, string>
 			manifest: AuthoredPackageJson
-			userId: string
 		}>
 	>()
 	function load(pin: StagedCredentialPin, label: string) {
@@ -531,7 +556,6 @@ async function verifyStagedCredentialImports(input: {
 				try {
 					return {
 						files,
-						userId: source.user_id,
 						manifest: parseAuthoredPackageJson({
 							content: manifestContent,
 							mode: 'published',
@@ -585,12 +609,13 @@ async function verifyStagedCredentialImports(input: {
 		pin: StagedCredentialPin,
 		dependencies: Array<DependencyCredentialNeeds>,
 		label: string,
+		supplierSemanticsEnabled: boolean,
 	) {
 		const { manifest } = await load(pin, label)
 		const { needs, conflicts } = mergeCredentialNeeds({
 			own: ownManifestCredentialNeeds(manifest, input),
 			dependencies,
-			supplierSemanticsEnabled: input.supplierSemanticsEnabled,
+			supplierSemanticsEnabled,
 		})
 		if (conflicts.length > 0) throw badSnapshot(label)
 		return needs
@@ -611,22 +636,32 @@ async function verifyStagedCredentialImports(input: {
 	type Edges = ReturnType<typeof graphEdges>
 	async function walk(
 		edge: StagedCredentialImport,
-		importerUserId: string,
+		historical: boolean,
 		stack: ReadonlySet<string>,
 		edges: Edges,
 	): Promise<DependencyCredentialNeeds> {
-		const { packageName } = parseKodyPackageSpecifier(edge.specifier)
+		const { packageName, exportName } = parseKodyPackageSpecifier(
+			edge.specifier,
+		)
 		const snapshot = await load(edge.pin, packageName)
-		if (packageName !== (edge.pin.packageName ?? snapshot.manifest.name)) {
+		if (
+			!historical &&
+			packageName !== (edge.pin.packageName ?? snapshot.manifest.name)
+		) {
 			const resolved = await resolveSavedPackageImport({
 				db: input.env.APP_DB,
-				userId: importerUserId,
+				userId: input.userId,
 				specifier: edge.specifier,
 			})
 			if (resolved?.row.sourceId !== edge.pin.sourceId)
 				throw badSnapshot(packageName)
 		}
-		if (stack.has(edge.pin.sourceId)) return { packageName, needs: [] }
+		const revisionExport = JSON.stringify([
+			edge.pin.sourceId,
+			edge.pin.publishedCommit,
+			normalizePackageExportKey(exportName),
+		])
+		if (stack.has(revisionExport)) return { packageName, needs: [] }
 		const nestedEdges =
 			edge.embeddedImports === undefined
 				? edges
@@ -653,21 +688,29 @@ async function verifyStagedCredentialImports(input: {
 			dependencies.push(
 				await walk(
 					observed,
-					edge.embeddedImports === undefined ? importerUserId : snapshot.userId,
-					new Set([...stack, edge.pin.sourceId]),
+					historical || edge.embeddedImports !== undefined,
+					new Set([...stack, revisionExport]),
 					nestedEdges,
 				),
 			)
 		}
 		return {
 			packageName,
-			needs: await merge(edge.pin, dependencies, packageName),
+			needs:
+				input.supplierSemanticsEnabled === undefined
+					? []
+					: await merge(
+							edge.pin,
+							dependencies,
+							packageName,
+							input.supplierSemanticsEnabled,
+						),
 		}
 	}
 	for (const key of [...graphs.keys()].sort()) {
 		const edges = graphEdges(graphs.get(key)!)
 		for (const edge of edges.get(null)?.values() ?? []) {
-			const dependency = await walk(edge, input.userId, new Set(), edges)
+			const dependency = await walk(edge, false, new Set(), edges)
 			const values = verified.get(dependency.packageName) ?? []
 			values.push(dependency)
 			verified.set(dependency.packageName, values)

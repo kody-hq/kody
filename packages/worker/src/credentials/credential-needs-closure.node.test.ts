@@ -891,6 +891,7 @@ test('staged credential verification follows rebuilt edges or exact historical a
 		}),
 		expect.objectContaining({ key: 'newKey', from: '@formerly/nested' }),
 	])
+	mocks.redirects.delete('@formerly/nested')
 	const historical = await preparePinnedStagedCredentialNeeds({
 		...root,
 		credentialImportGraphs: [
@@ -988,6 +989,97 @@ test('staged credential verification follows rebuilt edges or exact historical a
 		expect.objectContaining({ deprecation: expect.any(String) }),
 	)
 })
+
+test.each([
+	['older revision', 'a1', 'kody:@acme/ancestor'],
+	['different export', 'a2', 'kody:@acme/ancestor/report'],
+])(
+	'staged credential verification walks an embedded ancestor at a %s',
+	async (_, commit, specifier) => {
+		const ancestor = {
+			...manifest('@acme/ancestor', undefined),
+			exports: { '.': './index.ts', './report': './report.ts' },
+		}
+		const bridge = manifest('@acme/bridge', undefined)
+		const leaf = manifest('@acme/leaf', {
+			historical: { kind: 'secret', description: 'Historical credential.' },
+		})
+		function files(value: AuthoredPackageJson, entry: string) {
+			return { 'package.json': JSON.stringify(value), 'index.ts': entry }
+		}
+		const leafImport = "export { default } from 'kody:@acme/leaf'"
+		addPackage({
+			name: ancestor.name,
+			sourceId: 'ancestor',
+			commit: 'a2',
+			files: {
+				...files(ancestor, "export { default } from 'kody:@acme/bridge'"),
+				'report.ts': leafImport,
+			},
+		})
+		mocks.snapshots.set('ancestor:a1', files(ancestor, leafImport))
+		addPackage({
+			name: bridge.name,
+			sourceId: 'bridge',
+			commit: 'b1',
+			files: files(bridge, `export { default } from '${specifier}'`),
+		})
+		addPackage({
+			name: leaf.name,
+			sourceId: 'leaf',
+			commit: 'l1',
+			files: files(leaf, 'export default 1'),
+		})
+		const result = await preparePinnedStagedCredentialNeeds({
+			env,
+			source: {
+				id: 'root',
+				user_id: 'org-1',
+				entity_kind: 'package',
+				manifest_path: 'package.json',
+				source_root: '/',
+			} as never,
+			files: files(
+				manifest('@acme/root', undefined),
+				"export { default } from 'kody:@acme/ancestor'",
+			),
+			stagedDependencyPins: new Map(),
+			credentialImportGraphs: [
+				[
+					{
+						importer: null,
+						specifier: 'kody:@acme/ancestor',
+						pin: { sourceId: 'ancestor', publishedCommit: 'a2' },
+						embeddedImports: [
+							{
+								importer: null,
+								specifier: 'kody:@acme/bridge',
+								pin: { sourceId: 'bridge', publishedCommit: 'b1' },
+								embeddedImports: [
+									{
+										importer: null,
+										specifier,
+										pin: { sourceId: 'ancestor', publishedCommit: commit },
+										embeddedImports: [
+											{
+												importer: null,
+												specifier: 'kody:@acme/leaf',
+												pin: { sourceId: 'leaf', publishedCommit: 'l1' },
+											},
+										],
+									},
+								],
+							},
+						],
+					},
+				],
+			],
+		})
+		expect(result.needs).toEqual([
+			expect.objectContaining({ key: 'historical', from: '@acme/leaf' }),
+		])
+	},
+)
 
 test('a dependency lookup failure throws instead of yielding a partial closure', async () => {
 	addPackage({

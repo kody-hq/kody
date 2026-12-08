@@ -1,4 +1,5 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { canVerifyComposedCredentialImport } from '#worker/credentials/credential-needs-closure.ts'
 import type { ExecutedPackage } from '#worker/credentials/reported-caller.ts'
 import type { AutomationInternalHandler } from '#worker/execution-contexts/automation-settings.ts'
 import { buildPackageSubscriptionArtifactName } from './subscription-artifacts.ts'
@@ -40,10 +41,7 @@ import {
 	type LoadedPublishedBundleArtifact,
 } from './published-bundle-artifacts.ts'
 import { assertPublishedSourceCanRebuildWithoutInstallingDeps } from './published-source-dependencies.ts'
-import {
-	isTypeDeclarationFilePath,
-	collectStaticKodyPackageImportsFromFiles,
-} from './static-kody-imports.ts'
+import { isTypeDeclarationFilePath } from './static-kody-imports.ts'
 import { assertNotSealedSecretProviderExport } from '#mcp/secrets/secret-providers/sealed-export.ts'
 import {
 	collectBundlerResolvedSpecifiers,
@@ -90,6 +88,7 @@ import {
 } from './module-graph-artifacts.ts'
 import {
 	collectReachableSourceFilePaths,
+	composedCredentialImportEvidence,
 	type ComposedCredentialPins,
 	isBundlerRootConfigPath,
 	isBundlerRootDependencyPath,
@@ -246,46 +245,26 @@ async function maybeEnsurePublishedArtifactTarget(input: {
 	if (!artifact?.artifact) {
 		return null
 	}
-	if (input.state.onCredentialSourceFallback && !internalHandler) {
-		const pending = [...(artifact.artifact.credentialImports ?? [])]
-		let verifiable = true
-		for (const edge of pending) {
-			if (edge.embeddedPins !== undefined) {
-				verifiable = false
-				break
-			}
-			if (edge.embeddedImports) {
-				for (const child of edge.embeddedImports) pending.push(child)
-			}
-		}
-		if (artifact.artifact.credentialImports === undefined) {
-			verifiable =
-				artifact.artifact.publishedCommit ===
-					input.loaded.source.published_commit &&
-				artifact.artifact.dependencies.length === 0
-			if (verifiable) {
-				const reachable = await collectReachableSourceFilePaths({
-					files: input.loaded.files,
-					entryPoint,
-					rootPackage: { manifest: input.loaded.manifest, prefix: '' },
-					importNodesCache: input.state.importNodesCache,
-				})
-				verifiable =
-					reachable.size > 0 &&
-					!(
-						await collectStaticKodyPackageImportsFromFiles(
-							Object.fromEntries(
-								[...reachable].map((path) => [path, input.loaded.files[path]!]),
-							),
-							{ importNodesCache: input.state.importNodesCache },
-						)
-					).some((entry) => entry.packageName !== input.loaded.manifest.name)
-			}
-		}
-		if (!verifiable) {
-			input.state.onCredentialSourceFallback(input.loaded.row.name)
-			return null
-		}
+	if (
+		input.state.onCredentialSourceFallback &&
+		!internalHandler &&
+		!(await canVerifyComposedCredentialImport({
+			env: input.state.env,
+			userId: input.state.userId,
+			edge: {
+				importer: null,
+				specifier: input.specifier,
+				pin: {
+					sourceId: input.loaded.source.id,
+					publishedCommit: artifact.artifact.publishedCommit,
+					packageName: input.loaded.row.name,
+				},
+				...composedCredentialImportEvidence(artifact.artifact),
+			},
+		}))
+	) {
+		input.state.onCredentialSourceFallback(input.loaded.row.name)
+		return null
 	}
 	// A pre-fix bundle that inlines other packages cannot be bound to one
 	// package in place (the reader binds single-package ones), so build this

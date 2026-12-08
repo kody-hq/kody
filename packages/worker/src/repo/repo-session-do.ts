@@ -1,4 +1,7 @@
-import { storePublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
+import {
+	StagedCredentialEvidenceReadError,
+	storePublishedCredentialNeeds,
+} from '#worker/credentials/credential-needs-closure.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { SharedNpmModuleCache } from '#worker/package-runtime/shared-npm-modules.ts'
@@ -4366,6 +4369,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			} catch (error) {
 				dependencyPins.length = 0
 				credentialImportGraphs.length = 0
+				if (error instanceof StagedCredentialEvidenceReadError) throw error
 				const fallbackPackages = credentialFallbacks.get(
 					normalizePackageWorkspacePath(target.entryPoint),
 				)

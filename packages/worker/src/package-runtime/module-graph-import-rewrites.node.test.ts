@@ -11,6 +11,33 @@ import {
 } from '#worker/test-support/module-graph.ts'
 import { SavedPackageNotFoundError } from './package-import-resolution.ts'
 
+const publishedSnapshots = new Map<string, Record<string, string>>()
+
+vi.mock('#worker/repo/entity-sources.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#worker/repo/entity-sources.ts')>()),
+	getEntitySourceById: async (_db: unknown, sourceId: string) => ({
+		id: sourceId,
+		user_id: 'user-1',
+		manifest_path: 'package.json',
+		source_root: '/',
+	}),
+}))
+
+vi.mock('#worker/repo/published-source.ts', async (importOriginal) => ({
+	...(await importOriginal<
+		typeof import('#worker/repo/published-source.ts')
+	>()),
+	loadPublishedEntitySource: async (input: {
+		sourceId: string
+		source: { published_commit: string }
+	}) => ({
+		files:
+			publishedSnapshots.get(
+				`${input.sourceId}:${input.source.published_commit}`,
+			) ?? {},
+	}),
+}))
+
 vi.mock('#worker/worker-bundler-modules.ts', () => ({
 	importWorkerBundler: async () => ({
 		createWorker: (...args: Array<unknown>) => mockModule.createWorker(...args),
@@ -436,6 +463,35 @@ test('live dependency observations exclude historical pins from composed artifac
 	}
 	const wrapperEntry =
 		loaded.manifest.exports?.['.']?.replace(/^\.\//u, '') ?? 'index.js'
+	publishedSnapshots.set(
+		`${wrapper.sourceId}:commit-1`,
+		makePackageFiles(wrapper.name, loaded.manifest.kody, {
+			[wrapperEntry]: `export { value } from 'kody:${dependency.name}'`,
+		}),
+	)
+	const historicalWrapperFiles = makePackageFiles(
+		wrapper.name,
+		loaded.manifest.kody,
+		{
+			[wrapperEntry]: "export { value } from 'kody:@former/dependency'",
+		},
+	)
+	historicalWrapperFiles['package.json'] = JSON.stringify({
+		...JSON.parse(historicalWrapperFiles['package.json']!),
+		dependencies: { lodash: '^4.0.0' },
+	})
+	publishedSnapshots.set(
+		`${wrapper.sourceId}:wrapper-built-old`,
+		historicalWrapperFiles,
+	)
+	publishedSnapshots.set(
+		`${dependency.sourceId}:dep-old`,
+		makePackageFiles(
+			dependency.name,
+			{ ...loaded.manifest.kody, id: dependency.kodyId },
+			{ 'index.js': 'export const value = "leaf"' },
+		),
+	)
 	mockModule.getSavedPackageByName.mockImplementation(
 		async (_db, { name }) =>
 			[wrapper, dependency].find((row) => row.name === name) ?? null,
@@ -596,6 +652,13 @@ test('live dependency observations exclude historical pins from composed artifac
 			pin: expect.objectContaining({ publishedCommit: 'dep-current' }),
 		}),
 	])
+	mockModule.loadPackageSourceBySourceId.mockImplementation(async () => ({
+		...loaded,
+		files: {
+			...historicalWrapperFiles,
+			[wrapperEntry]: 'export const value = "current"',
+		},
+	}))
 	mockModule.loadPublishedBundleArtifactByIdentity.mockImplementation(
 		async ({ sourceId }) =>
 			sourceId === wrapper.sourceId
@@ -617,6 +680,7 @@ test('live dependency observations exclude historical pins from composed artifac
 										sourceId: dependency.sourceId,
 										publishedCommit: 'dep-old',
 									},
+									embeddedPins: [],
 								},
 							],
 							packageBindingRewrite: 1,
@@ -646,10 +710,23 @@ test('live dependency observations exclude historical pins from composed artifac
 					importer: null,
 					specifier: 'kody:@former/dependency',
 					pin: { sourceId: dependency.sourceId, publishedCommit: 'dep-old' },
+					embeddedPins: [],
 				},
 			],
 		},
 	])
+	publishedSnapshots.delete(`${dependency.sourceId}:dep-old`)
+	await expect(
+		buildKodyModuleBundle({
+			...input,
+			entryPoint: 'wrapper.js',
+			onCredentialSourceFallback,
+		}),
+	).rejects.toThrow('declares npm dependencies ("lodash")')
+	expect(onCredentialSourceFallback).toHaveBeenCalledExactlyOnceWith(
+		wrapper.name,
+		'wrapper.js',
+	)
 })
 
 test('buildKodyModuleBundle rejects nested dynamic kody package import rewrites clearly', async () => {
