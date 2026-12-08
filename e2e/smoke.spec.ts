@@ -132,6 +132,12 @@ test('smoke test covers shell, auth redirect, and login', async ({ page }) => {
 		page.getByRole('heading', { name: 'Pro', exact: true }),
 	).toBeVisible()
 	await expect(
+		page.getByText(
+			'Same factory. More room for jobs, workflows, and daily volume. Create organizations and invite team members.',
+			{ exact: true },
+		),
+	).toBeVisible()
+	await expect(
 		page.getByRole('heading', { name: 'Standard', exact: true }),
 	).toHaveCount(0)
 	await expect(
@@ -139,5 +145,5 @@ test('smoke test covers shell, auth redirect, and login', async ({ page }) => {
 	).toBeVisible()
 	await expect(
 		page.getByRole('heading', { name: 'Teams / Enterprise', exact: true }),
-	).toBeVisible()
+	).toHaveCount(0)
 })
