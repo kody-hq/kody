@@ -27,6 +27,11 @@ const inputSchema = z.object({
 		),
 })
 
+const outputSchema = z.object({
+	status: z.enum(['ok', 'not_found', 'not_configured', 'query_failed']),
+	events: z.array(publicHopDiagnosticSchema),
+})
+
 export const runWorkerLogsQueryCapability = defineDomainCapability(
 	capabilityDomainNames.runs,
 	{
@@ -48,11 +53,8 @@ export const runWorkerLogsQueryCapability = defineDomainCapability(
 		requiresLivePerson: true,
 		featureFlag: 'run-worker-logs',
 		inputSchema,
-		outputSchema: z.object({
-			status: z.enum(['ok', 'not_found', 'not_configured', 'query_failed']),
-			events: z.array(publicHopDiagnosticSchema),
-		}),
-		async handler(args, ctx) {
+		outputSchema,
+		async handler(args, ctx): Promise<z.infer<typeof outputSchema>> {
 			const request = requireMcpRequest(ctx.callerContext)
 			const requesterId = request.actor?.userId
 			if (!requesterId)
