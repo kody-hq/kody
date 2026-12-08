@@ -505,7 +505,7 @@ async function seedPersonData(
 			`${user.role}: expected the daily-digest package job, got ${JSON.stringify(jobs)}`,
 		)
 	}
-	await callCapability(session, 'jobRunNow', { id: dailyDigest.id })
+	await callCapability(session, 'jobRunNow', { id: dailyDigest.id, wait: true })
 
 	await connectMockIntegration(session, input.origins)
 	const integrationProof = readRecord(

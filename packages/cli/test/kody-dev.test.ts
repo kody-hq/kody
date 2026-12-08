@@ -48,7 +48,7 @@ test('resolveCommand recognizes kody dev and --target', () => {
 	)
 })
 
-test('kody dev job --no-wait forwards wait: false to the attached server', async () => {
+test('kody dev job forwards its wait preference to the attached server', async () => {
 	const calls: Array<unknown> = []
 	const server = createServer(async (request, response) => {
 		response.setHeader('content-type', 'application/json')
@@ -69,7 +69,13 @@ test('kody dev job --no-wait forwards wait: false to the attached server', async
 		const result =
 			call.operation === 'jobList'
 				? { jobs: [{ id: 'fixture-job', name: 'heartbeat' }] }
-				: { run_id: 'fixture-run', status: 'in_progress' }
+				: call.input.wait
+					? {
+							run_id: 'fixture-run',
+							status: 'completed',
+							execution: { ok: true },
+						}
+					: { run_id: 'fixture-run', status: 'in_progress' }
 		response.end(JSON.stringify({ result }))
 	})
 	await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -89,6 +95,21 @@ test('kody dev job --no-wait forwards wait: false to the attached server', async
 			root: fixtureRoot,
 		})
 		process.chdir(fixtureRoot)
+		let waitedOutput = ''
+		assert.equal(
+			await runCli(['dev', 'job', 'heartbeat', '--json'], {
+				stdout: (text) => {
+					waitedOutput += text
+				},
+				stderr: () => {},
+			}),
+			0,
+		)
+		assert.deepEqual(JSON.parse(waitedOutput), {
+			run_id: 'fixture-run',
+			status: 'completed',
+			execution: { ok: true },
+		})
 		let output = ''
 		assert.equal(
 			await runCli(['dev', 'job', 'heartbeat', '--no-wait', '--json'], {
@@ -100,6 +121,8 @@ test('kody dev job --no-wait forwards wait: false to the attached server', async
 			0,
 		)
 		assert.deepEqual(calls, [
+			{ operation: 'jobList', input: {} },
+			{ operation: 'jobRunNow', input: { id: 'fixture-job', wait: true } },
 			{ operation: 'jobList', input: {} },
 			{ operation: 'jobRunNow', input: { id: 'fixture-job', wait: false } },
 		])
