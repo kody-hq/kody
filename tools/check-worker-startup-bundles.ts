@@ -31,6 +31,7 @@ import {
 	findOriginViteDeferredAssets,
 	findTwoByteOriginServerModules,
 } from './origin-vite-startup-build.ts'
+import { checkClientEntryBudget } from './site-perf/check-client-entry-budget.ts'
 import {
 	reportStartupBundleOverages,
 	type StartupBundleOverage,
@@ -454,6 +455,12 @@ async function inspectViteOriginStartupBundle(
 	assertDeferredSourcesStayOutOfMain(definition, sources)
 	assertOriginViteDeferredChunks(assetNames, definition.name)
 	await assertOriginViteModulesStayOneByte(build, assetNames, definition.name)
+	const clientBudget = await checkClientEntryBudget({
+		buildDir: build.outDir,
+	})
+	console.log(
+		`${definition.name} homepage client JS: ${String(clientBudget.bytes)} / ${String(clientBudget.budgetBytes)} bytes (${clientBudget.asset})`,
+	)
 	return {
 		name: definition.name,
 		size,

@@ -104,6 +104,8 @@ async function copyOriginViteBuildSnapshot({
 }) {
 	const serverDir = path.join(outputRoot, 'server')
 	const clientDir = path.join(outputRoot, 'client')
+	await rm(serverDir, { recursive: true, force: true })
+	await rm(clientDir, { recursive: true, force: true })
 	await cp(path.join(sourceRoot, 'dist', 'server'), serverDir, {
 		recursive: true,
 	})
