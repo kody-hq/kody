@@ -218,6 +218,7 @@ export function ContextMenuSurface({
 					}}
 				>
 					<MenuContent
+						scopeHotkeys
 						container={open?.container ?? undefined}
 						anchor={open?.anchor}
 						sideOffset={0}

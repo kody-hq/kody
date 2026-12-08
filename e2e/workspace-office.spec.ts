@@ -3114,6 +3114,7 @@ test('pastes inline cell formatting from an external HTML table', async ({
 			}),
 		]),
 	)
+	await expect(cell('A1')).toBeEditable()
 	await cell('A1').press('ControlOrMeta+v')
 	await expect(cell('A1')).toHaveValue('=1+1')
 	await expect(cell('A1')).toHaveCSS('font-weight', '700')
@@ -6020,6 +6021,9 @@ test('plots dates proportionally and shows workbook timeline annotations', async
 		'Date\tSales\tTitle\tNote\tCosts\tTitle\n2026-01-15\t18\tLaunch\tFirst paid order\t10\t\n2026-01-01\t12\t\t\t3\tFirst invoice\n2026-01-03\t15\t\t\t6',
 	)
 	const grid = page.getByRole('table', { name: 'Sheet 1', exact: true })
+	await expect(
+		grid.getByRole('textbox', { name: 'A1', exact: true }),
+	).toBeEditable()
 	await grid
 		.getByRole('textbox', { name: 'A1', exact: true })
 		.press('ControlOrMeta+v')
@@ -6109,6 +6113,9 @@ test('sorts, searches, and pages a live workbook table chart', async ({
 		].join('\n'),
 	)
 	const grid = page.getByRole('table', { name: 'Sheet 1', exact: true })
+	await expect(
+		grid.getByRole('textbox', { name: 'A1', exact: true }),
+	).toBeEditable()
 	await grid
 		.getByRole('textbox', { name: 'A1', exact: true })
 		.press('ControlOrMeta+v')
@@ -6168,6 +6175,9 @@ test('plots an organization chart from manager relationships and shows member no
 		),
 	)
 	const grid = page.getByRole('table', { name: 'Sheet 1', exact: true })
+	await expect(
+		grid.getByRole('textbox', { name: 'A1', exact: true }),
+	).toBeEditable()
 	await grid
 		.getByRole('textbox', { name: 'A1', exact: true })
 		.press('ControlOrMeta+v')
@@ -6223,6 +6233,9 @@ test('plots workbook treemap leaves by size and detects broken parent references
 		),
 	)
 	const grid = page.getByRole('table', { name: 'Sheet 1', exact: true })
+	await expect(
+		grid.getByRole('textbox', { name: 'A1', exact: true }),
+	).toBeEditable()
 	await grid
 		.getByRole('textbox', { name: 'A1', exact: true })
 		.press('ControlOrMeta+v')
@@ -6313,6 +6326,9 @@ test('plots radar series on shared spokes and preserves missing observations', a
 		),
 	)
 	const grid = page.getByRole('table', { name: 'Sheet 1', exact: true })
+	await expect(
+		grid.getByRole('textbox', { name: 'A1', exact: true }),
+	).toBeEditable()
 	await grid
 		.getByRole('textbox', { name: 'A1', exact: true })
 		.press('ControlOrMeta+v')
@@ -6365,6 +6381,9 @@ test('renders a gauge per workbook value with shared threshold bands', async ({
 		navigator.clipboard.writeText('Team\tProgress\nNorth\t30\nSouth\t85'),
 	)
 	const grid = page.getByRole('table', { name: 'Sheet 1', exact: true })
+	await expect(
+		grid.getByRole('textbox', { name: 'A1', exact: true }),
+	).toBeEditable()
 	await grid
 		.getByRole('textbox', { name: 'A1', exact: true })
 		.press('ControlOrMeta+v')
@@ -6424,6 +6443,9 @@ test('plots grouped box and whisker distributions with visible outliers', async 
 		),
 	)
 	const grid = page.getByRole('table', { name: 'Sheet 1', exact: true })
+	await expect(
+		grid.getByRole('textbox', { name: 'A1', exact: true }),
+	).toBeEditable()
 	await grid
 		.getByRole('textbox', { name: 'A1', exact: true })
 		.press('ControlOrMeta+v')
@@ -6480,6 +6502,9 @@ test('plots both stock chart formats and skips invalid price ranges', async ({
 		),
 	)
 	const grid = page.getByRole('table', { name: 'Sheet 1', exact: true })
+	await expect(
+		grid.getByRole('textbox', { name: 'A1', exact: true }),
+	).toBeEditable()
 	await grid
 		.getByRole('textbox', { name: 'A1', exact: true })
 		.press('ControlOrMeta+v')
@@ -6543,6 +6568,9 @@ test('plots a workbook waterfall with signed changes and a final total', async (
 		),
 	)
 	const grid = page.getByRole('table', { name: 'Sheet 1', exact: true })
+	await expect(
+		grid.getByRole('textbox', { name: 'A1', exact: true }),
+	).toBeEditable()
 	await grid
 		.getByRole('textbox', { name: 'A1', exact: true })
 		.press('ControlOrMeta+v')
@@ -6649,6 +6677,7 @@ test('plots workbook bubbles with size and group from the selected data', async 
 			'Label\tRevenue\tGrowth\tRegion\tPopulation\nAlpha\t10\t20\tNorth\t25\nBeta\t25\t45\tSouth\t100\nSkipped\t50\t50\tWest\t-1',
 		),
 	)
+	await expect(cell('A1')).toBeEditable()
 	await cell('A1').press('ControlOrMeta+v')
 	await expect(cell('E3')).toHaveValue('100')
 	const address = page.getByRole('textbox', {
@@ -9311,6 +9340,7 @@ test('QUERY spills a grouped report and updates when its source changes', async 
 		(text) => navigator.clipboard.writeText(text),
 		'Team\tSales\nNorth\t12\nSouth\t15\nNorth\t20',
 	)
+	await expect(cell('A1')).toBeEditable()
 	await cell('A1').press('ControlOrMeta+v')
 	await expect(cell('B4')).toHaveValue('20')
 	await cell('D1').fill(
