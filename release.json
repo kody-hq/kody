@@ -1,12 +1,12 @@
 {
-	"commit": "142b1f1077c63107f009fb1a28ca80bd217a44dc",
+	"commit": "e05fa7501cb6af6ee454768944608c6460909307",
 	"versions": {
-		"platform": "44760c13-d274-4037-9bc9-473d4da9ada6",
-		"runtime": "070e7ebf-932b-4f68-9b3d-191249c02a7c",
-		"origin": "24e62b76-72cf-4abc-8651-fe0626f41232"
+		"platform": "9a04a6aa-a931-4ddb-a626-c714ea3516af",
+		"runtime": "15e4f94d-ce1e-445e-a980-aa12ea89bd32",
+		"origin": "9fc5eee5-8b2a-4d16-af8b-a94d70a96b9e"
 	},
 	"migrationHead": {
-		"packages/worker/migrations": "4f4cbe1572532da14ead24e60f345bfa7598799d:0383-package-app-profile-grants-review.sql",
+		"packages/worker/migrations": "98a659c3835c394fb7e2960849502fb15b11dc40:0384-mcp-event-subscription-team-org.sql",
 		"packages/jobs-worker/migrations": "2913d019b7449cdf63e2faa0df50d506382fa59e:0008-retire-once-job-schedules.sql",
 		"packages/worker/audit-migrations": "97982b2104f12b77d2ae406d15b79f2b38423d8a:0004-legacy-credential-fill-usage.sql"
 	}
