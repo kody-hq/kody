@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { z } from 'zod'
 import { buildPackageCapabilityApprovalUrl } from '#worker/package-capabilities/capability-approval-url.ts'
 import {
@@ -99,11 +100,18 @@ export async function loadAppAccessApprovalNotice(input: {
 	packageId: string
 	kodyId: string
 }): Promise<string | null> {
-	const review = await loadPackageAppProfileReview({
-		db: input.env.APP_DB,
-		orgId: input.ownerUserId,
-		packageId: input.packageId,
-	})
+	let review: Awaited<ReturnType<typeof loadPackageAppProfileReview>>
+	try {
+		review = await loadPackageAppProfileReview({
+			db: input.env.APP_DB,
+			orgId: input.ownerUserId,
+			packageId: input.packageId,
+		})
+	} catch (error) {
+		// The notice is best-effort: never fail a publish after persistence.
+		reportHandledError('package-publish-app-access-approval-notice', error)
+		return null
+	}
 	if (review?.status !== 'pending') return null
 	const approvalUrl = buildPackageCapabilityApprovalUrl({
 		baseUrl: input.baseUrl,
