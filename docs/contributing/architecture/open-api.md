@@ -144,8 +144,10 @@ Only a SHA-256 hash is stored; the value is returned once on mint or rotate.
   `expires_at` (debounced), never past `max_expires_at`.
 - **Minting:** the first token comes from the MCP `api` tool (`tokenCreate`,
   `x-kody-permission: none`). A token can mint only scopes it holds and never
-  outlive itself. Max 500 active per account; a full pool revokes the tokens
-  with least remaining life (never the caller).
+  outlive itself. Max 500 active per account in each pool (personal and
+  profile). A mint at the cap reclaims the least recently active tokens idle for
+  more than 24 hours (never the caller), audited as `token.api_token.reclaimed`;
+  if too few qualify, the mint is refused.
 - **CLI bootstrap (ADR 0056):** `cliCredentialBootstrap` (capability and
   `POST /v1/tokens/bootstrap`) returns one-shot `kody_bc_…` plus a `cli_command`
   with lifetime flags for older CLIs. `POST /v1/tokens/bootstrap/redeem` is

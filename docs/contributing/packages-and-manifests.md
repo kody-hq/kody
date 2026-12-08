@@ -591,6 +591,14 @@ set, checks still run and the result is `locked` with an approval URL;
 `published_commit` does not move until the owner promotes that commit on the
 website.
 
+When a publish sealed and noted `published_commit` but stopped before
+`serving_commit` advanced, an admin can hand it to durable finalization with
+[`adminAdoptPackageFinalization`](../../packages/worker/src/mcp/capabilities/admin/admin-publish-finalize-resume.ts).
+It takes the exact sealed and prior serving commits, defaults to a dry run
+(`would_schedule`), and refuses when either pointer moved, the seal is not
+current, the note is missing, or a different handoff is already recorded. Repeat
+with the same inputs to read the `tracked` status.
+
 Cloud rebuilds and offloaded uploads use different paths through the
 [isolated artifact runner](../../packages/worker/src/repo/isolated-artifact-rebuild.ts).
 A cloud rebuild bundles up to four distinct builds per disposable RepoSession

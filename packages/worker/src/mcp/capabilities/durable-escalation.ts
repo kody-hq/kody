@@ -173,9 +173,12 @@ type SkippedReconcileDispatch = {
 }
 
 /**
- * Dispatch by owner-scoped key. Reconcile can also skip a competing publish
- * and never replaces a failed run. An explicit dispatch can replace a failed
- * run, and rerunComplete permits replacing a completed run.
+ * Create or reuse the durable workflow for one operation, keyed by
+ * `idempotencyParts` scoped to `userId`. Never throws; failures return
+ * `kind: 'failed'`. An active run for the key is returned. An explicit dispatch
+ * replaces a dead terminal run, and `rerunComplete` also replaces a completed
+ * one. Reconcile mode instead skips while a publish is active, after a failed
+ * run, or when the commit is already published.
  */
 export function dispatchDurableRun(
 	input: DurableDispatchInput & { reconcile: true },

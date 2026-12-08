@@ -48,6 +48,19 @@ Do not commit `report` output: it is for local investigation of real
 (potentially private) job names. Never paste private operation keys or raw
 records into PRs, docs, or CI summaries.
 
+## Worker hop diagnostics
+
+Each authenticated hop from a context run gets a `Kody-ECP-Hop` response header
+with its hop id. Behind the `run-worker-logs` flag, `runWorkerLogsQuery` reads
+up to 100 of those hops from the last three hours for a run you started, by
+`run_id`, `hop_id`, or both. It returns only each hop's id, time, HTTP status,
+and lease rejection code, never raw log text.
+
+Events are signed in
+[`hop-diagnostic.ts`](../../packages/worker/src/execution-contexts/hop-diagnostic.ts)
+and filtered to the exact run, org, requester, and hop
+([tests](../../packages/worker/src/mcp/capabilities/runs/run-worker-logs-query.node.test.ts)).
+
 ## Read the run record
 
 For a deeper investigation, turn on **Hop recording** in the context's Daemon
