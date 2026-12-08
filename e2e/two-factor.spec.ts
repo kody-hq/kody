@@ -80,13 +80,6 @@ test('two-factor lifecycle rejects invalid codes and recovers on enable, login, 
 	clearAuthRateLimitsInE2eDatabase()
 	const resume =
 		'/oauth/authorize?client_id=redirect-audit&state=state-kept&prompt=login%20consent'
-	await page.route('**/oauth/authorize?**', (route) =>
-		route.fulfill({
-			status: 200,
-			contentType: 'text/html',
-			body: '<h1>Authorization resumed</h1>',
-		}),
-	)
 	await page.goto(`/login?redirectTo=${encodeURIComponent(resume)}`)
 	await waitForClientHydration(page)
 	await page.getByLabel('Email').fill(user.email)
@@ -96,6 +89,16 @@ test('two-factor lifecycle rejects invalid codes and recovers on enable, login, 
 	expect(new URL(page.url()).searchParams.get('redirectTo')).toBe(resume)
 	await waitForClientHydration(page)
 
+	await page.route(
+		'**/oauth/authorize?**',
+		(route) =>
+			route.fulfill({
+				status: 200,
+				contentType: 'text/html',
+				body: '<h1>Authorization resumed</h1>',
+			}),
+		{ times: 1 },
+	)
 	clearAuthRateLimitsInE2eDatabase()
 	const verificationUrl = page.url()
 	await page.getByLabel('Verification code').fill(await rejectedCodeFor(secret))
@@ -155,7 +158,6 @@ test('two-factor lifecycle rejects invalid codes and recovers on enable, login, 
 	} finally {
 		await staleContext.close()
 	}
-	await page.unroute('**/oauth/authorize?**')
 	await page.goto('/account')
 	await expect(page.getByText(`Email: ${user.email}`)).toBeVisible()
 
