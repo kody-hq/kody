@@ -402,7 +402,11 @@ export function seedRunLog(input: {
  * 1 MiB `maxBuffer` and kills the child (`status` null). Discard stdout.
  * Ignore stdin so Wrangler cannot prompt. Keep stderr for real failures.
  */
-export const wranglerSeedStdio = ['ignore', 'ignore', 'inherit'] as const
+export const wranglerSeedStdio: ['ignore', 'ignore', 'inherit'] = [
+	'ignore',
+	'ignore',
+	'inherit',
+]
 
 function runSql(input: {
 	binding: string
