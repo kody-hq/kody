@@ -21,6 +21,8 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { bytesToSnapshotString } from '#universal/package-file-media.ts'
+import { kvValueMaxBytes } from '#worker/chunked-kv.ts'
+import { getStagedJson } from '#worker/repo/chunked-kv-staging.ts'
 import { isolatedCheckRunnerLimitMessage } from '#worker/repo/isolated-runner-limit-message.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -361,6 +363,81 @@ test('package codemod engine enforces resume scope, binary paging, fleet progres
 	expect(mocks.writePackageCodemodBranch).toHaveBeenCalled()
 	expect(mocks.publishFromExternalRef).toHaveBeenCalled()
 	expect(mocks.syncArtifactSourceSnapshot).not.toHaveBeenCalled()
+})
+
+test('a codemod snapshot larger than the KV value limit round-trips and reverts', async () => {
+	setupMocks()
+	const { env, kv } = createEnv()
+	const pkg = savedPackage('pkg-large-snapshot')
+	const originalFiles = {
+		...ambientFiles(),
+		'asset.txt': 'x'.repeat(kvValueMaxBytes),
+	}
+	const source = {
+		repoId: 'repo-large',
+		sourceId: pkg.sourceId,
+		userId: pkg.userId,
+	}
+	mockSinglePackage(pkg)
+	mocks.loadPackageSourceBySourceId.mockResolvedValue(
+		loadedSource({
+			...source,
+			files: originalFiles,
+			publishedCommit: 'commit-repo-large',
+		}),
+	)
+
+	const apply = await step(env, { mode: 'apply' })
+	expect(apply.items[0]).toMatchObject({
+		status: 'applied',
+		afterCommit: 'commit-after',
+	})
+	const key = buildPackageCodemodRevertSnapshotKvKey({
+		userId: ownerIdFromStored(pkg.userId),
+		itemId: apply.items[0]!.itemId,
+	})
+	const snapshotKeys = [...kv.store.keys()].filter((name) =>
+		name.startsWith(key),
+	)
+	expect(snapshotKeys.sort()).toEqual([key, `${key}:chunk:0`, `${key}:chunk:1`])
+	for (const name of snapshotKeys) {
+		expect(kv.store.get(name)?.expirationTtl).toBe(90 * 24 * 60 * 60)
+	}
+	await expect(getStagedJson({ kv: kv.namespace, key })).resolves.toEqual({
+		codemodId,
+		userId: pkg.userId,
+		packageId: pkg.id,
+		beforeCommit: 'commit-repo-large',
+		files: originalFiles,
+	})
+
+	mocks.loadPackageSourceBySourceId.mockResolvedValue(
+		loadedSource({
+			...source,
+			files: { ...cleanFiles(), 'asset.txt': originalFiles['asset.txt'] },
+			publishedCommit: 'commit-after',
+		}),
+	)
+	mocks.resolveArtifactSourceHead.mockResolvedValue({
+		branch: 'main',
+		commit: 'commit-after',
+	})
+	mocks.publishFromExternalRef.mockResolvedValue({
+		status: 'published',
+		published_commit: 'commit-reverted',
+	})
+	const revert = await step(env, { mode: 'revert', revertOfRunId: apply.runId })
+	expect(revert.items[0]).toMatchObject({
+		status: 'reverted',
+		afterCommit: 'commit-reverted',
+	})
+	expect(mocks.writePackageCodemodBranch).toHaveBeenLastCalledWith(
+		expect.objectContaining({
+			branch: `kody/revert-${codemodId}`,
+			files: originalFiles,
+		}),
+	)
+	for (const name of snapshotKeys) expect(kv.store.has(name)).toBe(true)
 })
 
 test('package codemod revert skips when HEAD no longer matches applied afterCommit', async () => {
@@ -996,6 +1073,9 @@ test('package codemod fleet revert applies packageIds filters and leaves others 
 		status: 'reverted',
 	})
 	expect(mocks.writePackageCodemodBranch).toHaveBeenCalledTimes(1)
+	expect(mocks.writePackageCodemodBranch).toHaveBeenCalledWith(
+		expect.objectContaining({ files: cleanFiles() }),
+	)
 	expect(mocks.publishFromExternalRef).toHaveBeenCalledTimes(1)
 	const statuses = await Promise.all(
 		priorItems.map(async (prior) => [
@@ -1539,7 +1619,7 @@ test('a step after one that was killed halves the page, then grows back', async 
 		limit: 8,
 	})
 	expect(recovered.limit).toBe(8)
-	expect(JSON.parse(kv.store.get(key)!.value)).toEqual({
+	expect(await kv.namespace.get(key, 'json')).toEqual({
 		limit: 8,
 		open: false,
 	})
