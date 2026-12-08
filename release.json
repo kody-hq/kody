@@ -1,9 +1,9 @@
 {
-	"commit": "df91611b7b8d5a056f7d8c42bc0415822d28a7d2",
+	"commit": "2121c1840517ed624fbc44bde5d25f609bf9fb79",
 	"versions": {
 		"platform": "fe2be594-4aa2-4549-970e-025788335fe2",
 		"runtime": "3bb34e56-7736-4c57-8744-3c451d386dbc",
-		"origin": "9e3d5301-35c7-46be-9f4c-ccaa0283811c"
+		"origin": "22508127-0ae4-42a4-98ea-49bee45ef26e"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "98a659c3835c394fb7e2960849502fb15b11dc40:0384-mcp-event-subscription-team-org.sql",
