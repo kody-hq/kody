@@ -42,6 +42,7 @@ import {
 	approvePackageCapabilitySet,
 	CapabilityApprovalError,
 } from '#worker/package-capabilities/capability-approval-service.ts'
+import { denyPackageAppProfileReview } from '#worker/package-runtime/package-app-profile.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import {
 	approvalBundleApproveConcurrency,
@@ -170,6 +171,8 @@ async function approveItem(input: {
 					requestUrl: input.request.url,
 					expectedFingerprint: input.fingerprint,
 					recordPin: true,
+					// Approving an item here is never a request to go public.
+					enqueueWentPublic: false,
 				})
 				return { ok: true }
 			} catch (error) {
@@ -231,7 +234,10 @@ async function approveItem(input: {
 	}
 }
 
-/** Denying a paused publish drops it; other denials leave everything as is. */
+/**
+ * Denying a paused publish drops it, and denying a private app's access
+ * records that; other denials leave everything as is.
+ */
 async function denyItem(input: {
 	viewer: ApprovalViewer
 	user: AuthenticatedAppUser
@@ -274,7 +280,28 @@ async function denyItem(input: {
 							'This publish was already approved or replaced, so there is nothing to deny.',
 					}
 		}
-		case 'capabilities':
+		case 'capabilities': {
+			const writable = await loadWritableAccountSavedPackage({
+				env: viewer.env,
+				user: input.user,
+				packageId: ref.packageId,
+				permission: 'package:publish',
+			})
+			// A private app's pending access stays ungranted, and its calls that
+			// need it fail with an error saying so (ADR 0104). Other denials
+			// leave everything as is.
+			if (
+				writable.ok &&
+				writable.package.ownerUserId === viewer.request.org.id
+			) {
+				await denyPackageAppProfileReview({
+					db: viewer.env.APP_DB,
+					orgId: writable.package.ownerUserId,
+					packageId: ref.packageId,
+				})
+			}
+			return { ok: true }
+		}
 		case 'credential-picks':
 			return { ok: true }
 		default: {

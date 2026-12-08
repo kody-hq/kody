@@ -400,11 +400,14 @@ export function AccountPackageApproveCapabilitiesRoute({
 			if (isCurrent()) setApprovingCapabilities(false)
 		}
 	}
+	const appAccessPending = payload.appAccessReview?.status === 'pending'
 	const restingApproveLabel = goPublicRequestId
 		? 'Approve and make internet-visible'
-		: payload.review.previousCommit
-			? 'Re-approve capability set'
-			: 'Approve capability set'
+		: appAccessPending
+			? 'Approve app access'
+			: payload.review.previousCommit
+				? 'Re-approve capability set'
+				: 'Approve capability set'
 
 	const showCapabilityApprove = pageCopy.mentionInternet
 	const { changes, previousCommit, isHeld } = payload.review
@@ -412,6 +415,7 @@ export function AccountPackageApproveCapabilitiesRoute({
 		showCapabilityApprove &&
 		(goPublicRequestId !== null ||
 			isHeld ||
+			appAccessPending ||
 			!payload.fingerprintMatchesApproval)
 	const waitingCount = pendingApprovals.length + (capabilityWaiting ? 1 : 0)
 	const firstApproval = !previousCommit && !hasCredentialNeedsPending
@@ -452,6 +456,7 @@ export function AccountPackageApproveCapabilitiesRoute({
 		mentionInternet: pageCopy.mentionInternet,
 		isInternetVisible: payload.package.isInternetVisible,
 		isHeld,
+		appAccessPending,
 	})
 	const blocker = payload.selfPublishBlocker
 	const waitingLine =
@@ -459,7 +464,9 @@ export function AccountPackageApproveCapabilitiesRoute({
 			? 'Internet-visible serving stays off until you approve.'
 			: hasCredentialNeedsPending
 				? 'The previously published version keeps running until you approve.'
-				: null
+				: appAccessPending
+					? 'The app keeps its current access until you approve. Its calls that need more fail with an error.'
+					: null
 	const capabilityButton = showCapabilityApprove ? (
 		<Button
 			type="button"
@@ -924,8 +931,11 @@ function decisionStatus(input: {
 	mentionInternet: boolean
 	isInternetVisible: boolean
 	isHeld: boolean
+	appAccessPending: boolean
 }): { label: string; tone: BadgeTone } {
 	if (input.isHeld) return { label: 'Publish held', tone: 'warning' }
+	if (input.appAccessPending)
+		return { label: 'App access waits', tone: 'warning' }
 	if (!input.mentionInternet)
 		return { label: 'Publish paused', tone: 'warning' }
 	return input.isInternetVisible

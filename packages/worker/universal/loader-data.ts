@@ -2742,6 +2742,14 @@ export type AccountPackageApproveCapabilitiesLoaderData = {
 	publishedCommit: string | null
 	fingerprint: string
 	approvalFingerprint?: string
+	/**
+	 * A private app whose publish scan was uncertain: the access it asks for
+	 * beyond what it holds waits for an owner (ADR 0104). Null otherwise.
+	 */
+	appAccessReview?: {
+		status: 'pending' | 'denied'
+		reasons: Array<string>
+	} | null
 	entries: Array<{
 		kind: 'credential' | 'storage' | 'realtime' | 'profile-grant'
 		credentialId?: string

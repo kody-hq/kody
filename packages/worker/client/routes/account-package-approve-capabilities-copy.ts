@@ -265,6 +265,17 @@ export function approveCapabilitiesPageCopy(
 			mentionInternet: true,
 		}
 	}
+	if (
+		!payload.package.isInternetVisible &&
+		payload.appAccessReview?.status === 'pending'
+	) {
+		const reasons = payload.appAccessReview.reasons.join(' ')
+		return {
+			title: 'Approve app access',
+			description: `Kody could not check statically what this app calls${reasons ? `: ${reasons}` : '.'} The access it asks for beyond what it already has waits for you. Approving lets the app act for its publisher with this access. It does not make the app internet-visible. ${credentialValuesNote}`,
+			mentionInternet: true,
+		}
+	}
 	if (payload.package.isInternetVisible) {
 		return {
 			title: 'Approve internet-visible capabilities',

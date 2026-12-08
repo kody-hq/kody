@@ -8,6 +8,8 @@ import type * as orgsRepo from '#worker/orgs/repo.ts'
 import type * as packageRepo from '#worker/package-registry/repo.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import { recordPackageAppAuthorityRejection } from '#worker/package-runtime/package-app-authority-rejections.ts'
+import { denyPackageAppProfileReview } from '#worker/package-runtime/package-app-profile.ts'
+import { buildWaitingItems } from '#universal/waiting.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
@@ -108,4 +110,61 @@ test('owners see a denied app call until its profile grants are set again', asyn
 		)
 		.run(now.toISOString())
 	expect(await denied()).toEqual([])
+})
+
+test("owners see a private app's pending access until it is approved or denied", async () => {
+	const sqlite = new DatabaseSync(':memory:')
+	applyAllMigrations(sqlite, new URL('../../../migrations/', import.meta.url))
+	const env = {
+		APP_DB: createD1FromSqlite(sqlite),
+		...createInMemoryUserMeterEnv().env,
+	} as Env
+	mocks.role = 'owner'
+	mocks.packages = [
+		{
+			id: 'pkg-app',
+			name: '@acme/app',
+			kodyId: 'app',
+			hasApp: true,
+			isInternetVisible: false,
+		},
+	] as Array<SavedPackageRecord>
+	sqlite
+		.prepare(
+			`INSERT INTO package_app_authority (
+				package_id, owner_id, updated_at, profile_grants_commit,
+				profile_grants_json, profile_grants_review
+			) VALUES ('pkg-app', ?, '2026-11-01T00:00:00.000Z', 'commit-1', '[]', 'pending')`,
+		)
+		.run(String(orgId))
+	const now = new Date()
+	const pending = async () =>
+		(await collectWaitingSignals({ env, user, now })).appAccessApprovals
+	expect(await pending()).toEqual([
+		{ id: 'pkg-app', name: '@acme/app', kodyId: 'app' },
+	])
+	expect(
+		buildWaitingItems(
+			await collectWaitingSignals({ env, user, now }),
+			'acme',
+		).filter((item) => item.kind === 'app-access-approval'),
+	).toEqual([
+		expect.objectContaining({
+			kind: 'app-access-approval',
+			title: '@acme/app waits for you to approve its access',
+			severity: 'block',
+		}),
+	])
+
+	// Members cannot approve, so nothing waits for them.
+	mocks.role = 'member'
+	expect(await pending()).toEqual([])
+	mocks.role = 'owner'
+
+	await denyPackageAppProfileReview({
+		db: env.APP_DB,
+		orgId: String(orgId),
+		packageId: 'pkg-app',
+	})
+	expect(await pending()).toEqual([])
 })

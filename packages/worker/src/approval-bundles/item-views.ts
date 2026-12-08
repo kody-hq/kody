@@ -40,6 +40,10 @@ import { loadCurrentPackageSecurityAudit } from '#worker/package-capabilities/se
 import type { CapabilitySetEntry } from '#worker/package-capabilities/capability-set.ts'
 import { readWentPublicSummary } from '#worker/package-capabilities/went-public-approval.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
+import {
+	loadPackageAppProfileReview,
+	type PackageAppProfileReview,
+} from '#worker/package-runtime/package-app-profile.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import { loadPublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
@@ -678,6 +682,18 @@ async function capabilitiesSecurityAudit(
 		: { status: 'not_audited' }
 }
 
+/**
+ * A private app whose publish scan was uncertain: the access it asks for
+ * beyond what its profile holds waits for an owner (ADR 0104).
+ */
+function appAccessCopy(review: PackageAppProfileReview) {
+	const why = review.reasons.length > 0 ? `: ${review.reasons.join(' ')}` : '.'
+	return {
+		title: 'Approve app access',
+		summary: `Kody could not check statically what this app's latest version calls${why} The access it asks for beyond what it already has waits for you. Approving lets the app act for its publisher with this access. Denying keeps its current access, and calls that need more fail with an error.`,
+	}
+}
+
 async function capabilitiesItemView(
 	viewer: ApprovalViewer,
 	ref: Extract<ApprovalItemRef, { type: 'capabilities' }>,
@@ -732,6 +748,33 @@ async function capabilitiesItemView(
 		decision: decisionView(decision),
 	}
 	const decided = decidedState(decision)
+	if (!summary.isInternetVisible && summary.publishedCommit) {
+		const review = await loadPackageAppProfileReview({
+			db: viewer.env.APP_DB,
+			orgId: viewer.request.org.id,
+			packageId: savedPackage.id,
+		})
+		if (review?.commit === summary.publishedCommit) {
+			const item = { ...base, ...appAccessCopy(review) }
+			if (decided) return { ...item, ...decided }
+			return review.status === 'denied'
+				? {
+						...item,
+						status: 'resolved',
+						canApprove: false,
+						canDeny: false,
+						statusMessage:
+							'This access was denied. Calls that need it fail until an owner approves it on the package approval page.',
+					}
+				: {
+						...item,
+						status: 'pending',
+						statusMessage: null,
+						canApprove: true,
+						canDeny: true,
+					}
+		}
+	}
 	if (decided) return { ...base, ...decided }
 	const closed = { canApprove: false, canDeny: false }
 	if (summary.selfPublishedStaged && !summary.heldForApproval) {

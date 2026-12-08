@@ -11,6 +11,7 @@ import {
 } from '#worker/orgs/org-audit.ts'
 import { listPendingPackageApprovalRequestsForOwner } from '#worker/package-capabilities/approval-requests-repo.ts'
 import { listSavedPackagesByUserId } from '#worker/package-registry/repo.ts'
+import { listPackageAppProfileReviews } from '#worker/package-runtime/package-app-profile.ts'
 import {
 	approvalBundleCreatedVia,
 	approvalBundleMaxItems,
@@ -104,11 +105,20 @@ async function candidateRefs(
 		const packages = await listSavedPackagesByUserId(env.APP_DB, {
 			userId: request.org.id,
 		})
+		// A private app joins when its access waits for an owner (ADR 0104).
+		const reviews = await listPackageAppProfileReviews({
+			db: env.APP_DB,
+			orgId: request.org.id,
+			packageIds: packages
+				.filter((savedPackage) => savedPackage.hasApp)
+				.map((savedPackage) => savedPackage.id),
+		})
 		refs.push(
 			...packages
 				.filter(
 					(savedPackage) =>
-						savedPackage.isInternetVisible &&
+						(savedPackage.isInternetVisible ||
+							reviews.get(savedPackage.id)?.status === 'pending') &&
 						namesPackage(filter.packages, savedPackage),
 				)
 				.map((savedPackage) => ({

@@ -35,8 +35,10 @@ import {
 	recordPackageAppPublisherUnknown,
 } from './package-app-authority.ts'
 import {
+	denyPackageAppProfileReview,
 	ensurePackageAppProfile,
 	loadPackageAppProfileGrantNeeds,
+	loadPackageAppProfileReview,
 	loadPackageAppProfileSiteRoleNeed,
 	loadPublisherAccess,
 	packageAppProfileNeeds,
@@ -934,4 +936,123 @@ test('publishing a private app that calls a bound MCP server grants its connecti
 			credentialResource(t.orgId, { id: serverId, name: 'obsidian' }),
 		),
 	).resolves.toBeUndefined()
+})
+
+test('an uncertain private publish asks an owner for its new access, and approving or denying settles it', async () => {
+	const t = await setup()
+	consoleError.mockImplementation(() => {})
+	savedApp.hasApp = true
+	const credentialId = `cred_${crypto.randomUUID()}`
+	capabilitySet.entries = [
+		{
+			kind: 'credential',
+			credentialId,
+			name: 'mail',
+			source: 'need',
+			needKey: 'mail',
+			credentialKind: 'secret',
+			hosts: [],
+			placement: null,
+			via: ['@acme/mailer'],
+		},
+	]
+	await recordPackageAppPublisher({
+		db: t.db,
+		scope: t.scope,
+		personId: t.owner,
+	})
+	const { reconcilePackageAppProfile } =
+		await import('./package-app-profile-publish.ts')
+	const publish = async (commit: string) =>
+		await reconcilePackageAppProfile({
+			env: t.env,
+			source: {
+				id: 'source-1',
+				user_id: t.orgId,
+				entity_id: t.scope.packageId,
+				manifest_path: 'package.json',
+				source_root: '',
+			},
+			publishedCommit: commit,
+			publisherId: t.owner,
+			files: {
+				'package.json': JSON.stringify(appManifest(['secretList'])),
+				// A name picked at run time: the scan cannot check what it calls.
+				'src/index.ts':
+					"import { kody } from 'kody:runtime'\nexport default async (name) => kody[name]({})\n",
+			},
+			baseUrl: 'https://example.com',
+		} as never)
+	const review = async () =>
+		await loadPackageAppProfileReview({
+			db: t.db,
+			orgId: t.orgId,
+			packageId: t.scope.packageId,
+		})
+	const heldPermissions = async (profileId: string) =>
+		(await loadProfileGrants(t.db, { orgId: t.orgId, profileIds: [profileId] }))
+			.get(profileId)
+			?.flatMap((grant) => grant.permissions) ?? []
+
+	const first = await publish('commit-1')
+	expect(first).toMatchObject({ status: 'needs-approval' })
+	if (first.status !== 'needs-approval') throw new Error('expected a review')
+	expect(await review()).toMatchObject({
+		status: 'pending',
+		commit: 'commit-1',
+		reasons: [expect.any(String)],
+	})
+	expect(await heldPermissions(first.profileId)).toEqual([])
+
+	// Approving applies the recorded access and settles the review.
+	expect(
+		await applyApprovedPackageAppProfileGrants({
+			env: t.env,
+			orgId: t.orgId,
+			packageId: t.scope.packageId,
+			commit: 'commit-1',
+			approvedByUserId: t.owner,
+		}),
+	).toEqual({ status: 'granted', added: 1 })
+	expect(await review()).toBeNull()
+	expect(await heldPermissions(first.profileId)).toEqual(['secret:use'])
+
+	// A later uncertain publish that asks for nothing new waits for no one.
+	expect(await publish('commit-2')).toMatchObject({ status: 'granted' })
+	expect(await review()).toBeNull()
+
+	// New access waits again; denying keeps the profile's current access.
+	capabilitySet.entries.push({
+		...(capabilitySet.entries[0] as object),
+		credentialId: `cred_${crypto.randomUUID()}`,
+		name: 'chat',
+		needKey: 'chat',
+	})
+	expect(await publish('commit-3')).toMatchObject({ status: 'needs-approval' })
+	expect(await review()).toMatchObject({
+		status: 'pending',
+		commit: 'commit-3',
+	})
+	expect(
+		await denyPackageAppProfileReview({
+			db: t.db,
+			orgId: t.orgId,
+			packageId: t.scope.packageId,
+		}),
+	).toBe(true)
+	expect(await review()).toMatchObject({ status: 'denied', commit: 'commit-3' })
+	expect(await heldPermissions(first.profileId)).toEqual(['secret:use'])
+	// Denying twice changes nothing; the next publish asks again.
+	expect(
+		await denyPackageAppProfileReview({
+			db: t.db,
+			orgId: t.orgId,
+			packageId: t.scope.packageId,
+		}),
+	).toBe(false)
+	expect(await publish('commit-4')).toMatchObject({ status: 'needs-approval' })
+	expect(await review()).toMatchObject({
+		status: 'pending',
+		commit: 'commit-4',
+	})
 })

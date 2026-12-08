@@ -399,10 +399,12 @@ export async function recordPackageAppProfileGrantNeeds(input: {
 	grants: ReadonlyArray<RequestedProfileGrant>
 	siteRole: RoleName | null
 }) {
+	// A new commit's needs replace the last one's, and so does its review.
 	await input.db
 		.prepare(
 			`UPDATE package_app_authority
-			 SET profile_grants_commit = ?, profile_grants_json = ?, profile_site_role = ?
+			 SET profile_grants_commit = ?, profile_grants_json = ?, profile_site_role = ?,
+				profile_grants_review = NULL, profile_grants_review_reasons_json = NULL
 			 WHERE package_id = ? AND owner_id = ?`,
 		)
 		.bind(
@@ -466,7 +468,10 @@ export async function setPackageAppProfileSiteRole(input: {
 		.run()
 }
 
-/** Record that the app profile's grants were just set, settling earlier denials. */
+/**
+ * Record that the app profile's grants were just set, settling earlier denials
+ * and any review that waited on them.
+ */
 export async function markPackageAppProfileGrantsApplied(input: {
 	db: D1Database
 	orgId: string
@@ -475,11 +480,132 @@ export async function markPackageAppProfileGrantsApplied(input: {
 }) {
 	await input.db
 		.prepare(
-			`UPDATE package_app_authority SET profile_grants_applied_at = ?
+			`UPDATE package_app_authority SET profile_grants_applied_at = ?,
+				profile_grants_review = NULL, profile_grants_review_reasons_json = NULL
 			 WHERE package_id = ? AND owner_id = ?`,
 		)
 		.bind(input.now, input.packageId, input.orgId)
 		.run()
+}
+
+const packageAppProfileReviewStatuses = ['pending', 'denied'] as const
+
+export type PackageAppProfileReviewStatus =
+	(typeof packageAppProfileReviewStatuses)[number]
+
+/**
+ * A private app's recorded grants that wait for an owner (ADR 0104): its
+ * publish scan was uncertain and it asks for access its profile lacks.
+ */
+export type PackageAppProfileReview = {
+	packageId: string
+	status: PackageAppProfileReviewStatus
+	/** The publish whose recorded grants wait. */
+	commit: string
+	/** Why the scan was uncertain. */
+	reasons: Array<string>
+}
+
+/** Ask an owner to approve the grants recorded for the current commit. */
+export async function requestPackageAppProfileReview(input: {
+	db: D1Database
+	orgId: string
+	packageId: string
+	reasons: ReadonlyArray<string>
+}) {
+	await input.db
+		.prepare(
+			`UPDATE package_app_authority SET profile_grants_review = 'pending',
+				profile_grants_review_reasons_json = ?
+			 WHERE package_id = ? AND owner_id = ? AND profile_grants_commit IS NOT NULL`,
+		)
+		.bind(JSON.stringify(input.reasons), input.packageId, input.orgId)
+		.run()
+}
+
+/**
+ * An owner declined the pending grants: the profile keeps what it holds, and
+ * a call they would have covered is denied with a clear error. False when
+ * nothing was pending.
+ */
+export async function denyPackageAppProfileReview(input: {
+	db: D1Database
+	orgId: string
+	packageId: string
+}) {
+	const result = await input.db
+		.prepare(
+			`UPDATE package_app_authority SET profile_grants_review = 'denied'
+			 WHERE package_id = ? AND owner_id = ? AND profile_grants_review = 'pending'`,
+		)
+		.bind(input.packageId, input.orgId)
+		.run()
+	return (result.meta.changes ?? 0) > 0
+}
+
+function readReviewStatus(value: unknown) {
+	return (
+		packageAppProfileReviewStatuses.find((status) => status === value) ?? null
+	)
+}
+
+function readReviewReasons(value: string | null) {
+	if (!value) return []
+	const parsed: unknown = JSON.parse(value)
+	return Array.isArray(parsed)
+		? parsed.filter((reason): reason is string => typeof reason === 'string')
+		: []
+}
+
+/** Reviews for these apps of `orgId`, by package id. */
+export async function listPackageAppProfileReviews(input: {
+	db: D1Database
+	orgId: string
+	packageIds: ReadonlyArray<string>
+}): Promise<Map<string, PackageAppProfileReview>> {
+	const reviews = new Map<string, PackageAppProfileReview>()
+	if (input.packageIds.length === 0) return reviews
+	const { results } = await input.db
+		.prepare(
+			`SELECT package_id, profile_grants_commit, profile_grants_review,
+				profile_grants_review_reasons_json
+			 FROM package_app_authority
+			 WHERE owner_id = ? AND profile_grants_review IS NOT NULL
+				AND profile_grants_commit IS NOT NULL
+				AND package_id IN (SELECT value FROM json_each(?))`,
+		)
+		.bind(input.orgId, JSON.stringify([...new Set(input.packageIds)]))
+		.all<{
+			package_id: string
+			profile_grants_commit: string
+			profile_grants_review: string
+			profile_grants_review_reasons_json: string | null
+		}>()
+	for (const row of results) {
+		const status = readReviewStatus(row.profile_grants_review)
+		if (!status) continue
+		reviews.set(row.package_id, {
+			packageId: row.package_id,
+			status,
+			commit: row.profile_grants_commit,
+			reasons: readReviewReasons(row.profile_grants_review_reasons_json),
+		})
+	}
+	return reviews
+}
+
+/** The review for one app, or null when none waits or was denied. */
+export async function loadPackageAppProfileReview(input: {
+	db: D1Database
+	orgId: string
+	packageId: string
+}) {
+	const reviews = await listPackageAppProfileReviews({
+		db: input.db,
+		orgId: input.orgId,
+		packageIds: [input.packageId],
+	})
+	return reviews.get(input.packageId) ?? null
 }
 
 /** The grants recorded for `commit`, or null when none were recorded for it. */
@@ -527,18 +653,16 @@ export async function loadPackageAppProfileGrantNeeds(input: {
 		: null
 }
 
-export async function replacePackageAppProfileGrants(input: {
+/** The part of `grants` the app profile does not hold yet. */
+export async function packageAppProfileGrantsNotHeld(input: {
 	db: D1Database
 	orgId: string
 	profileId: string
-	publisherId: string
 	grants: ReadonlyArray<RequestedProfileGrant>
-	now: string
 }): Promise<Array<RequestedProfileGrant>> {
-	const { db } = input
 	const current =
 		(
-			await loadProfileGrants(db, {
+			await loadProfileGrants(input.db, {
 				orgId: input.orgId,
 				profileIds: [input.profileId],
 			})
@@ -558,6 +682,35 @@ export async function replacePackageAppProfileGrants(input: {
 		)
 		if (fresh.length > 0) added.push({ ...grant, permissions: fresh })
 	}
+	return added
+}
+
+/** The site role the app profile holds now, if any. */
+export async function loadPackageAppProfileSiteRole(input: {
+	db: D1Database
+	orgId: string
+	profileId: string
+}): Promise<string | null> {
+	const row = await input.db
+		.prepare(
+			`SELECT site_role FROM profiles
+			 WHERE id = ? AND org_id = ? AND package_app_id IS NOT NULL`,
+		)
+		.bind(input.profileId, input.orgId)
+		.first<{ site_role: string | null }>()
+	return row?.site_role ?? null
+}
+
+export async function replacePackageAppProfileGrants(input: {
+	db: D1Database
+	orgId: string
+	profileId: string
+	publisherId: string
+	grants: ReadonlyArray<RequestedProfileGrant>
+	now: string
+}): Promise<Array<RequestedProfileGrant>> {
+	const { db } = input
+	const added = await packageAppProfileGrantsNotHeld(input)
 	const statements: Array<D1PreparedStatement> = [
 		db
 			.prepare(

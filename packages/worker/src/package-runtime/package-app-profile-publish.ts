@@ -50,7 +50,10 @@ import {
 	markPackageAppProfileGrantsApplied,
 	packageAppProfileGrantsMissing,
 	loadPublisherAccess,
+	loadPackageAppProfileSiteRole,
+	packageAppProfileGrantsNotHeld,
 	PackageAppProfileGrantsMissingError,
+	requestPackageAppProfileReview,
 	recordPackageAppProfileGrantNeeds,
 	packageAppProfileNeeds,
 	type PackageAppProfileMissing,
@@ -382,7 +385,34 @@ export async function reconcilePackageAppProfile(input: {
 				return { status: 'granted', profileId, added: applied.added }
 			}
 		}
-		return { status: 'needs-approval', profileId, reasons: approvalReasons }
+		// A private app asks only for what is new: when its profile already
+		// holds every grant this version needs, nothing waits for an owner.
+		const asksForMore =
+			savedPackage?.isInternetVisible ||
+			(siteRole !== null &&
+				(await loadPackageAppProfileSiteRole({ db, orgId, profileId })) !==
+					siteRole) ||
+			(
+				await packageAppProfileGrantsNotHeld({
+					db,
+					orgId,
+					profileId,
+					grants: resolved.grants,
+				})
+			).length > 0
+		if (asksForMore) {
+			// Internet-visible apps wait on their held publish and capability
+			// approval; a private app's owners get this review to decide.
+			if (!savedPackage?.isInternetVisible) {
+				await requestPackageAppProfileReview({
+					db,
+					orgId,
+					packageId,
+					reasons: approvalReasons,
+				})
+			}
+			return { status: 'needs-approval', profileId, reasons: approvalReasons }
+		}
 	}
 	const added = await replacePackageAppProfileGrants({
 		db,
