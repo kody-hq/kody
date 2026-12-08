@@ -10,6 +10,7 @@ import {
 	getErrorMessage,
 } from '@kody-internal/shared/error-message.ts'
 import { McpCallerError, isMcpCallerError } from '#mcp/caller-error.ts'
+import { PersonalApiTokenCapError } from '#worker/api-tokens/service.ts'
 import { AuthorizationUnavailableError } from '#worker/authorization/authorization-unavailable.ts'
 import { TriggerEnablementError } from '#worker/enablements/trigger-enablement-error.ts'
 import { ExecuteRateLimitedError } from '#mcp/execute-admission.ts'
@@ -566,6 +567,13 @@ export function toApiError(
 					: {}),
 			},
 			cause: error,
+		})
+	}
+	if (error instanceof PersonalApiTokenCapError) {
+		return new ApiError({
+			status: 409,
+			code: 'invalid_request',
+			message: error.message,
 		})
 	}
 	if (isMcpCallerError(error) || isJobIntervalFloorError(error)) {
