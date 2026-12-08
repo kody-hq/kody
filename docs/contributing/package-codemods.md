@@ -183,9 +183,10 @@ published tree and apply takes the drifted lane above. There is no per-codemod
 - **`skipped_unpublished`:** no published commit.
 - **`skipped_drift`:** scan of a drifted package, or a revert whose
   `published_commit` (or unlocked HEAD) no longer equals `afterCommit`.
-- **Apply snapshots:** the pre-codemod tree goes to `BUNDLE_ARTIFACTS_KV` at
-  `package-codemod-revert:{userId}:{itemId}` (**90-day TTL**), key stored as
-  `revert_snapshot_key`.
+- **Apply snapshots:** the pre-codemod tree is staged in `BUNDLE_ARTIFACTS_KV`
+  with a manifest at `package-codemod-revert:{userId}:{itemId}` and byte chunks
+  under that key's `:chunk:` prefix. The manifest and chunks have a **90-day
+  TTL**. The manifest key is stored as `revert_snapshot_key`.
 - **Check gate:** dry-run and apply require no `runRepoChecks` regressions.
 
 ### Item statuses

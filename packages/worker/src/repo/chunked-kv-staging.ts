@@ -40,12 +40,22 @@ async function putChunks(input: {
 		1,
 		Math.ceil(input.bytes.byteLength / stagingChunkMaxBytes),
 	)
+	const previousManifest = await input.kv.get<unknown>(input.key, 'json')
 	await putKvChunks({
 		kv: input.kv,
 		bytes: input.bytes,
 		chunkKey: (index) => stagingChunkKey(input.key, index),
 		options: { expirationTtl: input.expirationTtl },
 	})
+	if (isStagedValueManifest(previousManifest)) {
+		for (
+			let index = chunkCount;
+			index < previousManifest.chunkCount;
+			index += 1
+		) {
+			await input.kv.delete(stagingChunkKey(input.key, index))
+		}
+	}
 	const manifest: StagedValueManifest = {
 		version: 2,
 		chunkCount,

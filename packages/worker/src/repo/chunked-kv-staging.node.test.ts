@@ -95,6 +95,26 @@ test('a missing chunk or a value in another format reads as expired', async () =
 	expect(store.has('missing')).toBe(false)
 })
 
+test('overwriting a staged value with fewer chunks removes the trailing chunks', async () => {
+	const { kv, store } = limitedKv()
+	const key = 'stage:1'
+	const value = { sourceFiles: { 'package.json': '{}' } }
+	await putStagedJson({
+		kv,
+		key,
+		value: { sourceFiles: treePastOneKvValue() },
+		expirationTtl: 60,
+	})
+	expect(store.has(`${key}:chunk:1`)).toBe(true)
+
+	await putStagedJson({ kv, key, value, expirationTtl: 60 })
+	expect([...store.keys()].sort()).toEqual([key, `${key}:chunk:0`])
+	await expect(getStagedJson({ kv, key })).resolves.toEqual(value)
+
+	await deleteStagedValue({ kv, key })
+	expect(store.size).toBe(0)
+})
+
 test('check and artifact rebuild runners stage a tree past one KV value without a KV 413', async () => {
 	const { kv } = limitedKv()
 	const env = {

@@ -23,6 +23,10 @@ import {
 	resolveArtifactSourceHead,
 } from '#worker/repo/artifacts.ts'
 import {
+	getStagedJson,
+	putStagedJson,
+} from '#worker/repo/chunked-kv-staging.ts'
+import {
 	createSnapshotFilesWorkspace,
 	repoCheckKinds,
 	runRepoChecks,
@@ -1332,11 +1336,12 @@ async function processPackageForMode(input: {
 				beforeCommit: publishedCommit,
 				files: loaded.files,
 			}
-			await input.env.BUNDLE_ARTIFACTS_KV.put(
-				revertSnapshotKey,
-				JSON.stringify(snapshot),
-				{ expirationTtl: revertSnapshotTtlSeconds },
-			)
+			await putStagedJson({
+				kv: input.env.BUNDLE_ARTIFACTS_KV,
+				key: revertSnapshotKey,
+				value: snapshot,
+				expirationTtl: revertSnapshotTtlSeconds,
+			})
 
 			const locked = isSavedPackageLocked(input.savedPackage.lockedAt)
 			const branch = codemodBranchName(input.codemod.id)
@@ -1719,8 +1724,17 @@ async function processRevertPackage(input: {
 			userId: priorItem.userId,
 			itemId: priorItem.id,
 		})
-	const raw = await input.env.BUNDLE_ARTIFACTS_KV.get(snapshotKey)
-	if (raw == null) {
+	const kv = input.env.BUNDLE_ARTIFACTS_KV
+	let snapshot = await getStagedJson<CodemodRevertSnapshot>({
+		kv,
+		key: snapshotKey,
+	})
+	// Remove after 2027-03-08 or 90 days after rollout, whichever is later.
+	if (!snapshot) {
+		const legacy = await kv.get<CodemodRevertSnapshot>(snapshotKey, 'json')
+		if (typeof legacy?.codemodId === 'string') snapshot = legacy
+	}
+	if (!snapshot) {
 		return emptyItemResult({
 			itemId,
 			userId: priorItem.userId,
@@ -1731,7 +1745,6 @@ async function processRevertPackage(input: {
 			error: `Missing revert snapshot for item "${priorItem.id}".`,
 		})
 	}
-	const snapshot = JSON.parse(raw) as CodemodRevertSnapshot
 	if (
 		snapshot.userId !== priorItem.userId ||
 		snapshot.packageId !== priorItem.packageId
