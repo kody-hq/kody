@@ -57,6 +57,8 @@ export async function runPackageCheckArtifactBuild(input: {
 	serialChunks?: boolean
 	targets?: Array<PublishedPackageArtifactBuildTarget>
 	retryStagedWrites?: true
+	verifyCredentialImports?: true
+	onUnverifiedCredentialPackages?: (packages: Array<string>) => void
 	onStagedBundle?: (
 		target: PublishedPackageArtifactBuildTarget,
 		bundle: NonNullable<IsolatedArtifactRebuildTargetResult['stagedBundle']>,
@@ -101,6 +103,8 @@ async function buildStagedTargets(input: {
 	signal?: AbortSignal
 	serialChunks?: boolean
 	retryStagedWrites?: true
+	verifyCredentialImports?: true
+	onUnverifiedCredentialPackages?: (packages: Array<string>) => void
 	onStagedBundle?: (
 		target: PublishedPackageArtifactBuildTarget,
 		bundle: NonNullable<IsolatedArtifactRebuildTargetResult['stagedBundle']>,
@@ -167,6 +171,9 @@ async function buildStagedTargets(input: {
 						userId: input.userId,
 						baseUrl: input.baseUrl,
 						...(input.saveStagedBundles ? { saveStagedBundles: true } : {}),
+						...(input.verifyCredentialImports
+							? { verifyCredentialImports: true }
+							: {}),
 						...(input.rootPackageId
 							? { rootPackageId: input.rootPackageId }
 							: {}),
@@ -206,6 +213,10 @@ async function buildStagedTargets(input: {
 						)
 					}
 				} else {
+					if (targetResult.unverifiedCredentialPackages)
+						input.onUnverifiedCredentialPackages?.(
+							targetResult.unverifiedCredentialPackages,
+						)
 					failures.push({
 						target: targetResult.target,
 						message: targetResult.message,

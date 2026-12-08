@@ -564,6 +564,7 @@ async function rebuildModuleArtifact(
 		modules: bundle.modules,
 		dependencies: bundle.dependencies,
 		dynamicDependencies: bundle.dynamicDependencies,
+		credentialImports: bundle.credentialImports,
 		packageContext: {
 			packageId: input.savedPackage.id,
 			kodyId: input.savedPackage.kodyId,

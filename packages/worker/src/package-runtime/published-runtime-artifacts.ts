@@ -1,3 +1,4 @@
+import type { StagedCredentialImport } from './module-graph-workspace.ts'
 import { base64ToBytes, bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
@@ -171,6 +172,7 @@ export type PublishedBundleArtifact = {
 	modules: WorkerLoaderModules
 	dependencies: Array<BundleArtifactDependency>
 	dynamicDependencies?: Array<BundleArtifactDynamicDependency>
+	credentialImports?: Array<StagedCredentialImport>
 	packageContext: {
 		packageId: string
 		kodyId: string
@@ -1098,6 +1100,9 @@ async function parseStoredPublishedBundleArtifact(
 		mainModule: artifact.mainModule,
 		dynamicDependencies: artifact.dynamicDependencies ?? [],
 		dependencies: artifact.dependencies,
+		...(Array.isArray(artifact.credentialImports) && {
+			credentialImports: artifact.credentialImports,
+		}),
 		packageContext: artifact.packageContext
 			? {
 					...artifact.packageContext,

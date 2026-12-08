@@ -502,6 +502,9 @@ export async function persistUploadedPublishBuildTargets(input: {
 					dependencies,
 					publishedArtifactDependencies: linked.publishedArtifactDependencies,
 				}),
+				...(referencedLinkedImports.size === linkedImports.size && {
+					credentialImports: linked.credentialImports,
+				}),
 			})
 		}
 		const results = await withDeadline(

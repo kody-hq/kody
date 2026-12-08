@@ -75,7 +75,10 @@ import {
 	markEntitySourcePendingExternalReconcile,
 	moveEntitySourcePublishedCommit,
 } from './entity-sources.ts'
-import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
+import {
+	normalizePackageWorkspacePath,
+	parseAuthoredPackageJson,
+} from '#worker/package-registry/manifest.ts'
 import { loadLockedSavedPackage } from '#worker/package-registry/package-publish-lock.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
@@ -4157,6 +4160,10 @@ class RepoSessionBase extends DurableObject<Env> {
 		sourceFiles: Record<string, string>
 		rootPackageId?: string
 		prepareCache: PreparedKodyGraphCache
+		onCredentialSourceFallback?: (
+			packageName: string,
+			entryPoint: string,
+		) => void
 		onResolvedDependencies?: (
 			dependencies: ReadonlyArray<BundleArtifactDependency>,
 			credentialImports: Array<StagedCredentialImport>,
@@ -4176,6 +4183,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			...(input.rootPackageId ? { rootPackageId: input.rootPackageId } : {}),
 			prepareCache: input.prepareCache,
 			onResolvedDependencies: input.onResolvedDependencies,
+			onCredentialSourceFallback: input.onCredentialSourceFallback,
 			sharedModules: new Map() as SharedNpmModuleCache,
 		}
 		return memoizePublishedPackageArtifactBuilders({
@@ -4285,12 +4293,21 @@ class RepoSessionBase extends DurableObject<Env> {
 				IsolatedArtifactRebuildTargetResult['stagedBundle']
 			>['credentialImportGraphs']
 		> = []
+		const credentialFallbacks = new Map<string, Set<string>>()
 		const builders = await this.publishedPackageArtifactBuilders({
 			userId: input.userId,
 			baseUrl: input.baseUrl,
 			sourceFiles: staged.sourceFiles,
 			...(input.rootPackageId ? { rootPackageId: input.rootPackageId } : {}),
 			prepareCache: new Map(),
+			...(input.verifyCredentialImports && {
+				onCredentialSourceFallback: (name: string, entryPoint: string) => {
+					let packages = credentialFallbacks.get(entryPoint)
+					if (!packages)
+						credentialFallbacks.set(entryPoint, (packages = new Set()))
+					packages.add(name)
+				},
+			}),
 			...(input.saveStagedBundles && {
 				onResolvedDependencies(dependencies, credentialImports) {
 					if (credentialImports.length > 0)
@@ -4348,8 +4365,15 @@ class RepoSessionBase extends DurableObject<Env> {
 			} catch (error) {
 				dependencyPins.length = 0
 				credentialImportGraphs.length = 0
+				const fallbackPackages = credentialFallbacks.get(
+					normalizePackageWorkspacePath(target.entryPoint),
+				)
 				results.push({
 					...artifactBuildCheckTargetFailure(target, error),
+					...(!saving &&
+						fallbackPackages?.size && {
+							unverifiedCredentialPackages: [...fallbackPackages].sort(),
+						}),
 					...(saving && { retryableStagedWrite: true as const }),
 				})
 			}

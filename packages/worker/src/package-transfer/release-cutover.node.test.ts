@@ -422,6 +422,29 @@ test('profiles a seven-package dry run without exceeding two concurrent build ch
 			}),
 		)
 		expect(buildCheck).toHaveBeenCalledTimes(beforeRetry + 1)
+		buildCheck.mockImplementationOnce(
+			async ({ targets, verifyCredentialImports }) => {
+				expect(verifyCredentialImports).toBe(true)
+				return {
+					ok: false,
+					message: 'Rebuild failed',
+					results: targets.map((target) => ({
+						ok: false,
+						target,
+						message: 'Missing npm install',
+						unverifiedCredentialPackages: ['@target/wrapper'],
+					})),
+				}
+			},
+		)
+		await expect(
+			stageRenamedTransferRelease({
+				...stageInput,
+				checkpoint: async (_name, work) => await work(),
+			}),
+		).rejects.toThrow(
+			'the credential needs for @target/wrapper could not be verified after attempting to rebuild from source. Republish the listed packages and run a fresh dry run. No fingerprint was issued.',
+		)
 		await expect(
 			runPackageTransfer({
 				...input,

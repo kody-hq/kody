@@ -564,8 +564,27 @@ test('live dependency observations exclude historical pins from composed artifac
 			}),
 		],
 	)
-	mockModule.loadPublishedBundleArtifactByIdentity.mockResolvedValue(null)
-	await buildKodyModuleBundle({ ...input, entryPoint: 'wrapper.js' })
+	const onCredentialSourceFallback = vi.fn()
+	const rebuilt = await buildKodyModuleBundle({
+		...input,
+		entryPoint: 'wrapper.js',
+		onCredentialSourceFallback,
+	})
+	expect(onCredentialSourceFallback).toHaveBeenCalledExactlyOnceWith(
+		wrapper.name,
+		'wrapper.js',
+	)
+	expect(rebuilt.credentialImports).toEqual([
+		expect.objectContaining({
+			importer: null,
+			specifier: `kody:${wrapper.name}`,
+		}),
+		expect.objectContaining({
+			importer: `kody:${wrapper.name}`,
+			specifier: `kody:${dependency.name}`,
+			pin: expect.objectContaining({ publishedCommit: 'dep-current' }),
+		}),
+	])
 	expect(onResolvedDependencies).toHaveBeenNthCalledWith(3, expect.any(Array), [
 		expect.objectContaining({
 			importer: null,
@@ -576,6 +595,60 @@ test('live dependency observations exclude historical pins from composed artifac
 			specifier: `kody:${dependency.name}`,
 			pin: expect.objectContaining({ publishedCommit: 'dep-current' }),
 		}),
+	])
+	mockModule.loadPublishedBundleArtifactByIdentity.mockImplementation(
+		async ({ sourceId }) =>
+			sourceId === wrapper.sourceId
+				? {
+						row: {},
+						artifact: {
+							kind: 'importable-module',
+							mainModule: 'index.js',
+							publishedCommit: 'wrapper-built-old',
+							modules: {
+								'index.js': 'export const value = "built with dep-old"',
+							},
+							dependencies: [snapshot],
+							credentialImports: [
+								{
+									importer: null,
+									specifier: 'kody:@former/dependency',
+									pin: {
+										sourceId: dependency.sourceId,
+										publishedCommit: 'dep-old',
+									},
+								},
+							],
+							packageBindingRewrite: 1,
+							packageContext: null,
+						},
+					}
+				: null,
+	)
+	onCredentialSourceFallback.mockClear()
+	const composed = await buildKodyModuleBundle({
+		...input,
+		entryPoint: 'wrapper.js',
+		onCredentialSourceFallback,
+	})
+	expect(onCredentialSourceFallback).not.toHaveBeenCalled()
+	expect(composed.credentialImports).toEqual([
+		{
+			importer: null,
+			specifier: `kody:${wrapper.name}`,
+			pin: {
+				sourceId: wrapper.sourceId,
+				publishedCommit: 'wrapper-built-old',
+				packageName: wrapper.name,
+			},
+			embeddedImports: [
+				{
+					importer: null,
+					specifier: 'kody:@former/dependency',
+					pin: { sourceId: dependency.sourceId, publishedCommit: 'dep-old' },
+				},
+			],
+		},
 	])
 })
 

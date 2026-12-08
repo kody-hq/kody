@@ -805,7 +805,7 @@ test('staged credential verification follows rebuilt edges or exact historical a
 		name: '@acme/wrapper',
 		sourceId: 'wrapper',
 		commit: 'w1',
-		files: files(wrapper, "export { default } from 'kody:@acme/nested'"),
+		files: files(wrapper, "export { default } from 'kody:@formerly/nested'"),
 		storedNeeds: [
 			{
 				key: 'calendar',
@@ -855,7 +855,7 @@ test('staged credential verification follows rebuilt edges or exact historical a
 				wrapperEdge,
 				{
 					importer: wrapperEdge.specifier,
-					specifier: 'kody:@acme/nested',
+					specifier: 'kody:@formerly/nested',
 					pin: {
 						sourceId: 'nested',
 						publishedCommit: 'n2',
@@ -871,7 +871,7 @@ test('staged credential verification follows rebuilt edges or exact historical a
 			supplier: 'publisher',
 			from: '@acme/wrapper',
 		}),
-		expect.objectContaining({ key: 'newKey', from: '@acme/nested' }),
+		expect.objectContaining({ key: 'newKey', from: '@formerly/nested' }),
 	])
 	const historical = await preparePinnedStagedCredentialNeeds({
 		...root,
@@ -879,7 +879,17 @@ test('staged credential verification follows rebuilt edges or exact historical a
 			[
 				{
 					...wrapperEdge,
-					embeddedPins: [{ sourceId: 'nested', publishedCommit: 'n1' }],
+					embeddedImports: [
+						{
+							importer: null,
+							specifier: 'kody:@formerly/nested',
+							pin: {
+								sourceId: 'nested',
+								publishedCommit: 'n1',
+								packageName: '@acme/nested',
+							},
+						},
+					],
 				},
 			],
 		],
@@ -895,7 +905,43 @@ test('staged credential verification follows rebuilt edges or exact historical a
 	await expect(
 		preparePinnedStagedCredentialNeeds({
 			...root,
-			credentialImportGraphs: [[{ ...wrapperEdge, embeddedPins: [] }]],
+			credentialImportGraphs: [
+				[
+					{
+						...wrapperEdge,
+						embeddedImports: [
+							{
+								importer: null,
+								specifier: 'kody:@formerly/nested',
+								pin: {
+									sourceId: 'missing-historical-source',
+									publishedCommit: 'n1',
+									packageName: '@acme/nested',
+								},
+							},
+						],
+					},
+				],
+			],
+		}),
+	).rejects.toThrow('Republish "@formerly/nested"')
+	await expect(
+		preparePinnedStagedCredentialNeeds({
+			...root,
+			credentialImportGraphs: [
+				[
+					{
+						...wrapperEdge,
+						embeddedPins: [
+							{
+								sourceId: 'nested',
+								publishedCommit: 'n2',
+								packageName: '@acme/nested',
+							},
+						],
+					},
+				],
+			],
 		}),
 	).rejects.toThrow('Republish "@acme/wrapper"')
 })

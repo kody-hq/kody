@@ -412,6 +412,7 @@ export function createPublishedBundleArtifact(input: {
 	modules: WorkerLoaderModules
 	dependencies: Array<BundleArtifactDependency>
 	dynamicDependencies?: Array<BundleArtifactDynamicDependency>
+	credentialImports?: PublishedBundleArtifact['credentialImports']
 	packageContext?: {
 		packageId: string
 		kodyId: string
@@ -429,6 +430,9 @@ export function createPublishedBundleArtifact(input: {
 		modules: input.modules,
 		dependencies: input.dependencies,
 		dynamicDependencies: input.dynamicDependencies ?? [],
+		...(input.credentialImports !== undefined && {
+			credentialImports: input.credentialImports,
+		}),
 		packageContext: input.packageContext ?? null,
 		createdAt: new Date().toISOString(),
 		packageBindingRewrite: packageBindingRewriteVersion,

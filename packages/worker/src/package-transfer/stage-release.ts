@@ -375,6 +375,7 @@ export async function stageRenamedTransferRelease(input: {
 		const prefix = input.checkpoint
 			? await sha256Hex(
 					JSON.stringify([
+						'credential-import-evidence-v2',
 						input.packageId,
 						await fingerprintTransferRelease(
 							publishedCommit,
@@ -433,6 +434,7 @@ export async function stageRenamedTransferRelease(input: {
 							transitive?: true
 						}> = []
 						const graphs: Array<Array<StagedCredentialImport>> = []
+						const unverified = new Set<string>()
 						const result = await runPackageCheckArtifactBuild({
 							runner,
 							stagingKey,
@@ -445,7 +447,14 @@ export async function stageRenamedTransferRelease(input: {
 							signal: input.signal,
 							serialChunks: input.serialBuildChunks,
 							...(input.checkpoint
-								? { targets: waveTargets, retryStagedWrites: true }
+								? {
+										targets: waveTargets,
+										retryStagedWrites: true,
+										verifyCredentialImports: true,
+										onUnverifiedCredentialPackages: (names: Array<string>) => {
+											for (const name of names) unverified.add(name)
+										},
+									}
 								: {}),
 							onStagedBundle: (
 								target,
@@ -457,6 +466,10 @@ export async function stageRenamedTransferRelease(input: {
 								graphs.push(...(credentialImportGraphs ?? []))
 							},
 						})
+						if (!result.ok && unverified.size > 0)
+							throw new TransferCheckpointRefused(
+								`Transfer refused: the credential needs for ${[...unverified].sort().join(', ')} could not be verified after attempting to rebuild from source. Republish the listed packages and run a fresh dry run. No fingerprint was issued.`,
+							)
 						return { result, completed, pins, graphs }
 					},
 				)

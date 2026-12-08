@@ -40,7 +40,10 @@ import {
 	type LoadedPublishedBundleArtifact,
 } from './published-bundle-artifacts.ts'
 import { assertPublishedSourceCanRebuildWithoutInstallingDeps } from './published-source-dependencies.ts'
-import { isTypeDeclarationFilePath } from './static-kody-imports.ts'
+import {
+	isTypeDeclarationFilePath,
+	collectStaticKodyPackageImportsFromFiles,
+} from './static-kody-imports.ts'
 import { assertNotSealedSecretProviderExport } from '#mcp/secrets/secret-providers/sealed-export.ts'
 import {
 	collectBundlerResolvedSpecifiers,
@@ -87,6 +90,7 @@ import {
 } from './module-graph-artifacts.ts'
 import {
 	collectReachableSourceFilePaths,
+	type ComposedCredentialPins,
 	isBundlerRootConfigPath,
 	isBundlerRootDependencyPath,
 	readRootPackage,
@@ -167,8 +171,9 @@ type RewriteState = {
 	publishedArtifactDependencies: Array<BundleArtifactDependency>
 	composedCredentialPins: Map<
 		string,
-		{ publishedCommit: string; dependencies: Array<BundleArtifactDependency> }
+		NonNullable<ReturnType<ComposedCredentialPins['get']>>
 	>
+	onCredentialSourceFallback?: (packageName: string) => void
 	firstBundleMissingDependencyIds?: { id: string; name: string }
 	reportedCallerModules: Record<string, ExecutedPackage>
 	/** Row id and build time of each composed published artifact. */
@@ -241,6 +246,47 @@ async function maybeEnsurePublishedArtifactTarget(input: {
 	if (!artifact?.artifact) {
 		return null
 	}
+	if (input.state.onCredentialSourceFallback && !internalHandler) {
+		const pending = [...(artifact.artifact.credentialImports ?? [])]
+		let verifiable = true
+		for (const edge of pending) {
+			if (edge.embeddedPins !== undefined) {
+				verifiable = false
+				break
+			}
+			if (edge.embeddedImports) {
+				for (const child of edge.embeddedImports) pending.push(child)
+			}
+		}
+		if (artifact.artifact.credentialImports === undefined) {
+			verifiable =
+				artifact.artifact.publishedCommit ===
+					input.loaded.source.published_commit &&
+				artifact.artifact.dependencies.length === 0
+			if (verifiable) {
+				const reachable = await collectReachableSourceFilePaths({
+					files: input.loaded.files,
+					entryPoint,
+					rootPackage: { manifest: input.loaded.manifest, prefix: '' },
+					importNodesCache: input.state.importNodesCache,
+				})
+				verifiable =
+					reachable.size > 0 &&
+					!(
+						await collectStaticKodyPackageImportsFromFiles(
+							Object.fromEntries(
+								[...reachable].map((path) => [path, input.loaded.files[path]!]),
+							),
+							{ importNodesCache: input.state.importNodesCache },
+						)
+					).some((entry) => entry.packageName !== input.loaded.manifest.name)
+			}
+		}
+		if (!verifiable) {
+			input.state.onCredentialSourceFallback(input.loaded.row.name)
+			return null
+		}
+	}
 	// A pre-fix bundle that inlines other packages cannot be bound to one
 	// package in place (the reader binds single-package ones), so build this
 	// package from source instead. When that source needs an npm install it
@@ -282,6 +328,7 @@ async function maybeEnsurePublishedArtifactTarget(input: {
 	input.state.composedCredentialPins.set(input.specifier, {
 		publishedCommit: artifact.artifact.publishedCommit,
 		dependencies: artifact.artifact.dependencies,
+		credentialImports: artifact.artifact.credentialImports,
 	})
 	Object.assign(
 		input.state.reportedCallerModules,
@@ -894,7 +941,7 @@ export type PreparedKodyGraph = {
 	moduleRoles: ReadonlyMap<string, KodyGraphModuleRole>
 	packages: LoadedKodyGraphPackages
 	publishedArtifactDependencies: Array<BundleArtifactDependency>
-	composedCredentialPins: Readonly<RewriteState['composedCredentialPins']>
+	composedCredentialPins: ComposedCredentialPins
 	firstBundleMissingDependencyIds?: { id: string; name: string }
 	/**
 	 * Row id and build time of each composed published artifact, so a cache
@@ -919,11 +966,13 @@ function preparedKodyGraphCacheKey(input: {
 	entryPoint: string
 	rootPackageId: string | null
 	linkKodyPackageImports?: boolean
+	credentialSourceFallback?: boolean
 }) {
 	return JSON.stringify([
 		normalizePackageWorkspacePath(input.entryPoint),
 		input.rootPackageId,
 		input.linkKodyPackageImports === true,
+		input.credentialSourceFallback === true,
 	])
 }
 
@@ -936,6 +985,7 @@ export async function prepareKodyGraphFiles(input: {
 	rootManifest?: AuthoredPackageJson
 	rootPackageId?: string | null
 	linkKodyPackageImports?: boolean
+	onCredentialSourceFallback?: (packageName: string, entryPoint: string) => void
 	/** Request-scoped object; graphs sharing it share external Wasm reads. */
 	wasmExternalScope?: object
 	/** Declared non-exported automation handler authorized for this run only. */
@@ -1007,6 +1057,13 @@ export async function prepareKodyGraphFiles(input: {
 		packages: new Map(),
 		publishedArtifactDependencies: [],
 		composedCredentialPins: new Map(),
+		onCredentialSourceFallback: input.onCredentialSourceFallback
+			? (name) =>
+					input.onCredentialSourceFallback?.(
+						name,
+						normalizePackageWorkspacePath(input.entryPoint),
+					)
+			: undefined,
 		reportedCallerModules: {},
 		publishedArtifactVersions: [],
 		hasTypedPublishedArtifactModules: false,
@@ -1098,6 +1155,7 @@ export async function getOrPrepareKodyGraphFiles(
 		entryPoint: input.entryPoint,
 		rootPackageId,
 		linkKodyPackageImports: input.linkKodyPackageImports,
+		credentialSourceFallback: input.onCredentialSourceFallback !== undefined,
 	})
 	const existing = cache.get(key)
 	if (existing) return await existing

@@ -79,6 +79,11 @@ type DependencyResolutionObserver = Parameters<
 	typeof resolveKodyDependenciesForEntryPoint
 >[0]['onResolvedDependencies']
 
+type CredentialSourceFallback = (
+	packageName: string,
+	entryPoint: string,
+) => void
+
 type EsbuildRuntimeResolveArgs = {
 	path: string
 	resolveDir: string
@@ -484,6 +489,7 @@ export async function buildKodyModuleBundle(input: {
 	 */
 	attachPublishedArtifacts?: boolean
 	onResolvedDependencies?: DependencyResolutionObserver
+	onCredentialSourceFallback?: CredentialSourceFallback
 }) {
 	const prepared = await getOrPrepareKodyGraphFiles({
 		env: input.env,
@@ -495,6 +501,7 @@ export async function buildKodyModuleBundle(input: {
 		rootManifest: input.rootManifest,
 		prepareCache: input.prepareCache,
 		linkKodyPackageImports: input.linkKodyPackageImports,
+		onCredentialSourceFallback: input.onCredentialSourceFallback,
 	})
 	// JSON, CommonJS, and text modules keep their types only through esbuild.
 	const { bundlerFiles: files, attachedModules } =
@@ -561,6 +568,7 @@ export async function buildKodyModuleBundle(input: {
 					}
 				: {}),
 		})
+		let credentialImports: RuntimeBundle['credentialImports']
 		const dependencies = input.linkKodyPackageImports
 			? []
 			: mergePublishedArtifactDependencies({
@@ -568,6 +576,9 @@ export async function buildKodyModuleBundle(input: {
 						...input,
 						loadedPackages: packages,
 						composedCredentialPins: prepared.composedCredentialPins,
+						onCredentialImports: (imports) => {
+							credentialImports = imports
+						},
 					}),
 					publishedArtifactDependencies,
 				})
@@ -578,6 +589,7 @@ export async function buildKodyModuleBundle(input: {
 			mainModule: bundle.mainModule,
 			modules,
 			dependencies,
+			...(credentialImports !== undefined && { credentialImports }),
 			...(reportedCallerEntries.length > 0 && {
 				reportedCallerModules: Object.fromEntries(reportedCallerEntries),
 			}),
@@ -639,6 +651,7 @@ export async function buildKodyImportableModuleBundle(input: {
 	/** Publish builds: one cache for every target, so each npm package is bundled once. */
 	sharedModules?: SharedNpmModuleCache
 	onResolvedDependencies?: DependencyResolutionObserver
+	onCredentialSourceFallback?: CredentialSourceFallback
 }) {
 	const prepared = await getOrPrepareKodyGraphFiles({
 		env: input.env,
@@ -650,6 +663,7 @@ export async function buildKodyImportableModuleBundle(input: {
 		rootManifest: input.rootManifest,
 		prepareCache: input.prepareCache,
 		linkKodyPackageImports: input.linkKodyPackageImports,
+		onCredentialSourceFallback: input.onCredentialSourceFallback,
 	})
 	const files = clonePreparedGraphFiles(prepared.files)
 	const { packages, publishedArtifactDependencies } = prepared
@@ -681,19 +695,25 @@ export async function buildKodyImportableModuleBundle(input: {
 		bundleLabel: `Saved package import "${normalizePackageWorkspacePath(input.entryPoint)}" bundle`,
 		sourceFiles: input.sourceFiles,
 	})
+	let credentialImports: RuntimeBundle['credentialImports']
+	const dependencies = input.linkKodyPackageImports
+		? []
+		: mergePublishedArtifactDependencies({
+				dependencies: await resolveKodyDependenciesForEntryPoint({
+					...input,
+					loadedPackages: packages,
+					composedCredentialPins: prepared.composedCredentialPins,
+					onCredentialImports: (imports) => {
+						credentialImports = imports
+					},
+				}),
+				publishedArtifactDependencies,
+			})
 	return {
 		mainModule: bundle.mainModule,
 		modules,
-		dependencies: input.linkKodyPackageImports
-			? []
-			: mergePublishedArtifactDependencies({
-					dependencies: await resolveKodyDependenciesForEntryPoint({
-						...input,
-						loadedPackages: packages,
-						composedCredentialPins: prepared.composedCredentialPins,
-					}),
-					publishedArtifactDependencies,
-				}),
+		dependencies,
+		...(credentialImports !== undefined && { credentialImports }),
 		...includeDynamicDependenciesWhenPresent(modules),
 	}
 }
@@ -718,6 +738,7 @@ export async function buildKodyAppBundle(input: {
 	/** Publish builds: one cache for every target, so each npm package is bundled once. */
 	sharedModules?: SharedNpmModuleCache
 	onResolvedDependencies?: DependencyResolutionObserver
+	onCredentialSourceFallback?: CredentialSourceFallback
 }) {
 	const buildBundle = async () => {
 		const prepared = await getOrPrepareKodyGraphFiles({
@@ -730,6 +751,7 @@ export async function buildKodyAppBundle(input: {
 			rootManifest: input.rootManifest,
 			prepareCache: input.prepareCache,
 			linkKodyPackageImports: input.linkKodyPackageImports,
+			onCredentialSourceFallback: input.onCredentialSourceFallback,
 		})
 		const files = clonePreparedGraphFiles(prepared.files)
 		const { packages, publishedArtifactDependencies } = prepared
@@ -761,19 +783,25 @@ export async function buildKodyAppBundle(input: {
 			bundleLabel: `Saved package app "${normalizePackageWorkspacePath(input.entryPoint)}" bundle`,
 			sourceFiles: input.sourceFiles,
 		})
+		let credentialImports: RuntimeBundle['credentialImports']
+		const dependencies = input.linkKodyPackageImports
+			? []
+			: mergePublishedArtifactDependencies({
+					dependencies: await resolveKodyDependenciesForEntryPoint({
+						...input,
+						loadedPackages: packages,
+						composedCredentialPins: prepared.composedCredentialPins,
+						onCredentialImports: (imports) => {
+							credentialImports = imports
+						},
+					}),
+					publishedArtifactDependencies,
+				})
 		return {
 			mainModule: bundle.mainModule,
 			modules,
-			dependencies: input.linkKodyPackageImports
-				? []
-				: mergePublishedArtifactDependencies({
-						dependencies: await resolveKodyDependenciesForEntryPoint({
-							...input,
-							loadedPackages: packages,
-							composedCredentialPins: prepared.composedCredentialPins,
-						}),
-						publishedArtifactDependencies,
-					}),
+			dependencies,
+			...(credentialImports !== undefined && { credentialImports }),
 			...includeDynamicDependenciesWhenPresent(modules),
 		}
 	}

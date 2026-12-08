@@ -588,96 +588,67 @@ async function verifyStagedCredentialImports(input: {
 		if (conflicts.length > 0) throw badSnapshot(label)
 		return needs
 	}
-	async function verifyComposed(root: StagedCredentialImport, label: string) {
-		const pins = new Map<string, StagedCredentialPin>()
-		for (const pin of root.embeddedPins ?? []) {
-			const name = pin.packageName ?? (await load(pin, label)).manifest.name
-			const previous = pins.get(name)
-			if (
-				previous &&
-				(previous.sourceId !== pin.sourceId ||
-					previous.publishedCommit !== pin.publishedCommit)
-			)
-				throw badSnapshot(label)
-			pins.set(name, pin)
-		}
-		const reached = new Map<string, string>()
-		async function walk(
-			pin: StagedCredentialPin,
-			specifier: string,
-			stack: ReadonlySet<string>,
-		): Promise<Array<CredentialNeed>> {
-			const dependencies: Array<DependencyCredentialNeeds> = []
-			for (const child of await childSpecifiers(pin, specifier, label)) {
-				const { packageName } = parseKodyPackageSpecifier(child)
-				const dependency = pins.get(packageName)
-				if (!dependency || stack.has(dependency.sourceId))
-					throw badSnapshot(label)
-				const parent = reached.get(packageName)
-				// Permanent: Flat bundle pins can hide different revisions of
-				// the same package reached through multiple importers.
-				if (parent !== undefined && parent !== specifier)
-					throw badSnapshot(label)
-				reached.set(packageName, specifier)
-				dependencies.push({
-					packageName,
-					needs: await walk(
-						dependency,
-						child,
-						new Set([...stack, dependency.sourceId]),
-					),
-				})
-			}
-			return await merge(pin, dependencies, label)
-		}
-		const needs = await walk(
-			root.pin,
-			root.specifier,
-			new Set([root.pin.sourceId]),
-		)
-		if (reached.size !== pins.size) throw badSnapshot(label)
-		return needs
-	}
 	const verified = new Map<string, Array<DependencyCredentialNeeds>>()
 	const graphs = new Map(
 		input.graphs.map((graph) => [canonicalJsonStringify(graph), graph]),
 	)
-	for (const key of [...graphs.keys()].sort()) {
-		const graph = graphs.get(key)!
+	function graphEdges(graph: ReadonlyArray<StagedCredentialImport>) {
 		const edges = new Map<string | null, Map<string, StagedCredentialImport>>()
 		for (const edge of graph) {
 			const children = edges.get(edge.importer) ?? new Map()
 			children.set(edge.specifier, edge)
 			edges.set(edge.importer, children)
 		}
-		async function walk(
-			edge: StagedCredentialImport,
-			stack: ReadonlySet<string>,
-		): Promise<DependencyCredentialNeeds> {
-			const { packageName } = parseKodyPackageSpecifier(edge.specifier)
-			if (stack.has(edge.pin.sourceId)) return { packageName, needs: [] }
-			if (edge.embeddedPins !== undefined)
-				return { packageName, needs: await verifyComposed(edge, packageName) }
-			const childEdges = edges.get(edge.specifier)
-			const dependencies: Array<DependencyCredentialNeeds> = []
-			for (const child of await childSpecifiers(
-				edge.pin,
-				edge.specifier,
-				packageName,
-			)) {
-				const observed = childEdges?.get(child)
-				if (!observed) throw badSnapshot(packageName)
-				dependencies.push(
-					await walk(observed, new Set([...stack, edge.pin.sourceId])),
-				)
-			}
-			return {
-				packageName,
-				needs: await merge(edge.pin, dependencies, packageName),
-			}
+		return edges
+	}
+	type Edges = ReturnType<typeof graphEdges>
+	async function walk(
+		edge: StagedCredentialImport,
+		stack: ReadonlySet<string>,
+		edges: Edges,
+	): Promise<DependencyCredentialNeeds> {
+		const { packageName } = parseKodyPackageSpecifier(edge.specifier)
+		if (stack.has(edge.pin.sourceId)) return { packageName, needs: [] }
+		const nestedEdges =
+			edge.embeddedImports === undefined
+				? edges
+				: graphEdges(edge.embeddedImports)
+		const childEdges = nestedEdges.get(
+			edge.embeddedImports === undefined ? edge.specifier : null,
+		)
+		const dependencies: Array<DependencyCredentialNeeds> = []
+		const children = await childSpecifiers(
+			edge.pin,
+			edge.specifier,
+			packageName,
+		)
+		if (
+			edge.embeddedPins !== undefined &&
+			(children.length > 0 || edge.embeddedPins.length > 0)
+		)
+			throw badSnapshot(packageName)
+		if (children.length !== (childEdges?.size ?? 0))
+			throw badSnapshot(packageName)
+		for (const child of children) {
+			const observed = childEdges?.get(child)
+			if (!observed) throw badSnapshot(packageName)
+			dependencies.push(
+				await walk(
+					observed,
+					new Set([...stack, edge.pin.sourceId]),
+					nestedEdges,
+				),
+			)
 		}
+		return {
+			packageName,
+			needs: await merge(edge.pin, dependencies, packageName),
+		}
+	}
+	for (const key of [...graphs.keys()].sort()) {
+		const edges = graphEdges(graphs.get(key)!)
 		for (const edge of edges.get(null)?.values() ?? []) {
-			const dependency = await walk(edge, new Set())
+			const dependency = await walk(edge, new Set(), edges)
 			const values = verified.get(dependency.packageName) ?? []
 			values.push(dependency)
 			verified.set(dependency.packageName, values)

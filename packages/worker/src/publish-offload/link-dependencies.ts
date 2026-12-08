@@ -26,6 +26,7 @@ import {
 import {
 	collectReachableSourceFilePaths,
 	readRootPackage,
+	type StagedCredentialImport,
 } from '#worker/package-runtime/module-graph-workspace.ts'
 import type { BundleArtifactDependency } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import {
@@ -79,6 +80,7 @@ export async function collectLinkedPackageImports(input: {
 type LinkedDependency = {
 	modules: WorkerLoaderModules
 	dependencies: Array<BundleArtifactDependency>
+	credentialImport: StagedCredentialImport
 	bytes: number
 }
 
@@ -162,6 +164,25 @@ async function linkDependency(input: {
 	return {
 		modules: linkedModules,
 		dependencies: artifact.dependencies,
+		credentialImport: {
+			importer: null,
+			specifier,
+			pin: {
+				sourceId: artifact.sourceId,
+				publishedCommit: artifact.publishedCommit,
+			},
+			...(artifact.credentialImports !== undefined
+				? { embeddedImports: artifact.credentialImports }
+				: {
+						embeddedPins: artifact.dependencies.map(
+							({ sourceId, publishedCommit, packageName }) => ({
+								sourceId,
+								publishedCommit,
+								packageName,
+							}),
+						),
+					}),
+		},
 		bytes: workerLoaderModulesByteSize(linkedModules),
 	}
 }
@@ -184,6 +205,7 @@ export async function linkUploadedPackageImports(input: {
 }) {
 	const modules: WorkerLoaderModules = { ...input.modules }
 	const publishedArtifactDependencies: Array<BundleArtifactDependency> = []
+	const credentialImports: Array<StagedCredentialImport> = []
 	let linkedBytes = 0
 	for (const placeholder of [...input.referenced].sort()) {
 		const specifier = input.linkedImports.get(placeholder)
@@ -207,11 +229,13 @@ export async function linkUploadedPackageImports(input: {
 		const linked = await pending
 		Object.assign(modules, linked.modules)
 		publishedArtifactDependencies.push(...linked.dependencies)
+		credentialImports.push(linked.credentialImport)
 		linkedBytes += linked.bytes
 	}
 	return {
 		modules: stripKodyRuntimeModules(modules),
 		publishedArtifactDependencies,
+		credentialImports,
 		linkedBytes,
 	}
 }

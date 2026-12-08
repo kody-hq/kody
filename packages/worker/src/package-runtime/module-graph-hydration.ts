@@ -126,6 +126,7 @@ export async function resolveCurrentDynamicPackageArtifact(input: {
 		modules: rebuilt.modules,
 		dependencies: rebuilt.dependencies,
 		dynamicDependencies: rebuilt.dynamicDependencies,
+		credentialImports: rebuilt.credentialImports,
 		packageContext: {
 			packageId: row.id,
 			kodyId: row.kodyId,
@@ -142,6 +143,7 @@ export async function resolveCurrentDynamicPackageArtifact(input: {
 		modules: rebuilt.modules,
 		dependencies: rebuilt.dependencies,
 		dynamicDependencies: rebuilt.dynamicDependencies,
+		credentialImports: rebuilt.credentialImports,
 		packageContext: {
 			packageId: row.id,
 			kodyId: row.kodyId,

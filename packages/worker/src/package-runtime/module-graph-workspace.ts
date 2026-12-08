@@ -193,11 +193,16 @@ export type StagedCredentialImport = {
 	specifier: string
 	pin: StagedCredentialPin
 	embeddedPins?: Array<StagedCredentialPin>
+	embeddedImports?: Array<StagedCredentialImport>
 }
 
 export type ComposedCredentialPins = ReadonlyMap<
 	string,
-	{ publishedCommit: string; dependencies: Array<BundleArtifactDependency> }
+	{
+		publishedCommit: string
+		dependencies: Array<BundleArtifactDependency>
+		credentialImports?: Array<StagedCredentialImport>
+	}
 >
 
 async function observeStagedCredentialImports(input: {
@@ -224,17 +229,21 @@ async function observeStagedCredentialImports(input: {
 			pin: {
 				sourceId: loaded.source.id,
 				publishedCommit: embedded?.publishedCommit ?? publishedCommit,
-				packageName,
+				packageName: loaded.row.name,
 			},
-			...(embedded && {
-				embeddedPins: embedded.dependencies.map(
-					({ sourceId, publishedCommit, packageName }) => ({
-						sourceId,
-						publishedCommit,
-						packageName,
+			...(embedded?.credentialImports !== undefined
+				? {
+						embeddedImports: embedded.credentialImports,
+					}
+				: embedded && {
+						embeddedPins: embedded.dependencies.map(
+							({ sourceId, publishedCommit, packageName }) => ({
+								sourceId,
+								publishedCommit,
+								packageName,
+							}),
+						),
 					}),
-				),
-			}),
 		})
 		if (embedded || visited.has(specifier)) continue
 		visited.add(specifier)
@@ -361,6 +370,7 @@ export async function resolveKodyDependenciesForEntryPoint(input: {
 	rootManifest?: AuthoredPackageJson
 	loadedPackages?: Map<string, LoadedDependencyPackage>
 	composedCredentialPins?: ComposedCredentialPins
+	onCredentialImports?: (imports: Array<StagedCredentialImport>) => void
 	/** Shared across targets so each module is parsed once per publish step. */
 	importNodesCache?: ModuleImportNodesCache
 	onResolvedDependencies?: (
@@ -470,8 +480,13 @@ export async function resolveKodyDependenciesForEntryPoint(input: {
 			left.kodyId.localeCompare(right.kodyId) ||
 			left.sourceId.localeCompare(right.sourceId),
 	)
-	if (input.onResolvedDependencies)
-		input.onResolvedDependencies(
+	if (input.onResolvedDependencies || input.onCredentialImports) {
+		const imports = await observeStagedCredentialImports({
+			...input,
+			rootSpecifiers: importedSpecifiers,
+		})
+		input.onCredentialImports?.(imports)
+		input.onResolvedDependencies?.(
 			[
 				...dependencies.map((dependency, index) => ({
 					...dependency,
@@ -480,10 +495,8 @@ export async function resolveKodyDependenciesForEntryPoint(input: {
 				})),
 				...transitiveDependencies,
 			],
-			await observeStagedCredentialImports({
-				...input,
-				rootSpecifiers: importedSpecifiers,
-			}),
+			imports,
 		)
+	}
 	return resolved
 }
