@@ -78,7 +78,7 @@ export const adminCodemodStaleRunRecoverCapability = defineDomainCapability(
 		name: 'adminCodemodStaleRunRecover',
 		contextRuns: 'deny',
 		description:
-			'Recover one package codemod run. Abandon requires a running run with a heartbeat more than one hour old. Resume reopens a stale running, abandoned, or failed run with a fresh heartbeat, except for history repair runs, which cannot be resumed by runId. No packages are processed; use the matching codemod capability with the same runId to continue.',
+			'Recover one package codemod run. Abandon requires a running run with a heartbeat more than one hour old. Resume reopens a stale running, abandoned, or failed run with a fresh heartbeat, except for history repair runs, which cannot be resumed by runId. No packages are processed. Continue fleet runs with the matching codemod capability and user-scoped runs with the site-admin codemod operation.',
 		tags: ['codemod'],
 		keywords: ['admin', 'codemod', 'stale', 'heartbeat', 'abandon', 'resume'],
 		inputSchema: z.object({
@@ -88,6 +88,7 @@ export const adminCodemodStaleRunRecoverCapability = defineDomainCapability(
 		outputSchema: z.object({
 			runId: z.string(),
 			codemodId: z.string(),
+			revertOfRunId: z.string().nullable().describe('Source run for a revert.'),
 			status: z.enum(['abandoned', 'running']),
 			updatedAt: z.string(),
 		}),

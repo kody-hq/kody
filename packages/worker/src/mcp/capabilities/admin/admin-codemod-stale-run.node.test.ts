@@ -126,6 +126,7 @@ test('admins can preview and recover stale runs without overwriting fresh heartb
 		await expect(recover('run-1', action)).resolves.toEqual({
 			runId: 'run-1',
 			codemodId: 'codemod-1',
+			revertOfRunId: null,
 			status,
 			updatedAt: now,
 		})
@@ -146,6 +147,21 @@ test('admins can preview and recover stale runs without overwriting fresh heartb
 	await expect(
 		adminCodemodStaleRunListCapability.handler({}, ctx),
 	).resolves.toEqual({ runs: [], nextCursor: null })
+
+	await createPackageCodemodRun(db, {
+		id: 'run-failed-revert',
+		mode: 'revert',
+		codemodId: 'codemod-1',
+		initiatedByUserId: 'actor-1',
+		scopeUserId: null,
+		status: 'failed',
+		revertOfRunId: 'run-completed',
+	})
+	await expect(recover('run-failed-revert', 'resume')).resolves.toMatchObject({
+		runId: 'run-failed-revert',
+		revertOfRunId: 'run-completed',
+		status: 'running',
+	})
 })
 
 test('a stale history repair can be abandoned but cannot be resumed by run ID', async () => {

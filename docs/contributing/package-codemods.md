@@ -263,12 +263,25 @@ Listing does not change any runs.
 Call `kody.adminCodemodStaleRunRecover({ runId, action: 'abandon' })` to abandon
 one stale run. Use `action: 'resume'` to set a stale, abandoned or failed run
 back to running and refresh its heartbeat. Recovery is audited and does not
-process packages. To do the work, call the matching codemod capability with the
-same `runId` and the last returned continuation cursor, if available. For a
-revert, also pass the listed `revertOfRunId`. The history page still
-automatically abandons stale running runs and audits those changes. Stale
-`history-repair` runs can only be abandoned. History repair pages use a new run
-ID for every apply page and continue by cursor, not run ID.
+process packages. Stale `history-repair` runs can only be abandoned. History
+repair pages use a new run ID for every apply page and continue by cursor, not
+run ID.
+
+For other codemods, continue with the original `codemodId`, mode, `runId`, and
+last returned continuation cursor, if available:
+
+- Fleet runs have no `scopeUserId`. Call the matching admin MCP codemod
+  capability.
+- For a user-scoped run, call the site-admin website server operation
+  `adminCodemodRun` from `#start/server/admin-mutations` with
+  `data: { codemodId, mode, runId, cursor, scope: { userId: scopeUserId } }`.
+  The fleet MCP capabilities cannot continue a user-scoped run.
+- For a revert, also pass `revertOfRunId` from the recovery result. The recovery
+  result includes it even when a failed or abandoned revert was not in the stale
+  running list.
+
+The history page still automatically abandons stale running runs and audits
+those changes.
 
 ## Rollout doctrine
 

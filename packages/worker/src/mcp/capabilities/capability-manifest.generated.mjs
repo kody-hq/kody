@@ -14010,7 +14010,7 @@ export const capabilityManifest = {
 				{
 					"name": "adminCodemodStaleRunRecover",
 					"domain": "admin",
-					"description": "Recover one package codemod run. Abandon requires a running run with a heartbeat more than one hour old. Resume reopens a stale running, abandoned, or failed run with a fresh heartbeat, except for history repair runs, which cannot be resumed by runId. No packages are processed; use the matching codemod capability with the same runId to continue.",
+					"description": "Recover one package codemod run. Abandon requires a running run with a heartbeat more than one hour old. Resume reopens a stale running, abandoned, or failed run with a fresh heartbeat, except for history repair runs, which cannot be resumed by runId. No packages are processed. Continue fleet runs with the matching codemod capability and user-scoped runs with the site-admin codemod operation.",
 					"keywords": [
 						"admin",
 						"codemod",
@@ -14059,6 +14059,13 @@ export const capabilityManifest = {
 							"codemodId": {
 								"type": "string"
 							},
+							"revertOfRunId": {
+								"description": "Source run for a revert.",
+								"type": [
+									"string",
+									"null"
+								]
+							},
 							"status": {
 								"type": "string",
 								"enum": [
@@ -14073,13 +14080,14 @@ export const capabilityManifest = {
 						"required": [
 							"runId",
 							"codemodId",
+							"revertOfRunId",
 							"status",
 							"updatedAt"
 						],
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminCodemodStaleRunRecoverInput = {\n\trunId: string\n\taction: \"abandon\" | \"resume\"\n}",
-					"outputTypeDefinition": "type AdminCodemodStaleRunRecoverOutput = {\n\trunId: string\n\tcodemodId: string\n\tstatus: \"abandoned\" | \"running\"\n\tupdatedAt: string\n}"
+					"outputTypeDefinition": "type AdminCodemodStaleRunRecoverOutput = {\n\trunId: string\n\tcodemodId: string\n\t/** Source run for a revert. */\n\trevertOfRunId: string | null\n\tstatus: \"abandoned\" | \"running\"\n\tupdatedAt: string\n}"
 				},
 				{
 					"name": "adminPackageCodemodKodyCommitReport",

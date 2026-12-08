@@ -379,10 +379,16 @@ export async function recoverStalePackageCodemodRuns(
 			`UPDATE package_codemod_runs
 			SET status = ?, updated_at = ?
 			WHERE ${guard}${input.runId === undefined ? '' : ' AND id = ?'}
-			RETURNING id AS runId, codemod_id AS codemodId, updated_at AS updatedAt`,
+			RETURNING id AS runId, codemod_id AS codemodId,
+				revert_of_run_id AS revertOfRunId, updated_at AS updatedAt`,
 		)
 		.bind(...params)
-		.all<{ runId: string; codemodId: string; updatedAt: string }>()
+		.all<{
+			runId: string
+			codemodId: string
+			revertOfRunId: string | null
+			updatedAt: string
+		}>()
 	return results.map((run) => ({ ...run, status }))
 }
 
