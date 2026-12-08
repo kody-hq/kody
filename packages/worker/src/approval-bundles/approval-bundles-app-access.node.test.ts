@@ -107,3 +107,16 @@ test("a private app's pending access is listed for approval, and denying it from
 	const after = await approvalPendingListCapability.handler({}, t.agent('bea'))
 	expect(after.items.some((entry) => entry.type === 'capabilities')).toBe(false)
 })
+
+test('a review for a commit the package no longer publishes is not listed', async () => {
+	const t = await setupPendingAppAccess()
+	await t.db
+		.prepare('UPDATE entity_sources SET published_commit = ? WHERE id = ?')
+		.bind('commit-2', t.savedPackage.sourceId)
+		.run()
+	expect(await t.review()).toBeNull()
+	const listed = await approvalPendingListCapability.handler({}, t.agent('bea'))
+	expect(listed.items.some((entry) => entry.type === 'capabilities')).toBe(
+		false,
+	)
+})

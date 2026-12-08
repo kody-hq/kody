@@ -165,6 +165,7 @@ test("owners see a private app's pending access until it is approved or denied",
 		db: env.APP_DB,
 		orgId: String(orgId),
 		packageId: 'pkg-app',
+		commit: 'commit-1',
 	})
 	expect(await pending()).toEqual([])
 })

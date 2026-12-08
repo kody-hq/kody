@@ -740,14 +740,17 @@ export const savePackageCapability = defineDomainCapability(
 				packageId: saved.id,
 				kodyId: saved.kodyId,
 			})
-			const appAccessApprovalNotice = await loadAppAccessApprovalNotice({
-				env: ctx.env,
-				baseUrl: ctx.callerContext.baseUrl,
-				ownerUserId: owner.ownerUserId,
-				ownerScope: owner.ownerScope,
-				packageId: saved.id,
-				kodyId: saved.kodyId,
-			})
+			// A merge request publishes nothing, so there is no new access to wait on.
+			const appAccessApprovalNotice = mergeRequestOpened
+				? null
+				: await loadAppAccessApprovalNotice({
+						env: ctx.env,
+						baseUrl: ctx.callerContext.baseUrl,
+						ownerUserId: owner.ownerUserId,
+						ownerScope: owner.ownerScope,
+						packageId: saved.id,
+						kodyId: saved.kodyId,
+					})
 			await reportCapabilityProgress(ctx.reportProgress, {
 				progress: 4,
 				total: 4,

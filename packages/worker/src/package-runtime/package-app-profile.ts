@@ -39,6 +39,7 @@ import {
 	type RequestedProfileGrant,
 } from '#worker/profiles/rules.ts'
 import { loadProfileChain, loadProfileGrants } from '#worker/profiles/store.ts'
+import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 
 /** One grant the app's profile needs, with what to call it in errors. */
@@ -470,21 +471,26 @@ export async function setPackageAppProfileSiteRole(input: {
 
 /**
  * Record that the app profile's grants were just set, settling earlier denials
- * and any review that waited on them.
+ * and the review that waited on `commit`. A review a newer publish recorded
+ * meanwhile stays.
  */
 export async function markPackageAppProfileGrantsApplied(input: {
 	db: D1Database
 	orgId: string
 	packageId: string
+	commit: string
 	now: string
 }) {
 	await input.db
 		.prepare(
 			`UPDATE package_app_authority SET profile_grants_applied_at = ?,
-				profile_grants_review = NULL, profile_grants_review_reasons_json = NULL
+				profile_grants_review = CASE WHEN profile_grants_commit = ?
+					THEN NULL ELSE profile_grants_review END,
+				profile_grants_review_reasons_json = CASE WHEN profile_grants_commit = ?
+					THEN NULL ELSE profile_grants_review_reasons_json END
 			 WHERE package_id = ? AND owner_id = ?`,
 		)
-		.bind(input.now, input.packageId, input.orgId)
+		.bind(input.now, input.commit, input.commit, input.packageId, input.orgId)
 		.run()
 }
 
@@ -526,19 +532,21 @@ export async function requestPackageAppProfileReview(input: {
 /**
  * An owner declined the pending grants: the profile keeps what it holds, and
  * a call they would have covered is denied with a clear error. False when
- * nothing was pending.
+ * nothing was pending for the reviewed `commit`.
  */
 export async function denyPackageAppProfileReview(input: {
 	db: D1Database
 	orgId: string
 	packageId: string
+	commit: string
 }) {
 	const result = await input.db
 		.prepare(
 			`UPDATE package_app_authority SET profile_grants_review = 'denied'
-			 WHERE package_id = ? AND owner_id = ? AND profile_grants_review = 'pending'`,
+			 WHERE package_id = ? AND owner_id = ? AND profile_grants_review = 'pending'
+				AND profile_grants_commit = ?`,
 		)
-		.bind(input.packageId, input.orgId)
+		.bind(input.packageId, input.orgId, input.commit)
 		.run()
 	return (result.meta.changes ?? 0) > 0
 }
@@ -557,7 +565,11 @@ function readReviewReasons(value: string | null) {
 		: []
 }
 
-/** Reviews for these apps of `orgId`, by package id. */
+/**
+ * Reviews for these apps of `orgId`, by package id. A review for a commit the
+ * package no longer publishes (a failed or unreconciled later publish) is
+ * stale and left out.
+ */
 export async function listPackageAppProfileReviews(input: {
 	db: D1Database
 	orgId: string
@@ -569,10 +581,17 @@ export async function listPackageAppProfileReviews(input: {
 		.prepare(
 			`SELECT package_id, profile_grants_commit, profile_grants_review,
 				profile_grants_review_reasons_json
-			 FROM package_app_authority
+			 FROM package_app_authority AS authority
 			 WHERE owner_id = ? AND profile_grants_review IS NOT NULL
 				AND profile_grants_commit IS NOT NULL
-				AND package_id IN (SELECT value FROM json_each(?))`,
+				AND package_id IN (SELECT value FROM json_each(?))
+				AND NOT EXISTS (
+					SELECT 1 FROM entity_sources AS source
+					WHERE source.entity_kind = 'package'
+						AND source.entity_id = authority.package_id
+						AND source.user_id = authority.owner_id
+						AND source.published_commit IS NOT authority.profile_grants_commit${andLiveDeletedAtSql('source')}
+				)`,
 		)
 		.bind(input.orgId, JSON.stringify([...new Set(input.packageIds)]))
 		.all<{

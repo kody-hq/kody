@@ -253,11 +253,12 @@ an app acts as: publish again as that person. Contracts:
   Run-time server or tool names, unresolved package imports and computed
   `import()` make the scan uncertain (`kody dev check` counts each). For
   internet-visible apps or uncertain scans, new profile grants join that
-  publish's capability approval. A private app's pending access gives Owners an
-  `app-access-approval` waiting item and an approval item; denying keeps the
-  access it already has.
-- A denied call, including a `credential(key)` the profile lacks, gives Owners
-  an `app-call-denied` waiting item and fails with `credential_denied`.
+  publish's capability approval. A private app's pending access gives people who
+  may publish the package an `app-access-approval` waiting item and an approval
+  item; denying keeps the access it already has.
+- A call the profile does not cover gives Owners an `app-call-denied` waiting
+  item and fails with a profile denial error. A `credential(key)` the profile
+  lacks fails with `credential_denied`.
 - The owning org pays (exceptions: [Who pays for visits](#who-pays-for-visits)).
   `packageGet` returns `app_runs_as_warning` when authority is unavailable.
 - The

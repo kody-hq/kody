@@ -42,7 +42,10 @@ import {
 	approvePackageCapabilitySet,
 	CapabilityApprovalError,
 } from '#worker/package-capabilities/capability-approval-service.ts'
-import { denyPackageAppProfileReview } from '#worker/package-runtime/package-app-profile.ts'
+import {
+	denyPackageAppProfileReview,
+	loadPackageAppProfileReview,
+} from '#worker/package-runtime/package-app-profile.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import {
 	approvalBundleApproveConcurrency,
@@ -287,20 +290,34 @@ async function denyItem(input: {
 				packageId: ref.packageId,
 				permission: 'package:publish',
 			})
+			if (
+				!writable.ok ||
+				writable.package.ownerUserId !== viewer.request.org.id
+			) {
+				return notFound
+			}
 			// A private app's pending access stays ungranted, and its calls that
 			// need it fail with an error saying so (ADR 0104). Other denials
 			// leave everything as is.
-			if (
-				writable.ok &&
-				writable.package.ownerUserId === viewer.request.org.id
-			) {
-				await denyPackageAppProfileReview({
-					db: viewer.env.APP_DB,
-					orgId: writable.package.ownerUserId,
-					packageId: ref.packageId,
-				})
-			}
-			return { ok: true }
+			const review = await loadPackageAppProfileReview({
+				db: viewer.env.APP_DB,
+				orgId: writable.package.ownerUserId,
+				packageId: ref.packageId,
+			})
+			if (review?.status !== 'pending') return { ok: true }
+			const denied = await denyPackageAppProfileReview({
+				db: viewer.env.APP_DB,
+				orgId: writable.package.ownerUserId,
+				packageId: ref.packageId,
+				commit: review.commit,
+			})
+			return denied
+				? { ok: true }
+				: {
+						ok: false,
+						error:
+							'This app access was already decided or replaced by a newer publish. Review it again.',
+					}
 		}
 		case 'credential-picks':
 			return { ok: true }

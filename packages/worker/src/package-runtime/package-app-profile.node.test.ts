@@ -36,6 +36,7 @@ import {
 } from './package-app-authority.ts'
 import {
 	denyPackageAppProfileReview,
+	markPackageAppProfileGrantsApplied,
 	ensurePackageAppProfile,
 	loadPackageAppProfileGrantNeeds,
 	loadPackageAppProfileReview,
@@ -1054,6 +1055,7 @@ test('an uncertain private publish asks an owner for its new access, and approvi
 			db: t.db,
 			orgId: t.orgId,
 			packageId: t.scope.packageId,
+			commit: 'commit-3',
 		}),
 	).toBe(true)
 	expect(await review()).toMatchObject({ status: 'denied', commit: 'commit-3' })
@@ -1065,9 +1067,30 @@ test('an uncertain private publish asks an owner for its new access, and approvi
 			db: t.db,
 			orgId: t.orgId,
 			packageId: t.scope.packageId,
+			commit: 'commit-3',
 		}),
 	).toBe(false)
 	expect(await publish('commit-4')).toMatchObject({ status: 'needs-approval' })
+	expect(await review()).toMatchObject({
+		status: 'pending',
+		commit: 'commit-4',
+	})
+	// A decision about an older commit leaves the newer review waiting.
+	expect(
+		await denyPackageAppProfileReview({
+			db: t.db,
+			orgId: t.orgId,
+			packageId: t.scope.packageId,
+			commit: 'commit-3',
+		}),
+	).toBe(false)
+	await markPackageAppProfileGrantsApplied({
+		db: t.db,
+		orgId: t.orgId,
+		packageId: t.scope.packageId,
+		commit: 'commit-3',
+		now: '2026-11-02T00:00:00.000Z',
+	})
 	expect(await review()).toMatchObject({
 		status: 'pending',
 		commit: 'commit-4',

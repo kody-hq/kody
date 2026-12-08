@@ -423,7 +423,13 @@ export async function reconcilePackageAppProfile(input: {
 		now,
 	})
 	await setPackageAppProfileSiteRole({ db, orgId, profileId, siteRole, now })
-	await markPackageAppProfileGrantsApplied({ db, orgId, packageId, now })
+	await markPackageAppProfileGrantsApplied({
+		db,
+		orgId,
+		packageId,
+		commit: input.publishedCommit,
+		now,
+	})
 	await auditAddedProfileGrants({
 		env,
 		orgId,
@@ -662,6 +668,7 @@ export async function applyApprovedPackageAppProfileGrants(input: {
 		db,
 		orgId: input.orgId,
 		packageId: input.packageId,
+		commit: input.commit,
 		now: new Date().toISOString(),
 	})
 	await auditAddedProfileGrants({

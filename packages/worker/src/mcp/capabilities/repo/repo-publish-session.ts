@@ -220,15 +220,15 @@ export const repoPublishSessionCapability = defineDomainCapability(
 							...(absorbNotice ? { notice: absorbNotice } : {}),
 						}
 					}
-					const notice = [absorbNotice, appAccessApprovalNotice]
-						.filter((text): text is string => Boolean(text))
-						.join('\n\n')
 					return {
 						status: 'ok' as const,
 						session_id: result.sessionId,
 						published_commit: result.publishedCommit,
 						message: result.message,
-						...(notice ? { notice } : {}),
+						...(absorbNotice ? { notice: absorbNotice } : {}),
+						...(appAccessApprovalNotice
+							? { app_access_approval_notice: appAccessApprovalNotice }
+							: {}),
 					}
 				}
 				const source = await getEntitySourceByIdForUser(ctx.env.APP_DB, {

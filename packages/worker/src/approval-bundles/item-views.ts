@@ -766,13 +766,22 @@ async function capabilitiesItemView(
 						statusMessage:
 							'This access was denied. Calls that need it fail until an owner approves it on the package approval page.',
 					}
-				: {
-						...item,
-						status: 'pending',
-						statusMessage: null,
-						canApprove: true,
-						canDeny: true,
-					}
+				: (await viewerCanApprovePublish(viewer, savedPackage))
+					? {
+							...item,
+							status: 'pending',
+							statusMessage: null,
+							canApprove: true,
+							canDeny: true,
+						}
+					: {
+							...item,
+							status: 'pending',
+							canApprove: false,
+							canDeny: false,
+							statusMessage:
+								'Someone with publish access to this package approves or denies its app access.',
+						}
 		}
 	}
 	if (decided) return { ...base, ...decided }
