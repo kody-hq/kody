@@ -659,33 +659,48 @@ test('a repoint verifies destination and same-batch emitters but rejects a stayi
 	const publishEmitter = sqlite.prepare(
 		"UPDATE entity_sources SET published_commit = ? WHERE id = 'src-beta'",
 	)
+	const serveEmitter = sqlite.prepare(
+		"UPDATE entity_sources SET serving_commit = ? WHERE id = 'src-beta'",
+	)
+	for (const [publishedCommit, servingCommit] of [
+		['commit-2', null],
+		['commit-1', 'commit-2'],
+	] as const) {
+		publishEmitter.run(publishedCommit)
+		serveEmitter.run(servingCommit)
+		await expect(
+			db.batch([moveSubscriber(), ...cutoverStatements()]),
+		).rejects.toThrow('malformed JSON')
+		expect(
+			sqlite
+				.prepare('SELECT user_id FROM saved_packages WHERE id = ?')
+				.get(pkgA),
+		).toEqual({ user_id: src })
+		expect(
+			sqlite
+				.prepare(
+					"SELECT trigger_name FROM enablements WHERE id = 'cutover-match'",
+				)
+				.get(),
+		).toEqual({ trigger_name: fromTopic })
+		expect(
+			sqlite
+				.prepare("SELECT id FROM package_transfers WHERE id = 'repoint-test'")
+				.get(),
+		).toBeUndefined()
+		expect(
+			sqlite
+				.prepare(
+					"SELECT published_commit, serving_commit FROM entity_sources WHERE id = 'src-beta'",
+				)
+				.get(),
+		).toEqual({
+			published_commit: publishedCommit,
+			serving_commit: servingCommit,
+		})
+	}
 	publishEmitter.run('commit-2')
-	await expect(
-		db.batch([moveSubscriber(), ...cutoverStatements()]),
-	).rejects.toThrow('malformed JSON')
-	expect(
-		sqlite.prepare('SELECT user_id FROM saved_packages WHERE id = ?').get(pkgA),
-	).toEqual({ user_id: src })
-	expect(
-		sqlite
-			.prepare(
-				"SELECT trigger_name FROM enablements WHERE id = 'cutover-match'",
-			)
-			.get(),
-	).toEqual({ trigger_name: fromTopic })
-	expect(
-		sqlite
-			.prepare("SELECT id FROM package_transfers WHERE id = 'repoint-test'")
-			.get(),
-	).toBeUndefined()
-	expect(
-		sqlite
-			.prepare(
-				"SELECT published_commit FROM entity_sources WHERE id = 'src-beta'",
-			)
-			.get(),
-	).toEqual({ published_commit: 'commit-2' })
-	publishEmitter.run('commit-1')
+	serveEmitter.run('commit-1')
 	await db.batch([moveSubscriber(), ...cutoverStatements()])
 	expect(
 		sqlite

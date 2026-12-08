@@ -170,7 +170,7 @@ export function buildPackageTransferStatements(input: {
 						SELECT 1 FROM saved_packages AS p
 						JOIN entity_sources AS s ON s.id = p.source_id AND s.user_id = p.user_id
 						WHERE p.id = ? AND p.user_id = ? AND p.deleted_at IS NULL
-						  AND s.published_commit = ? AND s.deleted_at IS NULL
+						  AND COALESCE(s.serving_commit, s.published_commit) = ? AND s.deleted_at IS NULL
 					) THEN json('destination emitter changed during transfer') END`,
 				)
 				.bind(row.emitterPackageId, input.toOrgId, row.emitterCommit),
