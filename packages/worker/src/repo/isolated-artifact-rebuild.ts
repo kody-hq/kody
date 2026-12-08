@@ -144,13 +144,18 @@ export type IsolatedArtifactRebuildTargetResult = {
 	 * Sentry drops the event after the DO serializes the error to a string.
 	 */
 	callerFailure?: boolean
+	retryableStagedWrite?: true
 	skipped?: boolean
 	kvKey?: string | null
 	stagedBundle?: {
 		key: string
 		sha256: string
 		/** Live resolutions only; composed artifacts retain their own snapshots. */
-		dependencyPins: Array<{ sourceId: string; publishedCommit: string }>
+		dependencyPins: Array<{
+			sourceId: string
+			publishedCommit: string
+			packageName?: string
+		}>
 	}
 	target: PublishedPackageArtifactBuildTarget
 }

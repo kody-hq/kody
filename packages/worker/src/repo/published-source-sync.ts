@@ -331,6 +331,7 @@ export async function stagePackageTransferCommit(input: {
 	repoId: string
 	publishedCommit: string
 	contentHash: string
+	credentialNeedsDigest?: string
 	files: Record<string, string>
 	editPaths: ReadonlyArray<string>
 	signal?: AbortSignal
@@ -343,6 +344,11 @@ export async function stagePackageTransferCommit(input: {
 	if (!/^[0-9a-f]{64}$/u.test(input.contentHash)) {
 		throw new Error('The staged transfer must have a SHA-256 content hash.')
 	}
+	if (
+		input.credentialNeedsDigest !== undefined &&
+		!/^[0-9a-f]{64}$/u.test(input.credentialNeedsDigest)
+	)
+		throw new Error('The staged credential needs must have a SHA-256 digest.')
 	const access = await ensureWriteAccess(input)
 	if (isSnapshotOnlyArtifactsRemote(input.env, access.remote)) {
 		throw new Error('Staging a transfer requires an Artifacts Git remote.')
@@ -380,9 +386,12 @@ export async function stagePackageTransferCommit(input: {
 		git,
 		fs: workspace.fs,
 		dir: workspace.dir,
-		message: 'Rename package for organization transfer',
+		message: input.credentialNeedsDigest
+			? `Rename package for organization transfer\n\nKody-Credential-Needs: ${input.credentialNeedsDigest}`
+			: 'Rename package for organization transfer',
 		parentCommit: input.publishedCommit,
 		author,
+		allowEmpty: input.credentialNeedsDigest !== undefined,
 	})
 	const ref = `${stagedTransferRefPrefix}${input.contentHash}`
 	await input.beforePush?.({ ref, commit, branch: access.defaultBranch })
@@ -837,6 +846,7 @@ async function commitPublishedOnlyTree(input: {
 	dir: string
 	message: string
 	parentCommit: string
+	allowEmpty?: boolean
 	author?: typeof packageCodemodCommitAuthor & {
 		timestamp: number
 		timezoneOffset: number
@@ -850,7 +860,7 @@ async function commitPublishedOnlyTree(input: {
 		([, headStatus, workdirStatus, stageStatus]) =>
 			!(headStatus === 1 && workdirStatus === 1 && stageStatus === 1),
 	)
-	if (!hasChanges) {
+	if (!hasChanges && !input.allowEmpty) {
 		return input.parentCommit
 	}
 	return await input.git.commit({

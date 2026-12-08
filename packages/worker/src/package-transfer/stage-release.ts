@@ -8,6 +8,7 @@ import { McpCallerError } from '#mcp/caller-error.ts'
 import { runWithoutRequestPermissions } from '#worker/authorization/authorize.ts'
 import {
 	packageSourceFiles,
+	preparePinnedStagedCredentialNeeds,
 	storePublishedCredentialNeeds,
 	UnresolvedStagedCredentialDependencyError,
 } from '#worker/credentials/credential-needs-closure.ts'
@@ -403,6 +404,10 @@ export async function stageRenamedTransferRelease(input: {
 			}),
 		)
 		const bundles: TransferStage['bundles'] = []
+		const stagedDependencyPins = new Map<
+			string,
+			{ sourceId: string; publishedCommit: string }
+		>()
 		const finishBuild = input.timings?.start('builds', input.packageId)
 		try {
 			input.signal?.throwIfAborted()
@@ -416,8 +421,11 @@ export async function stageRenamedTransferRelease(input: {
 					`${prefix}-build-wave-${index}`,
 					async () => {
 						const completed: TransferStage['bundles'] = []
-						const pins = new Map<string, string>()
-						let conflictingPins = false
+						const pins: Array<{
+							sourceId: string
+							publishedCommit: string
+							packageName?: string
+						}> = []
 						const result = await runPackageCheckArtifactBuild({
 							runner,
 							stagingKey,
@@ -429,19 +437,16 @@ export async function stageRenamedTransferRelease(input: {
 							saveStagedBundles: true,
 							signal: input.signal,
 							serialChunks: input.serialBuildChunks,
-							...(input.checkpoint ? { targets: waveTargets } : {}),
+							...(input.checkpoint
+								? { targets: waveTargets, retryStagedWrites: true }
+								: {}),
 							onStagedBundle: (target, { key, sha256, dependencyPins }) => {
 								completed.push({ target, key, sha256 })
 								if (!input.checkpoint) return
-								for (const { sourceId, publishedCommit } of dependencyPins) {
-									const prior = pins.get(sourceId)
-									if (prior !== undefined && prior !== publishedCommit)
-										conflictingPins = true
-									pins.set(sourceId, publishedCommit)
-								}
+								pins.push(...dependencyPins)
 							},
 						})
-						return { result, completed, pins: [...pins], conflictingPins }
+						return { result, completed, pins }
 					},
 				)
 				if (!wave.result.ok) return renamedBuildFailure(wave.result.message)
@@ -450,17 +455,20 @@ export async function stageRenamedTransferRelease(input: {
 						'The wave did not stage every artifact target.',
 					)
 				}
-				if (
-					wave.conflictingPins ||
-					wave.pins.some(
-						([sourceId, commit]) =>
-							pinned.has(sourceId) && pinned.get(sourceId) !== commit,
+				for (const { sourceId, publishedCommit, packageName } of wave.pins) {
+					const previous = pinned.get(sourceId)
+					const named = packageName && stagedDependencyPins.get(packageName)
+					if (
+						(previous !== undefined && previous !== publishedCommit) ||
+						(named && named.sourceId !== sourceId)
 					)
-				)
-					throw new TransferCheckpointRefused(
-						'Transfer refused: a staged dependency changed revision between builds. No fingerprint was issued.',
-					)
-				for (const [sourceId, commit] of wave.pins) pinned.set(sourceId, commit)
+						throw new TransferCheckpointRefused(
+							'Transfer refused: a staged dependency changed revision between builds. No fingerprint was issued.',
+						)
+					pinned.set(sourceId, publishedCommit)
+					if (packageName)
+						stagedDependencyPins.set(packageName, { sourceId, publishedCommit })
+				}
 				bundles.push(...wave.completed)
 			}
 		} catch (error) {
@@ -477,6 +485,22 @@ export async function stageRenamedTransferRelease(input: {
 		}
 		return await checkpoint(`${prefix}-release`, async () => {
 			input.signal?.throwIfAborted()
+			const verified = input.checkpoint
+				? await preparePinnedStagedCredentialNeeds({
+						env,
+						source: { ...source, user_id: input.to.id },
+						files: rewritten.files,
+						stagedDependencyPins,
+					}).catch((error: unknown) => {
+						const reason =
+							error instanceof UnresolvedStagedCredentialDependencyError
+								? error.message
+								: 'The pinned staged credential needs could not be verified.'
+						throw new TransferCheckpointRefused(
+							`Transfer refused: ${reason} No fingerprint was issued.`,
+						)
+					})
+				: undefined
 			const contentHash = await fingerprintTransferRelease(
 				publishedCommit,
 				rewritten.files,
@@ -487,6 +511,7 @@ export async function stageRenamedTransferRelease(input: {
 					contentHash,
 					input.packageId,
 					input.dryRunJobId ?? crypto.randomUUID(),
+					...(verified ? [verified.digest] : []),
 				]),
 			)
 			const filesKey = `package-transfer:files:${stageId}`
@@ -504,6 +529,7 @@ export async function stageRenamedTransferRelease(input: {
 				repoId: source.repo_id,
 				publishedCommit,
 				contentHash: stageId,
+				...(verified ? { credentialNeedsDigest: verified.digest } : {}),
 				files: rewritten.files,
 				editPaths: rewritten.edits,
 				signal: input.signal,
@@ -516,6 +542,7 @@ export async function stageRenamedTransferRelease(input: {
 							publishedCommit: git.commit,
 							files: rewritten.files,
 							stagedTransfer: true,
+							...(verified ? { verifiedStagedNeeds: verified.needs } : {}),
 						})
 					} catch (error) {
 						if (error instanceof UnresolvedStagedCredentialDependencyError)

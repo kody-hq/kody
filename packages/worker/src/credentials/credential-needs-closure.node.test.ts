@@ -82,6 +82,7 @@ const {
 	computePublishedSourceCredentialNeedsForPublish,
 	loadPublishedCredentialNeeds,
 	packageSourceFiles,
+	preparePinnedStagedCredentialNeeds,
 	recomputeCredentialNeedsForEnforcementRetry,
 	storePublishedCredentialNeeds,
 } = await import('./credential-needs-closure.ts')
@@ -627,6 +628,64 @@ test('a nested package stores only its own imports from a repo-relative snapshot
 	expect(mocks.kv.get('src-demo:c9')).toEqual([
 		expect.objectContaining({ key: 'github', from: '@acme/connector' }),
 	])
+})
+
+test('staged credential needs use verified pins and still resolve uncovered imports', async () => {
+	const makeNeed = (key: string) => ({
+		key,
+		kind: 'secret',
+		provider: key,
+		description: key,
+		multiple: false,
+	})
+	addPackage({
+		name: '@acme/dependency',
+		sourceId: 'src-dep',
+		commit: 'd2',
+		storedNeeds: [makeNeed('new')],
+	})
+	addPackage({
+		name: '@acme/uncovered',
+		sourceId: 'src-extra',
+		commit: 'e1',
+		storedNeeds: [makeNeed('uncovered')],
+	})
+	mocks.kv.set('src-dep:d1', [makeNeed('old')])
+	const stageInput = {
+		env,
+		source: {
+			id: 'src-root',
+			user_id: 'org-1',
+			entity_kind: 'package',
+			manifest_path: 'package.json',
+			source_root: '/',
+		} as never,
+		files: {
+			'package.json': JSON.stringify(manifest('@acme/root', undefined)),
+			'index.ts': "import dep from 'kody:@acme/dependency'",
+			'unbundled.ts': "import extra from 'kody:@acme/uncovered'",
+		},
+	}
+	const verify = (publishedCommit: string) =>
+		preparePinnedStagedCredentialNeeds({
+			...stageInput,
+			stagedDependencyPins: new Map([
+				['@acme/dependency', { sourceId: 'src-dep', publishedCommit }],
+			]),
+		})
+	const first = await verify('d1')
+	expect(first.needs.map(({ key }) => key)).toEqual(['old', 'uncovered'])
+	expect(await verify('d1')).toEqual(first)
+	const second = await verify('d2')
+	expect(second.needs.map(({ key }) => key)).toEqual(['new', 'uncovered'])
+	expect(second.digest).not.toBe(first.digest)
+	await expect(verify('missing')).rejects.toThrow(
+		'Published credential needs are missing',
+	)
+	mocks.packages.delete('@acme/uncovered')
+	await expect(verify('d1')).rejects.toThrow(
+		'Dependency "@acme/uncovered" is unavailable',
+	)
 })
 
 test('a dependency lookup failure throws instead of yielding a partial closure', async () => {

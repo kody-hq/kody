@@ -56,6 +56,7 @@ export async function runPackageCheckArtifactBuild(input: {
 	signal?: AbortSignal
 	serialChunks?: boolean
 	targets?: Array<PublishedPackageArtifactBuildTarget>
+	retryStagedWrites?: true
 	onStagedBundle?: (
 		target: PublishedPackageArtifactBuildTarget,
 		bundle: NonNullable<IsolatedArtifactRebuildTargetResult['stagedBundle']>,
@@ -191,6 +192,10 @@ async function buildStagedTargets(input: {
 			}
 			const before = failures.length
 			for (const targetResult of result.value.results) {
+				if (input.retryStagedWrites && targetResult.retryableStagedWrite) {
+					platformError ??= new Error('A staged bundle write did not finish.')
+					return true
+				}
 				if (targetResult.ok) {
 					built += 1
 					if (targetResult.stagedBundle) {

@@ -343,6 +343,39 @@ test('profiles a seven-package dry run without exceeding two concurrent build ch
 			prepare.mockRestore()
 		}
 		expect(buildCheck).toHaveBeenCalledTimes(afterBackground + 1)
+		const originalBuild = buildCheck.getMockImplementation()!
+		const retryError = vi.fn()
+		buildCheck.mockImplementationOnce(async ({ targets }) => ({
+			ok: false,
+			message: 'Temporary KV error',
+			results: targets.map((target) => ({
+				ok: false,
+				target,
+				message: 'Temporary KV error',
+				retryableStagedWrite: true,
+			})),
+		}))
+		const retryCheckpoint = async <T>(name: string, work: () => Promise<T>) => {
+			try {
+				return await work()
+			} catch (error) {
+				retryError(name, error)
+				return await work()
+			}
+		}
+		expect(
+			await stageRenamedTransferRelease({
+				...stageInput,
+				checkpoint: retryCheckpoint,
+			}),
+		).toHaveProperty('stage')
+		expect(buildCheck.getMockImplementation()).toBe(originalBuild)
+		expect(retryError).toHaveBeenCalledExactlyOnceWith(
+			expect.stringMatching(/-build-wave-0$/),
+			expect.objectContaining({
+				message: 'A staged bundle write did not finish.',
+			}),
+		)
 		await expect(
 			runPackageTransfer({
 				...input,
@@ -1199,6 +1232,21 @@ test('staging refuses a co-transfer import in a file with no bundle target', asy
 		message:
 			'Dependency "@target/beta" is unavailable in the target organization. Make it available there before restaging the transfer.',
 	})
+	await expect(
+		stageRenamedTransferRelease({
+			env,
+			baseUrl: 'https://example.test',
+			packageId: pkgA,
+			sourceId,
+			from: { id: src, slug: 'before' },
+			to: { id: dst, slug: 'target' },
+			targetName: '@target/alpha',
+			renames: new Map([['@before/beta', '@target/beta']]),
+			checkpoint: async (_name, work) => await work(),
+		}),
+	).rejects.toThrow(
+		'Dependency "@target/beta" is unavailable in the target organization. Make it available there before restaging the transfer. No fingerprint was issued.',
+	)
 	await expect(
 		kv.get(
 			buildPublishedCredentialNeedsKvKey({

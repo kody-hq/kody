@@ -397,6 +397,13 @@ export async function resolveKodyDependenciesForEntryPoint(input: {
 			left.kodyId.localeCompare(right.kodyId) ||
 			left.sourceId.localeCompare(right.sourceId),
 	)
-	input.onResolvedDependencies?.(resolved)
+	input.onResolvedDependencies?.([
+		...dependencies.map((dependency, index) => ({
+			...dependency,
+			packageName: parseKodyPackageSpecifier(sortedSpecifiers[index]!)
+				.packageName,
+		})),
+		...transitiveDependencies,
+	])
 	return resolved
 }

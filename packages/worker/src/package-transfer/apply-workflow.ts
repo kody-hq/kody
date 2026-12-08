@@ -25,7 +25,18 @@ import { reconcileTransferReleases } from './reconcile-releases.ts'
 import type { SubscriptionRepoint } from './subscription-repoints.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
+import {
+	DeadlineExceededError,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
+import {
+	getStagedJson,
+	putStagedJson,
+} from '#worker/repo/chunked-kv-staging.ts'
+import { isolatedArtifactRebuildStagingTtlSeconds } from '#worker/repo/isolated-artifact-rebuild.ts'
 import { TransferCheckpointRefused } from './stage-release.ts'
+
+const inlineCheckpointMaxBytes = 384 * 1024
 
 /** Ids only: the workflow never holds a credential value. */
 export type OrgTransferApplyPayload = {
@@ -67,17 +78,23 @@ async function runPackageTransferDryRunJob(input: {
 		toOrgId: payload.toOrgId,
 		enablements: payload.enablements ?? 'move',
 	}
-	const denied = await step.do('authorize dry run', () =>
-		actorDenied(env, payload),
-	)
-	if (denied)
-		return {
-			...review,
-			outcome: 'refused' as const,
-			reason: denied.message,
-			plan: null,
-		}
+	const deadline = input.startedAt + 10 * 60_000
+	const authorizationLabel = 'package_transfer.dry_run.authorize'
 	try {
+		const timeoutMs = deadline - Date.now()
+		const denied = await withDeadline(
+			{ label: authorizationLabel, timeoutMs },
+			() =>
+				step.do(
+					'authorize dry run',
+					{
+						timeout: `${Math.max(1, Math.ceil(timeoutMs / 1_000))} seconds`,
+						retries: { limit: 0, delay: '1 second' },
+					},
+					() => actorDenied(env, payload),
+				),
+		)
+		if (denied) throw new McpCallerError(denied.message)
 		const plan = await runPackageTransfer({
 			...payload,
 			env,
@@ -85,21 +102,53 @@ async function runPackageTransferDryRunJob(input: {
 			dryRunJobId: instanceId,
 			mode: 'dry-run',
 			background: {
-				deadline: input.startedAt + 10 * 60_000,
+				deadline,
 				checkpoint: async (name, work) => {
 					const result = await step.do(
 						name,
 						{ timeout: '2 minutes', retries: { limit: 2, delay: '3 seconds' } },
 						async () => {
 							const denial = await actorDenied(env, payload)
-							return denial
-								? { denied: denial.message }
-								: { completed: JSON.stringify(await work()) }
+							if (denial) return { refused: denial.message }
+							try {
+								const completed = JSON.stringify(await work())
+								if (
+									new TextEncoder().encode(completed).byteLength <=
+									inlineCheckpointMaxBytes
+								)
+									return { completed }
+								const digest = await sha256Hex(completed)
+								const key = `package-transfer:checkpoint:${instanceId}:${crypto.randomUUID()}`
+								await putStagedJson({
+									kv: env.BUNDLE_ARTIFACTS_KV,
+									key,
+									value: completed,
+									expirationTtl: isolatedArtifactRebuildStagingTtlSeconds,
+								})
+								return { key, digest }
+							} catch (error) {
+								if (error instanceof TransferCheckpointRefused)
+									return { refused: error.message }
+								throw error
+							}
 						},
 					)
-					if (result.denied !== undefined)
-						throw new TransferCheckpointRefused(result.denied)
-					return JSON.parse(result.completed)
+					if (result.refused !== undefined)
+						throw new TransferCheckpointRefused(result.refused)
+					if (result.completed !== undefined)
+						return JSON.parse(result.completed)
+					const completed = await getStagedJson<string>({
+						kv: env.BUNDLE_ARTIFACTS_KV,
+						key: result.key,
+					})
+					if (
+						completed === null ||
+						(await sha256Hex(completed)) !== result.digest
+					)
+						throw new TransferCheckpointRefused(
+							'Transfer refused: an oversized staging checkpoint is missing or changed. No fingerprint was issued.',
+						)
+					return JSON.parse(completed)
 				},
 			},
 		})
@@ -113,11 +162,16 @@ async function runPackageTransferDryRunJob(input: {
 			plan,
 		}
 	} catch (error) {
-		if (!(error instanceof McpCallerError)) throw error
+		const timedOut =
+			error instanceof DeadlineExceededError &&
+			error.label === authorizationLabel
+		if (!timedOut && !(error instanceof McpCallerError)) throw error
 		return {
 			...review,
 			outcome: 'refused' as const,
-			reason: error.message,
+			reason: timedOut
+				? 'Transfer refused: authorization did not complete within the background planning budget. No fingerprint was issued.'
+				: error.message,
 			plan: null,
 		}
 	}

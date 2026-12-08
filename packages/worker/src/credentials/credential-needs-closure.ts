@@ -3,6 +3,8 @@
  * through static imports, stored per source and commit (ADR 0068).
  */
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { canonicalJsonStringify } from '@kody-internal/shared/canonical-json.ts'
+import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
 import { resolveSavedPackageImport } from '#worker/package-runtime/package-import-resolution.ts'
@@ -302,6 +304,7 @@ async function loadDependencyCredentialNeeds(input: {
 	storedDependenciesOnly?: boolean
 	persistRecoveredSnapshots?: false
 	requireResolvedDependencies?: true
+	stagedDependencyPins?: ReadonlyMap<string, StagedCredentialDependencyPin>
 }): Promise<Array<DependencyCredentialNeeds>> {
 	const names = [
 		...new Set(
@@ -311,11 +314,14 @@ async function loadDependencyCredentialNeeds(input: {
 				})
 			)
 				.map((imported) => imported.packageName)
+				.concat([...(input.stagedDependencyPins?.keys() ?? [])])
 				.filter((name) => name !== input.manifest.name),
 		),
 	].sort()
 	const resolutions = await Promise.all(
 		names.map(async (packageName) => {
+			const pin = input.stagedDependencyPins?.get(packageName)
+			if (pin) return { packageName, sourceId: pin.sourceId, pin }
 			const resolution = await resolveSavedPackageImport({
 				db: input.env.APP_DB,
 				userId: input.userId,
@@ -323,14 +329,20 @@ async function loadDependencyCredentialNeeds(input: {
 			})
 			if (!resolution && input.requireResolvedDependencies)
 				throw new UnresolvedStagedCredentialDependencyError(packageName)
-			return resolution ? { packageName, resolution } : null
+			return resolution
+				? {
+						packageName,
+						sourceId: resolution.row.sourceId,
+						userId: resolution.row.userId,
+					}
+				: null
 		}),
 	)
 	const found = resolutions.filter(
 		(entry): entry is NonNullable<typeof entry> => entry !== null,
 	)
 	if (found.length === 0) return []
-	const sourceIds = found.map(({ resolution }) => resolution.row.sourceId)
+	const sourceIds = [...new Set(found.map(({ sourceId }) => sourceId))]
 	const [singleId] = sourceIds
 	const sourceRows =
 		sourceIds.length === 1 && singleId
@@ -340,14 +352,39 @@ async function loadDependencyCredentialNeeds(input: {
 			: await listEntitySourcesByIds(input.env.APP_DB, sourceIds)
 	const sourcesById = new Map(sourceRows.map((row) => [row.id, row]))
 	const dependencies = await Promise.all(
-		found.map(async ({ packageName, resolution }) => {
-			const sourceId = resolution.row.sourceId
+		found.map(async (entry) => {
+			const { packageName, sourceId } = entry
 			if (input.visiting.has(sourceId)) return { packageName, needs: [] }
+			const source = sourcesById.get(sourceId)
+			if (entry.pin) {
+				const { publishedCommit } = entry.pin
+				if (!source) throw new PublishedCredentialNeedsMissingError()
+				const { needs, hasManifest } = await readStoredPublishedCredentialNeeds(
+					{
+						env: input.env,
+						sourceId,
+						publishedCommit,
+						supplierSemanticsEnabled: input.supplierSemanticsEnabled,
+						loadManifest: async () =>
+							(
+								await loadPublishedEntityManifest({
+									env: input.env,
+									userId: source.user_id,
+									sourceId,
+									source: { ...source, published_commit: publishedCommit },
+									readOnly: true,
+								})
+							).manifest,
+					},
+				)
+				if (!hasManifest) throw new PublishedCredentialNeedsMissingError()
+				return { packageName, needs }
+			}
 			const published = {
 				env: input.env,
-				userId: resolution.row.userId,
+				userId: entry.userId,
 				sourceId,
-				source: sourcesById.get(sourceId) ?? null,
+				source: source ?? null,
 				supplierSemanticsEnabled: input.supplierSemanticsEnabled,
 				request: input.request,
 			}
@@ -391,6 +428,22 @@ type ComputeCredentialNeedsInput = {
 	importNodesCache?: ModuleImportNodesCache
 	persistRecoveredSnapshots?: false
 	requireResolvedDependencies?: true
+	stagedDependencyPins?: ReadonlyMap<string, StagedCredentialDependencyPin>
+}
+
+type StagedCredentialDependencyPin = {
+	sourceId: string
+	publishedCommit: string
+}
+
+export async function preparePinnedStagedCredentialNeeds(input: {
+	env: Env
+	source: EntitySourceRow
+	files: Record<string, string>
+	stagedDependencyPins: ReadonlyMap<string, StagedCredentialDependencyPin>
+}) {
+	const needs = await computePublishCredentialNeeds(input)
+	return { needs, digest: await sha256Hex(canonicalJsonStringify(needs)) }
 }
 
 /** `files` are relative to the package's source root. */
@@ -457,6 +510,40 @@ async function computeCredentialNeedsClosure(
 	}
 }
 
+async function computePublishCredentialNeeds(input: {
+	env: Env
+	source: EntitySourceRow
+	files: Record<string, string>
+	stagedDependencyPins?: ReadonlyMap<string, StagedCredentialDependencyPin>
+	stagedTransfer?: true
+}) {
+	const { files, manifestContent } = packageSourceFiles(input)
+	if (typeof manifestContent !== 'string')
+		throw new Error('The package manifest is missing.')
+	const { needs, conflicts } = await computeCredentialNeedsForPublishOrBackfill(
+		{
+			env: input.env,
+			userId: input.source.user_id,
+			manifest: parseAuthoredPackageJson({
+				content: manifestContent,
+				mode: 'published',
+			}),
+			files,
+			visiting: new Set([input.source.id]),
+			requireResolvedDependencies: input.stagedDependencyPins
+				? true
+				: input.stagedTransfer,
+			stagedDependencyPins: input.stagedDependencyPins,
+		},
+	)
+	if (
+		(input.stagedTransfer || input.stagedDependencyPins) &&
+		conflicts.length > 0
+	)
+		throw new Error('Staged credential needs conflict with a dependency.')
+	return needs
+}
+
 /**
  * Stores the closure for a publish. Staged transfers reuse an existing
  * closure or check dependency resolution and conflicts before writing it.
@@ -467,6 +554,7 @@ export async function storePublishedCredentialNeeds(input: {
 	publishedCommit: string
 	files: Record<string, string>
 	stagedTransfer?: true
+	verifiedStagedNeeds?: Array<CredentialNeed>
 }) {
 	if (input.source.entity_kind !== 'package') return
 	try {
@@ -475,33 +563,27 @@ export async function storePublishedCredentialNeeds(input: {
 			sourceId: input.source.id,
 			publishedCommit: input.publishedCommit,
 		}
-		if (
-			input.stagedTransfer &&
-			readStoredCredentialNeeds(
-				await readPublishedCredentialNeeds(artifact).catch((error: unknown) => {
+		if (input.stagedTransfer) {
+			const stored = await readPublishedCredentialNeeds(artifact).catch(
+				(error: unknown) => {
 					if (error instanceof SyntaxError) return null
 					throw error
-				}),
+				},
 			)
-		)
-			return
-		const { files, manifestContent } = packageSourceFiles(input)
-		if (typeof manifestContent !== 'string')
-			throw new Error('The package manifest is missing.')
-		const { needs, conflicts } =
-			await computeCredentialNeedsForPublishOrBackfill({
-				env: input.env,
-				userId: input.source.user_id,
-				manifest: parseAuthoredPackageJson({
-					content: manifestContent,
-					mode: 'published',
-				}),
-				files,
-				visiting: new Set([input.source.id]),
-				requireResolvedDependencies: input.stagedTransfer,
-			})
-		if (input.stagedTransfer && conflicts.length > 0)
-			throw new Error('Staged credential needs conflict with a dependency.')
+			if (readStoredCredentialNeeds(stored)) {
+				if (
+					input.verifiedStagedNeeds &&
+					canonicalJsonStringify(stored) !==
+						canonicalJsonStringify(input.verifiedStagedNeeds)
+				)
+					throw new Error(
+						'Staged credential needs no longer match the verified closure.',
+					)
+				return
+			}
+		}
+		const needs =
+			input.verifiedStagedNeeds ?? (await computePublishCredentialNeeds(input))
 		await writePublishedCredentialNeeds({ ...artifact, needs })
 	} catch (error) {
 		if (input.stagedTransfer) throw error

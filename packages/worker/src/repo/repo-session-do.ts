@@ -4159,6 +4159,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			dependencies: ReadonlyArray<{
 				sourceId: string
 				publishedCommit: string
+				packageName?: string
 			}>,
 		) => void
 	}): Promise<PublishedPackageArtifactBuilders> {
@@ -4288,8 +4289,8 @@ class RepoSessionBase extends DurableObject<Env> {
 			prepareCache: new Map(),
 			...(input.saveStagedBundles && {
 				onResolvedDependencies(dependencies) {
-					for (const { sourceId, publishedCommit } of dependencies)
-						dependencyPins.push({ sourceId, publishedCommit })
+					for (const { sourceId, publishedCommit, packageName } of dependencies)
+						dependencyPins.push({ sourceId, publishedCommit, packageName })
 				},
 			}),
 		})
@@ -4299,11 +4300,13 @@ class RepoSessionBase extends DurableObject<Env> {
 			ReturnType<typeof writeStagedCheckBundle>
 		>()
 		for (const target of input.targets) {
+			let saving = false
 			try {
 				const bundle = await buildPublishedPackageArtifactTargetBundle({
 					...builders,
 					target,
 				})
+				saving = input.saveStagedBundles === true
 				const stagedBundle = input.saveStagedBundles
 					? await writeStagedCheckBundle({
 							kv: this.env.BUNDLE_ARTIFACTS_KV,
@@ -4327,7 +4330,10 @@ class RepoSessionBase extends DurableObject<Env> {
 				})
 			} catch (error) {
 				dependencyPins.length = 0
-				results.push(artifactBuildCheckTargetFailure(target, error))
+				results.push({
+					...artifactBuildCheckTargetFailure(target, error),
+					...(saving && { retryableStagedWrite: true as const }),
+				})
 			}
 		}
 		const failed = results.filter((result) => !result.ok)
