@@ -26,7 +26,7 @@ import {
 	getPackageCodemodRunById,
 	listPackageCodemodRunItems,
 	listPackageCodemodRuns,
-	markAbandonedPackageCodemodRuns,
+	recoverStalePackageCodemodRuns,
 	updatePackageCodemodRunStatus,
 } from '#worker/package-codemods/ledger.ts'
 import {
@@ -42,11 +42,6 @@ const defaultRunItemsLimit = 50
 
 const maxRunItemsLimit = 200
 
-// Every engine step re-asserts `running` (heartbeat), and a step is a single
-// Workers request, so a `running` run untouched for this long has no caller
-// paging it anymore.
-const staleRunningRunThresholdMs = 60 * 60 * 1000
-
 const packageCodemodRunModes = [
 	'scan',
 	'dry-run',
@@ -54,17 +49,30 @@ const packageCodemodRunModes = [
 	'revert',
 ] as const satisfies ReadonlyArray<PackageCodemodRunMode>
 
+export async function reconcileAdminCodemodHistory(
+	env: Env,
+	input: { email: string; request: Request; path: string },
+) {
+	const runs = await recoverStalePackageCodemodRuns(env.APP_DB, {
+		action: 'abandon',
+	})
+	for (const run of runs) {
+		deferAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'admin',
+			action: 'package_codemod_stale_run_abandon',
+			result: 'success',
+			email: input.email,
+			ip: getRequestIp(input.request) ?? undefined,
+			path: input.path,
+			reason: `run_id=${run.runId};codemod_id=${run.codemodId}`,
+		})
+	}
+}
+
 export async function loadAdminCodemodsData(
 	env: Env,
 ): Promise<AdminCodemodsLoaderData> {
-	// Lazy reconciliation instead of a scheduled sweeper: viewing the admin
-	// history is the moment stale `running` rows would mislead, so mark them
-	// `abandoned` right before listing.
-	await markAbandonedPackageCodemodRuns(env.APP_DB, {
-		updatedBefore: new Date(
-			Date.now() - staleRunningRunThresholdMs,
-		).toISOString(),
-	})
 	const [codemods, runs] = await Promise.all([
 		Promise.resolve(listPackageCodemods()),
 		listPackageCodemodRuns(env.APP_DB, { limit: recentRunsLimit }),

@@ -15,10 +15,10 @@ import { codemodParentFixAt } from './kody-commit.ts'
 import {
 	createPackageCodemodRun,
 	insertPackageCodemodRunItem,
+	packageHistoryRepairId,
 	updatePackageCodemodRunStatus,
 } from './ledger.ts'
 
-const packageHistoryRepairId = 'history-repair'
 const historyRepairBranch = `kody/codemod-${packageHistoryRepairId}`
 
 const historyRepairCommitMessage = [

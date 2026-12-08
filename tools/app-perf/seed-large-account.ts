@@ -424,7 +424,11 @@ function runSql(input: {
 				'--file',
 				file,
 			],
-			{ stdio: 'inherit' },
+			{
+				stdio: 'inherit',
+				// Piped Wrangler output includes a JSON result for every statement.
+				env: { ...process.env, WRANGLER_LOG: 'warn' },
+			},
 		)
 		if (result.status !== 0)
 			throw new Error(`wrangler d1 execute ${input.binding} failed`)

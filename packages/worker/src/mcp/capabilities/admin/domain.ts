@@ -50,6 +50,10 @@ import { adminIncidentAudienceResolveCapability } from './admin-incident-audienc
 import { adminIncidentEmailSendCapability } from './admin-incident-email-send.ts'
 import { adminRepoPushQueueCostCapability } from './admin-repo-push-queue-cost.ts'
 import { adminPackageAppHostMigrationOwnerNoticeCapability } from './admin-package-app-host-migration-owner-notice.ts'
+import {
+	adminCodemodStaleRunListCapability,
+	adminCodemodStaleRunRecoverCapability,
+} from './admin-codemod-stale-run.ts'
 import { adminPackageCodemodApplyCapability } from './admin-package-codemod-apply.ts'
 import { adminPackageCodemodDryRunCapability } from './admin-package-codemod-dry-run.ts'
 import { adminPackageCodemodKodyCommitReportCapability } from './admin-package-codemod-kody-commit-report.ts'
@@ -264,6 +268,8 @@ export const adminDomain = defineDomain({
 		adminPackageCodemodDryRunCapability,
 		adminPackageCodemodApplyCapability,
 		adminPackageCodemodRevertCapability,
+		adminCodemodStaleRunListCapability,
+		adminCodemodStaleRunRecoverCapability,
 		adminPackageCodemodKodyCommitReportCapability,
 		adminPackageHistoryRepairCapability,
 		adminPackageCodemodOwnerNoticeCapability,
