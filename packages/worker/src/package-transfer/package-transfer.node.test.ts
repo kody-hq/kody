@@ -571,6 +571,51 @@ test('a repoint verifies destination and same-batch emitters but rejects a stayi
 	).toMatchObject([{ code: 'event_edge_broken' }])
 
 	const verified = (await review([pkgA])).verified
+	const emailTopic = 'email.message.received'
+	servingSubscriptions.set('src-alpha', {
+		[fromTopic]: { handler: 'receive.ts' },
+		[emailTopic]: { handler: 'email.ts' },
+	})
+	const insertEmailRule = sqlite.prepare(
+		`INSERT INTO enablements (
+			id, org_id, package_id, trigger_kind, trigger_name, instance_id,
+			enabler_user_id, state, origin, enabled_at, updated_at, sender_kind, sender_value
+		) VALUES (?, ?, ?, 'subscription', ?, ?, 'person-brad', 'on', 'enabled', ?, ?, 'address', ?)`,
+	)
+	insertEmailRule.run(
+		'email-one',
+		src,
+		pkgA,
+		emailTopic,
+		pkgA,
+		now,
+		now,
+		'one@example.test',
+	)
+	insertEmailRule.run(
+		'email-two',
+		src,
+		pkgA,
+		emailTopic,
+		pkgA,
+		now,
+		now,
+		'two@example.test',
+	)
+	const emailRepoint = await review([pkgA], {
+		packageId: pkgA,
+		fromTopic: emailTopic,
+		toTopic,
+		emitterPackageId: pkgB,
+	})
+	expect(emailRepoint.verified).toEqual([])
+	expect(emailRepoint.blockers).toMatchObject([
+		{
+			code: 'event_edge_broken',
+			message:
+				'Inbound-email subscriptions cannot be repointed because their sender rules do not apply to package events.',
+		},
+	])
 	const insertEnablement = sqlite.prepare(
 		`INSERT INTO enablements (
 			id, org_id, package_id, trigger_kind, trigger_name, instance_id,

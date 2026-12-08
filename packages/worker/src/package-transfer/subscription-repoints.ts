@@ -1,4 +1,5 @@
 import { mapWithConcurrency } from '#worker/concurrency.ts'
+import { isInboundEmailApprovalTopic } from '#universal/credential-contracts.ts'
 import type { OrgTransferPlan } from '#worker/org-transfer/plan.ts'
 import { loadServingPackageManifestBySourceId } from '#worker/package-registry/source.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
@@ -92,10 +93,11 @@ export async function reviewSubscriptionRepoints(input: {
 		const related = repoints.filter(
 			(candidate) => candidate.packageId === row.packageId,
 		)
-		const reason =
-			!moved.has(row.packageId) ||
-			!subscriber ||
-			!Object.hasOwn(subscriber, row.fromTopic)
+		const reason = isInboundEmailApprovalTopic(row.fromTopic)
+			? 'Inbound-email subscriptions cannot be repointed because their sender rules do not apply to package events.'
+			: !moved.has(row.packageId) ||
+				  !subscriber ||
+				  !Object.hasOwn(subscriber, row.fromTopic)
 				? 'The subscription is not declared by a moving package.'
 				: Object.hasOwn(subscriber, row.toTopic) ||
 					  existingTopics.has(JSON.stringify([row.packageId, row.toTopic])) ||

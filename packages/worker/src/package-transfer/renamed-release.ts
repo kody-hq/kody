@@ -1,5 +1,9 @@
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import { collectModuleImportNodes } from '#worker/package-runtime/import-specifiers.ts'
+import {
+	collectEventDispatchEdits,
+	UnverifiedTransferEventDispatch,
+} from './rewrite-event-dispatch.ts'
 import { transferTopic } from './subscription-repoints.ts'
 
 export async function rewriteTransferRelease(input: {
@@ -32,12 +36,16 @@ export async function rewriteTransferRelease(input: {
 			]),
 		)
 	}
+	const dispatchTopics = new Map<string, string>()
+	const requiredTopics = new Set(input.requiredEmittedTopics)
 	if (manifest.kody?.emits) {
 		manifest.kody.emits = Object.fromEntries(
-			Object.entries(manifest.kody.emits).map(([topic, schema]) => [
-				transferTopic(topic, input.fromSlug, input.toSlug),
-				schema,
-			]),
+			Object.entries(manifest.kody.emits).map(([topic, schema]) => {
+				const target = transferTopic(topic, input.fromSlug, input.toSlug)
+				if (topic !== target && requiredTopics.size)
+					dispatchTopics.set(topic, target)
+				return [target, schema]
+			}),
 		)
 	}
 	for (const [from, to] of input.subscriptions ?? []) {
@@ -59,32 +67,52 @@ export async function rewriteTransferRelease(input: {
 	}
 	const files = { ...input.files }
 	const edits = [input.manifestPath]
+	const verifiedTopics = new Set<string>()
 	files[input.manifestPath] = `${JSON.stringify(manifest, null, '\t')}\n`
 	for (const [path, original] of Object.entries(input.files)) {
-		if (!/\.[cm]?[jt]sx?$/u.test(path) || !original.includes('kody:@')) continue
-		const nodes = await collectModuleImportNodes(original, {
-			includeTypeOnly: true,
-			includeRequire: true,
-			filePath: path,
-		})
-		if (nodes.parseError) throw new Error('Could not parse package imports.')
-		let content = original
-		for (const node of nodes.literalImports.toSorted(
-			(a, b) => b.start - a.start,
-		)) {
+		if (!/\.[cm]?[jt]sx?$/u.test(path)) continue
+		const replacements: Array<{ start: number; end: number; value: string }> =
+			[]
+		if (dispatchTopics.size)
+			for (const edit of await collectEventDispatchEdits(
+				original,
+				path,
+				dispatchTopics,
+				verifiedTopics,
+			))
+				replacements.push({ ...edit, value: edit.topic })
+		const nodes = original.includes('kody:@')
+			? await collectModuleImportNodes(original, {
+					includeTypeOnly: true,
+					includeRequire: true,
+					filePath: path,
+				})
+			: null
+		if (nodes?.parseError) throw new Error('Could not parse package imports.')
+		for (const node of nodes?.literalImports ?? []) {
 			const match = /^kody:(@[^/]+\/[^/#?]+)(.*)$/u.exec(node.specifier)
 			if (!match) continue
 			const renamed = input.renames.get(match[1]!)
 			if (!renamed) continue
+			replacements.push({
+				start: node.start,
+				end: node.end,
+				value: `kody:${renamed}${match[2]}`,
+			})
+		}
+		let content = original
+		for (const edit of replacements.sort((a, b) => b.start - a.start)) {
 			content =
-				content.slice(0, node.start) +
-				JSON.stringify(`kody:${renamed}${match[2]}`) +
-				content.slice(node.end)
+				content.slice(0, edit.start) +
+				JSON.stringify(edit.value) +
+				content.slice(edit.end)
 		}
 		if (content === original) continue
 		files[path] = content
 		edits.push(path)
 	}
+	if ([...requiredTopics].some((topic) => !verifiedTopics.has(topic)))
+		throw new UnverifiedTransferEventDispatch()
 	return {
 		files,
 		edits,

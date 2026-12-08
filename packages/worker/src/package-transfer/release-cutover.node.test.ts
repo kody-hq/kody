@@ -160,6 +160,12 @@ test('repoints a subscription in a rebuilt manifest without changing its handler
 	}
 	const release = {
 		files: {
+			'emit.js': `import { events as runtimeEvents } from 'kody:runtime'
+export default () => runtimeEvents.dispatch({
+	topic: '@before/demo.updated',
+	payload: { id: 42 },
+})
+`,
 			'package.json': JSON.stringify({
 				name: '@before/demo',
 				version: '0.0.1',
@@ -185,6 +191,54 @@ test('repoints a subscription in a rebuilt manifest without changing its handler
 	expect(rewritten.manifest.kody.subscriptions).toEqual({
 		'@after/source.changed': expect.objectContaining(subscription),
 	})
+	const subscriber = await rewriteTransferRelease({
+		...release,
+		targetName: '@after/subscriber',
+		requiredEmittedTopics: [],
+		subscriptions: new Map([['@before/demo.updated', '@after/demo.updated']]),
+		files: {
+			'package.json': release.files['package.json']
+				.replace('"id":"demo"', '"id":"subscriber"')
+				.replace('@before/source.changed', '@before/demo.updated'),
+		},
+	})
+	const receive = vi.fn()
+	const emit = new Function(
+		'runtimeEvents',
+		rewritten.files['emit.js']!.replace(/^import[^\n]*\n/u, '').replace(
+			'export default',
+			'return',
+		),
+	)({
+		dispatch({ topic, payload }: { topic: string; payload: unknown }) {
+			expect(rewritten.manifest.kody.emits).toHaveProperty([topic])
+			if (
+				subscriber.manifest.kody.subscriptions?.[topic]?.handler ===
+				'./receive.ts'
+			)
+				receive(payload)
+		},
+	})
+	await emit()
+	expect(receive).toHaveBeenCalledExactlyOnceWith({ id: 42 })
+	await expect(
+		rewriteTransferRelease({
+			...release,
+			files: {
+				...release.files,
+				'emit.js': release.files['emit.js'].replace(
+					"topic: '@before/demo.updated'",
+					'topic: chooseTopic()',
+				),
+			},
+		}),
+	).rejects.toThrow('Could not verify dispatch')
+	await expect(
+		rewriteTransferRelease({
+			...release,
+			files: { 'package.json': release.files['package.json'] },
+		}),
+	).rejects.toThrow('Could not verify dispatch')
 	await expect(
 		rewriteTransferRelease({
 			...release,

@@ -34,6 +34,7 @@ import { listPublishedBundleArtifactsBySourceId } from '#worker/repo/published-b
 import { stagePackageTransferCommit } from '#worker/repo/published-source-sync.ts'
 import type { TransferStagingFailure } from './approval-disposition.ts'
 import { rewriteTransferRelease } from './renamed-release.ts'
+import { UnverifiedTransferEventDispatch } from './rewrite-event-dispatch.ts'
 import { StagedTransferCredentialNeedsUnavailable } from './staged-credential-needs.ts'
 
 const transferSnapshotMaxBytes = 8 * 1024 * 1024
@@ -422,6 +423,8 @@ export async function stageRenamedTransferRelease(input: {
 			},
 		}
 	} catch (error) {
+		if (error instanceof UnverifiedTransferEventDispatch)
+			return { failure: 'renamed_source_invalid', message: error.message }
 		if (error instanceof PublishedPayloadLimitError)
 			return {
 				failure: 'published_source_read_failed',
