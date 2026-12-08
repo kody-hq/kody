@@ -9,6 +9,7 @@ import {
 	isolatedArtifactRebuildStagingKeyForUser,
 	isolatedArtifactRebuildStagingKeyPrefix,
 } from './isolated-artifact-rebuild.ts'
+import { runPackageCheckArtifactBuild } from './package-check-artifact-build.ts'
 
 test('staging keys are user-namespaced and ownership-checked', () => {
 	const key = isolatedArtifactRebuildStagingKeyForUser('user-1')
@@ -149,6 +150,100 @@ test('runner touches staging TTL, fans out one target chunk per throwaway DO, an
 	expect(del).toHaveBeenCalledWith(stagingKey)
 	expect(del).toHaveBeenCalledWith(`${stagingKey}:chunk:0`)
 })
+
+test('a singleton build check RPC memory limit is an actionable bundle failure', async () => {
+	const { build, runIsolatedArtifactBuildCheck, target } = buildCheckHarness()
+	runIsolatedArtifactBuildCheck.mockRejectedValueOnce(
+		new Error('Worker has exceeded memory limit.'),
+	)
+
+	const result = await build([target])
+	expect(result).toMatchObject({ kind: 'bundle', ok: false })
+	expect(result.message).toContain('src/index.ts (module)')
+	expect(result.message).toContain('even on its own')
+	expect(result.message).toContain('Split very large entrypoints')
+	expect(result.message).toContain('kody dev check --build local')
+	expect(runIsolatedArtifactBuildCheck).toHaveBeenCalledTimes(1)
+})
+
+test('a build check RPC memory limit in a cause splits the distinct builds', async () => {
+	const { build, runIsolatedArtifactBuildCheck, target } = buildCheckHarness()
+	const other = {
+		...target,
+		entryPoint: 'src/other.ts',
+		artifactName: './other',
+	}
+	runIsolatedArtifactBuildCheck.mockRejectedValueOnce(
+		new Error('RPC failed', {
+			cause: new Error('Worker has exceeded memory limit.'),
+		}),
+	)
+
+	await expect(build([target, other])).resolves.toMatchObject({
+		kind: 'bundle',
+		ok: true,
+	})
+	expect(
+		runIsolatedArtifactBuildCheck.mock.calls.map(
+			([request]) => request.targets,
+		),
+	).toEqual([[target, other], [target], [other]])
+
+	const deployReset = new Error(
+		'Durable Object reset because its code was updated.',
+	)
+	runIsolatedArtifactBuildCheck.mockRejectedValueOnce(deployReset)
+	await expect(build([target])).rejects.toBe(deployReset)
+})
+
+function buildCheckHarness() {
+	const runIsolatedArtifactBuildCheck = vi.fn(
+		async ({
+			targets,
+		}: {
+			targets: Array<PublishedPackageArtifactBuildTarget>
+		}) => ({
+			ok: true,
+			message: 'Built.',
+			results: targets.map((target) => ({
+				target,
+				ok: true,
+				message: 'Built.',
+			})),
+		}),
+	)
+	const { kv } = createMemoryKvNamespace()
+	const runner = createIsolatedArtifactRebuildRunner({
+		REPO_SESSION: {
+			idFromName: (name: string) => ({ name }),
+			get: () => ({ runIsolatedArtifactBuildCheck }),
+		},
+		BUNDLE_ARTIFACTS_KV: kv,
+	} as unknown as Env)
+	if (!runner) throw new Error('expected runner')
+	const target = {
+		kind: 'module',
+		bundleKind: 'module',
+		artifactName: '.',
+		entryPoint: 'src/index.ts',
+	} satisfies PublishedPackageArtifactBuildTarget
+	return {
+		target,
+		runIsolatedArtifactBuildCheck,
+		build: (targets: Array<PublishedPackageArtifactBuildTarget>) =>
+			runPackageCheckArtifactBuild({
+				runner,
+				stagingKey: 'staging-key',
+				manifestContent: JSON.stringify({
+					name: '@example/check',
+					kody: { id: 'check', description: 'Check fixture.' },
+				}),
+				userId: ownerIdFromStored('user-1'),
+				baseUrl: 'https://kody.test',
+				targets,
+			}),
+	}
+}
 
 test('targets that build the same bundle share one isolate chunk', async () => {
 	const { chunkArtifactTargetsPerIsolate, isolatedArtifactRebuildChunkSize } =

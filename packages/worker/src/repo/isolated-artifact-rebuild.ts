@@ -269,7 +269,16 @@ export function createIsolatedArtifactRebuildRunner(
 		try {
 			return await call(stub)
 		} catch (error) {
-			if (isDurableObjectResourceLimitResetError(error)) {
+			if (
+				errorCauseChainIncludes(
+					error,
+					(message) =>
+						isDurableObjectIsolateResourceLimitResetMessage(message) ||
+						/^(?:Error:\s*)?Worker has exceeded memory limit\.?$/.test(
+							message.trim(),
+						),
+				)
+			) {
 				// Several builds shared the isolate: the caller retries them in
 				// smaller batches, so only a lone build reports the limit.
 				const message =
