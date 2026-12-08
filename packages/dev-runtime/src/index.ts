@@ -284,8 +284,6 @@ export class DevPortInUseError extends Error {
 	readonly port: number | null
 	/** Whether a retry can help: false when a saved port is the one taken. */
 	readonly retryable: boolean
-	/** The failed start picked its ports, so a retry may pick new ones. */
-	freshPorts = false
 	constructor(message: string, port: number | null, retryable = true) {
 		super(message)
 		this.name = 'DevPortInUseError'
@@ -744,7 +742,6 @@ const portInUseAttempts = 3
 export async function startDevRuntime(
 	input: StartDevRuntimeInput,
 ): Promise<DevRuntime> {
-	const stateDir = resolve(input.stateDir)
 	for (let attempt = 1; ; attempt++) {
 		try {
 			return await startDevRuntimeOnce(input)
@@ -756,7 +753,6 @@ export async function startDevRuntime(
 			) {
 				throw error
 			}
-			if (error.freshPorts) forgetSavedPorts(stateDir)
 			input.onStatus?.(
 				`A local Kody port was taken while starting${error.port === null ? '' : ` (${error.port})`}; retrying on new ports...`,
 			)
@@ -951,11 +947,18 @@ async function startDevRuntimeOnce(
 			close,
 		}
 	} catch (error) {
-		await close()
+		try {
+			throw classifyStartFailure(error)
+		} finally {
+			await close()
+		}
+	}
+
+	function classifyStartFailure(error: unknown) {
 		if (error instanceof DevPortInUseError) {
 			const find = `find it with \`lsof -nP -iTCP:${error.port} -sTCP:LISTEN\``
 			if (error.port !== null && error.port === input.port) {
-				throw new DevPortInUseError(
+				return new DevPortInUseError(
 					`Port ${error.port}, requested for local Kody, is in use by another process. Stop that process (${find}), or pick another port.\n${error.message}`,
 					error.port,
 					false,
@@ -966,14 +969,15 @@ async function startDevRuntimeOnce(
 				error.port !== null &&
 				Object.values(state.ports).includes(error.port)
 			if (savedPortTaken) {
-				throw new DevPortInUseError(
+				return new DevPortInUseError(
 					`Port ${error.port}, saved for local Kody state at ${stateDir}, is in use by another process. Stop that process (${find}), or delete ${stateDir} to start over on new ports.\n${error.message}`,
 					error.port,
 					false,
 				)
 			}
-			error.freshPorts = fresh
+			// Clear this start's picks while the state claim is still held.
+			if (fresh) forgetSavedPorts(stateDir)
 		}
-		throw error
+		return error
 	}
 }
