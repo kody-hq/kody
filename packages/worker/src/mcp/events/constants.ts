@@ -32,6 +32,7 @@ export const mcpEventDeliveryRetryDelaysMs: ReadonlyArray<number> = [
 ]
 
 export const mcpEventDeliveryConcurrency = 5
+export const mcpEventTeamCandidateLimit = 50
 
 /** Draft error codes (JSON-RPC implementation-defined server range). */
 export const mcpEventsErrorCodes = {

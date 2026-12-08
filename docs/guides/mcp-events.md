@@ -110,7 +110,21 @@ another topic. See
 
 Dispatch stays asynchronous: validate → enqueue on
 `kody-package-events-dispatch` → deliver to package subscribers **and** any
-matching MCP subscriptions for the same user. There is no second dispatch path.
+eligible MCP subscriptions. There is no second dispatch path.
+
+In a personal org, events go to the owner's matching subscriptions. In a team
+org, connect the MCP client to that org and subscribe there. The event goes only
+to subscriptions in that org, and only while the subscriber is still a member,
+the experiment is enabled for them in that org, and their connection can read
+the emitting package. Private packages are not sent to members without read
+access. Existing subscriptions without a team org are not used for team
+delivery; subscribe again in the team org.
+
+A team event considers up to 50 active, verified subscriptions for its topic,
+including those that fail the flag or read check. It checks and delivers up to
+five at a time. If more candidates remain, Kody logs a warning and skips the
+rest for that event. The per-client subscription limit is 100 per person in each
+org.
 
 ## Subscribe and delivery
 

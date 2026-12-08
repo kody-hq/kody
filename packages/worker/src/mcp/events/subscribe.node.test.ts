@@ -70,6 +70,8 @@ function createPrincipal(
 		oauthClientId?: string
 		userId?: string | null
 		profileId?: string
+		personalOrgId?: string
+		orgId?: string
 	} = {},
 ) {
 	const sqlite = new DatabaseSync(':memory:')
@@ -86,11 +88,20 @@ function createPrincipal(
 			source: { kind: 'mcp-oauth' },
 			baseUrl: 'https://kody.example.com',
 			profileId: overrides.profileId,
+			orgBinding: overrides.orgId
+				? {
+						org: { id: ownerIdFromStored(overrides.orgId), slug: 'workspace' },
+						role: 'member',
+					}
+				: undefined,
 			user: userId
 				? {
 						userId: personIdFromStored(userId),
 						email: 'one@example.com',
 						displayName: 'One',
+						...(overrides.personalOrgId
+							? { personalOrgId: ownerIdFromStored(overrides.personalOrgId) }
+							: {}),
 					}
 				: null,
 		}),
@@ -195,6 +206,42 @@ test('refresh reuses verification, regrants the TTL, and reports delivery status
 	)
 	expect(other.id).not.toBe(created.id)
 	expect(callbackRequests).toHaveLength(1)
+})
+
+test('the subscribing org scopes team refresh and unsubscribe without changing personal keys', async () => {
+	const { env, principal } = createPrincipal({ personalOrgId: 'personal-org' })
+	const { user } = principal.callerContext
+	function inOrg(orgId: string): McpEventsPrincipal {
+		return {
+			...principal,
+			callerContext: createMcpCallerContext({
+				user,
+				source: { kind: 'mcp-oauth' },
+				baseUrl: principal.callerContext.baseUrl,
+				orgBinding: {
+					org: { id: ownerIdFromStored(orgId), slug: orgId },
+					role: 'member',
+				},
+			}),
+		}
+	}
+	const personal = await subscribeMcpEvent(inOrg('personal-org'), params(), now)
+	const team = await subscribeMcpEvent(inOrg('team-one'), params(), now)
+	const other = await subscribeMcpEvent(inOrg('team-two'), params(), now)
+	expect(new Set([personal.id, team.id, other.id]).size).toBe(3)
+	await expect(
+		subscribeMcpEvent(inOrg('team-one'), params(), now),
+	).resolves.toMatchObject({ id: team.id })
+	await unsubscribeMcpEvent(inOrg('team-one'), params())
+	const lookup = (id: string) =>
+		getMcpEventSubscription({
+			db: env.APP_DB,
+			id,
+			userId: ownerIdFromStored('user-1'),
+		})
+	await expect(lookup(team.id)).resolves.toBeNull()
+	await expect(lookup(other.id)).resolves.toMatchObject({ id: other.id })
+	await expect(lookup(personal.id)).resolves.toMatchObject({ id: personal.id })
 })
 
 /**

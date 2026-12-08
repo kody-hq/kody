@@ -5,6 +5,7 @@ import {
 	personalOrgId,
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
+import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import {
 	mcpEventCallbackVerificationTtlMs,
 	mcpEventSubscriptionDefaultTtlMs,
@@ -85,9 +86,14 @@ function grantMcpEventSubscriptionTtlMs(
 	)
 }
 
-export function requireMcpEventsUserId(principal: McpEventsPrincipal): OwnerId {
-	const userId = principal.callerContext.user?.userId
-	if (!userId || !principal.oauthClientId) {
+export function requireMcpEventsSubscriptionScope(
+	principal: McpEventsPrincipal,
+): {
+	userId: OwnerId
+	teamOrgId: OwnerId | null
+} {
+	const { user, request } = principal.callerContext
+	if (!user?.userId || !request || !principal.oauthClientId) {
 		throw new ProtocolError(
 			mcpEventsErrorCodes.forbidden,
 			'Webhook event subscriptions require an authenticated OAuth principal.',
@@ -95,7 +101,11 @@ export function requireMcpEventsUserId(principal: McpEventsPrincipal): OwnerId {
 	}
 	// person-keyed (not personal org): subscription rows key on the OAuth
 	// principal (person id branded as OwnerId), not the personal org.
-	return personalOrgId(userId)
+	return {
+		userId: personalOrgId(user.userId),
+		teamOrgId:
+			request.org.id === personalOrgIdForPerson(user) ? null : request.org.id,
+	}
 }
 
 function invalidParams(message: string): ProtocolError {
@@ -117,7 +127,7 @@ export async function subscribeMcpEvent(
 	params: McpEventsSubscribeParams,
 	now: Date = new Date(),
 ): Promise<McpEventsSubscribeResult> {
-	const userId = requireMcpEventsUserId(principal)
+	const { userId, teamOrgId } = requireMcpEventsSubscriptionScope(principal)
 	const db = principal.env.APP_DB
 	if (params.delivery.mode !== 'webhook') {
 		throw new ProtocolError(mcpEventsErrorCodes.unsupported, 'Unsupported', {
@@ -161,6 +171,7 @@ export async function subscribeMcpEvent(
 
 	const key: McpEventSubscriptionKey = {
 		userId,
+		teamOrgId,
 		oauthClientId: principal.oauthClientId,
 		profileId: principal.callerContext.request?.credential.profileId ?? null,
 		eventName: params.name,
