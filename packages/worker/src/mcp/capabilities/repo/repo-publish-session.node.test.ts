@@ -193,11 +193,11 @@ const finalizationInput = {
 	startedAt: '2026-12-08T03:04:00.000Z',
 }
 
-async function adoptablePublish() {
+async function adoptablePublish(db = {} as D1Database) {
 	resetMocks()
 	const { storage, setAlarm } = finalizationStorage()
 	const { kv } = createMemoryKvNamespace()
-	const env = { APP_DB: {}, BUNDLE_ARTIFACTS_KV: kv } as Env
+	const env = { APP_DB: db, BUNDLE_ARTIFACTS_KV: kv } as Env
 	const close = vi.fn(async () => {})
 	const wake = () => new SessionPublishFinalization(storage, env, close)
 	const source = {
@@ -314,6 +314,69 @@ test.each([true, false])(
 							),
 						},
 			})
+		} finally {
+			vi.useRealTimers()
+		}
+	},
+)
+
+test.each([null, 'commit-new', 'commit-other'])(
+	'adoption only restores metadata when the expected prior revision serves with no competing held revision (%s)',
+	async (held) => {
+		vi.useFakeTimers()
+		try {
+			using sqlite = new DatabaseSync(':memory:')
+			sqlite.exec(entitySourcesTableSql)
+			const { wake, setAlarm, seal, note, input } = await adoptablePublish(
+				createD1FromSqlite(sqlite),
+			)
+			sqlite
+				.prepare(
+					`INSERT INTO entity_sources (id, user_id, entity_kind, entity_id, repo_id, published_commit, serving_commit, created_at, updated_at)
+				VALUES (?, ?, 'package', ?, 'repo-1', 'commit-new', 'commit-old', '2026-11-01', '2026-11-01')`,
+				)
+				.run(input.sourceId, input.userId, input.packageId)
+			const real = await vi.importActual<typeof EntitySourcesModule>(
+				'#worker/repo/entity-sources.ts',
+			)
+			mockModule.getEntitySourceByIdForUser.mockImplementation(
+				real.getEntitySourceByIdForUser,
+			)
+			await seal()
+			note.mockResolvedValue({ found: true })
+			mockModule.rebuildPublishedPackageArtifactsViaRepoSession.mockResolvedValue(
+				{ rebuiltTargetCount: 8 },
+			)
+			mockModule.advanceServingCommit.mockRejectedValue(
+				new Error('Job limit exceeded'),
+			)
+			expect(await wake().adopt(input)).toEqual({ outcome: 'scheduled' })
+			await wake().alarm()
+			await wake().alarm()
+			for (let n = 0; n < 3; n++) {
+				if (n === 2)
+					sqlite.prepare('UPDATE entity_sources SET held_commit = ?').run(held)
+				await vi.advanceTimersByTimeAsync(
+					setAlarm.mock.lastCall![0] - Date.now(),
+				)
+				await wake().alarm()
+			}
+			expect(await wake().status()).toMatchObject({
+				state: 'finalization_failed',
+			})
+			expect(
+				await real.getEntitySourceByIdForUser(createD1FromSqlite(sqlite), {
+					id: input.sourceId,
+					userId: input.userId,
+				}),
+			).toMatchObject({
+				published_commit: held ? 'commit-new' : 'commit-old',
+				serving_commit: 'commit-old',
+				held_commit: held,
+			})
+			expect(mockModule.refreshSavedPackageProjection).toHaveBeenCalledTimes(
+				held ? 0 : 1,
+			)
 		} finally {
 			vi.useRealTimers()
 		}

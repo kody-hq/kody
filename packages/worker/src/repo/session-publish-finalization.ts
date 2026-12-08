@@ -310,7 +310,13 @@ export class SessionPublishFinalization {
 			} else if (priorAttempts >= maxWaveAttempts) {
 				error = reconcile
 					? adopted
-						? 'Serving or job reconciliation failed after three attempts. Inspect the serving revision and job bindings.'
+						? alreadyPromoted
+							? 'Serving or job reconciliation failed after three attempts. Inspect the serving revision and job bindings.'
+							: await this.fail(
+									claimed,
+									baseUrl,
+									'Serving promotion failed after three attempts.',
+								)
 						: 'The revision was promoted, but post-build finalization did not complete.'
 					: await this.fail(
 							claimed,
@@ -452,6 +458,9 @@ export class SessionPublishFinalization {
 				sourceId: record.sourceId,
 				failedCommit: record.commit,
 				clearSealOnlyAfterRestore: true,
+				...(record.expectedPriorServingCommit !== undefined && {
+					expectedServingCommit: record.expectedPriorServingCommit,
+				}),
 				sentryScope: 'repoPublishSession.restore-after-rebuild-failure',
 			})
 			if (result.status === 'restored') {
