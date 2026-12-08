@@ -205,13 +205,18 @@ export async function openVisitorGithub() {
 	expect(typecheck).toMatchObject({ kind: 'typecheck', ok: true })
 })
 
-test('publish typecheck includes visitor consent helpers on the default runtime', async () => {
+test('publish typecheck treats default runtime visitor consent helpers as optional', async () => {
 	const typecheck = await runTypecheck({
 		'package.json': createManifest({}),
 		'tsconfig.json': packageTsconfig,
 		'src/index.ts': `import runtime from 'kody:runtime'
 export default function canRead(request: Request): boolean {
-  return runtime.hasScope(request, 'app:read') && runtime.hasVisitorCredential(request, 'github')
+  // @ts-expect-error The helper is not available in every runtime.
+  runtime.hasScope(request, 'app:read')
+  // @ts-expect-error The helper is not available in every runtime.
+  runtime.hasVisitorCredential(request, 'github')
+  return runtime.hasScope?.(request, 'app:read') === true &&
+    runtime.hasVisitorCredential?.(request, 'github') === true
 }
 `,
 	})
