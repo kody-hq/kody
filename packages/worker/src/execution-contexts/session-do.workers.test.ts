@@ -459,7 +459,15 @@ test('two-phase dispatch: accept, commit, result, then per-hop authorization end
 			...call,
 			signature: { ec: ecid, ts, n: n2, s: s2 },
 		}),
-	).toEqual({ ok: false, code: 'lease_ended' })
+	).toEqual({
+		ok: false,
+		code: 'lease_ended',
+		owner: {
+			runId: 'run_a',
+			requesterId: 'user_requester',
+			orgId: lease(ecid, 'run_a').orgId,
+		},
+	})
 	await stub.revoke({ reason: 'test' })
 	const n3 = crypto.randomUUID().replaceAll('-', '')
 	const s3 = await signDetached({
@@ -1401,6 +1409,13 @@ test('history keeps a failure reason and error summary for failed, cancelled and
 			runId: 'run_failed',
 			requesterUserId: 'user_someone_else',
 			orgId: 'org_test',
+		}),
+	).toBeNull()
+	expect(
+		await stub.getStartedRun({
+			runId: 'run_failed',
+			requesterUserId: 'user_requester',
+			orgId: 'org_other',
 		}),
 	).toBeNull()
 }, 60_000)

@@ -1,7 +1,10 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { clearPublishedPublishChecksVersion } from '#worker/package-runtime/published-runtime-artifacts.ts'
-import { refreshSavedPackageProjection } from '#worker/package-registry/service.ts'
+import {
+	PackageProjectionSupersededError,
+	refreshSavedPackageProjection,
+} from '#worker/package-registry/service.ts'
 import {
 	getEntitySourceByIdForUser,
 	revertEntitySourcePublishedCommit,
@@ -30,33 +33,65 @@ export async function settleFailedPublishRebuild(input: {
 	sourceId: string
 	failedCommit: string
 	sentryScope: string
+	clearSealOnlyAfterRestore?: boolean
+	expectedServingCommit?: string
+	expectedPublishedAttempt?: number
 }): Promise<
 	| { status: 'restored'; commit: string }
 	| { status: 'superseded' | 'unchanged' }
 > {
-	await clearPublishedPublishChecksVersion({
-		env: input.env,
-		sourceId: input.sourceId,
-		publishedCommit: input.failedCommit,
-	})
+	const clearSeal = () =>
+		clearPublishedPublishChecksVersion({
+			env: input.env,
+			sourceId: input.sourceId,
+			publishedCommit: input.failedCommit,
+		})
+	if (!input.clearSealOnlyAfterRestore) await clearSeal()
 	const sourceKey = { id: input.sourceId, userId: input.ownerUserId }
 	let restoredCommit = await revertEntitySourcePublishedCommit(
 		input.env.APP_DB,
-		{ ...sourceKey, failedCommit: input.failedCommit },
+		{
+			...sourceKey,
+			failedCommit: input.failedCommit,
+			expectedServingCommit: input.expectedServingCommit,
+			expectedPublishedAttempt: input.expectedPublishedAttempt,
+		},
 	)
+	if (restoredCommit && input.clearSealOnlyAfterRestore) await clearSeal()
 	if (!restoredCommit) {
 		const current = await getEntitySourceByIdForUser(
 			input.env.APP_DB,
 			sourceKey,
 		)
-		if (current?.published_commit === input.failedCommit) {
-			return { status: 'unchanged' }
+		if (input.expectedServingCommit !== undefined) {
+			if (
+				input.expectedPublishedAttempt === undefined ||
+				current?.published_attempt !== input.expectedPublishedAttempt ||
+				current.published_commit !== input.expectedServingCommit ||
+				current.serving_commit !== input.expectedServingCommit ||
+				current.held_commit !== null
+			)
+				return { status: 'unchanged' }
+			restoredCommit = input.expectedServingCommit
+			if (input.clearSealOnlyAfterRestore) await clearSeal()
+		} else {
+			if (
+				input.clearSealOnlyAfterRestore &&
+				current?.published_commit !== input.failedCommit &&
+				current?.serving_commit !== input.failedCommit &&
+				current?.held_commit !== input.failedCommit
+			) {
+				await clearSeal()
+			}
+			if (current?.published_commit === input.failedCommit) {
+				return { status: 'unchanged' }
+			}
+			const builtCommit = current?.held_commit ?? current?.serving_commit
+			if (!builtCommit || current?.published_commit !== builtCommit) {
+				return { status: 'superseded' }
+			}
+			restoredCommit = builtCommit
 		}
-		const builtCommit = current?.held_commit ?? current?.serving_commit
-		if (!builtCommit || current?.published_commit !== builtCommit) {
-			return { status: 'superseded' }
-		}
-		restoredCommit = builtCommit
 	}
 	try {
 		await refreshSavedPackageProjection({
@@ -66,9 +101,20 @@ export async function settleFailedPublishRebuild(input: {
 			packageId: input.packageId,
 			sourceId: input.sourceId,
 			rebuildArtifacts: false,
+			...(input.expectedPublishedAttempt !== undefined && {
+				expectedServingRevision: {
+					commit: restoredCommit,
+					attempt: input.expectedPublishedAttempt,
+				},
+			}),
 			audit: null,
 		})
 	} catch (error) {
+		if (
+			input.expectedPublishedAttempt !== undefined &&
+			error instanceof PackageProjectionSupersededError
+		)
+			return { status: 'superseded' }
 		Sentry.captureException(error, {
 			tags: { scope: input.sentryScope },
 			extra: {

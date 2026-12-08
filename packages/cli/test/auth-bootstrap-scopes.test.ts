@@ -36,6 +36,10 @@ const loginScopesMcpUrl = 'https://login-scopes.test/mcp'
 function clearSavedCredentials() {
 	for (const mcpUrl of [scopesMcpUrl, loginScopesMcpUrl]) {
 		for (let i = 0; i < 5; i++) {
+			if (!deleteCredentials(mcpUrl, undefined, undefined, { apiUrl }).deleted)
+				break
+		}
+		for (let i = 0; i < 5; i++) {
 			if (!deleteCredentials(mcpUrl).deleted) break
 		}
 	}
@@ -161,8 +165,9 @@ function saveLogin(mcpUrl: string) {
 			tokenType: 'bearer',
 			expiresAt: Date.now() + 120_000,
 			scope: 'org:execute package:read package:write',
+			apiUrl,
 		},
-		createFileBackend(fileStorePath(mcpUrl)),
+		createFileBackend(fileStorePath(mcpUrl, undefined, apiUrl)),
 	)
 }
 
@@ -387,7 +392,10 @@ test('auth bootstrap --scopes with a kody login session mints through the Open A
 			})
 			assert.equal(loadStoredApiToken(apiUrl), null)
 			// The wider token replaces the login it was minted from.
-			assert.equal(loadCredentials(mcpUrl)?.accessToken, redeemedToken)
+			assert.equal(
+				loadCredentials(mcpUrl, undefined, undefined, { apiUrl })?.accessToken,
+				redeemedToken,
+			)
 			assert.doesNotMatch(result.stdout, /kody_at_|kody_bc_/)
 		},
 	)

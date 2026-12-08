@@ -410,6 +410,8 @@ export async function revertEntitySourcePublishedCommit(
 		id: string
 		userId: OwnerId
 		failedCommit: string
+		expectedServingCommit?: string
+		expectedPublishedAttempt?: number
 	},
 ): Promise<string | null> {
 	const row = await runD1WithRetry(() =>
@@ -421,6 +423,8 @@ export async function revertEntitySourcePublishedCommit(
 				AND COALESCE(held_commit, serving_commit) IS NOT NULL
 				AND serving_commit IS NOT published_commit
 				AND held_commit IS NOT published_commit
+				AND (? IS NULL OR (serving_commit = ? AND held_commit IS NULL))
+				AND (? IS NULL OR published_attempt = ?)
 			RETURNING published_commit`,
 			)
 			.bind(
@@ -428,6 +432,10 @@ export async function revertEntitySourcePublishedCommit(
 				input.id,
 				input.userId,
 				input.failedCommit,
+				input.expectedServingCommit ?? null,
+				input.expectedServingCommit ?? null,
+				input.expectedPublishedAttempt ?? null,
+				input.expectedPublishedAttempt ?? null,
 			)
 			.first<{ published_commit: string }>(),
 	)

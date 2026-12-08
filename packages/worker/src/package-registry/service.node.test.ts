@@ -1,3 +1,4 @@
+import { DatabaseSync } from 'node:sqlite'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import {
@@ -15,6 +16,8 @@ import {
 	mockLiveSeatCountRow,
 } from '#worker/test-support/live-seat-count-query.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { entitySourcesTableSql } from '#worker/repo/entity-sources-test-schema.ts'
 
 const { mockModule, pickMocks } = vi.hoisted(() => {
 	const mockModule = {
@@ -287,6 +290,63 @@ function refresh(env: Env, overrides: Record<string, unknown> = {}) {
 		audit: null,
 	})
 }
+
+test('a resumed rollback cannot overwrite a newer publish after loading the old manifest', async () => {
+	setupDefaultMocks()
+	using sqlite = new DatabaseSync(':memory:')
+	sqlite.exec(entitySourcesTableSql)
+	sqlite.exec(`
+		CREATE TABLE saved_packages (
+			id TEXT PRIMARY KEY, user_id TEXT, source_id TEXT, name TEXT, kody_id TEXT,
+			description TEXT, tags_json TEXT, search_text TEXT, has_app INTEGER,
+			has_skills INTEGER, updated_at TEXT, deleted_at TEXT
+		);
+		INSERT INTO entity_sources (
+			id, user_id, entity_kind, entity_id, repo_id, published_commit, serving_commit,
+			published_attempt, created_at, updated_at
+		) VALUES ('source-1', 'user-1', 'package', 'package-1', 'repo-1', 'old', 'old', 5, '', '');
+		INSERT INTO saved_packages (id, user_id, source_id, description, has_app)
+		VALUES ('package-1', 'user-1', 'source-1', 'Old package', 0);
+	`)
+	const { updateSavedPackage } =
+		await vi.importActual<typeof import('./repo.ts')>('./repo.ts')
+	const db = createD1FromSqlite(sqlite)
+	mockModule.updateSavedPackage.mockImplementationOnce(async (_db, input) => {
+		sqlite.exec(`
+			UPDATE entity_sources SET published_commit = 'new', serving_commit = 'new', published_attempt = 6;
+			UPDATE saved_packages SET description = 'New package', has_app = 1;
+		`)
+		return await updateSavedPackage(db, input)
+	})
+	mockModule.getSavedPackageById.mockResolvedValueOnce(savedPackageRecord())
+	mockModule.loadPackageManifestBySourceId.mockResolvedValueOnce({
+		source: {
+			id: 'source-1',
+			published_commit: 'old',
+			serving_commit: 'old',
+			held_commit: null,
+			published_attempt: 5,
+		},
+		manifest: shadeManifest(),
+	})
+	await expect(
+		refresh(createEnv(), {
+			rebuildArtifacts: false,
+			expectedServingRevision: { commit: 'old', attempt: 5 },
+		}),
+	).rejects.toThrow(
+		'The restored publish no longer owns the package projection.',
+	)
+	expect(
+		sqlite.prepare('SELECT description, has_app FROM saved_packages').get(),
+	).toMatchObject({
+		description: 'New package',
+		has_app: 1,
+	})
+	expect(
+		mockModule.scheduleSavedPackageSearchIndexUpsert,
+	).not.toHaveBeenCalled()
+})
 
 function mockPackageRow(id = 'package-1', sourceId = 'source-1') {
 	mockModule.getSavedPackageById.mockResolvedValue({

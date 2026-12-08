@@ -12,6 +12,7 @@ import {
 	type OrgTransferScope,
 } from '#worker/org-transfer/apply.ts'
 import { defaultOrgTransferEffects } from '#worker/org-transfer/effects.ts'
+import type { EnablementTransferMode } from '#worker/org-transfer/plan.ts'
 import type { OrgTransferFinding } from '#worker/org-transfer/findings.ts'
 import {
 	reviewSubscriptionRepoints,
@@ -180,6 +181,9 @@ export function buildPackageTransferStatements(input: {
 					) THEN json('destination emitter changed during transfer') END`,
 				)
 				.bind(row.emitterPackageId, input.toOrgId, row.emitterCommit),
+		)
+		if (details.enablements_mode === 'leave') continue
+		statements.push(
 			db
 				.prepare(
 					`UPDATE enablements SET trigger_name = ?, updated_at = ?
@@ -262,6 +266,7 @@ export function packageTransferScope(input: {
 	/** Credentials to move in the same batch (adminCredentialTransfer). */
 	credentialIds?: Array<string>
 	subscriptionRepoints?: ReadonlyArray<SubscriptionRepoint>
+	enablements?: EnablementTransferMode
 	transferId: string
 	nowMs?: () => number
 	/** Replaces the whole-source credential-use gate (the apply workflow's recheck). */
@@ -271,6 +276,7 @@ export function packageTransferScope(input: {
 	const packageIds = new Set(input.packageIds)
 	const credentialIds = new Set(input.credentialIds ?? [])
 	return {
+		enablementMode: input.enablements,
 		loadSnapshot: ({ from, to, actorUserId }) =>
 			loadPackageTransferSnapshot({
 				env,
@@ -287,7 +293,7 @@ export function packageTransferScope(input: {
 			const [credentialMappings, ownerRedirects, follows] = await Promise.all([
 				selectedIdRows<Record<string, unknown> & ScanMappingRow>(
 					env.APP_DB,
-					`SELECT m.package_id, m.need_key, m.credential_ids_json,
+					`SELECT m.package_id, m.need_key, m.credential_ids_json, m.enablement_id,
 					    s.id AS source_id, COALESCE(s.serving_commit, s.published_commit) AS needs_commit
 					 FROM credential_mappings m
 					 LEFT JOIN saved_packages p ON p.id = m.package_id AND p.user_id = m.org_id
@@ -372,13 +378,16 @@ export function packageTransferScope(input: {
 				packageIds,
 				emittedTopics,
 				subscriptionRepoints: repoints?.verified,
-				sourceEmitters: await identifySourceEmitters({
-					env,
-					baseUrl: input.baseUrl,
-					snapshot,
-					packageIds,
-					emittedTopics,
-				}),
+				sourceEmitters:
+					plan.enablementMode === 'move'
+						? await identifySourceEmitters({
+								env,
+								baseUrl: input.baseUrl,
+								snapshot,
+								packageIds,
+								emittedTopics,
+							})
+						: undefined,
 				firstParty: {
 					from: firstParty.has(plan.from.id),
 					to: firstParty.has(plan.to.id),
@@ -618,6 +627,7 @@ type PackageTransferInput = {
 	/** Credentials to move in the same batch (adminCredentialTransfer). */
 	credentialIds?: Array<string>
 	subscriptionRepoints?: ReadonlyArray<SubscriptionRepoint>
+	enablements?: EnablementTransferMode
 	mode: OrgTransferMode
 	expectedFingerprint?: string
 	/** `next_cursor` from an earlier dry run's source reference scan. */
@@ -683,6 +693,7 @@ async function runPackageTransferPlan(
 			packageIds: input.packageIds,
 			credentialIds: input.credentialIds,
 			subscriptionRepoints: input.subscriptionRepoints,
+			enablements: input.enablements,
 			transferId,
 			applyGate: input.applyGate,
 		}),

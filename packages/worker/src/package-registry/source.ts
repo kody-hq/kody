@@ -38,7 +38,7 @@ export type LoadedPackageManifest = {
 const packageSourceCache = new PromiseLruCache<LoadedPackageSource>({
 	byteBudget: packageArtifactCacheBudget,
 })
-const packageManifestCache = new PromiseLruCache<LoadedPackageManifest>()
+const packageManifestCache = new PromiseLruCache<AuthoredPackageJson>()
 
 function deepFreeze<T>(value: T, seen = new WeakSet<object>()): T {
 	if (value && typeof value === 'object') {
@@ -439,37 +439,17 @@ export async function loadPackageManifestForSource(input: {
 		userId: input.userId,
 		source,
 	})
-	if (!cacheKey) {
+	const loadManifest = async () => {
 		const published = await loadPublishedEntityManifest({
 			env: input.env,
 			userId: input.userId,
 			sourceId: source.id,
 			source,
 		})
-		return Object.freeze({
-			source,
-			manifest: parsePackageManifest({
-				source,
-				content: published.content,
-			}),
-		}) as LoadedPackageManifest
+		return parsePackageManifest({ source, content: published.content })
 	}
-	return await packageManifestCache.getOrCreate({
-		cacheKey,
-		create: async () => {
-			const published = await loadPublishedEntityManifest({
-				env: input.env,
-				userId: input.userId,
-				sourceId: source.id,
-				source,
-			})
-			return Object.freeze({
-				source,
-				manifest: parsePackageManifest({
-					source,
-					content: published.content,
-				}),
-			}) as LoadedPackageManifest
-		},
-	})
+	const manifest = cacheKey
+		? await packageManifestCache.getOrCreate({ cacheKey, create: loadManifest })
+		: await loadManifest()
+	return Object.freeze({ source, manifest })
 }

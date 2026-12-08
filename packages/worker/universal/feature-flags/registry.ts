@@ -89,6 +89,14 @@ export type FeatureFlagDefinition = FeatureFlagLifecycle & {
 
 export const featureFlagDefinitions = [
 	{
+		key: 'run-worker-logs',
+		removeWhen:
+			'Scoped Worker hop diagnostics are available to all org members.',
+		defaultEnabled: false,
+		description:
+			'Read-only Worker hop diagnostics for execution-context runs the caller started. Off by default for a controlled rollout to ship agents.',
+	},
+	{
 		key: 'files-workspace',
 		removeWhen:
 			'Workspace Files is on for everyone; delete the flag and gate sites.',

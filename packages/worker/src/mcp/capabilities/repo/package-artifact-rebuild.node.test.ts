@@ -182,6 +182,7 @@ function rebuild(
 		}
 		publishedCommit?: string
 		force?: boolean
+		signal?: AbortSignal
 		targets?: Array<Target>
 	} = {},
 ) {
@@ -322,6 +323,34 @@ test('isolated rebuild skips already-built or unchanged targets and does not sta
 	})
 	expect(mockModule.stagePublishedPackageArtifactRebuild).not.toHaveBeenCalled()
 })
+
+test.each([true, false])(
+	'an aborted rebuild stops filtering and reusing targets (isolated: %s)',
+	async (isolated) => {
+		const { run } = setup({ targets: sampleTargets, isolated })
+		const controller = new AbortController()
+		const reason = new Error('wave cancelled')
+		mockModule.reusePublishedPackageArtifactIfUnchanged.mockImplementationOnce(
+			async ({ signal }) => {
+				expect(signal).toBe(controller.signal)
+				controller.abort(reason)
+				return true
+			},
+		)
+		await expect(rebuild({ signal: controller.signal })).rejects.toBe(reason)
+		expect(
+			mockModule.isPublishedPackageArtifactBuiltForCommit,
+		).toHaveBeenCalledTimes(1)
+		expect(
+			mockModule.reusePublishedPackageArtifactIfUnchanged,
+		).toHaveBeenCalledTimes(1)
+		expect(
+			mockModule.stagePublishedPackageArtifactRebuild,
+		).not.toHaveBeenCalled()
+		expect(mockModule.rebuildPublishedPackageArtifact).not.toHaveBeenCalled()
+		expect(run).not.toHaveBeenCalled()
+	},
+)
 
 test('a package with many exports loads current artifacts in bounded passes, not all at once', async () => {
 	// A large package (kody-factory has 150 artifact targets) used to hydrate

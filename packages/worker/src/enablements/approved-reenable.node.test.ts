@@ -857,54 +857,81 @@ test('a webhook with no approval on record needs Approve, and turning it off rec
 	)
 })
 
-test('an unchanged email sender rule comes back on', async () => {
-	const t = await setup()
-	const { manifest } = await mocks.loadPackageManifestBySourceId()
-	mocks.loadPackageManifestBySourceId.mockResolvedValue({
-		manifest: {
-			...manifest,
-			kody: {
-				...manifest.kody,
-				subscriptions: {
-					...manifest.kody.subscriptions,
-					[emailTopic]: { handler: './src/h.ts' },
+test.each([
+	{ scenario: 'still in its org', moves: false },
+	{ scenario: 'moved after its approval check', moves: true },
+])(
+	're-enabling an unchanged email sender rule with its package $scenario',
+	async ({ moves }) => {
+		const t = await setup()
+		const { manifest } = await mocks.loadPackageManifestBySourceId()
+		mocks.loadPackageManifestBySourceId.mockResolvedValue({
+			manifest: {
+				...manifest,
+				kody: {
+					...manifest.kody,
+					subscriptions: {
+						...manifest.kody.subscriptions,
+						[emailTopic]: { handler: './src/h.ts' },
+					},
 				},
 			},
-		},
-	})
-	const rule = await insertEnablement({
-		db: t.db,
-		enablement: {
-			orgId: t.acmeId,
-			packageId: t.savedPackage.id,
-			triggerKind: 'subscription',
-			triggerName: emailTopic,
-			instanceId: t.savedPackage.id,
-			enablerUserId: String(t.people.ann.personId),
-			origin: 'enabled',
-			senderKind: 'member',
-			senderValue: String(t.people.ann.personId),
-		},
-	})
-	await recordEnablementApproval({
-		env: t.env,
-		baseUrl,
-		request: t.annAs(),
-		savedPackage: t.savedPackage,
-		enablement: rule,
-	})
-	await t.disable(rule.id)
-	expect(
-		await enableTriggerForCaller({
+		})
+		const rule = await insertEnablement({
+			db: t.db,
+			enablement: {
+				orgId: t.acmeId,
+				packageId: t.savedPackage.id,
+				triggerKind: 'subscription',
+				triggerName: emailTopic,
+				instanceId: t.savedPackage.id,
+				enablerUserId: String(t.people.ann.personId),
+				origin: 'enabled',
+				senderKind: 'member',
+				senderValue: String(t.people.ann.personId),
+			},
+		})
+		await recordEnablementApproval({
+			env: t.env,
+			baseUrl,
+			request: t.annAs(),
+			savedPackage: t.savedPackage,
+			enablement: rule,
+		})
+		await t.disable(rule.id)
+		if (moves) {
+			const originalBatch = t.db.batch.bind(t.db)
+			vi.spyOn(t.db, 'batch').mockImplementationOnce(async (statements) => {
+				const moved = await t.db
+					.prepare('UPDATE saved_packages SET user_id = ? WHERE id = ?')
+					.bind(t.people.bea.stableUserId, t.savedPackage.id)
+					.run()
+				expect(moved.meta.changes).toBe(1)
+				return originalBatch(statements)
+			})
+		}
+		const reenabled = enableTriggerForCaller({
 			env: t.env,
 			baseUrl,
 			request: t.annAs(),
 			packageIdOrKodyId: t.savedPackage.id,
 			kind: 'subscription',
 			name: emailTopic,
-		}),
-	).toMatchObject({ id: rule.id, state: 'on', senderKind: 'member' })
-})
+		})
+		if (moves) {
+			await expect(reenabled).rejects.toThrow(
+				'The package or enablement changed while it was being turned back on.',
+			)
+			expect(await t.state(rule.id)).toMatchObject({ state: 'off' })
+		} else {
+			expect(await reenabled).toMatchObject({
+				id: rule.id,
+				state: 'on',
+				senderKind: 'member',
+			})
+		}
+	},
+)
 
 test('a live sender rule does not stop another approved sender rule coming back on', async () => {
 	const t = await setup()

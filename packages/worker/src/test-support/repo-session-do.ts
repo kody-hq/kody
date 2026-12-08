@@ -190,7 +190,7 @@ export const repoSessionMockModule = (() => {
 		updateRepoSession: vi.fn(
 			async (
 				..._args: Parameters<typeof repoSessionsModule.updateRepoSession>
-			) => undefined,
+			) => true,
 		),
 		updateEntitySource: vi.fn(
 			async (
@@ -475,6 +475,7 @@ export function createDurableObjectState() {
 			deleteAll: vi.fn(async () => {
 				storageState.clear()
 			}),
+			deleteAlarm: vi.fn(async () => {}),
 			sync: vi.fn(async () => undefined),
 		},
 		waitUntil: vi.fn(),

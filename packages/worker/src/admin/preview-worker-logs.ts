@@ -1,4 +1,10 @@
-import { CloudflareRestClient } from '#mcp/cloudflare/cloudflare-rest-client.ts'
+import {
+	asRecord,
+	queryWorkerObservability,
+	workerObservabilityTokenMissing,
+	type WorkerObservabilityEnv,
+	type WorkerObservabilityFilter,
+} from '#mcp/cloudflare/worker-observability.ts'
 
 export const previewWorkerScriptNamePattern = /^kody-pr-\d+$/
 
@@ -14,7 +20,7 @@ export const previewWorkerLogsMessageContainsMaxLength = 200
 const maxEventMessageLength = 2_000
 
 export const previewWorkerLogsNotConfiguredError =
-	'not configured: needs CLOUDFLARE_OBSERVABILITY_READ_TOKEN (Account > Workers Observability: Read)'
+	workerObservabilityTokenMissing
 
 export const previewWorkerLogLevels = [
 	'debug',
@@ -72,11 +78,6 @@ function clampBoundedInt(
 	return resolved
 }
 
-function asRecord(value: unknown): Record<string, unknown> | null {
-	if (!value || typeof value !== 'object' || Array.isArray(value)) return null
-	return value as Record<string, unknown>
-}
-
 function asString(value: unknown): string | null {
 	return typeof value === 'string' && value.length > 0 ? value : null
 }
@@ -129,14 +130,6 @@ function normalizeObservabilityEvent(raw: unknown): PreviewWorkerLogEvent {
 	}
 }
 
-function extractRawEvents(body: unknown): Array<unknown> {
-	const root = asRecord(body)
-	const result = asRecord(root?.result)
-	const eventsContainer = asRecord(result?.events)
-	if (Array.isArray(eventsContainer?.events)) return eventsContainer.events
-	return []
-}
-
 function extractCloudflareErrorMessage(body: unknown, status: number): string {
 	const root = asRecord(body)
 	const errors = Array.isArray(root?.errors) ? root.errors : []
@@ -153,14 +146,7 @@ function extractCloudflareErrorMessage(body: unknown, status: number): string {
  * See `docs/contributing/preview-manual-testing.md` for filters and setup.
  */
 export async function queryPreviewWorkerLogs(input: {
-	env: Partial<
-		Pick<
-			Env,
-			| 'CLOUDFLARE_ACCOUNT_ID'
-			| 'CLOUDFLARE_OBSERVABILITY_READ_TOKEN'
-			| 'CLOUDFLARE_API_BASE_URL'
-		>
-	>
+	env: WorkerObservabilityEnv
 	scriptName: string
 	windowMinutes?: number
 	limit?: number
@@ -200,47 +186,7 @@ export async function queryPreviewWorkerLogs(input: {
 		to: new Date(toMs).toISOString(),
 	}
 
-	const token = input.env.CLOUDFLARE_OBSERVABILITY_READ_TOKEN?.trim()
-	if (!token) {
-		return {
-			ok: false,
-			configured: false,
-			error: previewWorkerLogsNotConfiguredError,
-			scriptName,
-			window,
-			totalReturned: 0,
-			truncated: false,
-			events: [],
-		}
-	}
-
-	const accountId = input.env.CLOUDFLARE_ACCOUNT_ID?.trim()
-	if (!accountId) {
-		return {
-			ok: false,
-			configured: false,
-			error:
-				'not configured: needs CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_OBSERVABILITY_READ_TOKEN (Account > Workers Observability: Read)',
-			scriptName,
-			window,
-			totalReturned: 0,
-			truncated: false,
-			events: [],
-		}
-	}
-
-	const client = new CloudflareRestClient({
-		apiToken: token,
-		baseUrl: input.env.CLOUDFLARE_API_BASE_URL,
-		fetcher: input.fetcher,
-	})
-
-	const filters: Array<{
-		key: string
-		operation: 'eq' | 'includes'
-		type: 'string'
-		value: string
-	}> = [
+	const filters: Array<WorkerObservabilityFilter> = [
 		{
 			key: '$metadata.service',
 			operation: 'eq',
@@ -265,28 +211,24 @@ export async function queryPreviewWorkerLogs(input: {
 		})
 	}
 
-	const response = await client.rawRequest({
-		method: 'POST',
-		path: `/client/v4/accounts/${encodeURIComponent(accountId)}/workers/observability/telemetry/query`,
-		body: {
-			queryId: `admin-preview-logs-${scriptName}-${toMs}`,
-			timeframe: { from: fromMs, to: toMs },
-			view: 'events',
-			dry: true,
-			limit: limit + 1,
-			parameters: {
-				datasets: ['cloudflare-workers'],
-				filters,
-				orderBy: { value: 'timestamp', order: 'desc' },
-			},
-		},
+	const response = await queryWorkerObservability({
+		env: input.env,
+		queryId: `admin-preview-logs-${scriptName}-${toMs}`,
+		fromMs,
+		toMs,
+		limit: limit + 1,
+		filters,
+		fetcher: input.fetcher,
 	})
 
-	if (response.status < 200 || response.status >= 300) {
+	if (response.kind !== 'ok') {
 		return {
 			ok: false,
-			configured: true,
-			error: extractCloudflareErrorMessage(response.body, response.status),
+			configured: response.kind !== 'not_configured',
+			error:
+				response.kind === 'not_configured'
+					? response.error
+					: extractCloudflareErrorMessage(response.body, response.status),
 			scriptName,
 			window,
 			totalReturned: 0,
@@ -295,7 +237,7 @@ export async function queryPreviewWorkerLogs(input: {
 		}
 	}
 
-	const rawEvents = extractRawEvents(response.body)
+	const rawEvents = response.events
 	const truncated = rawEvents.length > limit
 	const events = rawEvents.slice(0, limit).map(normalizeObservabilityEvent)
 
