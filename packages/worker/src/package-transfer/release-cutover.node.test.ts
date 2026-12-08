@@ -141,23 +141,64 @@ test('profiles a seven-package dry run without exceeding two concurrent build ch
 	}
 	let active = 0
 	let peak = 0
+	let pinnedCommit = 'dep-one'
+	let verifyCredentialRead = false
+	let evidenceOutcome: 'built' | 'failed' = 'built'
 	const previousBuild = buildCheck.getMockImplementation()
 	const previousStage = git.stage.getMockImplementation()
-	buildCheck.mockImplementation(async ({ targets }) => {
-		peak = Math.max(peak, ++active)
-		await new Promise<void>((resolve) => setTimeout(resolve, 25))
-		active--
-		return {
-			ok: true,
-			message: 'Built',
-			results: targets.map((target) => ({
+	buildCheck.mockImplementation(
+		async ({ targets, verifyCredentialImports, saveStagedBundles }) => {
+			if (verifyCredentialImports && !saveStagedBundles) {
+				const ok = evidenceOutcome === 'built'
+				return {
+					ok,
+					message: evidenceOutcome,
+					results: targets.map((target) => ({
+						ok,
+						target,
+						message: evidenceOutcome,
+						credentialImportGraphs: [
+							[
+								{
+									importer: null,
+									specifier: 'kody:@bradhave/cell-1/entry-0',
+									pin: { sourceId: 'src-cell-1', publishedCommit: 'commit-1' },
+								},
+							],
+						],
+					})),
+				}
+			}
+			peak = Math.max(peak, ++active)
+			await new Promise<void>((resolve) => setTimeout(resolve, 25))
+			active--
+			return {
 				ok: true,
-				target,
 				message: 'Built',
-				stagedBundle: { key: 'fixture', sha256: 'fixture' },
-			})),
-		}
-	})
+				results: targets.map((target) => ({
+					ok: true,
+					target,
+					message: 'Built',
+					stagedBundle: {
+						key: 'fixture',
+						sha256: 'fixture',
+						dependencyPins: [
+							{ sourceId: 'dependency', publishedCommit: pinnedCommit },
+							...(verifyCredentialRead
+								? [
+										{
+											sourceId: 'src-cell-0',
+											publishedCommit: 'commit-1',
+											packageName: '@bradhave/cell-0',
+										},
+									]
+								: []),
+						],
+					},
+				})),
+			}
+		},
+	)
 	git.stage.mockImplementation(async (request) => {
 		const identity = {
 			ref: `refs/kody/staged/${request.contentHash}`,
@@ -242,6 +283,292 @@ test('profiles a seven-package dry run without exceeding two concurrent build ch
 		)
 		expect(result.timings?.every(({ completed }) => completed)).toBe(true)
 		expect(peak).toBe(2)
+		const factory = selections[2]!
+		const checkpoints = new Map<string, unknown>()
+		const checkpoint = async <T>(name: string, work: () => Promise<T>) => {
+			if (checkpoints.has(name)) return checkpoints.get(name) as T
+			const result = await work()
+			checkpoints.set(name, result)
+			return result
+		}
+		const stageInput = {
+			env,
+			baseUrl: input.baseUrl,
+			packageId: factory.id,
+			sourceId: `src-${factory.name}`,
+			from: { id: src, slug: 'bradhave' },
+			to: { id: dst, slug: 'target' },
+			targetName: `@target/${factory.name}`,
+			renames: new Map(),
+		}
+		const beforeBackground = buildCheck.mock.calls.length
+		const background = await stageRenamedTransferRelease({
+			...stageInput,
+			checkpoint,
+		})
+		expect(background).toHaveProperty('stage')
+		if (!('stage' in background)) throw new Error('Expected a staged release')
+		expect(background.stage.bundles.length).toBeGreaterThan(128)
+		expect(buildCheck.mock.calls.length).toBeGreaterThan(beforeBackground)
+		const waves = [...checkpoints.values()].filter(
+			(value) => value && typeof value === 'object' && 'completed' in value,
+		) as Array<{ completed: Array<unknown> }>
+		expect(waves.length).toBeGreaterThan(1)
+		expect(
+			waves.every(
+				({ completed }) => completed.length > 0 && completed.length <= 8,
+			),
+		).toBe(true)
+		const afterBackground = buildCheck.mock.calls.length
+		const releaseCheckpoint = [...checkpoints.keys()].find((name) =>
+			name.endsWith('-release'),
+		)!
+		checkpoints.delete(releaseCheckpoint)
+		const resumed = await stageRenamedTransferRelease({
+			...stageInput,
+			checkpoint,
+		})
+		expect(resumed).toMatchObject({
+			stage: {
+				contentHash: background.stage.contentHash,
+				bundles: background.stage.bundles,
+			},
+		})
+		expect(buildCheck).toHaveBeenCalledTimes(afterBackground)
+		const sharedEntries = Object.fromEntries(
+			Array.from({ length: 10 }, (_, index) => [
+				`./shared-${index}`,
+				'./entry-0.ts',
+			]),
+		)
+		await writePublishedSourceSnapshot({
+			env,
+			source: (await getEntitySourceById(db, stageInput.sourceId))!,
+			files: {
+				'package.json': JSON.stringify({
+					name: `@bradhave/${factory.name}`,
+					version: '1.0.0',
+					exports: sharedEntries,
+					kody: { description: 'Fixture' },
+				}),
+				'entry-0.ts': 'export default 1',
+			},
+		})
+		const shared = await stageRenamedTransferRelease({
+			...stageInput,
+			checkpoint,
+		})
+		expect(shared).toHaveProperty('stage')
+		expect(
+			buildCheck.mock.calls
+				.slice(afterBackground)
+				.map(([request]) => request.targets.length),
+		).toEqual([20])
+		const prepare = vi.spyOn(db, 'prepare')
+		try {
+			await expect(
+				runPackageTransfer({
+					...input,
+					background: { deadline: Date.now(), checkpoint },
+				}),
+			).rejects.toThrow('No fingerprint was issued')
+			expect(prepare).not.toHaveBeenCalled()
+		} finally {
+			prepare.mockRestore()
+		}
+		expect(buildCheck).toHaveBeenCalledTimes(afterBackground + 1)
+		const originalBuild = buildCheck.getMockImplementation()!
+		const retryError = vi.fn()
+		buildCheck.mockImplementationOnce(async ({ targets }) => ({
+			ok: false,
+			message: 'Temporary KV error',
+			results: targets.map((target) => ({
+				ok: false,
+				target,
+				message: 'Temporary KV error',
+				retryableStagedWrite: true,
+			})),
+		}))
+		const retryCheckpoint = async <T>(name: string, work: () => Promise<T>) => {
+			try {
+				return await work()
+			} catch (error) {
+				retryError(name, error)
+				return await work()
+			}
+		}
+		expect(
+			await stageRenamedTransferRelease({
+				...stageInput,
+				checkpoint: retryCheckpoint,
+			}),
+		).toHaveProperty('stage')
+		expect(buildCheck.getMockImplementation()).toBe(originalBuild)
+		expect(retryError).toHaveBeenCalledExactlyOnceWith(
+			expect.stringMatching(/-build-wave-0$/),
+			expect.objectContaining({
+				message: 'A staged bundle write did not finish.',
+			}),
+		)
+		verifyCredentialRead = true
+		const credentialKey = buildPublishedSourceSnapshotKvKey({
+			sourceId: 'src-cell-0',
+			publishedCommit: 'commit-1',
+		})
+		const leafFiles = {
+			'package.json': JSON.stringify({
+				name: '@bradhave/cell-0',
+				exports: { '.': './index.ts' },
+				kody: { description: 'Fixture' },
+			}),
+			'index.ts': 'export default 1',
+		}
+		await writePublishedSourceSnapshot({
+			env,
+			source: (await getEntitySourceById(db, 'src-cell-0'))!,
+			files: leafFiles,
+		})
+		let transientRead = true
+		const credentialRead = vi
+			.spyOn(kv, 'get')
+			.mockImplementation((key, ...options) => {
+				if (String(key) === credentialKey && transientRead) {
+					transientRead = false
+					return Promise.reject(new Error('Temporary credential KV read error'))
+				}
+				return get(key, ...options)
+			})
+		retryError.mockClear()
+		const beforeRetry = buildCheck.mock.calls.length
+		try {
+			expect(
+				await stageRenamedTransferRelease({
+					...stageInput,
+					checkpoint: retryCheckpoint,
+				}),
+			).toHaveProperty('stage')
+		} finally {
+			credentialRead.mockRestore()
+			verifyCredentialRead = false
+		}
+		expect(retryError).toHaveBeenCalledExactlyOnceWith(
+			expect.stringMatching(/-release$/),
+			expect.objectContaining({
+				message: 'Temporary credential KV read error',
+			}),
+		)
+		expect(buildCheck).toHaveBeenCalledTimes(beforeRetry + 1)
+		await writePublishedSourceSnapshot({
+			env,
+			source: (await getEntitySourceById(db, 'src-cell-0'))!,
+			files: {
+				...leafFiles,
+				'index.ts': "export { default } from 'kody:@bradhave/cell-1/entry-0'",
+			},
+		})
+		verifyCredentialRead = true
+		try {
+			const result = await stageRenamedTransferRelease({
+				...stageInput,
+				checkpoint: async (_name, work) => await work(),
+			})
+			expect(result).toHaveProperty('stage')
+			if (!('stage' in result)) throw new Error('Expected staging to finish')
+			expect(result.stage.bundles).not.toContainEqual(
+				expect.objectContaining({
+					target: expect.objectContaining({ entryPoint: 'index.ts' }),
+				}),
+			)
+			expect(buildCheck).toHaveBeenLastCalledWith(
+				expect.objectContaining({
+					rootPackageId: selections[0]!.id,
+					verifyCredentialImports: true,
+					targets: [
+						{
+							kind: 'importable-module',
+							bundleKind: 'importable-module',
+							artifactName: '.',
+							entryPoint: 'index.ts',
+						},
+					],
+				}),
+			)
+			expect(buildCheck.mock.lastCall?.[0]).not.toHaveProperty(
+				'saveStagedBundles',
+			)
+			evidenceOutcome = 'failed'
+			const stagedBeforeFailure = git.stage.mock.calls.length
+			await expect(
+				stageRenamedTransferRelease({
+					...stageInput,
+					checkpoint: async (_name, work) => await work(),
+				}),
+			).rejects.toThrow(
+				/Republish "@bradhave\/cell-0".*No fingerprint was issued/,
+			)
+			expect(git.stage).toHaveBeenCalledTimes(stagedBeforeFailure)
+		} finally {
+			verifyCredentialRead = false
+			await writePublishedSourceSnapshot({
+				env,
+				source: (await getEntitySourceById(db, 'src-cell-0'))!,
+				files: leafFiles,
+			})
+		}
+		buildCheck.mockImplementationOnce(
+			async ({ targets, verifyCredentialImports }) => {
+				expect(verifyCredentialImports).toBe(true)
+				return {
+					ok: false,
+					message: 'Rebuild failed',
+					results: targets.map((target) => ({
+						ok: false,
+						target,
+						message: 'Missing npm install; api_key=example-value-not-a-secret',
+						unverifiedCredentialPackages: ['@target/wrapper'],
+					})),
+				}
+			},
+		)
+		await expect(
+			stageRenamedTransferRelease({
+				...stageInput,
+				checkpoint: async (_name, work) => await work(),
+			}),
+		).rejects.toThrow(
+			/artifact build failed: .*Missing npm install; api_key=\[redacted\].*Staging attempted a credential source fallback for @target\/wrapper\..*No fingerprint was issued\./s,
+		)
+		await expect(
+			runPackageTransfer({
+				...input,
+				background: {
+					deadline: Date.now() + 600_000,
+					checkpoint: async (name, work) => {
+						if (name.endsWith('-build-wave-1'))
+							throw new Error('Checkpoint retries exhausted')
+						return await work()
+					},
+				},
+			}),
+		).rejects.toThrow(
+			'a staging checkpoint did not finish. No fingerprint was issued.',
+		)
+		await expect(
+			runPackageTransfer({
+				...input,
+				background: {
+					deadline: Date.now() + 600_000,
+					checkpoint: async (name, work) => {
+						pinnedCommit = name.endsWith('-build-wave-1')
+							? 'dep-two'
+							: 'dep-one'
+						return await work()
+					},
+				},
+			}),
+		).rejects.toThrow(
+			'a staged dependency changed revision between builds. No fingerprint was issued.',
+		)
 		if (process.env['KODY_PROFILE_TRANSFER'])
 			process.stdout.write(
 				`transfer fixture timings ${JSON.stringify(result.timings?.map(({ phase, elapsed_ms }) => [phase, elapsed_ms]))}\n`,
@@ -1067,6 +1394,21 @@ test('staging refuses a co-transfer import in a file with no bundle target', asy
 		message:
 			'Dependency "@target/beta" is unavailable in the target organization. Make it available there before restaging the transfer.',
 	})
+	await expect(
+		stageRenamedTransferRelease({
+			env,
+			baseUrl: 'https://example.test',
+			packageId: pkgA,
+			sourceId,
+			from: { id: src, slug: 'before' },
+			to: { id: dst, slug: 'target' },
+			targetName: '@target/alpha',
+			renames: new Map([['@before/beta', '@target/beta']]),
+			checkpoint: async (_name, work) => await work(),
+		}),
+	).rejects.toThrow(
+		'Dependency "@target/beta" is unavailable in the target organization. Make it available there before restaging the transfer. No fingerprint was issued.',
+	)
 	await expect(
 		kv.get(
 			buildPublishedCredentialNeedsKvKey({

@@ -7,6 +7,7 @@ import { runPackageTransfer } from '#worker/package-transfer/run.ts'
 import {
 	orgTransferApplyInstanceId,
 	orgTransferWorkflows,
+	packageTransferDryRunIdPrefix,
 } from '#worker/package-transfer/apply-workflow.ts'
 import {
 	adminMutationCapabilityAccess,
@@ -260,6 +261,13 @@ export const adminPackageTransferCapability = defineDomainCapability(
 				.describe(
 					'The fingerprint from a reviewed dry-run. apply refuses (plan_drifted) if the plan changed since.',
 				),
+			dryRunJobId: z
+				.string()
+				.min(1)
+				.optional()
+				.describe(
+					'Apply a completed async dry run. Supply the same expectedFingerprint and selection.',
+				),
 			sourceReferenceCursor: z
 				.string()
 				.min(1)
@@ -319,6 +327,32 @@ export const adminPackageTransferCapability = defineDomainCapability(
 							'Apply needs a reviewed plan. Run a fresh dry run.',
 						)
 					}
+					if (args.dryRunJobId) {
+						if (!apply)
+							throw new McpCallerError('dryRunJobId is only valid for apply.')
+						const job = await readDryRunJob(
+							ctx.env,
+							admin.stableUserId,
+							args.dryRunJobId,
+						)
+						const plan = job.output as {
+							outcome?: string
+							enablements?: unknown
+							plan?: { fingerprint?: string }
+						} | null
+						if (
+							job.status !== 'complete' ||
+							plan?.outcome !== 'complete' ||
+							plan.plan?.fingerprint !== args.expectedFingerprint
+						)
+							throw new McpCallerError(
+								'Apply needs the fingerprint of the completed dry-run job.',
+							)
+						if (plan.enablements !== (args.enablements ?? 'move'))
+							throw new McpCallerError(
+								'Apply needs the same enablements mode as the completed dry-run job.',
+							)
+					}
 					const result = await runPackageTransfer({
 						env: ctx.env,
 						baseUrl,
@@ -331,6 +365,7 @@ export const adminPackageTransferCapability = defineDomainCapability(
 						mode: 'dry-run',
 						skipScans: apply,
 						expectedFingerprint: args.expectedFingerprint,
+						dryRunJobId: args.dryRunJobId,
 						sourceReferenceCursor: args.sourceReferenceCursor,
 					})
 					const output = orgTransferResultOutput(result)
@@ -351,6 +386,7 @@ export const adminPackageTransferCapability = defineDomainCapability(
 								enablements: args.enablements,
 								credentialIds: [],
 								expectedFingerprint: args.expectedFingerprint!,
+								dryRunJobId: args.dryRunJobId,
 							},
 						})
 					}
@@ -397,6 +433,141 @@ export const adminPackageTransferCapability = defineDomainCapability(
 							: 'success',
 					successReason: (result) =>
 						`mode=${result.mode};outcome=${result.outcome};${result.failure ? `failed_step=${result.failure.failed_step};` : ''}fingerprint=${result.fingerprint};from=${result.from.id};to=${result.to.id};packages=${result.scope.package_ids.join(',')};redirects_added=${result.scope.redirects_added.length};redirects_restored=${result.scope.redirects_restored.length};redirects_ended=${result.scope.redirects_ended.length};blockers=${result.blockers.length};refusals=${result.refusals.map((finding) => finding.code).join(',')};backup=${result.backup_key ?? 'none'}`,
+				},
+			)
+		},
+	},
+)
+
+async function readDryRunJob(env: Env, actorId: string, instanceId: string) {
+	const prefix = await packageTransferDryRunIdPrefix(actorId)
+	if (
+		!instanceId.startsWith(prefix) ||
+		!/^[0-9a-f-]{36}$/.test(instanceId.slice(prefix.length))
+	)
+		throw new McpCallerError('No matching package transfer dry-run job.')
+	const workflows = orgTransferWorkflows(env)
+	const status = await (async () => {
+		try {
+			return await (await workflows.get(instanceId)).status()
+		} catch (error) {
+			if (
+				error instanceof Error &&
+				/^(?:instance\.not_found|(?:workflow )?instance (?:does not exist|not found)[.!]?)$/i.test(
+					error.message,
+				)
+			)
+				throw new McpCallerError('No matching package transfer dry-run job.')
+			throw error
+		}
+	})()
+	const orgs = z
+		.object({ fromOrgId: z.string(), toOrgId: z.string() })
+		.safeParse(status.output)
+	if (status.output != null) {
+		if (!orgs.success)
+			throw new McpCallerError('No matching package transfer dry-run job.')
+		const owned = await Promise.all([
+			ownsOrg(env.APP_DB, orgs.data.fromOrgId, actorId),
+			ownsOrg(env.APP_DB, orgs.data.toOrgId, actorId),
+		])
+		if (!owned.every(Boolean))
+			throw new McpCallerError('The acting admin must own both orgs.')
+	}
+	return status
+}
+
+export const adminPackageTransferDryRunJobCapability = defineDomainCapability(
+	capabilityDomainNames.admin,
+	{
+		...adminMutationCapabilityAccess,
+		name: 'adminPackageTransferDryRunJob',
+		contextRuns: 'deny',
+		description:
+			'Start a checkpointed package transfer dry run or poll an existing job. Never applies a transfer. Start with both org IDs and package IDs; poll with instanceId.',
+		keywords: ['admin', 'package', 'transfer', 'dry-run', 'workflow'],
+		inputSchema: z.object({
+			instanceId: z.string().min(1).optional(),
+			fromOrgId: z.string().min(1).optional(),
+			toOrgId: z.string().min(1).optional(),
+			packageIds: z.array(z.string().min(1)).min(1).max(16).optional(),
+			subscriptionRepoints: subscriptionRepointsInput,
+			enablements: enablementTransferModeSchema
+				.optional()
+				.describe(
+					'Defaults to move. Use the same enablements mode for dry run and apply.',
+				),
+			sourceReferenceCursor: z.string().min(1).optional(),
+		}),
+		outputSchema: z.object({
+			instance_id: z.string(),
+			status: z.string(),
+			result: z.unknown().nullable(),
+			error: z.string().nullable(),
+		}),
+		async handler(args, ctx) {
+			const actor = await resolveActingAdminPerson(ctx)
+			return auditAdminCapabilityInvocation(
+				ctx,
+				'adminPackageTransferDryRunJob',
+				async () => {
+					const { instanceId, fromOrgId, toOrgId, packageIds } = args
+					if (instanceId) {
+						if (
+							fromOrgId ||
+							toOrgId ||
+							packageIds ||
+							args.subscriptionRepoints ||
+							args.enablements ||
+							args.sourceReferenceCursor
+						)
+							throw new McpCallerError('Poll by instanceId alone.')
+						const status = await readDryRunJob(
+							ctx.env,
+							actor.stableUserId,
+							instanceId,
+						)
+						return {
+							instance_id: instanceId,
+							status: status.status,
+							result: status.output ?? null,
+							error: status.error ? 'The dry-run workflow failed.' : null,
+						}
+					}
+					if (!fromOrgId || !toOrgId || !packageIds || fromOrgId === toOrgId)
+						throw new McpCallerError(
+							'Start with two distinct org IDs and a package selection.',
+						)
+					const owned = await Promise.all([
+						ownsOrg(ctx.env.APP_DB, fromOrgId, actor.stableUserId),
+						ownsOrg(ctx.env.APP_DB, toOrgId, actor.stableUserId),
+					])
+					if (!owned.every(Boolean))
+						throw new McpCallerError('The acting admin must own both orgs.')
+					const id = `${await packageTransferDryRunIdPrefix(actor.stableUserId)}${crypto.randomUUID()}`
+					await orgTransferWorkflows(ctx.env).create({
+						id,
+						params: {
+							dryRun: true,
+							actor: { userId: actor.stableUserId, username: actor.username },
+							baseUrl: getAppBaseUrl({
+								env: ctx.env,
+								requestUrl: ctx.callerContext.baseUrl,
+							}),
+							fromOrgId,
+							toOrgId,
+							packageIds: [...new Set(packageIds)],
+							subscriptionRepoints: args.subscriptionRepoints,
+							enablements: args.enablements ?? 'move',
+							sourceReferenceCursor: args.sourceReferenceCursor,
+						},
+					})
+					return {
+						instance_id: id,
+						status: 'queued',
+						result: null,
+						error: null,
+					}
 				},
 			)
 		},

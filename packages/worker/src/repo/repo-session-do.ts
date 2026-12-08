@@ -1,4 +1,7 @@
-import { storePublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
+import {
+	StagedCredentialEvidenceReadError,
+	storePublishedCredentialNeeds,
+} from '#worker/credentials/credential-needs-closure.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { SharedNpmModuleCache } from '#worker/package-runtime/shared-npm-modules.ts'
@@ -79,7 +82,10 @@ import {
 	markEntitySourcePendingExternalReconcile,
 	moveEntitySourcePublishedCommit,
 } from './entity-sources.ts'
-import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
+import {
+	normalizePackageWorkspacePath,
+	parseAuthoredPackageJson,
+} from '#worker/package-registry/manifest.ts'
 import { loadLockedSavedPackage } from '#worker/package-registry/package-publish-lock.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
@@ -102,12 +108,14 @@ import {
 	persistTargetFailure,
 } from '#worker/package-runtime/published-bundle-artifact-persist.ts'
 import {
+	type BundleArtifactDependency,
 	deletePublishedSourceSnapshot,
 	hasPublishedRuntimeArtifacts,
 	loadPublishedSourceManifestSnapshot,
 	loadPublishedSourceSnapshot,
 	writePublishedSourceSnapshot,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import type { StagedCredentialImport } from '#worker/package-runtime/module-graph-workspace.ts'
 import { planRepoSessionContentEdits } from './plan-repo-session-content-edits.ts'
 import { searchRepoWorkspace } from './repo-session-search.ts'
 // Keep serving reconciliation off the RepoSession startup graph.
@@ -4163,6 +4171,14 @@ class RepoSessionBase extends DurableObject<Env> {
 		sourceFiles: Record<string, string>
 		rootPackageId?: string
 		prepareCache: PreparedKodyGraphCache
+		onCredentialSourceFallback?: (
+			packageName: string,
+			entryPoint: string,
+		) => void
+		onResolvedDependencies?: (
+			dependencies: ReadonlyArray<BundleArtifactDependency>,
+			credentialImports: Array<StagedCredentialImport>,
+		) => void
 	}): Promise<PublishedPackageArtifactBuilders> {
 		const {
 			buildKodyAppBundle,
@@ -4177,6 +4193,9 @@ class RepoSessionBase extends DurableObject<Env> {
 			sourceFiles: input.sourceFiles,
 			...(input.rootPackageId ? { rootPackageId: input.rootPackageId } : {}),
 			prepareCache: input.prepareCache,
+			onResolvedDependencies: input.onResolvedDependencies,
+			onCredentialSourceFallback: input.onCredentialSourceFallback,
+			recordCredentialImports: true as const,
 			sharedModules: new Map() as SharedNpmModuleCache,
 		}
 		return memoizePublishedPackageArtifactBuilders({
@@ -4278,12 +4297,48 @@ class RepoSessionBase extends DurableObject<Env> {
 				'Isolated artifact build check staging data expired or is missing; run the check again.',
 			)
 		}
+		const dependencyPins: NonNullable<
+			IsolatedArtifactRebuildTargetResult['stagedBundle']
+		>['dependencyPins'] = []
+		const credentialImportGraphs: NonNullable<
+			NonNullable<
+				IsolatedArtifactRebuildTargetResult['stagedBundle']
+			>['credentialImportGraphs']
+		> = []
+		const credentialFallbacks = new Map<string, Set<string>>()
 		const builders = await this.publishedPackageArtifactBuilders({
 			userId: input.userId,
 			baseUrl: input.baseUrl,
 			sourceFiles: staged.sourceFiles,
 			...(input.rootPackageId ? { rootPackageId: input.rootPackageId } : {}),
 			prepareCache: new Map(),
+			...(input.verifyCredentialImports && {
+				onCredentialSourceFallback: (name: string, entryPoint: string) => {
+					let packages = credentialFallbacks.get(entryPoint)
+					if (!packages)
+						credentialFallbacks.set(entryPoint, (packages = new Set()))
+					packages.add(name)
+				},
+			}),
+			...((input.saveStagedBundles || input.verifyCredentialImports) && {
+				onResolvedDependencies(dependencies, credentialImports) {
+					if (!input.saveStagedBundles || credentialImports.length > 0)
+						credentialImportGraphs.push(credentialImports)
+					if (!input.saveStagedBundles) return
+					for (const {
+						sourceId,
+						publishedCommit,
+						packageName,
+						transitive,
+					} of dependencies)
+						dependencyPins.push({
+							sourceId,
+							publishedCommit,
+							packageName,
+							...(transitive && { transitive }),
+						})
+				},
+			}),
 		})
 		const results: Array<IsolatedArtifactRebuildTargetResult> = []
 		const stagedWrites = new Map<
@@ -4291,11 +4346,13 @@ class RepoSessionBase extends DurableObject<Env> {
 			ReturnType<typeof writeStagedCheckBundle>
 		>()
 		for (const target of input.targets) {
+			let saving = false
 			try {
 				const bundle = await buildPublishedPackageArtifactTargetBundle({
 					...builders,
 					target,
 				})
+				saving = input.saveStagedBundles === true
 				const stagedBundle = input.saveStagedBundles
 					? await writeStagedCheckBundle({
 							kv: this.env.BUNDLE_ARTIFACTS_KV,
@@ -4308,10 +4365,35 @@ class RepoSessionBase extends DurableObject<Env> {
 					ok: true,
 					message: 'Built.',
 					target,
-					...(stagedBundle ? { stagedBundle } : {}),
+					...(!stagedBundle &&
+						input.verifyCredentialImports && {
+							credentialImportGraphs: credentialImportGraphs.splice(0),
+						}),
+					...(stagedBundle
+						? {
+								stagedBundle: {
+									...stagedBundle,
+									dependencyPins: dependencyPins.splice(0),
+									credentialImportGraphs: credentialImportGraphs.splice(0),
+								},
+							}
+						: {}),
 				})
 			} catch (error) {
-				results.push(artifactBuildCheckTargetFailure(target, error))
+				dependencyPins.length = 0
+				credentialImportGraphs.length = 0
+				if (error instanceof StagedCredentialEvidenceReadError) throw error
+				const fallbackPackages = credentialFallbacks.get(
+					normalizePackageWorkspacePath(target.entryPoint),
+				)
+				results.push({
+					...artifactBuildCheckTargetFailure(target, error),
+					...(!saving &&
+						fallbackPackages?.size && {
+							unverifiedCredentialPackages: [...fallbackPackages].sort(),
+						}),
+					...(saving && { retryableStagedWrite: true as const }),
+				})
 			}
 		}
 		const failed = results.filter((result) => !result.ok)

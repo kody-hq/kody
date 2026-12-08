@@ -108,6 +108,7 @@ export async function collectReachableSourceFilePaths(input: {
 		prefix: string
 	} | null
 	includeTypeOnly?: boolean
+	includeRequire?: boolean
 	/**
 	 * Optional request-scoped AST cache so prepare can reuse the same parse
 	 * when rewriting the same source files.
@@ -136,6 +137,7 @@ export async function collectReachableSourceFilePaths(input: {
 		for (const node of (
 			await collectModuleImportNodesCached(input.importNodesCache, source, {
 				includeTypeOnly: input.includeTypeOnly,
+				includeRequire: input.includeRequire,
 				filePath,
 			})
 		).literalImports) {
@@ -181,6 +183,91 @@ export async function collectReachableSourceFilePaths(input: {
 export type LoadedDependencyPackage = LoadedPackageSource & {
 	row: SavedPackageRecord
 	prefix: string
+}
+
+export type StagedCredentialPin = Pick<
+	BundleArtifactDependency,
+	'sourceId' | 'publishedCommit' | 'packageName'
+>
+
+export type StagedCredentialImport = {
+	importer: string | null
+	specifier: string
+	pin: StagedCredentialPin
+	embeddedPins?: Array<StagedCredentialPin>
+	embeddedImports?: Array<StagedCredentialImport>
+}
+
+export type ComposedCredentialPins = ReadonlyMap<
+	string,
+	{
+		publishedCommit: string
+		dependencies: Array<BundleArtifactDependency>
+		credentialImports?: Array<StagedCredentialImport>
+	}
+>
+
+export function composedCredentialImportEvidence(
+	artifact: NonNullable<ReturnType<ComposedCredentialPins['get']>>,
+): Pick<StagedCredentialImport, 'embeddedImports' | 'embeddedPins'> {
+	return artifact.credentialImports !== undefined
+		? { embeddedImports: artifact.credentialImports }
+		: {
+				embeddedPins: artifact.dependencies.map(
+					({ sourceId, publishedCommit, packageName }) => ({
+						sourceId,
+						publishedCommit,
+						packageName,
+					}),
+				),
+			}
+}
+
+async function observeStagedCredentialImports(input: {
+	rootSpecifiers: ReadonlySet<string>
+	loadedPackages?: Map<string, LoadedDependencyPackage>
+	composedCredentialPins?: ComposedCredentialPins
+}): Promise<Array<StagedCredentialImport>> {
+	const observed: Array<StagedCredentialImport> = []
+	const visited = new Set<string>()
+	const pending = [...input.rootSpecifiers].map((specifier) => ({
+		importer: null as string | null,
+		specifier,
+	}))
+	while (pending.length > 0) {
+		const { importer, specifier } = pending.pop()!
+		const { packageName, exportName } = parseKodyPackageSpecifier(specifier)
+		const loaded = input.loadedPackages?.get(packageName)
+		const publishedCommit = loaded?.source.published_commit
+		if (!loaded || !publishedCommit) continue
+		const embedded = input.composedCredentialPins?.get(specifier)
+		observed.push({
+			importer,
+			specifier,
+			pin: {
+				sourceId: loaded.source.id,
+				publishedCommit: embedded?.publishedCommit ?? publishedCommit,
+				packageName: loaded.row.name,
+			},
+			...(embedded && composedCredentialImportEvidence(embedded)),
+		})
+		if (embedded || visited.has(specifier)) continue
+		visited.add(specifier)
+		const reachable = await collectReachableSourceFilePaths({
+			files: loaded.files,
+			entryPoint: resolvePackageExportSourcePath({ ...loaded, exportName }),
+			rootPackage: { manifest: loaded.manifest, prefix: '' },
+			includeRequire: true,
+		})
+		const files = Object.fromEntries(
+			Object.entries(loaded.files).filter(([path]) => reachable.has(path)),
+		)
+		for (const child of await collectStaticKodyPackageImportsFromFiles(files)) {
+			if (child.packageName !== loaded.manifest.name)
+				pending.push({ importer: specifier, specifier: child.specifier })
+		}
+	}
+	return observed
 }
 
 function createBundleArtifactDependency(input: {
@@ -259,6 +346,7 @@ async function collectTransitiveKodyDependencies(input: {
 			files: loaded.files,
 			entryPoint: exportEntryPoint,
 			rootPackage: { manifest: loaded.manifest, prefix: '' },
+			includeRequire: true,
 		})
 		const reachableFiles = Object.fromEntries(
 			Object.entries(loaded.files).filter(([filePath]) =>
@@ -289,8 +377,14 @@ export async function resolveKodyDependenciesForEntryPoint(input: {
 	entryPoint: string
 	rootManifest?: AuthoredPackageJson
 	loadedPackages?: Map<string, LoadedDependencyPackage>
+	composedCredentialPins?: ComposedCredentialPins
+	onCredentialImports?: (imports: Array<StagedCredentialImport>) => void
 	/** Shared across targets so each module is parsed once per publish step. */
 	importNodesCache?: ModuleImportNodesCache
+	onResolvedDependencies?: (
+		dependencies: ReadonlyArray<BundleArtifactDependency>,
+		credentialImports: Array<StagedCredentialImport>,
+	) => void
 }) {
 	const rootPackage = readRootPackage(input.sourceFiles, input.rootManifest)
 	const entryPoint =
@@ -302,6 +396,7 @@ export async function resolveKodyDependenciesForEntryPoint(input: {
 		files: input.sourceFiles,
 		entryPoint,
 		rootPackage,
+		includeRequire: true,
 		...(input.importNodesCache
 			? { importNodesCache: input.importNodesCache }
 			: {}),
@@ -389,9 +484,28 @@ export async function resolveKodyDependenciesForEntryPoint(input: {
 				loadedPackages: input.loadedPackages,
 			})
 		: []
-	return [...dependencies, ...transitiveDependencies].sort(
+	const resolved = [...dependencies, ...transitiveDependencies].sort(
 		(left, right) =>
 			left.kodyId.localeCompare(right.kodyId) ||
 			left.sourceId.localeCompare(right.sourceId),
 	)
+	if (input.onResolvedDependencies || input.onCredentialImports) {
+		const imports = await observeStagedCredentialImports({
+			...input,
+			rootSpecifiers: importedSpecifiers,
+		})
+		input.onCredentialImports?.(imports)
+		input.onResolvedDependencies?.(
+			[
+				...dependencies.map((dependency, index) => ({
+					...dependency,
+					packageName: parseKodyPackageSpecifier(sortedSpecifiers[index]!)
+						.packageName,
+				})),
+				...transitiveDependencies,
+			],
+			imports,
+		)
+	}
+	return resolved
 }

@@ -19,6 +19,7 @@ import {
 	stageRenamedTransferRelease,
 	subscriberRevisionRefusal,
 	type TransferStage,
+	type TransferStageCheckpoint,
 	type TransferStageFailure,
 } from './stage-release.ts'
 import { StagedTransferCredentialNeedsUnavailable } from './staged-credential-needs.ts'
@@ -36,8 +37,13 @@ type StoredPlan = {
 	packages: Array<ReviewSubject>
 }
 
-function transferPlanKey(fingerprint: string, actorUserId: string) {
-	return `package-transfer:plan:${fingerprint}:${actorUserId}`
+function transferPlanKey(
+	fingerprint: string,
+	actorUserId: string,
+	jobId?: string,
+) {
+	const key = `package-transfer:plan:${fingerprint}:${actorUserId}`
+	return jobId ? `${key}:${jobId}` : key
 }
 
 export async function reviewTransferReleases(input: {
@@ -50,6 +56,8 @@ export async function reviewTransferReleases(input: {
 	canStage: boolean
 	maxPackages?: number
 	signal?: AbortSignal
+	checkpoint?: TransferStageCheckpoint
+	dryRunJobId?: string
 	timings?: PackageTransferTimings
 	subscriptionRepoints?: ReadonlyArray<VerifiedSubscriptionRepoint>
 	mappingsMoved: Parameters<
@@ -72,7 +80,7 @@ export async function reviewTransferReleases(input: {
 		expected && /^[0-9a-f]{64}$/u.test(expected)
 			? await getStagedJson<StoredPlan>({
 					kv,
-					key: transferPlanKey(expected, actorUserId),
+					key: transferPlanKey(expected, actorUserId, input.dryRunJobId),
 				})
 			: null
 	const prior =
@@ -83,7 +91,10 @@ export async function reviewTransferReleases(input: {
 			? stored
 			: null
 	const stageConcurrency =
-		input.signal && input.canStage && plan.moves.saved_packages.length > 1
+		!input.checkpoint &&
+		input.signal &&
+		input.canStage &&
+		plan.moves.saved_packages.length > 1
 			? 2
 			: 1
 	const reviewed = await mapWithConcurrency(
@@ -127,6 +138,8 @@ export async function reviewTransferReleases(input: {
 								subscriberCommit,
 								requiredEmittedTopics,
 								signal: input.signal,
+								checkpoint: input.checkpoint,
+								dryRunJobId: input.dryRunJobId,
 								timings: input.timings,
 								serialBuildChunks: stageConcurrency > 1,
 							})
@@ -253,7 +266,7 @@ export async function reviewTransferReleases(input: {
 		async remember(fingerprint: string) {
 			await putStagedJson({
 				kv,
-				key: transferPlanKey(fingerprint, actorUserId),
+				key: transferPlanKey(fingerprint, actorUserId, input.dryRunJobId),
 				expirationTtl: isolatedArtifactRebuildStagingTtlSeconds,
 				value: {
 					from: plan.from.id,

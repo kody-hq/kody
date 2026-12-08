@@ -455,7 +455,20 @@ function linkedBuildArtifact(
 
 test('targets of one commit that link the same dependency store its modules once and read them back', async () => {
 	const { env, store } = fakeKvEnv()
-	const first = linkedBuildArtifact()
+	const first = linkedBuildArtifact({
+		credentialImports: [
+			{
+				importer: null,
+				specifier: 'kody:@former/leaf',
+				pin: {
+					sourceId: 'leaf',
+					publishedCommit: 'built-l1',
+					packageName: '@current/leaf',
+				},
+				embeddedImports: [],
+			},
+		],
+	})
 	const second = linkedBuildArtifact({
 		entryPoint: 'src/b.ts',
 		mainModule: 'b.js',
@@ -489,6 +502,7 @@ test('targets of one commit that link the same dependency store its modules once
 	] as const) {
 		const loaded = await readPublishedBundleArtifact({ env, kvKey })
 		expect(loaded?.modules).toEqual(artifact.modules)
+		expect(loaded?.credentialImports).toEqual(artifact.credentialImports)
 	}
 })
 

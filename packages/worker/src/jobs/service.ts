@@ -269,7 +269,10 @@ async function buildPublishedJobBundle(input: {
 	// jobs/service.ts do not eagerly pull the heavy bundler stack.
 	const { buildKodyModuleBundle } =
 		await import('#worker/package-runtime/module-graph.ts')
-	return await buildKodyModuleBundle(input)
+	return await buildKodyModuleBundle({
+		...input,
+		recordCredentialImports: true,
+	})
 }
 
 async function persistPublishedJobBundleArtifact(input: {
@@ -318,6 +321,9 @@ async function persistPublishedJobBundleArtifact(input: {
 		modules: bundle.modules,
 		dependencies: bundle.dependencies,
 		dynamicDependencies: bundle.dynamicDependencies ?? [],
+		...(bundle.credentialImports !== undefined && {
+			credentialImports: bundle.credentialImports,
+		}),
 		packageContext: input.packageContext ?? null,
 		createdAt: new Date().toISOString(),
 	}
@@ -332,6 +338,7 @@ async function persistPublishedJobBundleArtifact(input: {
 		modules: bundle.modules,
 		dependencies: bundle.dependencies,
 		dynamicDependencies: bundle.dynamicDependencies,
+		credentialImports: bundle.credentialImports,
 		packageContext: input.packageContext ?? null,
 	})
 	logJobSchedulerEvent({

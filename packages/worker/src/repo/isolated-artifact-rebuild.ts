@@ -1,3 +1,4 @@
+import type { StagedCredentialImport } from '#worker/package-runtime/module-graph-workspace.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { chunkArray } from '@kody-internal/shared/chunk.ts'
 import { errorCauseChainIncludes } from '@kody-internal/shared/error-message.ts'
@@ -86,6 +87,7 @@ export type IsolatedArtifactBuildCheckRequest = {
 	/** The saved package's id, when the checked package was published before. */
 	rootPackageId?: string
 	saveStagedBundles?: true
+	verifyCredentialImports?: true
 	targets: Array<PublishedPackageArtifactBuildTarget>
 }
 
@@ -144,9 +146,24 @@ export type IsolatedArtifactRebuildTargetResult = {
 	 * Sentry drops the event after the DO serializes the error to a string.
 	 */
 	callerFailure?: boolean
+	retryableStagedWrite?: true
+	unverifiedCredentialPackages?: Array<string>
 	skipped?: boolean
 	kvKey?: string | null
-	stagedBundle?: { key: string; sha256: string }
+	/** Evidence-only checks return their observed graphs without saving bundles. */
+	credentialImportGraphs?: Array<Array<StagedCredentialImport>>
+	stagedBundle?: {
+		key: string
+		sha256: string
+		/** Live resolutions only; composed artifacts retain their own snapshots. */
+		dependencyPins: Array<{
+			sourceId: string
+			publishedCommit: string
+			packageName?: string
+			transitive?: true
+		}>
+		credentialImportGraphs?: Array<Array<StagedCredentialImport>>
+	}
 	target: PublishedPackageArtifactBuildTarget
 }
 

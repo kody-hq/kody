@@ -40,6 +40,8 @@ export function defaultOrgTransferEffects(input: {
 	baseUrl: string
 	actor: { userId: string; username: string | null }
 	planningSignal?: AbortSignal
+	stageCheckpoint?: Parameters<typeof reviewTransferReleases>[0]['checkpoint']
+	dryRunJobId?: string
 	timings?: PackageTransferTimings
 }): OrgTransferEffects {
 	const { env, baseUrl } = input
@@ -54,6 +56,8 @@ export function defaultOrgTransferEffects(input: {
 							env,
 							baseUrl,
 							signal: input.planningSignal,
+							checkpoint: input.stageCheckpoint,
+							dryRunJobId: input.dryRunJobId,
 							timings: input.timings,
 							maxPackages: details.transfer === 'packages' ? 16 : undefined,
 							subscriptionRepoints: (details as Partial<PackageTransferDetails>)

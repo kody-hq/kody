@@ -552,6 +552,7 @@ async function rebuildModuleArtifact(
 		sourceFiles: packageSource.files,
 		entryPoint: freshResolution.entryPoint,
 		rootPackageId: input.savedPackage.id,
+		recordCredentialImports: true,
 	})
 	await persistPublishedBundleArtifact({
 		env: input.env,
@@ -564,6 +565,7 @@ async function rebuildModuleArtifact(
 		modules: bundle.modules,
 		dependencies: bundle.dependencies,
 		dynamicDependencies: bundle.dynamicDependencies,
+		credentialImports: bundle.credentialImports,
 		packageContext: {
 			packageId: input.savedPackage.id,
 			kodyId: input.savedPackage.kodyId,

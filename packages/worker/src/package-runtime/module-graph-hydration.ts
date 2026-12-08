@@ -114,6 +114,7 @@ export async function resolveCurrentDynamicPackageArtifact(input: {
 		sourceFiles: loaded.files,
 		entryPoint,
 		rootPackageId: row.id,
+		recordCredentialImports: true,
 	})
 	await persistPublishedBundleArtifact({
 		env: input.env,
@@ -126,6 +127,7 @@ export async function resolveCurrentDynamicPackageArtifact(input: {
 		modules: rebuilt.modules,
 		dependencies: rebuilt.dependencies,
 		dynamicDependencies: rebuilt.dynamicDependencies,
+		credentialImports: rebuilt.credentialImports,
 		packageContext: {
 			packageId: row.id,
 			kodyId: row.kodyId,
@@ -142,6 +144,7 @@ export async function resolveCurrentDynamicPackageArtifact(input: {
 		modules: rebuilt.modules,
 		dependencies: rebuilt.dependencies,
 		dynamicDependencies: rebuilt.dynamicDependencies,
+		credentialImports: rebuilt.credentialImports,
 		packageContext: {
 			packageId: row.id,
 			kodyId: row.kodyId,

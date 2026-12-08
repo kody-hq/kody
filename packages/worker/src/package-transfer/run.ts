@@ -630,6 +630,7 @@ type PackageTransferInput = {
 	enablements?: EnablementTransferMode
 	mode: OrgTransferMode
 	expectedFingerprint?: string
+	dryRunJobId?: string
 	/** `next_cursor` from an earlier dry run's source reference scan. */
 	sourceReferenceCursor?: string
 	/** `next_cursor` from an earlier dry run's credential source-usage scan. */
@@ -639,6 +640,12 @@ type PackageTransferInput = {
 	applyGate?: () => Promise<Array<OrgTransferFinding>>
 	/** The package_transfers record id; the apply workflow passes its instance id. */
 	transferId?: string
+	background?: {
+		checkpoint: Parameters<
+			typeof defaultOrgTransferEffects
+		>[0]['stageCheckpoint']
+		deadline: number
+	}
 }
 
 /** Move selected packages between orgs (adminPackageTransfer). */
@@ -648,16 +655,18 @@ export async function runPackageTransfer(input: PackageTransferInput) {
 	const timings = createPackageTransferTimings()
 	const label = 'package_transfer.dry_run'
 	try {
-		const result = await withDeadline(
-			{ label, timeoutMs: packageTransferDryRunBudgetMs },
-			(signal) => runPackageTransferPlan(input, signal, timings),
+		const timeoutMs = input.background
+			? input.background.deadline - Date.now()
+			: packageTransferDryRunBudgetMs
+		const result = await withDeadline({ label, timeoutMs }, (signal) =>
+			runPackageTransferPlan(input, signal, timings),
 		)
 		return { ...result, timings: timings.report() }
 	} catch (error) {
 		if (!(error instanceof DeadlineExceededError) || error.label !== label)
 			throw error
 		throw new McpCallerError(
-			`Transfer refused: the dry run did not complete within the ${packageTransferDryRunBudgetMs / 1000}s planning budget. No fingerprint was issued. Phase timings: ${JSON.stringify(timings.report())}`,
+			`Transfer refused: the dry run did not complete within the ${input.background ? 'background' : `${packageTransferDryRunBudgetMs / 1000}s`} planning budget. No fingerprint was issued. Phase timings: ${JSON.stringify(timings.report())}`,
 		)
 	}
 }
@@ -676,6 +685,8 @@ async function runPackageTransferPlan(
 			baseUrl: input.baseUrl,
 			actor: input.actor,
 			planningSignal: signal,
+			stageCheckpoint: input.background?.checkpoint,
+			dryRunJobId: input.dryRunJobId,
 			timings,
 		}),
 		actorUserId: input.actor.userId,
@@ -704,7 +715,11 @@ async function runPackageTransferPlan(
 		bumpCredentialMappingGeneration(input.env.APP_DB)
 	}
 	const remainingMs = () =>
-		Math.max(0, packageTransferDryRunBudgetMs - (Date.now() - startedAt))
+		Math.max(
+			0,
+			(input.background?.deadline ??
+				startedAt + packageTransferDryRunBudgetMs) - Date.now(),
+		)
 	const dryRun = input.mode === 'dry-run' && !input.skipScans
 	const scope = result.summary.scope as PackageTransferDetails | undefined
 	const movedIds = new Set(
