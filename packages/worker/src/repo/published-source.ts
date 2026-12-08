@@ -25,6 +25,7 @@ export type PublishedEntitySource = {
 	files: Record<string, string>
 	/** KV snapshot `createdAt` when finalize wrote this commit; null on artifact backfill. */
 	snapshotCreatedAt: string | null
+	invalidateArtifactsBefore?: string
 }
 
 export type PublishedEntityManifest = {
@@ -199,6 +200,7 @@ export async function loadPublishedEntitySource(input: {
 		source,
 		files: freezeFiles(files),
 		snapshotCreatedAt: publishedSourceSnapshotCreatedAt(storedSnapshot),
+		invalidateArtifactsBefore: storedSnapshot?.invalidateArtifactsBefore,
 	}
 }
 

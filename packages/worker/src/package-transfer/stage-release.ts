@@ -379,7 +379,7 @@ export async function stageRenamedTransferRelease(input: {
 		const prefix = input.checkpoint
 			? await sha256Hex(
 					JSON.stringify([
-						'credential-import-evidence-v5',
+						'credential-import-evidence-v6',
 						input.packageId,
 						await fingerprintTransferRelease(
 							publishedCommit,

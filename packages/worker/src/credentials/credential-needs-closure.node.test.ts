@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
 	>(),
 	manifests: new Map<string, unknown>(),
 	snapshots: new Map<string, Record<string, string>>(),
+	artifactInvalidationCutoffs: new Map<string, string>(),
 	supplierFlag: vi.fn(async () => false),
 	reachability: vi.fn(),
 }))
@@ -131,6 +132,9 @@ vi.mock('#worker/repo/published-source.ts', () => ({
 			mocks.snapshots.get(
 				`${input.sourceId}:${input.source.published_commit}`,
 			) ?? {},
+		invalidateArtifactsBefore: mocks.artifactInvalidationCutoffs.get(
+			`${input.sourceId}:${input.source.published_commit}`,
+		),
 	}),
 	loadPublishedEntityManifest: async (input: { sourceId: string }) => ({
 		manifest: mocks.manifests.get(input.sourceId),
@@ -199,6 +203,7 @@ beforeEach(() => {
 	mocks.sources.clear()
 	mocks.manifests.clear()
 	mocks.snapshots.clear()
+	mocks.artifactInvalidationCutoffs.clear()
 	mocks.supplierFlag.mockReset()
 	mocks.supplierFlag.mockResolvedValue(false)
 })
@@ -935,7 +940,7 @@ test('an uncovered export must verify at the observed revision even if the root 
 		dependencies: [],
 		credentialImports: [historicalEdge],
 		packageContext: null,
-		createdAt: '',
+		createdAt: '2026-05-01T00:00:00.000Z',
 	})
 	const rebuildExport =
 		vi.fn<() => Promise<Array<StagedCredentialImport> | null>>()
@@ -958,6 +963,10 @@ test('an uncovered export must verify at the observed revision even if the root 
 			},
 			stagedDependencyPins: new Map([
 				['@acme/wrapper', { sourceId: 'wrapper', publishedCommit: 'w2' }],
+				[
+					'@acme/report-auth',
+					{ sourceId: 'report-auth', publishedCommit: 'n1', transitive: true },
+				],
 			]),
 			rebuildExport,
 			credentialImportGraphs: [
@@ -975,7 +984,10 @@ test('an uncovered export must verify at the observed revision even if the root 
 		needs: [expect.objectContaining({ key: 'reportToken' })],
 	})
 	expect(rebuildExport).not.toHaveBeenCalled()
-	mocks.artifacts.delete(key)
+	mocks.artifactInvalidationCutoffs.set(
+		'wrapper:w1',
+		'2026-05-02T00:00:00.000Z',
+	)
 	rebuildExport.mockResolvedValueOnce([historicalEdge])
 	await expect(verify()).resolves.toMatchObject({
 		needs: [expect.objectContaining({ key: 'reportToken' })],
@@ -986,6 +998,17 @@ test('an uncovered export must verify at the observed revision even if the root 
 		entryPoint: 'report.ts',
 		exportName: './report',
 	})
+	mocks.artifacts.delete(key)
+	for (const provenance of [{ embeddedImports: [] }, { embeddedPins: [] }]) {
+		rebuildExport.mockResolvedValueOnce([
+			{
+				...historicalEdge,
+				...provenance,
+				pin: { sourceId: 'report-auth', publishedCommit: 'n2' },
+			},
+		])
+		await expect(verify()).rejects.toThrow('Republish "@acme/report-auth"')
+	}
 	rebuildExport.mockResolvedValueOnce(null)
 	await expect(verify()).rejects.toThrow('Republish "@acme/wrapper"')
 	mocks.snapshots.set('wrapper:w1', snapshotFiles(wrapper))

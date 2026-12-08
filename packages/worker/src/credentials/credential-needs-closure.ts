@@ -515,6 +515,7 @@ async function verifyStagedCredentialImports(input: {
 			files: Record<string, string>
 			manifest: AuthoredPackageJson
 			packageId: string
+			invalidateArtifactsBefore?: string
 		}>
 	>()
 	function load(pin: StagedCredentialPin, label: string) {
@@ -547,6 +548,7 @@ async function verifyStagedCredentialImports(input: {
 					return {
 						files,
 						packageId: source.entity_id,
+						invalidateArtifactsBefore: snapshot.invalidateArtifactsBefore,
 						manifest: parseAuthoredPackageJson({
 							content: manifestContent,
 							mode: 'published',
@@ -712,8 +714,7 @@ async function verifyStagedCredentialImports(input: {
 		const observed = livePinsBySource.get(edge.pin.sourceId)
 		if (
 			rebuiltGraphs.has(edges) &&
-			edge.embeddedImports === undefined &&
-			edge.embeddedPins === undefined &&
+			!historical &&
 			observed &&
 			observed.publishedCommit !== edge.pin.publishedCommit
 		)
@@ -798,7 +799,8 @@ async function verifyStagedCredentialImports(input: {
 		const { packageName, exportName } = parseKodyPackageSpecifier(
 			edge.specifier,
 		)
-		const { files, manifest, packageId } = await load(edge.pin, packageName)
+		const { files, manifest, packageId, invalidateArtifactsBefore } =
+			await load(edge.pin, packageName)
 		const edges = graphEdges([])
 		const artifactName = normalizePackageExportKey(exportName)
 		let entryPoint: string
@@ -820,6 +822,8 @@ async function verifyStagedCredentialImports(input: {
 		})
 		if (
 			artifact &&
+			(!invalidateArtifactsBefore ||
+				artifact.createdAt >= invalidateArtifactsBefore) &&
 			matchesPublishedBundleArtifactIdentity({ artifact, ...identity })
 		) {
 			try {

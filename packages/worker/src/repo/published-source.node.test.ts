@@ -287,10 +287,12 @@ test('loadPublishedEntitySource exposes stored snapshot createdAt as the publish
 			'index.js': 'export const value = "ok"',
 		},
 		createdAt: '2026-04-20T00:05:00.000Z',
+		invalidateArtifactsBefore: '2026-04-20T00:06:00.000Z',
 	})
 
 	const source = await loadPublishedEntitySource(loadInput)
 
 	expect(source.snapshotCreatedAt).toBe('2026-04-20T00:05:00.000Z')
+	expect(source.invalidateArtifactsBefore).toBe('2026-04-20T00:06:00.000Z')
 	expect(mockModule.persistPublishedSourceSnapshot).not.toHaveBeenCalled()
 })
