@@ -109,12 +109,12 @@ behavior, proof is the Node tests
 | Member (always seeded)  | `preview-member@example.com` / `ilikecode`, `preview-member` | Not in the seed's personal org: the outside account for consent, sharing and refusal checks.                                                                                                     |
 | Team org `preview-team` | label `preview-seed:team-org`                                | Seed is Owner, member is a Member on team `members`. A second org makes MCP OAuth ask, so pass `--org preview-team` (or `--org user-me`) to `control-kody execute`. Label removal keeps the org. |
 
-- **`preview-seed:first-party-packages`** label installs `cloudflare`, `github`,
-  `stripe`, `notion`, `postmark`, `jira`, `telegram` for search ranking checks:
-  cloned from `kody.codes/@kody/<name>.git`, renamed `@user-me/<name>`, saved
-  with `packageSave` once healthy, updated each push, kept after label removal.
-  List: `tools/preview-seed-first-party-packages.ts` (each must pass current
-  publish checks).
+- **`preview-seed:first-party-packages`** label installs the first-party
+  integration packages (17 packages listed in
+  `tools/preview-seed-first-party-packages.ts`) for search ranking and
+  fresh-account `packageSave` checks: cloned from `kody.codes/@kody/<name>.git`,
+  renamed `@user-me/<name>`, saved with `packageSave` once healthy, updated each
+  push, kept after label removal (each must pass current publish checks).
 - **Sign in:** the script uses `POST /auth` (Turnstile off). Member:
   `npm run control-kody -- login --origin <preview> --email preview-member@example.com --password ilikecode`.
   Browser: `/login`, Email + Password, **Sign in**; prefer
