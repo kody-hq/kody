@@ -395,6 +395,15 @@ export function seedRunLog(input: {
 	db.exec('COMMIT')
 }
 
+/**
+ * `wrangler d1 execute --file` prints a JSON result for every statement
+ * (`WRANGLER_LOG=warn` does not silence it). Month-to-date billing seed is
+ * thousands of statements; piping that stdout through `spawnSync` hits Node's
+ * 1 MiB `maxBuffer` and kills the child (`status` null). Discard stdout.
+ * Ignore stdin so Wrangler cannot prompt. Keep stderr for real failures.
+ */
+export const wranglerSeedStdio = ['ignore', 'ignore', 'inherit'] as const
+
 function runSql(input: {
 	binding: string
 	sql: string
@@ -425,8 +434,7 @@ function runSql(input: {
 				file,
 			],
 			{
-				stdio: 'inherit',
-				// Piped Wrangler output includes a JSON result for every statement.
+				stdio: wranglerSeedStdio,
 				env: { ...process.env, WRANGLER_LOG: 'warn' },
 			},
 		)
@@ -465,7 +473,7 @@ function runKvBulkPut(input: {
 				'--config',
 				'packages/worker/wrangler.jsonc',
 			],
-			{ stdio: 'inherit' },
+			{ stdio: wranglerSeedStdio },
 		)
 		if (result.status !== 0)
 			throw new Error(`wrangler kv bulk put ${input.binding} failed`)
