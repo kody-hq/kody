@@ -1,86 +1,48 @@
 import { expect, test } from 'vitest'
-import { readFileSync } from 'node:fs'
-import { posix } from 'node:path'
-import { collectCliBundleInputs } from './cli-bundle-inputs.ts'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import {
+	clientReleaseIntents,
+	featureReleaseIntent,
+	isClientShipPath,
+} from './client-release-intent.ts'
 import {
 	cliBaselineVersion,
 	cliPackageName,
-	cliPathAffectsPublishedPackage,
 	pickCliReleaseVersion,
 	pickReleaseBase,
-	planCliRelease,
-	type ReleaseCommit,
+	planNpmRelease,
 } from './cli-release-plan.ts'
-import {
-	collectDevRuntimeEntryInputs,
-	releasePackages,
-	runtimeInput,
-} from './publish-cli.ts'
+import { decideNpmReleases, releasePackages } from './publish-cli.ts'
 
-test('the runtime planner and workflow include the shipped entry graph and build helpers', async () => {
-	const inputs = await collectDevRuntimeEntryInputs()
-	const workflow = readFileSync(
-		new URL('../.github/workflows/publish-cli.yml', import.meta.url),
-		'utf8',
-	)
-	const globs = [...workflow.matchAll(/^ {6}- '([^']+)'$/gm)].map(
-		([, glob]) => glob!,
-	)
-	for (const path of [
-		'tools/seed-sql.ts',
-		'tools/mock-artifacts-git-server.ts',
-		'tools/preview-seed-flag-allowlist.ts',
-	]) {
-		expect(inputs.has(path)).toBe(true)
-		expect(runtimeInput(path, inputs)).toBe(true)
-	}
-	for (const path of [
-		'tools/local-dev-migrations.ts',
-		'tools/write-generated-config.ts',
-		'tools/build-publish-builder.mjs',
-	]) {
-		expect(runtimeInput(path, inputs)).toBe(true)
-		expect(globs).toContain(path)
-	}
+test('matches shipped client paths, not backend, generated, docs, test or release tooling', () => {
+	expect(isClientShipPath('cli', 'packages/cli/src/cli.ts')).toBe(true)
 	expect(
-		[...inputs].filter(
-			(path) => !globs.some((glob) => posix.matchesGlob(path, glob)),
-		),
-	).toEqual([])
-})
-
-test('the release workflow watches shipped CLI inputs but the live publish builder cannot request a CLI release', async () => {
-	const workflow = readFileSync(
-		new URL('../.github/workflows/publish-cli.yml', import.meta.url),
-		'utf8',
-	)
-	const globs = [...workflow.matchAll(/^ {6}- '([^']+)'$/gm)].map(
-		([, glob]) => glob!,
-	)
-	const inputs = await collectCliBundleInputs()
-	const schema = 'packages/worker/src/package-registry/types.ts'
-	const builderEntry =
-		'packages/worker/src/publish-offload/builder-workerd-entry.ts'
-	const frozenBuilder = 'packages/cli/publish-builder-fallback/v3.bin'
-	expect(inputs.has(schema)).toBe(false)
-	expect(inputs.has(builderEntry)).toBe(false)
-	expect(inputs.has('packages/worker/package.json')).toBe(false)
+		isClientShipPath('cli', 'packages/cli/publish-builder-fallback/v3.bin'),
+	).toBe(true)
 	expect(
-		[...inputs].filter(
-			(path) => !globs.some((glob) => posix.matchesGlob(path, glob)),
-		),
-	).toEqual([])
-	expect(cliPathAffectsPublishedPackage(builderEntry, inputs)).toBe(false)
-	expect(cliPathAffectsPublishedPackage(schema, inputs)).toBe(false)
-	expect(cliPathAffectsPublishedPackage(frozenBuilder, inputs)).toBe(true)
-	expect(globs.some((glob) => posix.matchesGlob(frozenBuilder, glob))).toBe(
+		isClientShipPath('dev-runtime', 'packages/dev-runtime/src/index.ts'),
+	).toBe(true)
+	expect(isClientShipPath('desktop', 'packages/desktop/main.cjs')).toBe(true)
+	expect(isClientShipPath('desktop', 'packages/desktop/assets/icon.png')).toBe(
 		true,
 	)
+	for (const file of [
+		'packages/cli/README.md',
+		'packages/cli/skills/login.md',
+		'packages/cli/src/cli.node.test.ts',
+		'packages/cli/src/generated/openapi-routes.ts',
+		'packages/worker/src/publish-offload/builder-workerd-entry.ts',
+		'tools/build-publish-builder.mjs',
+	]) {
+		expect(isClientShipPath('cli', file)).toBe(false)
+		expect(isClientShipPath('dev-runtime', file)).toBe(false)
+		expect(isClientShipPath('desktop', file)).toBe(false)
+	}
 	expect(
-		cliPathAffectsPublishedPackage(
-			'packages/worker/src/index.node.test.ts',
-			inputs,
-		),
+		isClientShipPath('desktop', 'packages/desktop/scripts/release-plan.cjs'),
 	).toBe(false)
 })
 
@@ -333,22 +295,12 @@ test('dry run prints the npm write commands without executing them', async () =>
 	expect(events.some((event) => /^(Ready|npm )/.test(event))).toBe(false)
 })
 
-function commit(
-	partial: Partial<ReleaseCommit> & { subject: string },
-): ReleaseCommit {
-	return {
-		body: '',
-		touchesCli: false,
-		...partial,
-	}
-}
-
 test('a newer commit keeps its bump but plans past the highest published version of either package', () => {
 	const inputs = {
-		commits: [commit({ subject: 'feat(cli): improve help', touchesCli: true })],
+		intents: [{ bump: 'minor' as const }],
 	}
 	const candidate = '3.71.0'
-	expect(planCliRelease({ ...inputs, currentVersion: '3.70.2' })).toEqual({
+	expect(planNpmRelease({ ...inputs, currentVersion: '3.70.2' })).toEqual({
 		version: candidate,
 	})
 	const olderHead = 'superseded-commit'
@@ -364,7 +316,7 @@ test('a newer commit keeps its bump but plans past the highest published version
 	expect(choice).toEqual({ rebaseFrom: '3.72.1' })
 	if ('rebaseFrom' in choice) {
 		expect(
-			planCliRelease({ ...inputs, currentVersion: choice.rebaseFrom }),
+			planNpmRelease({ ...inputs, currentVersion: choice.rebaseFrom }),
 		).toEqual({
 			version: '3.73.0',
 		})
@@ -409,126 +361,191 @@ test('does not skip a collision from a commit that is not an ancestor', () => {
 	)
 })
 
-test('fix and feat on the CLI bump patch and minor from 1.26.3', () => {
+test('scoped features in the subject or squash body choose the bump', () => {
 	expect(
-		planCliRelease({
-			currentVersion: cliBaselineVersion,
-			commits: [commit({ subject: 'fix(cli): retry login', touchesCli: true })],
-		}),
-	).toEqual({ version: '1.26.4' })
+		featureReleaseIntent('cli', { subject: 'feat(cli): add a flag', body: '' }),
+	).toBe('minor')
 	expect(
-		planCliRelease({
-			currentVersion: cliBaselineVersion,
-			commits: [
-				commit({ subject: 'feat(cli): device token login', touchesCli: true }),
-			],
+		featureReleaseIntent('cli', {
+			subject: 'feat: add login',
+			body: '* feat(cli, dev-runtime)!: add login',
 		}),
-	).toEqual({ version: '1.27.0' })
+	).toBe('major')
+	expect(
+		featureReleaseIntent('dev-runtime', {
+			subject: 'Add login',
+			body: 'feat(cli, dev-runtime): add login',
+		}),
+	).toBe('minor')
+	expect(
+		featureReleaseIntent('desktop', {
+			subject: 'feat(cli): add login',
+			body: '',
+		}),
+	).toBeUndefined()
 })
 
-test('a worker feat can request a content comparison but never a CLI minor', () => {
-	expect(
-		planCliRelease({
-			currentVersion: cliBaselineVersion,
-			commits: [
-				commit({
-					subject: 'feat(worker): extend bundler',
-					touchesBundleInputs: true,
-				}),
-			],
-		}),
-	).toEqual({ version: '1.26.4' })
+test.each([
+	'feat: add login',
+	'fix(cli): retry login',
+	'docs(cli): document a flag',
+	'chore(cli): format help',
+	'ci: tweak workflow',
+	'refactor(cli): rename a local',
+	'test(cli): exercise login',
+	'feat(worker): extend bundler',
+	'Prefer local CLI execute over hosted MCP',
+])('%s does not request a CLI release', (subject) => {
+	expect(featureReleaseIntent('cli', { subject, body: '' })).toBeUndefined()
 })
 
-test('the unpublished CLI README is not a publish-affecting path', () => {
-	expect(cliPathAffectsPublishedPackage('packages/cli/README.md')).toBe(false)
-	expect(cliPathAffectsPublishedPackage('packages/cli/src/cli.ts')).toBe(true)
-	expect(cliPathAffectsPublishedPackage('packages/cli/skills/login.md')).toBe(
-		true,
-	)
-	expect(
-		planCliRelease({
-			currentVersion: cliBaselineVersion,
-			commits: [commit({ subject: 'docs(cli): readme', touchesCli: false })],
-		}),
-	).toBeNull()
+function withReleaseRepo(
+	run: (fixture: {
+		cwd: string
+		git: (...args: Array<string>) => string
+		commit: (file: string, subject: string, body: string) => string
+	}) => void,
+) {
+	const cwd = mkdtempSync(join(tmpdir(), 'client-release-intent-'))
+	const git = (...args: Array<string>) =>
+		execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
+	const commit = (file: string, subject: string, body: string) => {
+		const path = join(cwd, file)
+		mkdirSync(dirname(path), { recursive: true })
+		writeFileSync(path, subject)
+		git('add', file)
+		git(
+			'-c',
+			'user.name=Test',
+			'-c',
+			'user.email=test@example.com',
+			'commit',
+			'-qm',
+			subject,
+			'-m',
+			body,
+		)
+		return git('rev-parse', 'HEAD')
+	}
+	try {
+		git('init', '-q')
+		run({ cwd, git, commit })
+	} finally {
+		rmSync(cwd, { recursive: true, force: true })
+	}
+}
+
+test('scoped features require client ship paths and only actual trailers opt in a fix', () => {
+	withReleaseRepo(({ cwd, commit }) => {
+		const base = commit('README.md', 'Initial commit', '')
+		const backend = commit(
+			'packages/worker/src/backend.ts',
+			'feat(cli): backend-only change',
+			'Client-Release: dev-runtime',
+		)
+		commit(
+			'packages/cli/src/generated/openapi-routes.ts',
+			'feat(cli): regenerate routes',
+			'',
+		)
+		commit(
+			'packages/cli/src/cli.ts',
+			'fix(cli): retry login',
+			'Client-Release: cli\n\nThis text is after the trailer example.',
+		)
+		const wrongScope = commit(
+			'packages/desktop/main.cjs',
+			'feat(cli): wrong scope',
+			'Client-Release: dev-runtime',
+		)
+		const fix = commit(
+			'packages/cli/src/cli.ts',
+			'fix(cli): isolate credentials',
+			'Client-Release: cli, desktop',
+		)
+		const feature = commit(
+			'packages/cli/src/cli.ts',
+			'feat: add auth',
+			'* feat(cli): add auth',
+		)
+		const desktop = commit(
+			'packages/desktop/main.cjs',
+			'feat(desktop): add tray command',
+			'',
+		)
+		expect(clientReleaseIntents('cli', base, backend, cwd)).toEqual([])
+		const intents = clientReleaseIntents('cli', base, 'HEAD', cwd)
+		expect(intents).toEqual([
+			{ sha: feature, bump: 'minor' },
+			{ sha: fix, bump: 'patch' },
+		])
+		expect(
+			planNpmRelease({ currentVersion: cliBaselineVersion, intents }),
+		).toEqual({ version: '1.27.0' })
+		expect(clientReleaseIntents('desktop', fix, feature, cwd)).toEqual([])
+		expect(clientReleaseIntents('desktop', base, 'HEAD', cwd)).toEqual([
+			{ sha: desktop, bump: 'minor' },
+			{ sha: fix, bump: 'patch' },
+		])
+		expect(clientReleaseIntents('dev-runtime', base, 'HEAD', cwd)).toEqual([
+			{ sha: wrongScope, bump: 'patch' },
+			{ sha: backend, bump: 'patch' },
+		])
+	})
 })
 
-test('docs and other non-fix/feat types patch-bump when they touch the CLI', () => {
-	expect(
-		planCliRelease({
-			currentVersion: cliBaselineVersion,
-			commits: [
-				commit({ subject: 'docs(cli): document a flag', touchesCli: true }),
-			],
-		}),
-	).toEqual({ version: '1.26.4' })
-	expect(
-		planCliRelease({
-			currentVersion: '1.27.7',
-			commits: [
-				commit({ subject: 'chore(cli): format help', touchesCli: true }),
-			],
-		}),
-	).toEqual({ version: '1.27.8' })
-	expect(
-		planCliRelease({
-			currentVersion: cliBaselineVersion,
-			commits: [
-				commit({ subject: 'ci: tweak workflow', touchesCli: true }),
-				commit({ subject: 'refactor(cli): rename a local', touchesCli: true }),
-			],
-		}),
-	).toEqual({ version: '1.26.4' })
+test('the same shared-only fix selects a CLI release only with a trailer', () => {
+	withReleaseRepo(({ cwd, git, commit }) => {
+		const base = commit('README.md', 'Initial commit', '')
+		const subject = 'fix: retry local module startup'
+		const fix = commit(
+			'packages/shared/src/execute-module.ts',
+			subject,
+			'Client-Release: cli',
+		)
+		const withoutTrailer = git(
+			'-c',
+			'user.name=Test',
+			'-c',
+			'user.email=test@example.com',
+			'commit-tree',
+			`${fix}^{tree}`,
+			'-p',
+			base,
+			'-m',
+			subject,
+		)
+		expect(clientReleaseIntents('cli', base, withoutTrailer, cwd)).toEqual([])
+		const intents = clientReleaseIntents('cli', base, fix, cwd)
+		expect(intents).toEqual([{ sha: fix, bump: 'patch' }])
+		expect(
+			planNpmRelease({ currentVersion: cliBaselineVersion, intents }),
+		).toEqual({ version: '1.26.4' })
+	})
 })
 
-test('prose squash titles that touch the CLI still patch-bump', () => {
-	expect(
-		planCliRelease({
-			currentVersion: cliBaselineVersion,
-			commits: [
-				commit({
-					subject: 'Prefer local CLI execute over hosted MCP',
-					touchesCli: true,
-				}),
-			],
-		}),
-	).toEqual({ version: '1.26.4' })
-	expect(
-		planCliRelease({
-			currentVersion: cliBaselineVersion,
-			commits: [
-				commit({ subject: 'Prefer local CLI execute over hosted MCP' }),
-			],
-		}),
-	).toBeNull()
-})
-
-test('unrelated commits and non-fix/feat types that skip the CLI do not publish', () => {
-	expect(
-		planCliRelease({
-			currentVersion: cliBaselineVersion,
-			commits: [
-				commit({ subject: 'feat(worker): unrelated' }),
-				commit({ subject: 'docs: guide only' }),
-				commit({ subject: 'chore: format' }),
-			],
-		}),
-	).toBeNull()
-})
-
-test('breaking feat on the CLI is major', () => {
-	expect(
-		planCliRelease({
-			currentVersion: cliBaselineVersion,
-			commits: [
-				commit({
-					subject: 'feat(cli)!: drop a flag',
-					touchesCli: true,
-				}),
-			],
-		}),
-	).toEqual({ version: '2.0.0' })
+test('an actual CLI release pulls dev-runtime through its own planner', async () => {
+	const cli = { name: cliPackageName, version }
+	const decideRuntime = async (requiredByCli: boolean) => {
+		const plan = planNpmRelease({
+			currentVersion: '3.80.4',
+			intents: [],
+			requiredByCli,
+		})
+		return plan ? { name: runtime, ...plan } : undefined
+	}
+	await expect(
+		decideNpmReleases(async () => cli, decideRuntime),
+	).resolves.toEqual({
+		cli,
+		runtime: { name: runtime, version: '3.80.5' },
+	})
+	await expect(
+		decideNpmReleases(async () => undefined, decideRuntime),
+	).resolves.toEqual({
+		cli: undefined,
+		runtime: undefined,
+	})
 })
 
 test('release base counts from npm when a publish left npm ahead of the tags', () => {
@@ -542,7 +559,7 @@ test('release base counts from npm when a publish left npm ahead of the tags', (
 			tag,
 			published: { version: '3.27.1', gitHead: 'abc' },
 		}),
-	).toEqual({ ref: 'cli-v3.27.1', version: '3.27.1' })
+	).toEqual({ ref: 'abc', version: '3.27.1' })
 	expect(
 		pickReleaseBase({
 			tag,

@@ -3,19 +3,19 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { devRuntimeContractTag } from '../packages/cli/src/dev/runtime-contract.ts'
-import { bundleDevRuntimeEntry } from '../packages/dev-runtime/scripts/build.ts'
-import { collectCliBundleInputs } from './cli-bundle-inputs.ts'
+import {
+	clientReleaseIntents,
+	type ReleaseClient,
+} from './client-release-intent.ts'
 import { hasChangedPackageContents } from './npm-release-content.ts'
 import { waitForNpmPackage } from './npm-release-readiness.ts'
 import {
 	cliBaselineTag,
 	cliBaselineVersion,
 	cliPackageName,
-	cliPathAffectsPublishedPackage,
 	pickCliReleaseVersion,
 	pickReleaseBase,
-	planCliRelease,
-	type ReleaseCommit,
+	planNpmRelease,
 } from './cli-release-plan.ts'
 
 const repoRoot = resolve(import.meta.dirname, '..')
@@ -114,42 +114,6 @@ function isGitAncestor(commit: string, head: string): boolean {
 			stdio: 'ignore',
 		}).status === 0
 	)
-}
-
-function commitPaths(sha: string) {
-	const diff = git([
-		'diff-tree',
-		'--no-commit-id',
-		'--name-only',
-		'-z',
-		'-r',
-		sha,
-	])
-	return diff.split('\0')
-}
-
-function commitsSince(
-	from: string,
-	isDirect: (path: string) => boolean,
-	isIndirect: (path: string) => boolean = () => false,
-): Array<ReleaseCommit> {
-	const raw = git(['log', `${from}..HEAD`, '--format=%H%x1f%s%x1f%b%x1e'])
-	if (!raw) return []
-	const commits: Array<ReleaseCommit> = []
-	for (const record of raw.split('\x1e')) {
-		const trimmed = record.trim()
-		if (!trimmed) continue
-		const [sha, subject, body = ''] = trimmed.split('\x1f')
-		if (!sha || subject === undefined) continue
-		const paths = commitPaths(sha)
-		commits.push({
-			subject,
-			body,
-			touchesCli: paths.some(isDirect),
-			touchesBundleInputs: paths.some(isIndirect),
-		})
-	}
-	return commits
 }
 
 function earliestCliCommit(): string {
@@ -385,10 +349,10 @@ function planReleaseVersion(
 	name: string,
 	baseVersion: string,
 	head: string,
-	inputs: Omit<Parameters<typeof planCliRelease>[0], 'currentVersion'>,
+	inputs: Omit<Parameters<typeof planNpmRelease>[0], 'currentVersion'>,
 ) {
 	while (true) {
-		const candidate = planCliRelease({
+		const candidate = planNpmRelease({
 			...inputs,
 			currentVersion: baseVersion,
 		})?.version
@@ -410,66 +374,34 @@ function planReleaseVersion(
 	}
 }
 
-function lockOrBuildInput(path: string) {
-	return (
-		path === 'package.json' ||
-		path === 'package-lock.json' ||
-		path.startsWith('patches/') ||
-		/^tsconfig.*\.json$/.test(path)
-	)
-}
-
-export async function collectDevRuntimeEntryInputs() {
-	const { metafile } = await bundleDevRuntimeEntry(false)
-	return new Set(
-		Object.keys(metafile.inputs).filter(
-			(path) => !path.startsWith('../') && !path.includes('node_modules/'),
-		),
-	)
-}
-
-export function runtimeInput(path: string, entryInputs: ReadonlySet<string>) {
-	return (
-		entryInputs.has(path) ||
-		lockOrBuildInput(path) ||
-		path === 'vite.config.ts' ||
-		path === 'tools/local-d1-persist.ts' ||
-		path === 'tools/local-dev-migrations.ts' ||
-		path === 'tools/write-generated-config.ts' ||
-		path === 'tools/build-worker-bundler-modules.ts' ||
-		path === 'tools/build-guide-catalog-modules.ts' ||
-		path === 'tools/build-publish-builder.mjs' ||
-		path === 'tools/node-runtime.ts' ||
-		/^tools\/(?:vite-[^/]+|local-[^/]+-dev-config)\.ts$/.test(path) ||
-		path.startsWith('docs/guides/') ||
-		path.startsWith('tools/ci/') ||
-		/^packages\/(?:dev-runtime|worker|shared|platform-worker|runtime-worker|jobs-worker|highlight-worker|mock-servers\/cloudflare)\//.test(
-			path,
-		)
-	)
-}
-
 async function decideRelease({
+	client,
 	name,
+	baseRef,
 	baseVersion,
 	latest,
 	head,
-	inputs,
+	requiredByCli,
 }: {
+	client: Exclude<ReleaseClient, 'desktop'>
 	name: string
+	baseRef: string
 	baseVersion: string
 	latest: NpmVersion | null
 	head: string
-	inputs: Omit<Parameters<typeof planCliRelease>[0], 'currentVersion'>
+	requiredByCli?: boolean
 }) {
 	const staged = readNpmVersion(name, 'next')
 	if (staged && staged.gitHead === head && staged.version !== latest?.version) {
 		console.log(`Resume staged ${name}@${staged.version}.`)
 		return { name, version: staged.version }
 	}
-	const version = planReleaseVersion(name, baseVersion, head, inputs)
+	const version = planReleaseVersion(name, baseVersion, head, {
+		intents: clientReleaseIntents(client, baseRef, head, repoRoot),
+		requiredByCli: requiredByCli ?? false,
+	})
 	if (!version) {
-		console.log(`Skip ${name}: no release inputs changed since ${baseVersion}.`)
+		console.log(`Skip ${name}: no client release intent since ${baseVersion}.`)
 		return
 	}
 	await runNpm(['run', 'build', '-w', name])
@@ -497,16 +429,9 @@ async function decideRelease({
 				`Missing registry tarball metadata for ${name}@${latest.version}.`,
 			)
 		}
-		const indirectCliOnly =
-			name === cliPackageName &&
-			!inputs.commits.some(({ touchesCli }) => touchesCli)
 		if (
 			latest?.dist &&
-			!(await hasChangedPackageContents(
-				join(packDir, filename),
-				latest.dist,
-				indirectCliOnly,
-			))
+			!(await hasChangedPackageContents(join(packDir, filename), latest.dist))
 		) {
 			console.log(`Skip ${name}: packed contents match ${latest.version}.`)
 			return
@@ -518,6 +443,15 @@ async function decideRelease({
 	} finally {
 		rmSync(packDir, { recursive: true, force: true })
 	}
+}
+
+export async function decideNpmReleases(
+	decideCli: () => Promise<Release | undefined>,
+	decideRuntime: (requiredByCli: boolean) => Promise<Release | undefined>,
+) {
+	const cli = await decideCli()
+	const runtime = await decideRuntime(cli !== undefined)
+	return { cli, runtime }
 }
 
 async function main() {
@@ -537,45 +471,27 @@ async function main() {
 			`${devRuntimePackageName}@${runtimeLatest.version} has no gitHead.`,
 		)
 	}
-	const cliInputs =
-		git(['rev-parse', base.ref]) === head
-			? new Set<string>()
-			: await collectCliBundleInputs()
-	const runtimeInputs =
-		git(['rev-parse', runtimeRef]) === head
-			? new Set<string>()
-			: await collectDevRuntimeEntryInputs()
-	const [runtime, cli] = await Promise.all([
-		decideRelease({
-			name: devRuntimePackageName,
-			baseVersion: runtimeLatest?.version ?? '0.0.0',
-			latest: runtimeLatest,
-			head,
-			inputs: {
-				commits: commitsSince(
-					runtimeRef,
-					(path) => path.startsWith('packages/dev-runtime/'),
-					(path) => runtimeInput(path, runtimeInputs),
-				),
-			},
-		}),
-		decideRelease({
-			name: cliPackageName,
-			baseVersion: base.version,
-			latest: cliLatest,
-			head,
-			inputs: {
-				commits: commitsSince(
-					base.ref,
-					(path) => cliPathAffectsPublishedPackage(path),
-					(path) =>
-						cliInputs.has(path) ||
-						lockOrBuildInput(path) ||
-						path === 'packages/shared/package.json',
-				),
-			},
-		}),
-	])
+	const { cli, runtime } = await decideNpmReleases(
+		() =>
+			decideRelease({
+				client: 'cli',
+				name: cliPackageName,
+				baseRef: base.ref,
+				baseVersion: base.version,
+				latest: cliLatest,
+				head,
+			}),
+		(requiredByCli) =>
+			decideRelease({
+				client: 'dev-runtime',
+				name: devRuntimePackageName,
+				baseRef: runtimeRef,
+				baseVersion: runtimeLatest?.version ?? '0.0.0',
+				latest: runtimeLatest,
+				head,
+				requiredByCli,
+			}),
+	)
 	const releases = [runtime, cli].filter((release) => release !== undefined)
 	const runtimeContractVersion = runtime?.version ?? runtimeLatest?.version
 	if (releases.length > 0) {

@@ -315,25 +315,31 @@ tests, and builds it. `kody api` resolves routes from the API's live
 `/openapi.json` (cached on disk by ETag), so API route changes do not need a CLI
 release.
 
-Merges to `main` that change the CLI in a publishable way (conventional `fix` /
-`feat` / `perf`, or a squash subject without a conventional prefix that still
-touches `packages/cli`) publish through
-[`.github/workflows/publish-cli.yml`](../../.github/workflows/publish-cli.yml).
-The package version in git stays `0.0.0-semantically-released`. Tags are
-`cli-vX.Y.Z` created by the CLI publish workflow
+The [CLI publish workflow](../../.github/workflows/publish-cli.yml) checks the
+unreleased commits on `main` for `feat(cli): ...` or `feat(dev-runtime): ...` in
+a commit subject or squash body, paired with a change to that client's shipped
+code. Scope lists such as `feat(cli,dev-runtime): ...` work too. Fixes ride
+along with the next release. To ship an urgent client fix sooner, add a
+`Client-Release: cli` or `Client-Release: dev-runtime` commit trailer (comma
+lists work here too). A trailer does not require a change in the client's
+package, but unchanged package contents still skip release. Backend,
+generated-route, CI, docs, and test changes do not trigger a client release on
+their own. The package version in git stays `0.0.0-semantically-released`. Tags
+are `cli-vX.Y.Z` created by the CLI publish workflow
 ([`tools/publish-cli.ts`](../../tools/publish-cli.ts) /
 [`tools/cli-release-plan.ts`](../../tools/cli-release-plan.ts)).
 
-The workflow publishes `@kodycodes/cli` and `@kodycodes/dev-runtime` at the same
-version because `kody dev` installs that exact runtime version. It publishes
-both to `next` in parallel, waits for both tarballs to resolve, then moves
-`latest` for the runtime first and the CLI second. npm updates those tags
+The two packages version independently. When the CLI releases, the workflow also
+checks dev-runtime so `kody dev` gets compatible local runtime changes through
+the `cli-v1` tag. A package with unchanged contents is skipped. The workflow
+publishes planned versions to `next` in parallel, waits for their tarballs to
+resolve, then promotes the runtime before the CLI. npm updates those tags
 separately. If a job fails, rerun it at the same commit: versions already
 published from that commit and tags already moved are skipped. A newer commit
-that plans a version already published by an ancestor bumps from the highest
-published version of either package instead of reusing the old artifacts. If npm
-assigns `latest` on the first-ever publish of a new package, the workflow cannot
-prevent that registry behavior; the two release packages already exist.
+that plans a version already published by an ancestor bumps from that package's
+highest published version instead of reusing old artifacts. If npm assigns
+`latest` on the first-ever publish of a new package, the workflow cannot prevent
+that registry behavior; the two release packages already exist.
 
 Both packages need npm trusted publishing with **Allow npm dist-tag** enabled
 for this workflow. The workflow does not read an npm token. To print the planned
