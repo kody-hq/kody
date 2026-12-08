@@ -274,6 +274,28 @@ function claimPort(port: number) {
 	).claimed
 }
 
+/**
+ * Wrangler exited because a port it binds was taken between picking it and
+ * binding it (or by another process holding a saved port).
+ */
+export class DevPortInUseError extends Error {
+	readonly code = 'dev_port_in_use'
+	/** The port Wrangler named, when it named one. */
+	readonly port: number | null
+	/** Whether a retry can help: false when a saved port is the one taken. */
+	readonly retryable: boolean
+	/** The failed start picked its ports, so a retry may pick new ones. */
+	freshPorts = false
+	constructor(message: string, port: number | null, retryable = true) {
+		super(message)
+		this.name = 'DevPortInUseError'
+		this.port = port
+		this.retryable = retryable
+	}
+}
+
+const addressInUse = /Address already in use(?: \((?:.*):(\d+)\))?/
+
 const openStateDirs = new Set<string>()
 
 export class DevStateInUseError extends Error {
@@ -604,10 +626,21 @@ async function waitForOk(
 	}
 	while (Date.now() - started < timeoutMs) {
 		if (child.exitCode !== null) {
-			throw new Error(`Local Kody stopped before ${url} was ready.${logTail()}`)
+			const message = `Local Kody stopped before ${url} was ready.${logTail()}`
+			const inUse = recentLogs()
+				.map((line) => addressInUse.exec(line))
+				.find((match) => match !== null)
+			if (inUse) {
+				throw new DevPortInUseError(
+					message,
+					inUse[1] ? Number.parseInt(inUse[1], 10) : null,
+				)
+			}
+			throw new Error(message)
 		}
 		try {
-			const response = await fetch(url)
+			// A listener that never answers must not stall the child-exit check.
+			const response = await fetch(url, { signal: AbortSignal.timeout(5_000) })
 			if (response.ok) return
 			lastError = `HTTP ${response.status}`
 		} catch (error) {
@@ -671,7 +704,10 @@ async function login(origin: string, state: LocalState) {
 
 async function openSavedPorts(stateDir: string, input: StartDevRuntimeInput) {
 	const state = readOrCreateState(stateDir, input.username)
-	if (!state.ports || (input.port && input.port !== state.ports.origin)) {
+	const fresh =
+		!state.ports ||
+		(input.port !== undefined && input.port !== state.ports.origin)
+	if (fresh) {
 		state.ports = {
 			origin: input.port ?? (await getFreePort()),
 			mockCloudflare: await getFreePort(),
@@ -679,7 +715,7 @@ async function openSavedPorts(stateDir: string, input: StartDevRuntimeInput) {
 		}
 		writeLocalState(stateDir, state)
 	}
-	const ports = state.ports
+	const ports = state.ports!
 	// Saved ports keep their numbers (the origin is persisted); claiming them
 	// stops another runtime's getFreePort from handing them out while we run.
 	for (const saved of Object.values(ports)) claimPort(saved)
@@ -692,10 +728,49 @@ async function openSavedPorts(stateDir: string, input: StartDevRuntimeInput) {
 			`Port ${ports.git}, saved for local Kody state at ${stateDir}, is in use by another process. Stop that process (find it with \`lsof -nP -iTCP:${ports.git} -sTCP:LISTEN\`), or delete ${stateDir} to start over on new ports.`,
 		)
 	})
-	return { state: { ...state, ports }, git }
+	return { state: { ...state, ports }, git, fresh }
 }
 
+const portInUseAttempts = 3
+
+/**
+ * A port picked by {@link getFreePort} is free only until Wrangler binds it,
+ * and workerd's own sockets can take one first, so startup retries a port
+ * collision: on new ports when this start picked them, or on new inspector
+ * ports when a saved port was not the one taken.
+ */
 export async function startDevRuntime(
+	input: StartDevRuntimeInput,
+): Promise<DevRuntime> {
+	const stateDir = resolve(input.stateDir)
+	for (let attempt = 1; ; attempt++) {
+		try {
+			return await startDevRuntimeOnce(input)
+		} catch (error) {
+			if (
+				!(error instanceof DevPortInUseError) ||
+				!error.retryable ||
+				attempt >= portInUseAttempts
+			) {
+				throw error
+			}
+			if (error.freshPorts) forgetSavedPorts(stateDir)
+			input.onStatus?.(
+				`A local Kody port was taken while starting${error.port === null ? '' : ` (${error.port})`}; retrying on new ports...`,
+			)
+		}
+	}
+}
+
+function forgetSavedPorts(stateDir: string) {
+	const path = join(stateDir, 'local-state.json')
+	if (!existsSync(path)) return
+	const state = JSON.parse(readFileSync(path, 'utf8')) as LocalState
+	delete state.ports
+	writeLocalState(stateDir, state)
+}
+
+async function startDevRuntimeOnce(
 	input: StartDevRuntimeInput,
 ): Promise<DevRuntime> {
 	const distDir = input.distDir ?? defaultDistDir()
@@ -703,7 +778,7 @@ export async function startDevRuntime(
 	const persistDir = join(stateDir, 'wrangler')
 	mkdirSync(persistDir, { recursive: true })
 	const closeStateDir = openStateDir(stateDir)
-	const { state, git } = await openSavedPorts(stateDir, input).catch(
+	const { state, git, fresh } = await openSavedPorts(stateDir, input).catch(
 		(error: unknown) => {
 			closeStateDir()
 			throw error
@@ -791,6 +866,7 @@ export async function startDevRuntime(
 			})}\n`,
 		})
 		input.onStatus?.('Starting local Kody workers...')
+		const mockLogTail: Array<string> = []
 		const mock = spawnWrangler({
 			args: [
 				'dev',
@@ -807,7 +883,11 @@ export async function startDevRuntime(
 			],
 			cwd: stateDir,
 			source: 'mock-cloudflare',
-			onLog: input.onLog,
+			onLog: (line) => {
+				mockLogTail.push(line.line)
+				if (mockLogTail.length > 30) mockLogTail.shift()
+				input.onLog?.(line)
+			},
 			onSpawn: input.onSpawn,
 			onExit: input.onExit,
 		})
@@ -842,7 +922,10 @@ export async function startDevRuntime(
 			`${mockCloudflareOrigin}/__mocks/meta?token=${encodeURIComponent(state.mockCloudflareToken)}`,
 			timeout,
 			mock,
-		).catch(() => {})
+			() => mockLogTail,
+		).catch((error: unknown) => {
+			if (error instanceof DevPortInUseError) throw error
+		})
 		await waitForOk(`${origin}/health`, timeout, kody, () => kodyLogTail)
 		const sessionCookie = await login(origin, state)
 		input.onStatus?.(`Local Kody serving at ${origin}.`)
@@ -867,6 +950,20 @@ export async function startDevRuntime(
 		}
 	} catch (error) {
 		await close()
+		if (error instanceof DevPortInUseError) {
+			const savedPortTaken =
+				!fresh &&
+				error.port !== null &&
+				Object.values(state.ports).includes(error.port)
+			if (savedPortTaken) {
+				throw new DevPortInUseError(
+					`Port ${error.port}, saved for local Kody state at ${stateDir}, is in use by another process. Stop that process (find it with \`lsof -nP -iTCP:${error.port} -sTCP:LISTEN\`), or delete ${stateDir} to start over on new ports.\n${error.message}`,
+					error.port,
+					false,
+				)
+			}
+			error.freshPorts = fresh
+		}
 		throw error
 	}
 }
