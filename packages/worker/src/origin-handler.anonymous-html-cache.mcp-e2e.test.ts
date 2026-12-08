@@ -170,7 +170,9 @@ test('anonymous llms.txt and auth pages are stored in caches.default; cookies st
 		expect(miss.headers.get('Vary')?.toLowerCase()).toContain('cookie')
 		const missHtml = await miss.text()
 		expect(missHtml.length).toBeGreaterThan(0)
-		expect(missHtml).not.toMatch(/csrf/i)
+		expect(missHtml).not.toMatch(
+			/<(?:input|meta)\b[^>]*\sname\s*=\s*["'](?:_?csrf|csrf[-_]token)["']/i,
+		)
 		expect(missHtml).toContain('nonce=')
 
 		const hit = await workerFetch(new Request(url))

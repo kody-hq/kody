@@ -67,6 +67,8 @@ export type StartDevRuntimeInput = {
 	readyTimeoutMs?: number
 	/** Opt-in simulations; approximations, not exact Cloudflare timing. */
 	simulation?: DevRuntimeSimulation
+	/** A one-shot job command must not shut down before completion writes. */
+	waitForJobCompletion?: boolean
 	/**
 	 * Where package outbound fetch goes instead of the internet: the CLI's
 	 * `.kody/mocks.ts` gateway.
@@ -723,6 +725,9 @@ export async function startDevRuntime(
 			configDir: join(stateDir, 'config'),
 			vars: {
 				...simulationVars(input.simulation),
+				...(input.waitForJobCompletion
+					? { KODY_DEV_WAIT_FOR_JOB_COMPLETION: 'true' }
+					: {}),
 				...(input.outboundUrl
 					? { KODY_DEV_OUTBOUND_URL: input.outboundUrl }
 					: {}),

@@ -10,7 +10,10 @@ import { applyMigrations } from '#worker/test-support/account-export.ts'
 import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { jobRunAuditAction } from './job-audit.ts'
-import { runJobNowViaManager } from './manager-client.ts'
+import {
+	runJobNowFollowViaManager,
+	runJobNowViaManager,
+} from './manager-client.ts'
 
 const orgId = ownerIdFromStored('org-run-now')
 const annId = personIdFromStored('person-ann')
@@ -120,5 +123,25 @@ test('a run that never starts records nothing', async () => {
 			} as unknown as McpCallerContext,
 		}),
 	).rejects.toThrow('was not found')
+	expect(await auditRows(auditDb)).toEqual([])
+})
+
+test('the follow response does not write an audit in the caller', async () => {
+	const { env, auditDb } = createEnv({ ok: true })
+	const pending = { status: 'in_progress', run_id: 'run-123' } as const
+	const runJobNowFollow = vi.fn(async () => pending)
+	const input = {
+		userId: orgId,
+		jobId: 'pkg:morning',
+		callerContext: { request: sessionRequest() } as unknown as McpCallerContext,
+		wait: false,
+	}
+	await expect(
+		runJobNowFollowViaManager({
+			env: { ...env, JOBS: { runJobNowFollow } as unknown as Env['JOBS'] },
+			...input,
+		}),
+	).resolves.toEqual(pending)
+	expect(runJobNowFollow).toHaveBeenCalledExactlyOnceWith(input)
 	expect(await auditRows(auditDb)).toEqual([])
 })

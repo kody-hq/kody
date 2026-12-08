@@ -275,6 +275,7 @@ const cliFlagOptions = {
 	target: { type: 'string' },
 	'reset-storage': { type: 'boolean' },
 	'dry-run': { type: 'boolean' },
+	'no-wait': { type: 'boolean' },
 	offline: { type: 'boolean' },
 	debug: { type: 'boolean' },
 	passthrough: { type: 'string' },
@@ -606,6 +607,12 @@ async function dispatch(
 		throw new Error(
 			'`--dry-run` is only used with `kody dev job|webhook|emit` (shows the plan without invoking).',
 		)
+	}
+	if (
+		parsed.values['no-wait'] === true &&
+		(parsed.command !== 'dev' || parsed.positionals[0] !== 'job')
+	) {
+		throw new Error('`--no-wait` is only used with `kody dev job`.')
 	}
 	if (
 		typeof parsed.values.passthrough === 'string' &&
@@ -2208,6 +2215,7 @@ async function dispatch(
 							jobName,
 							json,
 							allowPrivateNetwork,
+							wait: parsed.values['no-wait'] === true ? false : undefined,
 							io,
 						})
 					}

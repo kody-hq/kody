@@ -59007,7 +59007,7 @@ export const capabilityManifest = {
 				{
 					"name": "jobRunNow",
 					"domain": "jobs",
-					"description": "Run an existing scheduled job immediately by id using the normal job runtime, then return the updated job state and execution result for debugging. Recurring schedules belong on a package (`kody.jobs`); deferred one-shots use `workflows.create`.",
+					"description": "Run an existing scheduled job immediately by id. By default, wait briefly for the updated job state and execution result. With wait: false or if the job is still running when the wait ends, return an in_progress status and run_id to poll with runGet. Recurring schedules belong on a package (`kody.jobs`); deferred one-shots use `workflows.create`.",
 					"keywords": [
 						"job",
 						"run",
@@ -59034,6 +59034,10 @@ export const capabilityManifest = {
 								"type": "string",
 								"minLength": 1,
 								"description": "Existing job id to execute immediately."
+							},
+							"wait": {
+								"description": "Wait briefly for the result (default true). Use false to return a run id as soon as the run starts.",
+								"type": "boolean"
 							}
 						},
 						"required": [
@@ -59043,280 +59047,311 @@ export const capabilityManifest = {
 					},
 					"outputSchema": {
 						"$schema": "https://json-schema.org/draft/2020-12/schema",
-						"type": "object",
-						"properties": {
-							"job": {
+						"oneOf": [
+							{
 								"type": "object",
 								"properties": {
-									"job_id": {
+									"status": {
+										"type": "string",
+										"const": "completed"
+									},
+									"run_id": {
 										"type": "string"
 									},
-									"name": {
-										"type": "string"
-									},
-									"source_id": {
-										"type": "string"
-									},
-									"published_commit": {
-										"type": [
-											"string",
-											"null"
-										]
-									},
-									"storage_id": {
-										"type": "string"
-									},
-									"params": {
+									"job": {
 										"type": "object",
-										"propertyNames": {
-											"type": "string"
+										"properties": {
+											"job_id": {
+												"type": "string"
+											},
+											"name": {
+												"type": "string"
+											},
+											"source_id": {
+												"type": "string"
+											},
+											"published_commit": {
+												"type": [
+													"string",
+													"null"
+												]
+											},
+											"storage_id": {
+												"type": "string"
+											},
+											"params": {
+												"type": "object",
+												"propertyNames": {
+													"type": "string"
+												},
+												"additionalProperties": {}
+											},
+											"schedule": {
+												"oneOf": [
+													{
+														"type": "object",
+														"properties": {
+															"type": {
+																"type": "string",
+																"const": "interval"
+															},
+															"every": {
+																"type": "string",
+																"minLength": 1,
+																"description": "Recurring interval such as 15m, 1h, or 1d using ms, s, m, h, or d units."
+															}
+														},
+														"required": [
+															"type",
+															"every"
+														],
+														"additionalProperties": false
+													},
+													{
+														"type": "object",
+														"properties": {
+															"type": {
+																"type": "string",
+																"const": "cron"
+															},
+															"expression": {
+																"type": "string",
+																"minLength": 1,
+																"description": "Standard 5-field cron expression: minute hour day-of-month month day-of-week."
+															}
+														},
+														"required": [
+															"type",
+															"expression"
+														],
+														"additionalProperties": false
+													}
+												],
+												"description": "Recurring package schedule (cron or interval). One-shot delayed work uses workflows.create(...)."
+											},
+											"schedule_summary": {
+												"type": "string"
+											},
+											"timezone": {
+												"type": "string"
+											},
+											"enabled": {
+												"type": "boolean"
+											},
+											"disabled_reason": {
+												"description": "Why the job is off: the reason given when someone turned it off, or what Kody did (expiry or auto-disable). Null while the job is on.",
+												"type": [
+													"string",
+													"null"
+												]
+											},
+											"kill_switch_enabled": {
+												"type": "boolean"
+											},
+											"expires_at": {
+												"type": [
+													"string",
+													"null"
+												]
+											},
+											"expired": {
+												"type": "boolean"
+											},
+											"created_at": {
+												"type": "string"
+											},
+											"updated_at": {
+												"type": "string"
+											},
+											"last_run_at": {
+												"type": "string"
+											},
+											"last_run_status": {
+												"type": "string",
+												"enum": [
+													"success",
+													"error"
+												]
+											},
+											"last_run_error": {
+												"type": "string"
+											},
+											"last_duration_ms": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"next_run_at": {
+												"type": "string"
+											},
+											"run_count": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"success_count": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"error_count": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"run_history": {
+												"type": "array",
+												"items": {
+													"type": "object",
+													"properties": {
+														"id": {
+															"description": "Run record id for drill-down with runGet when available.",
+															"type": "string"
+														},
+														"started_at": {
+															"type": "string"
+														},
+														"finished_at": {
+															"type": "string"
+														},
+														"status": {
+															"type": "string",
+															"enum": [
+																"success",
+																"error"
+															]
+														},
+														"duration_ms": {
+															"type": "integer",
+															"minimum": 0,
+															"maximum": 9007199254740991
+														},
+														"error": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"started_at",
+														"finished_at",
+														"status",
+														"duration_ms"
+													],
+													"additionalProperties": false
+												}
+											},
+											"enablement_hint": {
+												"description": "When the job is enabled but has no on enablement (or only paused ones), an agent-directed message that includes the exact enablementEnable call. Null when the job is off or already has an on enablement.",
+												"type": [
+													"string",
+													"null"
+												]
+											}
 										},
-										"additionalProperties": {}
+										"required": [
+											"job_id",
+											"name",
+											"source_id",
+											"published_commit",
+											"storage_id",
+											"schedule",
+											"schedule_summary",
+											"timezone",
+											"enabled",
+											"disabled_reason",
+											"kill_switch_enabled",
+											"expires_at",
+											"expired",
+											"created_at",
+											"updated_at",
+											"next_run_at",
+											"run_count",
+											"success_count",
+											"error_count",
+											"run_history",
+											"enablement_hint"
+										],
+										"additionalProperties": false
 									},
-									"schedule": {
+									"execution": {
 										"oneOf": [
 											{
 												"type": "object",
 												"properties": {
-													"type": {
-														"type": "string",
-														"const": "interval"
+													"ok": {
+														"type": "boolean",
+														"const": true
 													},
-													"every": {
-														"type": "string",
-														"minLength": 1,
-														"description": "Recurring interval such as 15m, 1h, or 1d using ms, s, m, h, or d units."
+													"result": {},
+													"logs": {
+														"type": "array",
+														"items": {
+															"type": "string"
+														}
 													}
 												},
 												"required": [
-													"type",
-													"every"
+													"ok",
+													"logs"
 												],
 												"additionalProperties": false
 											},
 											{
 												"type": "object",
 												"properties": {
-													"type": {
-														"type": "string",
-														"const": "cron"
+													"ok": {
+														"type": "boolean",
+														"const": false
 													},
-													"expression": {
-														"type": "string",
-														"minLength": 1,
-														"description": "Standard 5-field cron expression: minute hour day-of-month month day-of-week."
+													"error": {
+														"type": "string"
+													},
+													"logs": {
+														"type": "array",
+														"items": {
+															"type": "string"
+														}
 													}
 												},
 												"required": [
-													"type",
-													"expression"
+													"ok",
+													"error",
+													"logs"
 												],
 												"additionalProperties": false
 											}
-										],
-										"description": "Recurring package schedule (cron or interval). One-shot delayed work uses workflows.create(...)."
-									},
-									"schedule_summary": {
-										"type": "string"
-									},
-									"timezone": {
-										"type": "string"
-									},
-									"enabled": {
-										"type": "boolean"
-									},
-									"disabled_reason": {
-										"description": "Why the job is off: the reason given when someone turned it off, or what Kody did (expiry or auto-disable). Null while the job is on.",
-										"type": [
-											"string",
-											"null"
-										]
-									},
-									"kill_switch_enabled": {
-										"type": "boolean"
-									},
-									"expires_at": {
-										"type": [
-											"string",
-											"null"
-										]
-									},
-									"expired": {
-										"type": "boolean"
-									},
-									"created_at": {
-										"type": "string"
-									},
-									"updated_at": {
-										"type": "string"
-									},
-									"last_run_at": {
-										"type": "string"
-									},
-									"last_run_status": {
-										"type": "string",
-										"enum": [
-											"success",
-											"error"
-										]
-									},
-									"last_run_error": {
-										"type": "string"
-									},
-									"last_duration_ms": {
-										"type": "integer",
-										"minimum": 0,
-										"maximum": 9007199254740991
-									},
-									"next_run_at": {
-										"type": "string"
-									},
-									"run_count": {
-										"type": "integer",
-										"minimum": 0,
-										"maximum": 9007199254740991
-									},
-									"success_count": {
-										"type": "integer",
-										"minimum": 0,
-										"maximum": 9007199254740991
-									},
-									"error_count": {
-										"type": "integer",
-										"minimum": 0,
-										"maximum": 9007199254740991
-									},
-									"run_history": {
-										"type": "array",
-										"items": {
-											"type": "object",
-											"properties": {
-												"id": {
-													"description": "Run record id for drill-down with runGet when available.",
-													"type": "string"
-												},
-												"started_at": {
-													"type": "string"
-												},
-												"finished_at": {
-													"type": "string"
-												},
-												"status": {
-													"type": "string",
-													"enum": [
-														"success",
-														"error"
-													]
-												},
-												"duration_ms": {
-													"type": "integer",
-													"minimum": 0,
-													"maximum": 9007199254740991
-												},
-												"error": {
-													"type": "string"
-												}
-											},
-											"required": [
-												"started_at",
-												"finished_at",
-												"status",
-												"duration_ms"
-											],
-											"additionalProperties": false
-										}
-									},
-									"enablement_hint": {
-										"description": "When the job is enabled but has no on enablement (or only paused ones), an agent-directed message that includes the exact enablementEnable call. Null when the job is off or already has an on enablement.",
-										"type": [
-											"string",
-											"null"
 										]
 									}
 								},
 								"required": [
-									"job_id",
-									"name",
-									"source_id",
-									"published_commit",
-									"storage_id",
-									"schedule",
-									"schedule_summary",
-									"timezone",
-									"enabled",
-									"disabled_reason",
-									"kill_switch_enabled",
-									"expires_at",
-									"expired",
-									"created_at",
-									"updated_at",
-									"next_run_at",
-									"run_count",
-									"success_count",
-									"error_count",
-									"run_history",
-									"enablement_hint"
+									"status",
+									"run_id",
+									"job",
+									"execution"
 								],
 								"additionalProperties": false
 							},
-							"execution": {
-								"oneOf": [
-									{
-										"type": "object",
-										"properties": {
-											"ok": {
-												"type": "boolean",
-												"const": true
-											},
-											"result": {},
-											"logs": {
-												"type": "array",
-												"items": {
-													"type": "string"
-												}
-											}
-										},
-										"required": [
-											"ok",
-											"logs"
-										],
-										"additionalProperties": false
+							{
+								"type": "object",
+								"properties": {
+									"status": {
+										"type": "string",
+										"const": "in_progress"
 									},
-									{
-										"type": "object",
-										"properties": {
-											"ok": {
-												"type": "boolean",
-												"const": false
-											},
-											"error": {
-												"type": "string"
-											},
-											"logs": {
-												"type": "array",
-												"items": {
-													"type": "string"
-												}
-											}
-										},
-										"required": [
-											"ok",
-											"error",
-											"logs"
-										],
-										"additionalProperties": false
+									"run_id": {
+										"type": "string",
+										"description": "Poll runGet with this run_id."
 									}
-								]
+								},
+								"required": [
+									"status",
+									"run_id"
+								],
+								"additionalProperties": false
 							}
-						},
-						"required": [
-							"job",
-							"execution"
-						],
-						"additionalProperties": false
+						]
 					},
-					"inputTypeDefinition": "type JobRunNowInput = {\n\t/** Existing job id to execute immediately. */\n\tid: string\n}",
-					"outputTypeDefinition": "type JobRunNowOutput = {\n\tjob: {\n\tjob_id: string\n\tname: string\n\tsource_id: string\n\tpublished_commit: string | null\n\tstorage_id: string\n\tparams?: Record<string, unknown>\n\t/** Recurring package schedule (cron or interval). One-shot delayed work uses workflows.create(...). */\n\tschedule: {\n\ttype: \"interval\"\n\t/** Recurring interval such as 15m, 1h, or 1d using ms, s, m, h, or d units. */\n\tevery: string\n} | {\n\ttype: \"cron\"\n\t/** Standard 5-field cron expression: minute hour day-of-month month day-of-week. */\n\texpression: string\n}\n\tschedule_summary: string\n\ttimezone: string\n\tenabled: boolean\n\t/** Why the job is off: the reason given when someone turned it off, or what Kody did (expiry or auto-disable). Null while the job is on. */\n\tdisabled_reason: string | null\n\tkill_switch_enabled: boolean\n\texpires_at: string | null\n\texpired: boolean\n\tcreated_at: string\n\tupdated_at: string\n\tlast_run_at?: string\n\tlast_run_status?: \"success\" | \"error\"\n\tlast_run_error?: string\n\tlast_duration_ms?: number\n\tnext_run_at: string\n\trun_count: number\n\tsuccess_count: number\n\terror_count: number\n\trun_history: Array<{\n\t/** Run record id for drill-down with runGet when available. */\n\tid?: string\n\tstarted_at: string\n\tfinished_at: string\n\tstatus: \"success\" | \"error\"\n\tduration_ms: number\n\terror?: string\n}>\n\t/** When the job is enabled but has no on enablement (or only paused ones), an agent-directed message that includes the exact enablementEnable call. Null when the job is off or already has an on enablement. */\n\tenablement_hint: string | null\n}\n\texecution: {\n\tok: true\n\tresult?: unknown\n\tlogs: Array<string>\n} | {\n\tok: false\n\terror: string\n\tlogs: Array<string>\n}\n}"
+					"inputTypeDefinition": "type JobRunNowInput = {\n\t/** Existing job id to execute immediately. */\n\tid: string\n\t/** Wait briefly for the result (default true). Use false to return a run id as soon as the run starts. */\n\twait?: boolean\n}",
+					"outputTypeDefinition": "type JobRunNowOutput = {\n\tstatus: \"completed\"\n\trun_id: string\n\tjob: {\n\tjob_id: string\n\tname: string\n\tsource_id: string\n\tpublished_commit: string | null\n\tstorage_id: string\n\tparams?: Record<string, unknown>\n\t/** Recurring package schedule (cron or interval). One-shot delayed work uses workflows.create(...). */\n\tschedule: {\n\ttype: \"interval\"\n\t/** Recurring interval such as 15m, 1h, or 1d using ms, s, m, h, or d units. */\n\tevery: string\n} | {\n\ttype: \"cron\"\n\t/** Standard 5-field cron expression: minute hour day-of-month month day-of-week. */\n\texpression: string\n}\n\tschedule_summary: string\n\ttimezone: string\n\tenabled: boolean\n\t/** Why the job is off: the reason given when someone turned it off, or what Kody did (expiry or auto-disable). Null while the job is on. */\n\tdisabled_reason: string | null\n\tkill_switch_enabled: boolean\n\texpires_at: string | null\n\texpired: boolean\n\tcreated_at: string\n\tupdated_at: string\n\tlast_run_at?: string\n\tlast_run_status?: \"success\" | \"error\"\n\tlast_run_error?: string\n\tlast_duration_ms?: number\n\tnext_run_at: string\n\trun_count: number\n\tsuccess_count: number\n\terror_count: number\n\trun_history: Array<{\n\t/** Run record id for drill-down with runGet when available. */\n\tid?: string\n\tstarted_at: string\n\tfinished_at: string\n\tstatus: \"success\" | \"error\"\n\tduration_ms: number\n\terror?: string\n}>\n\t/** When the job is enabled but has no on enablement (or only paused ones), an agent-directed message that includes the exact enablementEnable call. Null when the job is off or already has an on enablement. */\n\tenablement_hint: string | null\n}\n\texecution: {\n\tok: true\n\tresult?: unknown\n\tlogs: Array<string>\n} | {\n\tok: false\n\terror: string\n\tlogs: Array<string>\n}\n} | {\n\tstatus: \"in_progress\"\n\t/** Poll runGet with this run_id. */\n\trun_id: string\n}"
 				},
 				{
 					"name": "workflowRunList",

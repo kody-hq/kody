@@ -1,6 +1,10 @@
 import * as Sentry from '@sentry/cloudflare'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { JobManagerDebugState } from '@kody-internal/shared/jobs/manager-debug.ts'
+import type {
+	RunJobNowFollowInput,
+	RunJobNowFollowResult,
+} from '@kody-internal/shared/jobs/rpc.ts'
 import { resolveJobManagerAlarmState } from '@kody-internal/shared/jobs/manager-state.ts'
 import {
 	logJobSchedulerError,
@@ -20,6 +24,7 @@ import { buildSentryOptions } from './sentry-options.ts'
 import { getNextRunnableJob } from './store.ts'
 
 const userIdStorageKey = 'user-id'
+const runNowWaitBudgetMs = 45_000
 
 /**
  * Atomically rearm while keeping any earlier wake already scheduled on this
@@ -292,17 +297,72 @@ export class JobManagerBase extends DurableObject<JobsWorkerEnv> {
 		}
 	}
 
+	async runNowFollow(
+		input: RunJobNowFollowInput,
+	): Promise<RunJobNowFollowResult> {
+		const deadline = Date.now() + runNowWaitBudgetMs
+		const started = Promise.withResolvers<string>()
+		const work = this.runNow({
+			...input,
+			onStarted: async (runId) => started.resolve(runId),
+		})
+		const settled = work.then(
+			(result) => {
+				started.reject(new Error('Job run did not acknowledge its start.'))
+				return { ok: true, result } as const
+			},
+			(error: unknown) => {
+				started.reject(error)
+				return { ok: false, error } as const
+			},
+		)
+		this.ctx.waitUntil(settled)
+		const run_id = await started.promise
+		const pending = { status: 'in_progress', run_id } as const
+		if (!input.wait) return pending
+		if (input.waitForCompletion) {
+			const outcome = await settled
+			if (!outcome.ok) throw outcome.error
+			const { result } = outcome
+			if (result.execution.ok && result.execution.deferred) return pending
+			return { status: 'completed', run_id, ...result }
+		}
+		if (Date.now() >= deadline) return pending
+		let timer: ReturnType<typeof setTimeout> | undefined
+		try {
+			return await Promise.race([
+				settled.then((outcome) => {
+					if (!outcome.ok) return pending
+					const { result } = outcome
+					return result.execution.ok && result.execution.deferred
+						? pending
+						: { status: 'completed' as const, run_id, ...result }
+				}),
+				new Promise<typeof pending>((resolve) => {
+					timer = setTimeout(
+						() => resolve(pending),
+						Math.max(0, deadline - Date.now()),
+					)
+				}),
+			])
+		} finally {
+			clearTimeout(timer)
+		}
+	}
+
 	async runNow(input: {
 		userId: string
 		jobId: string
 		callerContext?: McpCallerContext | null
 		repoCheckPolicyOverride?: JobRepoCheckPolicy | null
+		onStarted?: (runId: string) => Promise<void>
 	}) {
 		const run = await this.env.HOST.runJobNow({
 			userId: input.userId,
 			jobId: input.jobId,
 			callerContext: input.callerContext ?? null,
 			repoCheckPolicyOverride: input.repoCheckPolicyOverride ?? null,
+			...(input.onStarted ? { onStarted: input.onStarted } : {}),
 		}).then(
 			(result) => ({ ok: true as const, result }),
 			(error: unknown) => ({ ok: false as const, error }),

@@ -2,6 +2,10 @@ import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { JobManagerDebugState } from '@kody-internal/shared/jobs/manager-debug.ts'
 import type {
+	RunJobNowFollowInput,
+	RunJobNowFollowResult,
+} from '@kody-internal/shared/jobs/rpc.ts'
+import type {
 	JobExecutionResult,
 	JobRepoCheckPolicy,
 	JobView,
@@ -9,6 +13,9 @@ import type {
 import type { JobsWorkerEnv } from './env.ts'
 
 type JobManagerRpc = {
+	runNowFollow: (
+		payload: RunJobNowFollowInput,
+	) => Promise<RunJobNowFollowResult>
 	purgeUser: (payload: { userId: string }) => Promise<{
 		ok: true
 		userId: string

@@ -549,9 +549,17 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 				name: 'job',
 				summary: 'Run a job once (never schedules locally)',
 				usage: [
-					'kody dev job <name> [--target prod|mock] [--dry-run] [--json]',
+					'kody dev job <name> [--target prod|mock] [--dry-run] [--no-wait] [--json]',
 				],
-				flags: [devTargetFlag, dryRunFlag, jsonFlag],
+				flags: [
+					devTargetFlag,
+					dryRunFlag,
+					[
+						'--no-wait',
+						'Return the run ID as soon as the run starts (attached mock dev only)',
+					],
+					jsonFlag,
+				],
 			},
 			{
 				name: 'webhook',
