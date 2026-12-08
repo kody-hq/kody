@@ -420,3 +420,79 @@ test('connected agents API on a team org lists and revokes only agents approved 
 
 	expect(helpers.revokeGrant).toHaveBeenCalledTimes(1)
 })
+
+test('disconnecting the last grant in a team cleans up personal subscriptions, including on retry', async () => {
+	setAuthSessionSecret(testCookieSecret)
+	const personId = userOneSession.stableUserId
+	const teamOrgId = 'org-acme'
+	const clientId = 'client-a'
+	const grants = new Map(
+		[personId, teamOrgId].map((orgId) => [
+			orgId,
+			{
+				id: orgId,
+				clientId,
+				scope: ['profile'],
+				createdAt: 1_700_000_000,
+				metadata: { orgId },
+			},
+		]),
+	)
+	const helpers = {
+		listUserGrants: vi.fn(async () => ({ items: [...grants.values()] })),
+		revokeGrant: vi.fn(async (grantId: string) => {
+			grants.delete(grantId)
+		}),
+	}
+	const sqlite = new DatabaseSync(':memory:')
+	applyAllMigrations(sqlite, new URL('../../../migrations/', import.meta.url))
+	const insertSubscription = sqlite.prepare(
+		`INSERT INTO mcp_event_subscriptions (
+			id, user_id, oauth_client_id, event_name, arguments_json,
+			callback_url, secret_encrypted, team_org_id
+		) VALUES (?, ?, ?, 'demo.ping', '{}', 'https://hooks.example.com/kody', 'x', ?)`,
+	)
+	const subscriptionIds = () =>
+		sqlite
+			.prepare('SELECT id FROM mcp_event_subscriptions ORDER BY id')
+			.all()
+			.map((row) => row['id'])
+	insertSubscription.run('personal', personId, clientId, null)
+	insertSubscription.run('team', personId, clientId, teamOrgId)
+	insertSubscription.run('other-person', 'other-person', clientId, teamOrgId)
+	const { execute } = testAccountConnectedAgentsApiHandler(
+		createAppEnv(helpers, undefined, createD1FromSqlite(sqlite)),
+	)
+	const disconnect = async (orgId: string) => {
+		mockModule.readAuthenticatedAppUser.mockResolvedValue({
+			email: userOneSession.email,
+			emailVerified: true,
+			mcpUser: { userId: personId },
+			request: { org: { id: orgId, slug: 'acme' } },
+		})
+		const response = await execute({
+			request: new Request(
+				'https://example.com/account/connected-agents.json',
+				{
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({ intent: 'revoke', clientId }),
+				},
+			),
+		})
+		return response.status
+	}
+
+	expect(await disconnect(personId)).toBe(200)
+	expect(subscriptionIds()).toEqual(['other-person', 'personal', 'team'])
+	expect(await disconnect(teamOrgId)).toBe(200)
+	expect(subscriptionIds()).toEqual(['other-person'])
+
+	insertSubscription.run('personal', personId, clientId, null)
+	expect(await disconnect(teamOrgId)).toBe(404)
+	expect(subscriptionIds()).toEqual(['other-person'])
+	expect(helpers.revokeGrant.mock.calls).toEqual([
+		[personId, personId],
+		[teamOrgId, personId],
+	])
+})

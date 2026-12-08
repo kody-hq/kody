@@ -117,7 +117,8 @@ export async function revokeAccountConnectedAgent({
 			userId: personId,
 			orgId,
 		})
-	} else if (!revoked.clientRemains) {
+	}
+	if (!revoked.clientRemains) {
 		await deleteMcpEventSubscriptionsForOauthClient({
 			db: env.APP_DB,
 			oauthClientId: clientId,
