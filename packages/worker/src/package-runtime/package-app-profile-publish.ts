@@ -44,7 +44,7 @@ import {
 	ensurePackageAppProfile,
 	loadPackageAppProfile,
 	holdsSiteRoleLive,
-	loadPackageAppProfileGrantNeeds,
+	loadPackageAppProfileGrantNeedsRecord,
 	loadPackageAppProfileSiteRoleNeed,
 	setPackageAppProfileSiteRole,
 	markPackageAppProfileGrantsApplied,
@@ -571,13 +571,14 @@ export async function applyApprovedPackageAppProfileGrants(input: {
 	| { status: 'missing'; missing: Array<PackageAppProfileMissing> }
 > {
 	const db = input.env.APP_DB
-	const recordedGrants = await loadPackageAppProfileGrantNeeds({
+	const recorded = await loadPackageAppProfileGrantNeedsRecord({
 		db,
 		orgId: input.orgId,
 		packageId: input.packageId,
 		commit: input.commit,
 	})
-	if (!recordedGrants) return { status: 'skipped' }
+	if (!recorded) return { status: 'skipped' }
+	const recordedGrants = recorded.grants
 	const grants = input.allowedGrants
 		? filterGrantsToAllowed(recordedGrants, input.allowedGrants)
 		: recordedGrants
@@ -669,6 +670,7 @@ export async function applyApprovedPackageAppProfileGrants(input: {
 		orgId: input.orgId,
 		packageId: input.packageId,
 		commit: input.commit,
+		grantsJson: recorded.json,
 		now: new Date().toISOString(),
 	})
 	await auditAddedProfileGrants({

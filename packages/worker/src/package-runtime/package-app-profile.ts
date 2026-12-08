@@ -471,26 +471,36 @@ export async function setPackageAppProfileSiteRole(input: {
 
 /**
  * Record that the app profile's grants were just set, settling earlier denials
- * and the review that waited on `commit`. A review a newer publish recorded
- * meanwhile stays.
+ * and the review that waited on `commit`. With `grantsJson`, the review settles
+ * only while those exact needs are still recorded, so needs a newer publish
+ * recorded meanwhile (even for the same commit) keep waiting.
  */
 export async function markPackageAppProfileGrantsApplied(input: {
 	db: D1Database
 	orgId: string
 	packageId: string
 	commit: string
+	grantsJson?: string
 	now: string
 }) {
+	const settles = `profile_grants_commit = ?1
+		AND (?2 IS NULL OR profile_grants_json = ?2)`
 	await input.db
 		.prepare(
-			`UPDATE package_app_authority SET profile_grants_applied_at = ?,
-				profile_grants_review = CASE WHEN profile_grants_commit = ?
+			`UPDATE package_app_authority SET profile_grants_applied_at = ?3,
+				profile_grants_review = CASE WHEN ${settles}
 					THEN NULL ELSE profile_grants_review END,
-				profile_grants_review_reasons_json = CASE WHEN profile_grants_commit = ?
+				profile_grants_review_reasons_json = CASE WHEN ${settles}
 					THEN NULL ELSE profile_grants_review_reasons_json END
-			 WHERE package_id = ? AND owner_id = ?`,
+			 WHERE package_id = ?4 AND owner_id = ?5`,
 		)
-		.bind(input.now, input.commit, input.commit, input.packageId, input.orgId)
+		.bind(
+			input.commit,
+			input.grantsJson ?? null,
+			input.now,
+			input.packageId,
+			input.orgId,
+		)
 		.run()
 }
 
@@ -627,7 +637,6 @@ export async function loadPackageAppProfileReview(input: {
 	return reviews.get(input.packageId) ?? null
 }
 
-/** The grants recorded for `commit`, or null when none were recorded for it. */
 /**
  * Package ids whose storage grant holds `package:read` without
  * `package:write`: the app version may read those buckets but not write them.
@@ -644,12 +653,23 @@ export function readOnlyPackageStorageIdsOf(
 	)
 }
 
+/** The grants recorded for `commit`, or null when none were recorded for it. */
 export async function loadPackageAppProfileGrantNeeds(input: {
 	db: D1Database
 	orgId: string
 	packageId: string
 	commit: string
 }): Promise<Array<RequestedProfileGrant> | null> {
+	return (await loadPackageAppProfileGrantNeedsRecord(input))?.grants ?? null
+}
+
+/** Like `loadPackageAppProfileGrantNeeds`, with the stored JSON it read. */
+export async function loadPackageAppProfileGrantNeedsRecord(input: {
+	db: D1Database
+	orgId: string
+	packageId: string
+	commit: string
+}): Promise<{ grants: Array<RequestedProfileGrant>; json: string } | null> {
 	const row = await input.db
 		.prepare(
 			`SELECT profile_grants_commit, profile_grants_json
@@ -665,10 +685,13 @@ export async function loadPackageAppProfileGrantNeeds(input: {
 	}
 	const parsed: unknown = JSON.parse(row.profile_grants_json)
 	return Array.isArray(parsed)
-		? (parsed as Array<RequestedProfileGrant>).map((grant) => ({
-				...grant,
-				permissions: readStoredOrgPermissions(grant.permissions),
-			}))
+		? {
+				grants: (parsed as Array<RequestedProfileGrant>).map((grant) => ({
+					...grant,
+					permissions: readStoredOrgPermissions(grant.permissions),
+				})),
+				json: row.profile_grants_json,
+			}
 		: null
 }
 

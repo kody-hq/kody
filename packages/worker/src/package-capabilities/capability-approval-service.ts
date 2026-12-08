@@ -48,7 +48,10 @@ import {
 	getUnconfirmedSelfPublish,
 	recordSelfPublishCapabilityApproval,
 } from './went-public-approval.ts'
-import { PackageAppProfileGrantsMissingError } from '#worker/package-runtime/package-app-profile.ts'
+import {
+	loadPackageAppProfileReview,
+	PackageAppProfileGrantsMissingError,
+} from '#worker/package-runtime/package-app-profile.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	diffServingCredentialNeeds,
@@ -70,6 +73,8 @@ export type CapabilityApprovalSummary = {
 	heldForApproval?: HeldForApproval | null
 	selfPublishedStaged?: boolean
 	heldCredentialChanges?: Array<CredentialNeedChange> | null
+	/** The published commit a private app's access review waits on (ADR 0104). */
+	appAccessReviewCommit?: string | null
 }
 
 export const heldCredentialChangesUnavailableMessage =
@@ -79,8 +84,12 @@ export function capabilityReviewFingerprint(
 	summary: CapabilityApprovalSummary,
 ) {
 	const fingerprint = summary.capabilitySet.fingerprint
-	return summary.selfPublishedStaged && summary.heldForApproval
-		? `${summary.heldForApproval.heldCommit}:${fingerprint}`
+	if (summary.selfPublishedStaged && summary.heldForApproval) {
+		return `${summary.heldForApproval.heldCommit}:${fingerprint}`
+	}
+	// A decision covers the reviewed commit, not just its capability set.
+	return summary.appAccessReviewCommit
+		? `${summary.appAccessReviewCommit}:${fingerprint}`
 		: fingerprint
 }
 
@@ -149,6 +158,13 @@ export async function loadCapabilityApprovalSummary(input: {
 		source.serving_commit !== publishedCommit &&
 		(await reviewsCredentialNeedsAtServingHold({ ...input, source })),
 	)
+	const appAccessReview = input.savedPackage.isInternetVisible
+		? null
+		: await loadPackageAppProfileReview({
+				db: input.env.APP_DB,
+				orgId: input.ownerUserId,
+				packageId: input.savedPackage.id,
+			})
 
 	return {
 		capabilitySet: computed.capabilitySet,
@@ -161,6 +177,8 @@ export async function loadCapabilityApprovalSummary(input: {
 		declarations: computed.declarations,
 		heldForApproval,
 		selfPublishedStaged,
+		appAccessReviewCommit:
+			appAccessReview?.commit === publishedCommit ? publishedCommit : null,
 		heldCredentialChanges:
 			source && selfPublishedStaged && heldForApproval
 				? await diffServingCredentialNeeds({ env: input.env, source }).catch(

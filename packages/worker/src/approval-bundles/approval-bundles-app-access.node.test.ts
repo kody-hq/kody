@@ -120,3 +120,41 @@ test('a review for a commit the package no longer publishes is not listed', asyn
 		false,
 	)
 })
+
+test('a decision made on an older commit does not settle a newer review with the same capabilities', async () => {
+	const t = await setupPendingAppAccess()
+	const created = await approvalBundleCreateCapability.handler(
+		{ note: 'App access.' },
+		t.agent('bea'),
+	)
+	const loaded = await loadApprovalBundleView({
+		viewer: t.viewerFor('bea'),
+		bundleId: created.bundleId,
+	})
+	if (!loaded.ok) throw new Error('bundle did not load')
+	const bundled = loaded.view.groups
+		.flatMap((group) => group.items)
+		.find((entry) => entry.type === 'capabilities')!
+	// A republish at a new commit asks for the same access with new reasons.
+	await t.db
+		.prepare('UPDATE entity_sources SET published_commit = ? WHERE id = ?')
+		.bind('commit-2', t.savedPackage.sourceId)
+		.run()
+	await t.db
+		.prepare(
+			'UPDATE package_app_authority SET profile_grants_commit = ? WHERE package_id = ?',
+		)
+		.bind('commit-2', t.packageId)
+		.run()
+	const denied = await t.decide({
+		bundleId: created.bundleId,
+		action: 'deny',
+		item: bundled.key,
+		fingerprint: bundled.fingerprint!,
+	})
+	expect(denied.body).toMatchObject({ ok: false })
+	expect(await t.review()).toMatchObject({
+		status: 'pending',
+		commit: 'commit-2',
+	})
+})

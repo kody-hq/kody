@@ -1091,6 +1091,15 @@ test('an uncertain private publish asks an owner for its new access, and approvi
 		commit: 'commit-3',
 		now: '2026-11-02T00:00:00.000Z',
 	})
+	// So does an approval of needs a same-commit republish has since replaced.
+	await markPackageAppProfileGrantsApplied({
+		db: t.db,
+		orgId: t.orgId,
+		packageId: t.scope.packageId,
+		commit: 'commit-4',
+		grantsJson: '[]',
+		now: '2026-11-02T00:00:00.000Z',
+	})
 	expect(await review()).toMatchObject({
 		status: 'pending',
 		commit: 'commit-4',
