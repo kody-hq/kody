@@ -6,6 +6,7 @@ import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts
 import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
+import { jwkThumbprint, type Jwk } from '#worker/oidc-external/jwt.ts'
 import {
 	exchangeCiOidcToken,
 	jwtSubjectTokenType,
@@ -63,6 +64,10 @@ async function signJwt(key: SigningKey, claims: Record<string, unknown>) {
 
 const signingKey = await rsaKey('gh-1')
 const impostorKey = await rsaKey('gh-1')
+const customIssuer = 'https://ci.example.com'
+const customJwksUri = `${customIssuer}/jwks`
+const pinnedKey = await rsaKey('ci-pinned')
+const unpinnedKey = await rsaKey('ci-unpinned')
 
 let jtiCounter = 0
 function githubClaims(overrides: Record<string, unknown> = {}) {
@@ -95,6 +100,18 @@ beforeEach(() => {
 			if (url === jwksUri) {
 				return Response.json({
 					keys: [{ ...signingKey.publicJwk, kid: signingKey.kid, use: 'sig' }],
+				})
+			}
+			if (url === `${customIssuer}/.well-known/openid-configuration`) {
+				return Response.json({ issuer: customIssuer, jwks_uri: customJwksUri })
+			}
+			if (url === customJwksUri) {
+				return Response.json({
+					keys: [pinnedKey, unpinnedKey].map((key) => ({
+						...key.publicJwk,
+						kid: key.kid,
+						use: 'sig',
+					})),
 				})
 			}
 			throw new Error(`unexpected fetch ${url}`)
@@ -328,4 +345,36 @@ test('a refused pull request does not burn the token id', async () => {
 			}
 		).n,
 	).toBe(0)
+})
+
+test('a pinned custom issuer refuses tokens signed by any key outside its pins', async () => {
+	const { sqlite, userId, exchange } = await setup()
+	const pin = await jwkThumbprint(pinnedKey.publicJwk as Jwk)
+	const at = new Date(nowMs - 60_000).toISOString()
+	sqlite
+		.prepare(
+			`INSERT INTO oidc_issuers (id, org_id, issuer_url, label, preset, pinned_key_thumbprints_json, seen_key_thumbprints_json, created_by_user_id, created_at, updated_at)
+			 VALUES ('oidci_ci', ?, ?, 'CI', 'generic', ?, NULL, ?, ?, ?)`,
+		)
+		.run(userId, customIssuer, JSON.stringify([pin]), userId, at, at)
+	sqlite
+		.prepare(
+			`INSERT INTO profile_oidc_trust_rules (id, org_id, profile_id, issuer_ref, description, conditions_json, token_lifetime_seconds, scopes_json, created_by_user_id, created_at, updated_at)
+			 VALUES ('oidctr_ci', ?, 'prf_release', 'oidci_ci', '', ?, 900, '["org:execute"]', ?, ?, ?)`,
+		)
+		.run(
+			userId,
+			JSON.stringify([{ claim: 'sub', op: 'equals', value: 'ci:deploy' }]),
+			userId,
+			at,
+			at,
+		)
+	const customClaims = () =>
+		githubClaims({ iss: customIssuer, sub: 'ci:deploy' })
+	// Both keys are in the issuer's JWKS, so only the pin tells them apart.
+	expect(
+		await refusal(exchange(await signJwt(unpinnedKey, customClaims()))),
+	).toEqual({ status: 401, reason: 'invalid_signature' })
+	const { output } = await exchange(await signJwt(pinnedKey, customClaims()))
+	expect(output.profile).toMatchObject({ id: 'prf_release' })
 })
