@@ -3,27 +3,19 @@ name: Desktop release
 on:
   push:
     branches: [main]
-    # A first gate only. Shared and worker modules the CLI bundles are not
-    # listed; the credentials job fingerprints them with everything else that
-    # ships, so they reach the next release that runs.
+    # Bundled CLI and shared changes ride along with the next desktop release.
     paths:
       - 'packages/desktop/**'
       - '!packages/desktop/**/*.md'
       - '!packages/desktop/test/**'
-      - 'packages/cli/**'
-      - '!packages/cli/**/*.md'
-      - '!packages/cli/test/**'
-      - '!packages/cli/**/*.test.*'
-      # Skills ship in the CLI package, markdown included.
-      - 'packages/cli/skills/**'
-      - 'package-lock.json'
+      - 'tools/client-release-intent.ts'
       - '.github/workflows/desktop-release.yml'
   workflow_dispatch:
     inputs:
       force:
         description:
-          Release even when the shipped inputs match the latest published
-          release
+          Skip the ship-input comparison for a change with desktop release
+          intent
         type: boolean
         default: false
 
@@ -66,13 +58,27 @@ jobs:
           fi
           node packages/desktop/scripts/release-list.cjs kody-hq/kody-desktop > releases.json
           node packages/desktop/scripts/release-version.cjs --releases releases.json < latest.json
+      - uses: actions/setup-node@v6
+        if: steps.version.outputs.release == 'true'
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - name: Check desktop release intent
+        id: intent
+        if: steps.version.outputs.release == 'true'
+        env:
+          PUBLISHED_SOURCE: ${{ steps.version.outputs.source }}
+          SOURCE_SHA: ${{ github.sha }}
+        run:
+          node tools/client-release-intent.ts desktop "$PUBLISHED_SOURCE"
+          "$SOURCE_SHA"
       # Skips the release when what it would ship (desktop shell, bundled CLI,
       # the workspace modules they import, and their lockfile packages) matches
       # the latest published source. Any failure to tell releases.
       # packages/desktop/scripts/release-inputs.cjs
       - name: Compare ship inputs with the published source
         id: inputs
-        if: steps.version.outputs.release == 'true' && inputs.force != true
+        if: steps.intent.outputs.release == 'true' && inputs.force != true
         env:
           PUBLISHED_SOURCE: ${{ steps.version.outputs.source }}
           SOURCE_SHA: ${{ github.sha }}
@@ -80,18 +86,11 @@ jobs:
           node packages/desktop/scripts/release-inputs.cjs --inputs
           "$PUBLISHED_SOURCE" "$SOURCE_SHA"
       # Only bundled workspace modules changed: build the CLI at both commits
-      # and skip when the bundles match. If setup or install fails, the build
+      # and skip when the bundles match. If install fails, the build
       # comparison does not run and the decision below releases.
-      - uses: actions/setup-node@v6
-        id: node
-        if: steps.inputs.outputs.reason == 'bundled-only'
-        continue-on-error: true
-        with:
-          node-version: 26
-          package-manager-cache: false
       - name: Run npm ci
         id: install
-        if: steps.node.outcome == 'success'
+        if: steps.inputs.outputs.reason == 'bundled-only'
         continue-on-error: true
         uses: ./.github/actions/npm-ci
         with:
@@ -110,16 +109,17 @@ jobs:
       - name: Decide whether to release
         id: ship
         env:
-          VERSION_RELEASE: ${{ steps.version.outputs.release }}
+          INTENT_RELEASE: ${{ steps.intent.outputs.release }}
           INPUTS_RELEASE: ${{ steps.inputs.outputs.release }}
           BUILT_RELEASE: ${{ steps.built.outputs.release }}
           REASON:
             ${{ steps.built.outputs.reason || steps.inputs.outputs.reason ||
+            (steps.intent.outputs.release == 'false' && 'no-desktop-intent') ||
             (inputs.force && 'forced') || 'version-plan' }}
         run: |
-          release=$VERSION_RELEASE
-          if [ "$release" = true ] && { [ "$INPUTS_RELEASE" = false ] || [ "$BUILT_RELEASE" = false ]; }; then
-            release=false
+          release=false
+          if [ "$INTENT_RELEASE" = true ] && [ "$INPUTS_RELEASE" != false ] && [ "$BUILT_RELEASE" != false ]; then
+            release=true
           fi
           echo "release=$release" >> "$GITHUB_OUTPUT"
           echo "Desktop release: release=$release ($REASON)" | tee -a "$GITHUB_STEP_SUMMARY"
