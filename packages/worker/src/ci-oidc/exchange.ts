@@ -46,11 +46,11 @@ import {
 /**
  * RFC 8693 token exchange for CI: a JWT from a trusted OIDC issuer in, a
  * short-lived profile-bound `kody_at_` out. No Bearer: the signed JWT is the
- * credential. Checks, in order: org, profile, flag, issuer, signature (with
- * optional key pins), audience, times, a matching trust rule, the issuer's
- * refusals (GitHub pull requests), profile chain status, then burns `jti`
- * and mints through `mintApiToken`, so grants, parent caps, and audit apply
- * as for any profile token.
+ * credential. Checks, in order: org, JWT shape, issuer, signature (with
+ * optional key pins), audience, times, `jti` presence, profile, flag, a
+ * matching trust rule, the issuer's refusals (GitHub pull requests), profile
+ * chain status, then burns `jti` and mints through `mintApiToken`, so grants,
+ * parent caps, and audit apply as for any profile token.
  */
 
 export const tokenExchangeGrantType =
