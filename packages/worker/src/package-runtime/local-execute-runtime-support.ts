@@ -1447,6 +1447,11 @@ export const packageSecrets = {
 	has: async () => __kodyPackageSecretsUnavailable(),
 };
 
+const __kodyUnavailableRealtime = ${unavailablePackageRealtimeRuntimeSource};
+export function __kodyCreatePackageBoundRealtime() {
+	return () => __kodyUnavailableRealtime;
+}
+
 const __kodyLocalRuntimeDefault = Object.freeze({
 	...(__kodyHostRuntimeDefault && typeof __kodyHostRuntimeDefault === "object"
 		? __kodyHostRuntimeDefault
@@ -1467,7 +1472,7 @@ const __kodyLocalRuntimeDefault = Object.freeze({
 	workflows,
 	packages,
 	events,
-	realtime: ${unavailablePackageRealtimeRuntimeSource},
+	realtime: __kodyUnavailableRealtime,
 });
 export default __kodyLocalRuntimeDefault;
 export const KodyRuntime = Object.freeze({
