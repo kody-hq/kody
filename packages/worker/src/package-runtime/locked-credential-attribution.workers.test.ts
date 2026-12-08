@@ -21,9 +21,11 @@ import {
 	createPackageAppCallerContext,
 } from './package-app.ts'
 import { withPackageAppVisitTicket } from './package-app-visit-ticket.ts'
+import { bundleArtifactSha256 } from './published-bundle-artifact-persist.ts'
 import {
 	buildPackageAppWorkerTemplateKvKey,
 	persistPublishedSourceSnapshot,
+	readPublishedBundleArtifact,
 } from './published-runtime-artifacts.ts'
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 import {
@@ -818,6 +820,16 @@ async function storeAsOlderBundle(
 				false,
 			)
 		}
+		const artifact = await readPublishedBundleArtifact({
+			env,
+			kvKey: row.kv_key,
+		})
+		if (!artifact) throw new Error('Expected the simulated older artifact.')
+		await env.APP_DB.prepare(
+			'UPDATE published_bundle_artifacts SET bundle_sha256 = ? WHERE source_id = ? AND kv_key = ?',
+		)
+			.bind(await bundleArtifactSha256(artifact), sourceId, row.kv_key)
+			.run()
 	}
 	return restoredReads
 }
