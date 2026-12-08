@@ -175,6 +175,7 @@ function deviceCredentials(input: {
 		tokenType: 'bearer',
 		expiresAt: input.expiresAt,
 		scope: input.scopes.join(' '),
+		apiUrl: new URL(input.apiUrl).origin,
 		...(orgBinding ? { orgBinding } : {}),
 	}
 }
@@ -282,7 +283,7 @@ export async function refreshStoredCredentials(input: {
 		refreshToken: credentials.refreshToken,
 		fetchFn: input.fetchFn,
 	})
-	const apiUrl = input.apiUrl ?? defaultApiUrl
+	const apiUrl = input.apiUrl ?? credentials.apiUrl ?? defaultApiUrl
 	const device = await mintDeviceToken({
 		apiUrl,
 		oauthAccessToken: refreshed.accessToken,
@@ -300,7 +301,10 @@ export async function refreshStoredCredentials(input: {
 		org: credentials.org ?? device.loginOrg,
 		orgBinding: device.orgBinding,
 	})
-	saveCredentials(next, input.backend, input.resolution, { activate: false })
+	saveCredentials(next, input.backend, input.resolution, {
+		activate: false,
+		apiUrl,
+	})
 	return next
 }
 
@@ -322,9 +326,20 @@ export async function resolvePendingOrgSlug(input: {
 	}) => Promise<string>
 }): Promise<string | null> {
 	const mcpUrl = input.mcpUrl ?? defaultMcpUrl
-	const snapshot = loadCredentialStore(mcpUrl, input.backend, input.resolution)
+	const storeOptions = input.apiUrl ? { apiUrl: input.apiUrl } : undefined
+	const snapshot = loadCredentialStore(
+		mcpUrl,
+		input.backend,
+		input.resolution,
+		storeOptions,
+	)
 	if (!snapshot?.pending) return snapshot?.activeOrg ?? null
-	let pending = loadPendingCredentials(mcpUrl, input.backend, input.resolution)
+	let pending = loadPendingCredentials(
+		mcpUrl,
+		input.backend,
+		input.resolution,
+		storeOptions,
+	)
 	if (!pending) return snapshot.activeOrg ?? null
 	if (isAccessTokenExpired(pending, input.now)) {
 		if (!pending.refreshToken) return null
@@ -348,7 +363,13 @@ export async function resolvePendingOrgSlug(input: {
 			accessToken: pending.accessToken,
 			fetchFn: input.fetchFn,
 		})
-		promotePendingOrg(mcpUrl, slug, input.backend, input.resolution)
+		promotePendingOrg(
+			mcpUrl,
+			slug,
+			input.backend,
+			input.resolution,
+			storeOptions,
+		)
 		return slug
 	} catch {
 		return null
@@ -385,6 +406,7 @@ export async function ensureFreshCredentials(input: {
 		allowUserOwnedFallback:
 			input.allowUserOwnedFallback ??
 			process.env.KODY_CREDENTIAL_SOURCE !== 'login',
+		...(input.apiUrl ? { apiUrl: input.apiUrl } : {}),
 	})
 	if (!credentials) {
 		if (input.org) {
@@ -445,12 +467,13 @@ async function adoptSlidingDeviceExpiry(input: {
 		probeOrgs.push(credentials.org)
 	}
 	if (probeOrgs.length === 0) probeOrgs.push(undefined)
+	const apiUrl = input.apiUrl ?? credentials.apiUrl ?? defaultApiUrl
 	for (let i = 0; i < probeOrgs.length; i += 1) {
 		const probeOrg = probeOrgs[i]
 		try {
 			const current = await openApiGet({
 				token: credentials.accessToken,
-				apiUrl: input.apiUrl ?? defaultApiUrl,
+				apiUrl,
 				path: 'v1/tokens/current',
 				fetchFn: input.fetchFn,
 				...(probeOrg ? { org: probeOrg } : {}),
@@ -465,9 +488,10 @@ async function adoptSlidingDeviceExpiry(input: {
 			)
 			const now = input.now ?? Date.now()
 			if (!Number.isFinite(expiresAt) || expiresAt <= now) return null
-			const next = { ...credentials, expiresAt }
+			const next = { ...credentials, apiUrl: new URL(apiUrl).origin, expiresAt }
 			saveCredentials(next, input.backend, input.resolution, {
 				activate: false,
+				apiUrl,
 			})
 			return next
 		} catch (error) {
@@ -676,6 +700,7 @@ async function finishLoginWithOAuthTokens(input: FinishLoginInput) {
 				mcpUrl,
 				options.backend,
 				options.resolution,
+				{ apiUrl },
 			)
 			if (existing && Object.keys(existing.orgs).length > 0) {
 				input.fail('failed')
@@ -698,12 +723,15 @@ async function finishLoginWithOAuthTokens(input: FinishLoginInput) {
 	})
 	let saved: ReturnType<typeof saveCredentials>
 	try {
-		saved = saveCredentials(credentials, options.backend, options.resolution)
+		saved = saveCredentials(credentials, options.backend, options.resolution, {
+			apiUrl,
+		})
 	} catch (error) {
 		input.fail('save_failed')
 		if (isCredentialFolderError(error)) {
 			throw new CredentialDirError({
-				dir: credentialDir ?? credentialDirFor(mcpUrl, options.resolution),
+				dir:
+					credentialDir ?? credentialDirFor(mcpUrl, options.resolution, apiUrl),
 				cause: redactError(error),
 				phase: 'save',
 				...(options.platform ? { platform: options.platform } : {}),

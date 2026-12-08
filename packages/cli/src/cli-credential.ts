@@ -85,6 +85,7 @@ function loadCandidate(
 			: loadCredentials(mcpUrl, input.loginBackend, undefined, {
 					org: input.org,
 					allowUserOwnedFallback: !desktop,
+					...(input.apiUrl ? { apiUrl: input.apiUrl } : {}),
 				})
 		const saved =
 			login ??
@@ -119,7 +120,14 @@ function adoptLegacyStoredApiToken(
 		apiUrl,
 	})
 	try {
-		;(input.saveLogin ?? saveCredentials)(adopted, input.loginBackend)
+		;(input.saveLogin ?? saveCredentials)(
+			adopted,
+			input.loginBackend,
+			undefined,
+			{
+				apiUrl,
+			},
+		)
 		;(input.deleteApiToken ?? deleteStoredApiToken)(
 			apiUrl,
 			input.apiTokenBackend,
