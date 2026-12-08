@@ -944,7 +944,7 @@ test('an uncovered export must verify at the observed revision even if the root 
 	})
 	const rebuildExport =
 		vi.fn<() => Promise<Array<StagedCredentialImport> | null>>()
-	const verify = () =>
+	const verify = (reusedArtifact?: StagedCredentialImport) =>
 		preparePinnedStagedCredentialNeeds({
 			env,
 			source: {
@@ -965,7 +965,11 @@ test('an uncovered export must verify at the observed revision even if the root 
 				['@acme/wrapper', { sourceId: 'wrapper', publishedCommit: 'w2' }],
 				[
 					'@acme/report-auth',
-					{ sourceId: 'report-auth', publishedCommit: 'n1', transitive: true },
+					{
+						sourceId: 'report-auth',
+						publishedCommit: reusedArtifact ? 'n2' : 'n1',
+						transitive: true,
+					},
 				],
 			]),
 			rebuildExport,
@@ -978,6 +982,7 @@ test('an uncovered export must verify at the observed revision even if the root 
 						embeddedImports: [],
 					},
 				],
+				...(reusedArtifact ? [[reusedArtifact]] : []),
 			],
 		})
 	await expect(verify()).resolves.toMatchObject({
@@ -1009,6 +1014,20 @@ test('an uncovered export must verify at the observed revision even if the root 
 		])
 		await expect(verify()).rejects.toThrow('Republish "@acme/report-auth"')
 	}
+	const reusedArtifact = { ...historicalEdge, embeddedImports: [] }
+	rebuildExport.mockResolvedValueOnce([reusedArtifact])
+	await expect(verify(reusedArtifact)).resolves.toMatchObject({
+		needs: [expect.objectContaining({ key: 'reportToken' })],
+	})
+	rebuildExport.mockResolvedValueOnce([
+		{
+			...reusedArtifact,
+			pin: { sourceId: 'report-auth', publishedCommit: 'n2' },
+		},
+	])
+	await expect(verify(reusedArtifact)).rejects.toThrow(
+		'Republish "@acme/report-auth"',
+	)
 	rebuildExport.mockResolvedValueOnce(null)
 	await expect(verify()).rejects.toThrow('Republish "@acme/wrapper"')
 	mocks.snapshots.set('wrapper:w1', snapshotFiles(wrapper))
