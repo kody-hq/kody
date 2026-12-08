@@ -102,6 +102,8 @@ import { optionalApprovalViewerForCaller } from './approval-bundle-shared.ts'
 import {
 	heldForApprovalStatusDescription,
 	heldForApprovalStatusShape,
+	appAccessApprovalNoticeSchema,
+	loadAppAccessApprovalNotice,
 	loadHeldForApprovalPublishStatus,
 	type HeldForApprovalPublishStatus,
 } from './held-for-approval-publish-status.ts'
@@ -569,6 +571,7 @@ const outputSchema = z.discriminatedUnion('status', [
 		pending_secret_package_approvals: pendingPackageSecretApprovalsSchema,
 		allowed_packages_publish_notice: allowedPackagesPublishNoticeSchema,
 		oidc_webhook_publish_notice: oidcWebhookPublishNoticeSchema,
+		app_access_approval_notice: appAccessApprovalNoticeSchema,
 		listing: communityListingBehindHintSchema.optional(),
 		phase_timings: publishPhaseTimingsSchema,
 		build_origin: publishBuildOriginSchema.optional(),
@@ -639,6 +642,7 @@ const outputSchema = z.discriminatedUnion('status', [
 		pending_secret_package_approvals: pendingPackageSecretApprovalsSchema,
 		allowed_packages_publish_notice: allowedPackagesPublishNoticeSchema,
 		oidc_webhook_publish_notice: oidcWebhookPublishNoticeSchema,
+		app_access_approval_notice: appAccessApprovalNoticeSchema,
 		listing: communityListingBehindHintSchema.optional(),
 		phase_timings: publishPhaseTimingsSchema,
 		build_origin: publishBuildOriginSchema.optional(),
@@ -658,6 +662,7 @@ const outputSchema = z.discriminatedUnion('status', [
 			pending_secret_package_approvals: pendingPackageSecretApprovalsSchema,
 			allowed_packages_publish_notice: allowedPackagesPublishNoticeSchema,
 			oidc_webhook_publish_notice: oidcWebhookPublishNoticeSchema,
+			app_access_approval_notice: appAccessApprovalNoticeSchema,
 			listing: communityListingBehindHintSchema.optional(),
 			phase_timings: publishPhaseTimingsSchema,
 			build_origin: publishBuildOriginSchema.optional(),
@@ -726,6 +731,7 @@ function publishRecordedFields(input: {
 		pending_secret_package_approvals: PublishedResult['pending_secret_package_approvals']
 		allowed_packages_publish_notice: PublishedResult['allowed_packages_publish_notice']
 		oidc_webhook_publish_notice?: string | null
+		app_access_approval_notice: string | null
 		held: HeldForApprovalPublishStatus | null
 		listing?: PublishedResult['listing'] | null
 	}
@@ -742,6 +748,9 @@ function publishRecordedFields(input: {
 		allowed_packages_publish_notice: extras.allowed_packages_publish_notice,
 		...(extras.oidc_webhook_publish_notice
 			? { oidc_webhook_publish_notice: extras.oidc_webhook_publish_notice }
+			: {}),
+		...(extras.app_access_approval_notice
+			? { app_access_approval_notice: extras.app_access_approval_notice }
 			: {}),
 		...(extras.listing ? { listing: extras.listing } : {}),
 		phase_timings: input.phaseTimings,
@@ -1368,6 +1377,14 @@ async function runExternalPublishAttempt(input: {
 									packageId: input.packageId,
 									kodyId: published.kodyId,
 								}),
+								app_access_approval_notice: await loadAppAccessApprovalNotice({
+									env: input.env,
+									baseUrl: input.baseUrl,
+									ownerUserId: input.ownerUserId,
+									ownerScope: input.ownerScope,
+									packageId: input.packageId,
+									kodyId: published.kodyId,
+								}),
 								allowed_packages_publish_notice:
 									await getAllowedPackagesPublishNoticeForPublishedPackage({
 										env: input.env,
@@ -1639,6 +1656,14 @@ async function runExternalPublishAttempt(input: {
 									sourceId: input.source.id,
 								}),
 							held: await loadHeldForApprovalPublishStatus({
+								env: input.env,
+								baseUrl: input.baseUrl,
+								ownerUserId: input.ownerUserId,
+								ownerScope: input.ownerScope,
+								packageId: input.packageId,
+								kodyId: published.kodyId,
+							}),
+							app_access_approval_notice: await loadAppAccessApprovalNotice({
 								env: input.env,
 								baseUrl: input.baseUrl,
 								ownerUserId: input.ownerUserId,

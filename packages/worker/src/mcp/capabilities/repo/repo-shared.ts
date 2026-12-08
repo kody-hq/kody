@@ -633,6 +633,12 @@ export const repoPublishSessionOutputSchema = z.discriminatedUnion('status', [
 		message: z.string(),
 		package_shaped: z.boolean().optional(),
 		notice: z.string().nullable().optional(),
+		app_access_approval_notice: z
+			.string()
+			.optional()
+			.describe(
+				"Set when this publish's private app asks for access an owner must approve.",
+			),
 	}),
 	z
 		.object({

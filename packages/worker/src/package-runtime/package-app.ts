@@ -341,6 +341,19 @@ function isProfileDenial(error: unknown, profileBacked: boolean) {
 	return profileBacked && error.code === 'missing_permission'
 }
 
+/** A credential client result refused because the app's profile lacks it. */
+export function isProfileDeniedCredentialResult(result: unknown) {
+	if (!result || typeof result !== 'object' || !('ok' in result)) return false
+	if (result.ok !== false || !('error' in result)) return false
+	const error = result.error
+	return (
+		error !== null &&
+		typeof error === 'object' &&
+		'profileDenied' in error &&
+		error.profileDenied === true
+	)
+}
+
 function isPackageAppSandboxBridgeMethod(
 	name: unknown,
 ): name is PackageAppSandboxBridgeMethod {
@@ -3886,7 +3899,7 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 					// The runs-as person's credentials are capped to declared needs.
 					throw this.capabilityNotDeclared('credential.named', boundPackageId)
 				}
-				return await callTool(
+				const result = await callTool(
 					await this.getCredentialClientTools(
 						boundPackageId,
 						{ mode: 'runs-as', callerContext },
@@ -3894,6 +3907,18 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 					),
 					args,
 				)
+				// Credential refusals come back as results, not throws, so the
+				// owner's app-call-denied item needs this (ADR 0104).
+				if (isProfileDeniedCredentialResult(result)) {
+					await this.noteHardRejection(
+						typeof args.key === 'string'
+							? `credential("${args.key.trim()}")`
+							: `credential:${name}`,
+						visitTicket,
+						'profile_denied',
+					)
+				}
+				return result
 			},
 		})
 	}

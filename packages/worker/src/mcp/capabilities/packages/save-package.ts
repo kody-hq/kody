@@ -101,6 +101,8 @@ import { getPackageNameLeaf } from '#worker/package-registry/package-name.ts'
 import {
 	heldForApprovalStatusDescription,
 	heldForApprovalStatusShape,
+	appAccessApprovalNoticeSchema,
+	loadAppAccessApprovalNotice,
 	loadHeldForApprovalPublishStatus,
 } from './held-for-approval-publish-status.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
@@ -214,6 +216,7 @@ function buildPackageSaveNextSteps(input: {
 	allowedPackagesPublishNotice?: string | null
 	oidcWebhookPublishNotice?: string | null
 	redirectEndedNotice?: string | null
+	appAccessApprovalNotice?: string | null
 }) {
 	const steps = [
 		'Coding agents with local filesystem/git access should use the git lane for further edits instead of re-sending full file sets:',
@@ -230,6 +233,7 @@ function buildPackageSaveNextSteps(input: {
 		input.allowedPackagesPublishNotice,
 		input.oidcWebhookPublishNotice,
 		input.redirectEndedNotice,
+		input.appAccessApprovalNotice,
 	].filter((notice): notice is string => Boolean(notice?.trim()))
 	const next = steps.join(' ')
 	const mergeRequestStep = input.mergeRequestUrl
@@ -310,6 +314,7 @@ export const savePackageCapability = defineDomainCapability(
 					'Follow-up guidance for continuing package work, including the git clone-edit-push lane for coding agents and any pending package secret approvals.',
 				),
 			pending_secret_package_approvals: pendingPackageSecretApprovalsSchema,
+			app_access_approval_notice: appAccessApprovalNoticeSchema,
 			status: z
 				.enum(['published', 'held_for_approval', 'merge_request_opened'])
 				.describe(
@@ -735,6 +740,17 @@ export const savePackageCapability = defineDomainCapability(
 				packageId: saved.id,
 				kodyId: saved.kodyId,
 			})
+			// A merge request publishes nothing, so there is no new access to wait on.
+			const appAccessApprovalNotice = mergeRequestOpened
+				? null
+				: await loadAppAccessApprovalNotice({
+						env: ctx.env,
+						baseUrl: ctx.callerContext.baseUrl,
+						ownerUserId: owner.ownerUserId,
+						ownerScope: owner.ownerScope,
+						packageId: saved.id,
+						kodyId: saved.kodyId,
+					})
 			await reportCapabilityProgress(ctx.reportProgress, {
 				progress: 4,
 				total: 4,
@@ -759,6 +775,7 @@ export const savePackageCapability = defineDomainCapability(
 				created_at: saved.createdAt,
 				updated_at: saved.updatedAt,
 				pending_secret_package_approvals: pendingSecretApprovals,
+				app_access_approval_notice: appAccessApprovalNotice,
 				...(mergeRequestOpened
 					? {
 							status: 'merge_request_opened' as const,
@@ -783,6 +800,7 @@ export const savePackageCapability = defineDomainCapability(
 					allowedPackagesPublishNotice,
 					oidcWebhookPublishNotice: buildOidcWebhookPublishNotice(manifest),
 					redirectEndedNotice,
+					appAccessApprovalNotice,
 				}),
 			}
 		},

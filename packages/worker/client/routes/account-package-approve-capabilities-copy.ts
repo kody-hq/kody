@@ -125,7 +125,7 @@ function namedNeeds(needs: NonNullable<SelfPublishReason['needs']>) {
 }
 
 /** Plain-language line for one reason self-publish does not apply. */
-export function selfPublishReasonText(
+function selfPublishReasonText(
 	reason: SelfPublishReason,
 	rootSourceId: string,
 ) {
@@ -196,6 +196,22 @@ export function selfPublishReasonText(
 	}
 }
 
+/** Reason lines without repeats: several sources can share one sentence. */
+export function uniqueReasonLines(
+	reasons: ReadonlyArray<SelfPublishReason>,
+	rootSourceId: string,
+) {
+	const seen = new Set<string>()
+	const lines: Array<{ kind: SelfPublishReason['kind']; text: string }> = []
+	for (const reason of reasons) {
+		const text = selfPublishReasonText(reason, rootSourceId)
+		if (seen.has(text)) continue
+		seen.add(text)
+		lines.push({ kind: reason.kind, text })
+	}
+	return lines
+}
+
 export function storageSummary(entry: CapabilityEntry) {
 	const dependency = reachingDependency(entry)
 	if (entry.storageAccess === 'read') {
@@ -262,6 +278,17 @@ export function approveCapabilitiesPageCopy(
 			description: payload.fingerprintMatchesApproval
 				? `Check what this package can use, then approve once. That turns on internet-visible serving. ${credentialValuesNote}`
 				: `Check what this package can use, then approve once. That records the capability set and turns on internet-visible serving. ${credentialValuesNote}`,
+			mentionInternet: true,
+		}
+	}
+	if (
+		!payload.package.isInternetVisible &&
+		payload.appAccessReview?.status === 'pending'
+	) {
+		const reasons = payload.appAccessReview.reasons.join(' ')
+		return {
+			title: 'Approve app access',
+			description: `Kody could not check statically what this app calls${reasons ? `: ${reasons}` : '.'} The access it asks for beyond what it already has waits for you. Approving lets the app act for its publisher with this access. It does not make the app internet-visible. ${credentialValuesNote}`,
 			mentionInternet: true,
 		}
 	}

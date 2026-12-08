@@ -31,6 +31,7 @@ import {
 } from '#worker/app/package-viewer-access.ts'
 import { listHeldForApprovalPackages } from '#worker/package-capabilities/held-for-approval.ts'
 import { loadPackageAppRunsAs } from '#worker/package-runtime/package-app-authority.ts'
+import { listPackageAppProfileReviews } from '#worker/package-runtime/package-app-profile.ts'
 import { listJoinedIntegrations } from '#worker/integrations/service.ts'
 import { jobsData } from '#worker/jobs/jobs-data.ts'
 import { listEnablementsForOrg } from '#worker/enablements/repo.ts'
@@ -248,6 +249,7 @@ export async function collectWaitingSignals(input: {
 		secretsProbe,
 		packagesProbe,
 		mergeRequestsProbe,
+		appAccessApprovalsProbe,
 		pendingEmailChange,
 		status,
 		activationStamps,
@@ -276,6 +278,15 @@ export async function collectWaitingSignals(input: {
 		packagesRead.then((packages) =>
 			probe(() =>
 				collectMergeRequestSignals({
+					env,
+					user,
+					packages: packages.ok ? packages.value : [],
+				}),
+			),
+		),
+		packagesRead.then((packages) =>
+			probe(() =>
+				collectAppAccessApprovalSignals({
 					env,
 					user,
 					packages: packages.ok ? packages.value : [],
@@ -376,6 +387,9 @@ export async function collectWaitingSignals(input: {
 			? expiredUserSecrets(secretsProbe.value)
 			: [],
 		mergeRequests: mergeRequestsProbe.ok ? mergeRequestsProbe.value : [],
+		appAccessApprovals: appAccessApprovalsProbe.ok
+			? appAccessApprovalsProbe.value
+			: [],
 		heldPublishes: heldPublishesProbe.ok
 			? heldPublishesProbe.value.map((held) => ({
 					id: held.packageId,
@@ -705,6 +719,50 @@ export async function collectMergeRequestSignals(input: {
 			kodyId: pkg.kodyId,
 			count: counts.get(pkg.id) ?? 0,
 		}))
+}
+
+/**
+ * Private apps whose access waits for an owner (ADR 0104), only on packages
+ * the viewer may approve (`package:publish`, the same check as approving).
+ */
+async function collectAppAccessApprovalSignals(input: {
+	env: Env
+	user: Pick<DeriveWaitingUser, 'stableUserId' | 'personId' | 'username'>
+	packages: ReadonlyArray<{
+		id: string
+		name: string
+		kodyId: string
+		hasApp: boolean
+		isInternetVisible: boolean
+	}>
+}) {
+	const { env, user } = input
+	const apps = input.packages.filter(
+		(pkg) => pkg.hasApp && !pkg.isInternetVisible,
+	)
+	if (apps.length === 0) return []
+	const reviews = await listPackageAppProfileReviews({
+		db: env.APP_DB,
+		orgId: user.stableUserId,
+		packageIds: apps.map((pkg) => pkg.id),
+	})
+	const pending = apps.filter(
+		(pkg) => reviews.get(pkg.id)?.status === 'pending',
+	)
+	if (pending.length === 0) return []
+	const access = await loadSavedPackageViewerAccess({
+		env,
+		viewer: { userId: user.personId, username: user.username },
+		ownerId: user.stableUserId,
+	})
+	return pending
+		.filter((pkg) =>
+			savedPackageViewerAllows(access, 'package:publish', {
+				ownerId: user.stableUserId,
+				packageId: pkg.id,
+			}),
+		)
+		.map((pkg) => ({ id: pkg.id, name: pkg.name, kodyId: pkg.kodyId }))
 }
 
 type ActivationStampRow = {

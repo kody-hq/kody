@@ -44,13 +44,16 @@ import {
 	ensurePackageAppProfile,
 	loadPackageAppProfile,
 	holdsSiteRoleLive,
-	loadPackageAppProfileGrantNeeds,
+	loadPackageAppProfileGrantNeedsRecord,
 	loadPackageAppProfileSiteRoleNeed,
 	setPackageAppProfileSiteRole,
 	markPackageAppProfileGrantsApplied,
 	packageAppProfileGrantsMissing,
 	loadPublisherAccess,
+	loadPackageAppProfileSiteRole,
+	packageAppProfileGrantsNotHeld,
 	PackageAppProfileGrantsMissingError,
+	requestPackageAppProfileReview,
 	recordPackageAppProfileGrantNeeds,
 	packageAppProfileNeeds,
 	type PackageAppProfileMissing,
@@ -382,7 +385,34 @@ export async function reconcilePackageAppProfile(input: {
 				return { status: 'granted', profileId, added: applied.added }
 			}
 		}
-		return { status: 'needs-approval', profileId, reasons: approvalReasons }
+		// A private app asks only for what is new: when its profile already
+		// holds every grant this version needs, nothing waits for an owner.
+		const asksForMore =
+			savedPackage?.isInternetVisible ||
+			(siteRole !== null &&
+				(await loadPackageAppProfileSiteRole({ db, orgId, profileId })) !==
+					siteRole) ||
+			(
+				await packageAppProfileGrantsNotHeld({
+					db,
+					orgId,
+					profileId,
+					grants: resolved.grants,
+				})
+			).length > 0
+		if (asksForMore) {
+			// Internet-visible apps wait on their held publish and capability
+			// approval; a private app's owners get this review to decide.
+			if (!savedPackage?.isInternetVisible) {
+				await requestPackageAppProfileReview({
+					db,
+					orgId,
+					packageId,
+					reasons: approvalReasons,
+				})
+			}
+			return { status: 'needs-approval', profileId, reasons: approvalReasons }
+		}
 	}
 	const added = await replacePackageAppProfileGrants({
 		db,
@@ -393,7 +423,13 @@ export async function reconcilePackageAppProfile(input: {
 		now,
 	})
 	await setPackageAppProfileSiteRole({ db, orgId, profileId, siteRole, now })
-	await markPackageAppProfileGrantsApplied({ db, orgId, packageId, now })
+	await markPackageAppProfileGrantsApplied({
+		db,
+		orgId,
+		packageId,
+		commit: input.publishedCommit,
+		now,
+	})
 	await auditAddedProfileGrants({
 		env,
 		orgId,
@@ -479,6 +515,10 @@ async function auditAddedProfileGrants(input: {
  * hold every one live; a missing one fails the approval, naming it. Visitors
  * never reach this: only people who may approve the package do.
  */
+function permissionCount(grants: ReadonlyArray<RequestedProfileGrant>) {
+	return grants.reduce((total, grant) => total + grant.permissions.length, 0)
+}
+
 function filterGrantsToAllowed(
 	recorded: ReadonlyArray<RequestedProfileGrant>,
 	allowed: ReadonlyArray<RequestedProfileGrant>,
@@ -535,13 +575,14 @@ export async function applyApprovedPackageAppProfileGrants(input: {
 	| { status: 'missing'; missing: Array<PackageAppProfileMissing> }
 > {
 	const db = input.env.APP_DB
-	const recordedGrants = await loadPackageAppProfileGrantNeeds({
+	const recorded = await loadPackageAppProfileGrantNeedsRecord({
 		db,
 		orgId: input.orgId,
 		packageId: input.packageId,
 		commit: input.commit,
 	})
-	if (!recordedGrants) return { status: 'skipped' }
+	if (!recorded) return { status: 'skipped' }
+	const recordedGrants = recorded.grants
 	const grants = input.allowedGrants
 		? filterGrantsToAllowed(recordedGrants, input.allowedGrants)
 		: recordedGrants
@@ -632,6 +673,10 @@ export async function applyApprovedPackageAppProfileGrants(input: {
 		db,
 		orgId: input.orgId,
 		packageId: input.packageId,
+		commit: input.commit,
+		grantsJson: recorded.json,
+		// Needs the approval did not cover keep their review waiting.
+		keepReview: permissionCount(grants) !== permissionCount(recordedGrants),
 		now: new Date().toISOString(),
 	})
 	await auditAddedProfileGrants({
