@@ -1,24 +1,84 @@
 /** @jsxImportSource @emotion/react */
 import {
+	Component,
 	Suspense,
 	lazy,
 	useCallback,
 	useRef,
 	useState,
+	type ComponentType,
 	type KeyboardEvent as ReactKeyboardEvent,
 	type MouseEvent as ReactMouseEvent,
 	type ReactNode,
+	type RefObject,
 } from 'react'
+import { toast } from '#client/toast.ts'
+import { useResourceLifetime } from '../lib/primitives.ts'
 
 type BrandContextMenuProps = {
 	children: ReactNode
 }
 
-const BrandContextMenuPopover = lazy(() =>
-	import('./brand-context-menu-popover.tsx').then((module) => ({
+function loadBrandContextMenuPopover() {
+	return import('./brand-context-menu-popover.tsx').then((module) => ({
 		default: module.BrandContextMenuPopover,
-	})),
-)
+	}))
+}
+
+let BrandContextMenuPopover: ComponentType<{
+	rootRef: RefObject<HTMLDivElement | null>
+	coords: { x: number; y: number }
+	onCoordsChange: (coords: { x: number; y: number }) => void
+	onClose: (options?: { restoreFocus?: boolean }) => void
+}> = lazy(loadBrandContextMenuPopover)
+
+class LazyPopoverBoundary extends Component<
+	{ onError: () => void; children: ReactNode },
+	{ failed: boolean }
+> {
+	override state = { failed: false }
+
+	static getDerivedStateFromError() {
+		return { failed: true }
+	}
+
+	override componentDidCatch() {
+		this.props.onError()
+	}
+
+	override render() {
+		if (this.state.failed) return null
+		return this.props.children
+	}
+}
+
+function PendingBrandMenuDismiss({
+	rootRef,
+	onClose,
+}: {
+	rootRef: RefObject<HTMLDivElement | null>
+	onClose: (options?: { restoreFocus?: boolean }) => void
+}) {
+	useResourceLifetime(() => {
+		function onKeyDown(event: KeyboardEvent) {
+			if (event.key !== 'Escape') return
+			event.preventDefault()
+			onClose({ restoreFocus: true })
+		}
+		function onPointerDown(event: PointerEvent) {
+			const target = event.target
+			if (target instanceof Node && rootRef.current?.contains(target)) return
+			onClose()
+		}
+		window.addEventListener('keydown', onKeyDown)
+		window.addEventListener('pointerdown', onPointerDown)
+		return () => {
+			window.removeEventListener('keydown', onKeyDown)
+			window.removeEventListener('pointerdown', onPointerDown)
+		}
+	}, [onClose, rootRef])
+	return null
+}
 
 /**
  * TanStack-style brand context menu: right-click (or the context-menu key)
@@ -66,6 +126,12 @@ export function BrandContextMenu({ children }: BrandContextMenuProps) {
 		}
 	}
 
+	const handlePopoverLoadError = useCallback(() => {
+		BrandContextMenuPopover = lazy(loadBrandContextMenuPopover)
+		setOpen(false)
+		toast.error('Could not load brand menu. Reload the page or try again.')
+	}, [])
+
 	return (
 		<div
 			ref={rootRef}
@@ -75,14 +141,20 @@ export function BrandContextMenu({ children }: BrandContextMenuProps) {
 		>
 			{children}
 			{open ? (
-				<Suspense fallback={null}>
-					<BrandContextMenuPopover
-						rootRef={rootRef}
-						coords={coords}
-						onCoordsChange={setCoords}
-						onClose={close}
-					/>
-				</Suspense>
+				<LazyPopoverBoundary onError={handlePopoverLoadError}>
+					<Suspense
+						fallback={
+							<PendingBrandMenuDismiss rootRef={rootRef} onClose={close} />
+						}
+					>
+						<BrandContextMenuPopover
+							rootRef={rootRef}
+							coords={coords}
+							onCoordsChange={setCoords}
+							onClose={close}
+						/>
+					</Suspense>
+				</LazyPopoverBoundary>
 			) : null}
 		</div>
 	)
