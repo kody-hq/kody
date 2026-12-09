@@ -2,19 +2,34 @@ import { DatabaseSync } from 'node:sqlite'
 import { readFileSync } from 'node:fs'
 import { test, expect, vi, beforeEach } from 'vitest'
 import { desktopAuthHash } from '#app/desktop-auth-request.ts'
-const state = vi.hoisted(() => ({ env: {} as Env, audit: vi.fn() }))
+const state = vi.hoisted(() => ({
+	env: {} as Env,
+	audit: vi.fn(),
+	authenticate: vi.fn(),
+}))
 vi.mock('./request-env.ts', () => ({ getStartRequestEnv: () => state.env }))
 vi.mock('#worker/audit-log.ts', () => ({
 	auditDatabaseFromEnv: vi.fn(),
 	getRequestIp: () => undefined,
 	logAuditEvent: state.audit,
 }))
+vi.mock('#worker/api-tokens/service.ts', () => ({
+	authenticateApiToken: state.authenticate,
+	getApiTokenIssuedAtMs: (record: { created_at: string }) =>
+		Date.parse(record.created_at),
+}))
+import { handleDesktopCliGrant } from '#app/desktop-cli-grant.ts'
+import {
+	readParsedAuthSession,
+	setAuthSessionSecret,
+} from '#app/auth-session.ts'
 import { desktopSessionHttp } from './desktop-session.ts'
 let db: DatabaseSync
 const code = 'c'.repeat(43)
 const verifier = 'v'.repeat(43)
 beforeEach(async () => {
 	state.audit.mockReset().mockResolvedValue(undefined)
+	state.authenticate.mockReset()
 	db = new DatabaseSync(':memory:')
 	db.exec(
 		readFileSync(
@@ -26,7 +41,7 @@ beforeEach(async () => {
 		),
 	)
 	db.exec(
-		'CREATE TABLE users (stable_user_id TEXT, email TEXT, password_changed_at TEXT, deleted_at TEXT, deleting_at TEXT, suspended_at TEXT)',
+		'CREATE TABLE users (stable_user_id TEXT, email TEXT, email_verified_at TEXT, password_changed_at TEXT, deleted_at TEXT, deleting_at TEXT, suspended_at TEXT)',
 	)
 	db.prepare('INSERT INTO users (stable_user_id,email) VALUES (?,?)').run(
 		'a'.repeat(64),
@@ -50,10 +65,88 @@ beforeEach(async () => {
 			prepare: (sql: string) => ({
 				bind: (...values: Array<string | number>) => ({
 					first: async () => db.prepare(sql).get(...values) ?? null,
+					run: async () => db.prepare(sql).run(...values),
 				}),
 			}),
 		},
 	} as unknown as Env
+})
+
+function mint(createdVia: string, extra: Record<string, unknown> = {}) {
+	state.authenticate.mockResolvedValue({
+		ok: true,
+		record: {
+			created_via: createdVia,
+			user_id: 'b'.repeat(64),
+			created_at: new Date(Date.now() - 10_000).toISOString(),
+			expires_at: new Date(Date.now() + 60_000).toISOString(),
+			...extra,
+		},
+	})
+	return desktopAuthHash(verifier).then((challenge) =>
+		handleDesktopCliGrant(
+			new Request('https://kody.test/desktop/cli-grant', {
+				method: 'POST',
+				headers: {
+					'Content-Type': 'application/json',
+					Authorization: 'Bearer test-bearer',
+				},
+				body: JSON.stringify({ challenge, personId: 'a'.repeat(64) }),
+			}),
+			state.env,
+		),
+	)
+}
+
+test.each(['cli-bootstrap', 'oidc-exchange', 'api'])(
+	'%s tokens cannot mint a desktop grant',
+	async (source) => {
+		expect((await mint(source)).status).toBe(401)
+		expect(state.audit).toHaveBeenCalledWith(
+			expect.objectContaining({
+				action: 'desktop_cli_grant',
+				result: 'failure',
+			}),
+		)
+		db.close()
+	},
+)
+
+test('a CLI grant is hashed, bound to the bearer owner, PKCE protected and single-use', async () => {
+	const personId = 'b'.repeat(64)
+	db.prepare(
+		'INSERT INTO users (stable_user_id, email, email_verified_at) VALUES (?, ?, ?)',
+	).run(personId, 'second@example.com', new Date().toISOString())
+	const result = await mint('cli-login')
+	expect(result.status).toBe(200)
+	expect(result.headers.get('Cache-Control')).toContain('no-store')
+	const { code } = await result.json<{ code: string }>()
+	expect(
+		db
+			.prepare('SELECT 1 FROM desktop_login_grants WHERE code_hash = ?')
+			.get(code),
+	).toBeUndefined()
+	expect((await redeem({ code, verifier: 'w'.repeat(43) })).status).toBe(400)
+	const success = await redeem({ code, verifier })
+	expect(success.status).toBe(204)
+	const cookie = success.headers.get('Set-Cookie')!.split(';')[0]!
+	setAuthSessionSecret(state.env.COOKIE_SECRET)
+	const parsed = await readParsedAuthSession(
+		new Request('https://kody.test', { headers: { Cookie: cookie } }),
+	)
+	expect(parsed?.session.stableUserId).toBe(personId)
+	expect((await redeem({ code, verifier })).status).toBe(400)
+	expect(state.audit).toHaveBeenCalledWith(
+		expect.objectContaining({
+			action: 'desktop_cli_grant',
+			result: 'success',
+			email: 'second@example.com',
+		}),
+	)
+	expect(JSON.stringify(state.audit.mock.calls)).not.toContain('test-bearer')
+	expect(JSON.stringify(state.audit.mock.calls)).not.toContain(code)
+	expect(JSON.stringify(state.audit.mock.calls)).not.toContain(cookie)
+	db.close()
 })
 function redeem(
 	body: unknown = { code, verifier },

@@ -1,15 +1,13 @@
 import { createServerFn } from '@tanstack/react-start'
 import { redirect } from '@tanstack/react-router'
-import {
-	parseDesktopAuthRequest,
-	desktopAuthHash,
-	desktopAuthSecret,
-} from '#app/desktop-auth-request.ts'
+import { parseDesktopAuthRequest } from '#app/desktop-auth-request.ts'
+import { mintDesktopLoginGrant } from '#app/desktop-login-grant.ts'
 import { getRequest } from '@tanstack/react-start/server'
 import { getStartRequestEnv } from './request-env.ts'
 import { withWebsiteRead, withWebsiteMutation } from './mutation-context.ts'
 import { publicAuthContext } from './auth-mutation-context.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
+import { browserAccountSwitchingEnabled } from '#app/browser-account-switch.ts'
 import {
 	readParsedAuthSession,
 	getAuthSessionExpiresAtMs,
@@ -32,6 +30,8 @@ export const loadDesktopLogin = createServerFn({ method: 'GET' })
 		return withWebsiteRead({}, async ({ user }) => ({
 			email: user.email,
 			personId: user.sessionUserId,
+			canChooseAccount:
+				data.adding === '1' && (await browserAccountSwitchingEnabled(env)),
 		}))
 	})
 export const approveDesktopLogin = createServerFn({ method: 'POST' })
@@ -51,29 +51,17 @@ export const approveDesktopLogin = createServerFn({ method: 'POST' })
 				)
 			const parsed = await readParsedAuthSession(request)
 			if (!parsed?.issuedAt) throw new Error('Please sign in again.')
-			const code = desktopAuthSecret()
-			const now = Date.now()
-			await env.APP_DB.prepare(
-				'DELETE FROM desktop_login_grants WHERE expires_at < ?',
-			)
-				.bind(now)
-				.run()
-			await env.APP_DB.prepare(
-				'INSERT INTO desktop_login_grants (code_hash, challenge, person_id, session_issued_at, session_expires_at, remember_me, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-			)
-				.bind(
-					await desktopAuthHash(code),
-					data.challenge,
-					user.sessionUserId,
-					parsed.issuedAt,
-					getAuthSessionExpiresAtMs({
-						rememberMe: parsed.session.rememberMe,
-						issuedAt: parsed.issuedAt,
-					}),
-					parsed.session.rememberMe ? 1 : 0,
-					now + 90_000,
-				)
-				.run()
+			const code = await mintDesktopLoginGrant({
+				db: env.APP_DB,
+				challenge: data.challenge,
+				personId: user.sessionUserId,
+				issuedAt: parsed.issuedAt,
+				sessionExpiresAt: getAuthSessionExpiresAtMs({
+					rememberMe: parsed.session.rememberMe,
+					issuedAt: parsed.issuedAt,
+				}),
+				rememberMe: parsed.session.rememberMe,
+			})
 			const callback = new URL(data.callback)
 			callback.searchParams.set('code', code)
 			callback.searchParams.set('state', data.state)

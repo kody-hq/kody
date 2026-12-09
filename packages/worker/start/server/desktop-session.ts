@@ -5,11 +5,12 @@ import {
 } from '#worker/audit-log.ts'
 import { desktopAuthHash } from '#app/desktop-auth-request.ts'
 import { getStartRequestEnv } from './request-env.ts'
+import { setAuthSessionSecret } from '#app/auth-session.ts'
 import {
-	setAuthSessionSecret,
-	createAuthCookie,
-	isSecureRequest,
-} from '#app/auth-session.ts'
+	BrowserAccountAddError,
+	issueBrowserSession,
+	browserAccountAddState,
+} from '#app/browser-account-switch.ts'
 import { isCredentialInvalidatedByStoredPasswordChange } from '#worker/password-change-lockout.ts'
 
 export async function desktopSessionHttp({ request }: { request: Request }) {
@@ -27,7 +28,7 @@ export async function desktopSessionHttp({ request }: { request: Request }) {
 			request.headers.get('Origin') !== new URL(request.url).origin)
 	)
 		return reject()
-	let data: { code?: unknown; verifier?: unknown }
+	let data: { code?: unknown; verifier?: unknown; adding?: unknown }
 	try {
 		data = await request.json()
 	} catch {
@@ -41,6 +42,11 @@ export async function desktopSessionHttp({ request }: { request: Request }) {
 	)
 		return reject()
 	const now = Date.now()
+	if (
+		data.adding === true &&
+		(await browserAccountAddState(request, env)) !== 'valid'
+	)
+		return reject()
 	const grant = await env.APP_DB.prepare(
 		'DELETE FROM desktop_login_grants WHERE code_hash = ? AND challenge = ? AND expires_at >= ? RETURNING *',
 	)
@@ -70,14 +76,22 @@ export async function desktopSessionHttp({ request }: { request: Request }) {
 	)
 		return reject()
 	setAuthSessionSecret(env.COOKIE_SECRET)
-	const cookie = await createAuthCookie(
-		{
-			stableUserId: grant.person_id,
-			email: user.email,
-			rememberMe: grant.remember_me === 1,
-		},
-		isSecureRequest(request),
-	)
+	let cookies: Array<string>
+	try {
+		cookies = await issueBrowserSession(
+			request,
+			env,
+			{
+				stableUserId: grant.person_id,
+				email: user.email,
+				rememberMe: grant.remember_me === 1,
+			},
+			now,
+		)
+	} catch (error) {
+		if (error instanceof BrowserAccountAddError) return reject()
+		throw error
+	}
 	await logAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'auth',
@@ -87,8 +101,10 @@ export async function desktopSessionHttp({ request }: { request: Request }) {
 		ip: getRequestIp(request) ?? undefined,
 		path: '/desktop/session',
 	})
-	return new Response(null, {
+	const response = new Response(null, {
 		status: 204,
-		headers: { ...headers, 'Set-Cookie': cookie },
+		headers,
 	})
+	for (const cookie of cookies) response.headers.append('Set-Cookie', cookie)
+	return response
 }
