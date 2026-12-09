@@ -25,9 +25,10 @@ import {
 	readPackageSkillsIndex,
 	writePackageSkillsIndex,
 } from '#worker/package-registry/skills-index-cache.ts'
-import { loadPackageSourceBySourceId } from '#worker/package-registry/source.ts'
+import { loadUnheldPackageSourceBySourceId } from '#worker/package-registry/source.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import { listEntitySourcesByIds } from '#worker/repo/entity-sources.ts'
+import { toUnheldSourceView } from '#worker/repo/serving-commit.ts'
 
 export const skillsResultTtlMs = 300_000
 export const skillsResultCacheScope = 'private' as const
@@ -38,6 +39,7 @@ export type CallerSkillsCatalogPackage = {
 	sourceId: string
 	packageId: string
 	index: PackageSkillsIndex
+	heldCommit?: string
 }
 
 export type CallerSkillsCatalog = ReadonlyArray<CallerSkillsCatalogPackage>
@@ -100,11 +102,12 @@ async function rebuildPackageSkillsIndex(input: {
 }): Promise<PackageSkillsIndex> {
 	const { record } = input
 	try {
-		const loaded = await loadPackageSourceBySourceId({
+		const loaded = await loadUnheldPackageSourceBySourceId({
 			env: input.env,
 			baseUrl: input.callerContext.baseUrl,
 			userId: record.userId,
 			sourceId: record.sourceId,
+			expectedCommit: input.publishedCommit,
 		})
 		const skills = await collectPackageSkills({
 			files: loaded.files,
@@ -150,12 +153,14 @@ export async function loadCallerSkillsCatalog(input: {
 		input.env.APP_DB,
 		records.map((record) => record.sourceId),
 	)
-	const publishedCommitBySourceId = new Map(
-		sources.map((source) => [source.id, source.published_commit]),
-	)
+	const sourceById = new Map(sources.map((source) => [source.id, source]))
 	const packages = await Promise.all(
 		records.map(async (record) => {
-			const publishedCommit = publishedCommitBySourceId.get(record.sourceId)
+			const source = sourceById.get(record.sourceId)
+			if (!source) return null
+			const heldCommit = source.held_commit
+			const publishedCommit = toUnheldSourceView(source).published_commit
+			if (heldCommit && publishedCommit === heldCommit) return null
 			if (!publishedCommit) return null
 			try {
 				const index =
@@ -175,6 +180,7 @@ export async function loadCallerSkillsCatalog(input: {
 					ownerUserId: record.userId,
 					sourceId: record.sourceId,
 					packageId: record.id,
+					...(heldCommit ? { heldCommit } : {}),
 					index,
 				} satisfies CallerSkillsCatalogPackage
 			} catch (error) {
@@ -300,11 +306,12 @@ export async function readCatalogSkillResource(input: {
 	const { resource } = match
 	let content: string | undefined
 	try {
-		const loaded = await loadPackageSourceBySourceId({
+		const loaded = await loadUnheldPackageSourceBySourceId({
 			env: input.env,
 			baseUrl: input.callerContext.baseUrl,
 			userId: match.package.ownerUserId,
 			sourceId: match.package.sourceId,
+			expectedCommit: match.package.index.publishedCommit,
 		})
 		content = loaded.files[resource.packagePath]
 	} catch (error) {

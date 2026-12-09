@@ -41,7 +41,11 @@ export const unlockPackage = createServerFn({ method: 'POST' })
 
 export const approvePackagePublish = createServerFn({ method: 'POST' })
 	.validator(
-		z.object({ packageId: z.string().trim().min(1), commit: z.string() }),
+		z.object({
+			packageId: z.string().trim().min(1),
+			commit: z.string(),
+			target: z.enum(['head', 'pinned']),
+		}),
 	)
 	.handler(async ({ data }) => {
 		const [

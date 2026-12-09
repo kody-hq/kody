@@ -171,6 +171,8 @@ function selfPublishReasonText(
 				matches.length > 3 ? ` and ${String(matches.length - 3)} more` : ''
 			return `It uses package storage at ${shown}${more}.`
 		}
+		case 'profile_grant_entry':
+			return `It requests app access${reason.permissions?.length ? ` (${reason.permissions.join(', ')})` : ''}.`
 		case 'realtime_entry':
 			return reason.anonymousRealtime === 'two-way'
 				? 'Visitors who are not signed in can open live connections and send messages to its realtime code.'

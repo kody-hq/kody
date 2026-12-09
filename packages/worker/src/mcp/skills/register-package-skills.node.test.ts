@@ -31,7 +31,7 @@ vi.mock('#worker/repo/entity-sources.ts', () => ({
 		ids.map((id) => ({ id, published_commit: 'commit-1' })),
 }))
 vi.mock('#worker/package-registry/source.ts', () => ({
-	loadPackageSourceBySourceId: (...args: Array<unknown>) =>
+	loadUnheldPackageSourceBySourceId: (...args: Array<unknown>) =>
 		mocks.loadSource(...args),
 }))
 

@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import type { CSSObject } from '@emotion/react'
 import type { AccountPackagePublishDiffFile } from '#universal/loader-data.ts'
+import { reviewFilename } from '#universal/review-filename.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 
 export function PublishDiffList(props: {
@@ -41,7 +42,9 @@ export function PublishDiffList(props: {
 				>
 					<summary css={diffSummaryCss}>
 						<span css={diffStatusCss}>{file.status}</span>
-						<code>{file.path}</code>
+						<code css={{ direction: 'ltr', unicodeBidi: 'isolate' }}>
+							{reviewFilename(file.path)}
+						</code>
 					</summary>
 					{file.binary ? (
 						<PublishDiffBinaryChange binary={file.binary} />

@@ -397,6 +397,28 @@ test('persistMcpServerLastErrorIfChanged writes token-recovery errors, skips unc
 	).resolves.toBeUndefined()
 })
 
+test('MCP server usage refuses to preapprove a missing or other-org package', async () => {
+	repo.getMcpServerSettingRowById.mockResolvedValue(createSettingRow())
+	mockModule.getSavedPackageById.mockResolvedValue(null)
+	repo.updateMcpServerSettingUsageRow.mockClear()
+	const userId = ownerIdFromStored('user-1')
+	await expect(
+		setMcpServerUsage({
+			env,
+			userId,
+			id: 'server-1',
+			usageMode: 'packages',
+			allowedPackageIds: ['missing'],
+			audit: null,
+		}),
+	).rejects.toThrow('saved package in this organization')
+	expect(mockModule.getSavedPackageById).toHaveBeenCalledWith(env.APP_DB, {
+		userId,
+		packageId: 'missing',
+	})
+	expect(repo.updateMcpServerSettingUsageRow).not.toHaveBeenCalled()
+})
+
 test('MCP server usage lock hides the server from execute and grants a package', async () => {
 	invalidateEnabledMcpServerRefsCache({ userId: ownerIdFromStored('user-1') })
 	const lockedRow = {

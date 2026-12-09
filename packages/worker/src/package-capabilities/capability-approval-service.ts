@@ -211,8 +211,6 @@ export async function approvePackageCapabilitySet(input: {
 	 * accept keeps the default false so identical pins stay quiet.
 	 */
 	recordPin?: boolean
-	/** The commit whose stored credential-needs delta the owner reviewed. */
-	reviewedCredentialNeedsCommit?: string
 }): Promise<{
 	approval: PackageCapabilityApprovalRecord
 	capabilitySet: CapabilitySet
@@ -228,14 +226,6 @@ export async function approvePackageCapabilitySet(input: {
 	if (!summary.publishedCommit) {
 		throw new CapabilityApprovalError(
 			'Publish the package before approving internet-visible capabilities.',
-		)
-	}
-	if (
-		input.reviewedCredentialNeedsCommit &&
-		input.reviewedCredentialNeedsCommit !== summary.publishedCommit
-	) {
-		throw new CapabilityApprovalError(
-			'The published version changed. Review the current version before approving.',
 		)
 	}
 	const expected = input.expectedFingerprint.trim()
@@ -355,11 +345,10 @@ export async function approvePackageCapabilitySet(input: {
 		throw new CapabilityApprovalError('Could not record capability approval.')
 	}
 	const selfPublishFingerprint = selfPublish?.details['fingerprint']
-	const reviewedChange = input.reviewedCredentialNeedsCommit
-		? input.reviewedCredentialNeedsCommit === approval.publishedCommit
-		: summary.heldForApproval != null ||
-			(typeof selfPublishFingerprint === 'string' &&
-				selfPublishFingerprint !== approval.fingerprint)
+	const reviewedChange =
+		summary.heldForApproval != null ||
+		(typeof selfPublishFingerprint === 'string' &&
+			selfPublishFingerprint !== approval.fingerprint)
 	if (selfPublish && reviewedChange) {
 		await recordSelfPublishCapabilityApproval(
 			input.env,

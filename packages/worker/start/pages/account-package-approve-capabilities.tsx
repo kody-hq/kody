@@ -499,7 +499,7 @@ export function AccountPackageApproveCapabilitiesRoute({
 			>
 				{approval.reason === 'went_public'
 					? 'Approve and make internet-visible'
-					: 'Approve and publish'}
+					: 'Approve credential needs and publish'}
 			</Button>
 		)
 	}
@@ -665,6 +665,12 @@ export function AccountPackageApproveCapabilitiesRoute({
 				{!payload.publishedCommit && pageCopy.mentionInternet ? (
 					<p css={smallMutedCss}>
 						Publish this package before approving internet-visible capabilities.
+					</p>
+				) : null}
+				{hasCredentialNeedsPending && payload.package.isInternetVisible ? (
+					<p css={smallMutedCss}>
+						This decision only approves the credential needs shown here. Any
+						wider app capabilities require a separate review and approval.
 					</p>
 				) : null}
 				{payload.fingerprintMatchesApproval &&

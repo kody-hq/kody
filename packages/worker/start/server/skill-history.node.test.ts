@@ -156,6 +156,20 @@ test('rejects inaccessible skills and commits outside this package archive', asy
 	state.catalog.mockResolvedValue([])
 	await expect(loadSkillHistory({ data })).rejects.toBeDefined()
 })
+test('excludes a held commit even when its skill index already exists', async () => {
+	const [current] = await state.catalog()
+	state.catalog.mockResolvedValue([{ ...current, heldCommit: 'held' }])
+	state.indexes.mockResolvedValue([
+		current.index,
+		{ ...current.index, publishedCommit: 'held' },
+	])
+	await expect(
+		loadSkillHistory({ data: { ...data, commit: 'held' } }),
+	).rejects.toBeDefined()
+	expect(state.snapshot).not.toHaveBeenCalled()
+	const result = await loadSkillHistory({ data })
+	expect(result.versions.map((entry) => entry.commit)).toEqual(['new'])
+})
 test('detects corrupted historical content instead of displaying it', async () => {
 	state.snapshot.mockResolvedValue({
 		files: { 'skills/writing/SKILL.md': 'tampered' },

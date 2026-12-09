@@ -37,7 +37,7 @@ vi.mock('#worker/package-registry/skills-index-cache.ts', () => ({
 		mocks.writeIndex(...args),
 }))
 vi.mock('#worker/package-registry/source.ts', () => ({
-	loadPackageSourceBySourceId: (...args: Array<unknown>) =>
+	loadUnheldPackageSourceBySourceId: (...args: Array<unknown>) =>
 		mocks.loadSource(...args),
 }))
 
@@ -123,6 +123,40 @@ beforeEach(() => {
 		files: packageFiles,
 		manifest: { name: '@owner/ship', kody: { id: 'ship' } },
 	})
+})
+
+test('held publishes do not supply current skill content or get indexed', async () => {
+	mocks.listOwn.mockResolvedValue([savedPackage()])
+	mocks.listEntitySourcesByIds.mockImplementation(
+		async (_db: unknown, ids: Array<string>) =>
+			ids.map((id) => ({
+				id,
+				published_commit: 'commit-2',
+				held_commit: 'commit-2',
+				serving_commit: 'commit-1',
+			})),
+	)
+	const catalog = await loadCallerSkillsCatalog({ env, callerContext })
+	expect(catalog[0]?.index.publishedCommit).toBe('commit-1')
+	expect(catalog[0]?.heldCommit).toBe('commit-2')
+	expect(mocks.loadSource).toHaveBeenCalledWith(
+		expect.objectContaining({ expectedCommit: 'commit-1' }),
+	)
+	const resource = catalog[0]!.index.skills[0]!.resources[0]!
+	await readCatalogSkillResource({
+		env,
+		callerContext,
+		catalog,
+		uri: resource.uri,
+	})
+	expect(mocks.loadSource).toHaveBeenLastCalledWith(
+		expect.objectContaining({ expectedCommit: 'commit-1' }),
+	)
+	expect(mocks.writeIndex).toHaveBeenCalledWith(
+		expect.objectContaining({
+			index: expect.objectContaining({ publishedCommit: 'commit-1' }),
+		}),
+	)
 })
 
 test('anonymous callers get an empty catalog without touching storage', async () => {
@@ -250,6 +284,7 @@ test('rebuilds and persists a missing index for packages published before the fl
 		baseUrl: 'https://kody.example',
 		userId: ownerIdFromStored('user-1'),
 		sourceId: 'source-1',
+		expectedCommit: 'commit-1',
 	})
 	expect(mocks.writeIndex).toHaveBeenCalledTimes(1)
 	expect(mocks.writeIndex.mock.calls[0]![0]).toMatchObject({
