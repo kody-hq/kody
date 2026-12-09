@@ -1506,6 +1506,79 @@ test('authorize explains a chatgpt.com CIMD fetch failure with no fallback copy'
 	captureException.mockRestore()
 })
 
+test('authorize metadata lookups share a per-IP budget across GET and POST', async () => {
+	const runId = crypto.randomUUID().slice(0, 8)
+	const ip = `198.51.100.${Math.floor(Math.random() * 200) + 1}`
+	const metadataPrefix = `https://cimd-probe-${runId}.example/`
+	const fetchedMetadataUrls = new Set<string>()
+	const originalFetch = globalThis.fetch
+	globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+		const url = input instanceof Request ? input.url : String(input)
+		if (!url.startsWith(metadataPrefix)) return originalFetch(input, init)
+		fetchedMetadataUrls.add(url.split('?')[0] ?? url)
+		return new Response('not found', { status: 404 })
+	}) as typeof fetch
+	consoleWarn.mockImplementation(() => {})
+	try {
+		const probe = async (index: number) =>
+			heykodyAuthorizeUrl(
+				{
+					client_id: `${metadataPrefix}client-${index}.json`,
+					redirect_uri: `${metadataPrefix}callback`,
+				},
+				'cimd-probe-verifier-0123456789',
+			)
+		for (let index = 0; index < 30; index++) {
+			const authorizeInfoUrl = new URL(
+				'https://heykody.dev/oauth/authorize-info',
+			)
+			authorizeInfoUrl.search = (await probe(index)).search
+			const response = await workerFetch(
+				new Request(authorizeInfoUrl, {
+					headers: { 'CF-Connecting-IP': ip },
+				}),
+			)
+			expect(response.status).toBe(400)
+		}
+		expect(fetchedMetadataUrls.size).toBe(30)
+
+		const limitedInfoUrl = new URL('https://heykody.dev/oauth/authorize-info')
+		limitedInfoUrl.search = (await probe(30)).search
+		const limitedInfo = await workerFetch(
+			new Request(limitedInfoUrl, { headers: { 'CF-Connecting-IP': ip } }),
+		)
+		expect(limitedInfo.status).toBe(429)
+		expect(limitedInfo.headers.get('Retry-After')).toBe('60')
+		expect(await limitedInfo.json()).toMatchObject({
+			ok: false,
+			code: 'rate_limited',
+		})
+
+		const limitedDecision = await workerFetch(
+			formRequest(
+				{ decision: 'approve', email: 'probe@example.com', password: 'x' },
+				{ ...jsonAccept, 'CF-Connecting-IP': ip },
+				await probe(31),
+			),
+		)
+		expect(limitedDecision.status).toBe(429)
+		expect(fetchedMetadataUrls.size).toBe(30)
+
+		// Another address keeps its own budget.
+		const otherInfoUrl = new URL('https://heykody.dev/oauth/authorize-info')
+		otherInfoUrl.search = (await probe(32)).search
+		const otherAddress = await workerFetch(
+			new Request(otherInfoUrl, {
+				headers: { 'CF-Connecting-IP': '203.0.113.77' },
+			}),
+		)
+		expect(otherAddress.status).toBe(400)
+		expect(fetchedMetadataUrls.size).toBe(31)
+	} finally {
+		globalThis.fetch = originalFetch
+	}
+})
+
 test('Codex CIMD clients connect and refresh with zero metadata fetches while chatgpt.com returns 404', async () => {
 	const email = `codex-oauth-${crypto.randomUUID()}@example.com`
 	await seedWorkerUser(email)

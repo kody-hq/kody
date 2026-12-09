@@ -70,7 +70,12 @@ import {
 import {
 	knownCimdClientKind,
 	normalizeCimdClientId,
+	pinnedCimdDocument,
 } from '#worker/oauth-known-cimd-clients.ts'
+import {
+	checkOAuthCimdLookupRateLimit,
+	type RateLimitResult,
+} from '#app/rate-limit.ts'
 import {
 	oauthAuthorizeClientFailureMessage,
 	type OAuthAuthorizeClientFailure,
@@ -383,6 +388,49 @@ function isMissingClientRegistrationError(error: unknown) {
 /** Requests whose unknown-client outcome was already logged (dedupe). */
 const loggedAuthorizeClientFailures = new WeakSet<Request>()
 
+const cimdLookupRateLimitedMessage =
+	'Too many app connection attempts from your network. Wait a minute and try again.'
+
+/** One budget charge per request, however many client lookups it makes. */
+const cimdLookupBudgetByRequest = new WeakMap<
+	Request,
+	Promise<RateLimitResult>
+>()
+
+/** Client ids the provider may resolve with a live metadata fetch. */
+function mayFetchClientIdMetadataDocument(clientId: string) {
+	if (pinnedCimdDocument(clientId)) return false
+	try {
+		return new URL(clientId).protocol === 'https:'
+	} catch {
+		return false
+	}
+}
+
+/**
+ * Charges `oauth-cimd:ip:<ip>` before a client_id that may trigger a live
+ * Client ID Metadata Document fetch is looked up, so anonymous authorize page
+ * loads and decisions cannot drive unbounded metadata fetches.
+ */
+function consumeCimdLookupBudget(
+	request: Request,
+	env: Env,
+	clientId: string | null,
+): Promise<RateLimitResult> {
+	if (!clientId || !mayFetchClientIdMetadataDocument(clientId)) {
+		return Promise.resolve({ allowed: true, retryAfterSeconds: null })
+	}
+	let budget = cimdLookupBudgetByRequest.get(request)
+	if (!budget) {
+		budget = checkOAuthCimdLookupRateLimit(
+			env,
+			`oauth-cimd:ip:${getRequestIp(request) ?? 'unknown'}`,
+		)
+		cimdLookupBudgetByRequest.set(request, budget)
+	}
+	return budget
+}
+
 function cimdFetchClientFailure(error: {
 	metadataUrl: string
 	detail?: unknown
@@ -461,8 +509,24 @@ async function resolveAuthRequest(
 	surface: AuthorizeSurface,
 ): Promise<
 	| { authRequest: AuthRequest; client: ClientInfo }
-	| { error: string; clientFailure?: OAuthAuthorizeClientFailure }
+	| {
+			error: string
+			clientFailure?: OAuthAuthorizeClientFailure
+			/** Set when the CIMD lookup budget refused the request. */
+			retryAfterSeconds?: number
+	  }
 > {
+	const budget = await consumeCimdLookupBudget(
+		request,
+		env,
+		readClientIdFromAuthorizeRequest(request, authorizeUrl),
+	)
+	if (!budget.allowed) {
+		return {
+			error: cimdLookupRateLimitedMessage,
+			retryAfterSeconds: budget.retryAfterSeconds ?? 60,
+		}
+	}
 	let clientId: string | undefined
 	try {
 		// The provider parser consumes an HTTP authorize request. Keep this adapter
@@ -609,11 +673,15 @@ function readRegisteredRedirectUris(client: ClientInfo) {
 async function requestHasRedirectUriMismatch(
 	helpers: OAuthHelpers,
 	request: Request,
+	env: Env,
 	url = new URL(request.url),
 ) {
 	const clientId = url.searchParams.get('client_id')?.trim()
 	const redirectUri = url.searchParams.get('redirect_uri')?.trim()
 	if (!clientId || !redirectUri) return false
+	if (!(await consumeCimdLookupBudget(request, env, clientId)).allowed) {
+		return false
+	}
 	let client: ClientInfo | null
 	try {
 		client = await helpers.lookupClient(clientId)
@@ -652,6 +720,7 @@ async function resolveAuthorizeInfoResetState(
 	const redirectUriMismatch = await requestHasRedirectUriMismatch(
 		helpers,
 		request,
+		env,
 		authorizeUrl,
 	)
 	if (redirectUriMismatch) {
@@ -747,6 +816,7 @@ async function handleResetClientRequest(
 	const redirectUriMismatch = await requestHasRedirectUriMismatch(
 		helpers,
 		request,
+		env,
 		authorizeUrl,
 	)
 	const canResetStoredClient =
@@ -1079,6 +1149,18 @@ export async function loadOAuthAuthorizeData(
 		authorizeUrl,
 		'page_load',
 	)
+	if ('error' in resolution && resolution.retryAfterSeconds !== undefined) {
+		return {
+			data: {
+				ok: false,
+				error: resolution.error,
+				allowClientReset: false,
+				code: 'rate_limited',
+				retryAfterSeconds: resolution.retryAfterSeconds,
+			},
+			setCookies: [],
+		}
+	}
 	if ('error' in resolution) {
 		const { allowClientReset, setCookies } =
 			await resolveAuthorizeInfoResetState(
@@ -1229,6 +1311,22 @@ export async function handleAuthorizeInfo(
 	env: Env,
 ): Promise<Response> {
 	const { data, setCookies } = await loadOAuthAuthorizeData(request, env)
+	if (!data.ok && data.code === 'rate_limited') {
+		return jsonResponse(
+			{
+				ok: false,
+				error: data.error,
+				allowClientReset: false,
+				code: data.code,
+			},
+			{
+				status: 429,
+				headers: {
+					'Retry-After': String(data.retryAfterSeconds ?? 60),
+				},
+			},
+		)
+	}
 	if (!data.ok) {
 		return jsonResponse(
 			{
@@ -1352,6 +1450,17 @@ export async function tryHandleSilentOidcAuthorize(
 		undefined,
 		'page_load',
 	)
+	if ('error' in resolution && resolution.retryAfterSeconds !== undefined) {
+		return respondAuthorizeError(
+			request,
+			resolution.error,
+			429,
+			'rate_limited',
+			{
+				'Retry-After': String(resolution.retryAfterSeconds),
+			},
+		)
+	}
 	if ('error' in resolution) {
 		return respondAuthorizeError(
 			request,
@@ -1847,6 +1956,11 @@ export async function decideOAuthAuthorization({
 		authorizeUrl,
 		'decision',
 	)
+	if ('error' in resolution && resolution.retryAfterSeconds !== undefined) {
+		return decisionError(resolution.error, 429, 'rate_limited', {
+			'Retry-After': String(resolution.retryAfterSeconds),
+		})
+	}
 	if ('error' in resolution) {
 		const result = decisionError(
 			resolution.error ?? 'Unable to process OAuth request.',
