@@ -472,7 +472,7 @@ sender). Subscriber list lives in Kit, not D1.
 
 ## Discord
 
-Three operator surfaces, one vendor:
+Two operator surfaces, one vendor:
 
 1. **Social-login OAuth app** (`identify email guilds.join`) — Worker secrets
    `DISCORD_CLIENT_ID` / `DISCORD_CLIENT_SECRET` from Actions `OAUTH_DISCORD_*`.
@@ -485,9 +485,10 @@ Three operator surfaces, one vendor:
    Invite** and **Manage Roles**, and its highest role must sit above the roles
    it assigns. Standard/Pro follow `orgs.stripe_plan`. Invite URL in product
    copy: `https://kcd.im/kody-discord`.
-3. **Shipped-PR summaries** — `kody:@kentcdodds/discord/send-shipped-pr` (see
-   [ship-pr](../../.agents/skills/ship-pr/SKILL.md)). That package uses its own
-   Discord bot credential as a Kody package secret, not a Worker secret.
+
+Shipped-PR summaries go to the factory card with
+`kody:@kody/kody-factory/cards/report` (see
+[ship-pr](../../.agents/skills/ship-pr/SKILL.md)), not to Discord.
 
 Do not reuse the social-login app for `/connect/oauth` user integrations
 ([guides/providers/discord.md](../guides/providers/discord.md)).
@@ -497,8 +498,7 @@ Portal, update the Actions secrets, deploy. Guild/role snowflakes change only if
 the guild or roles are recreated.
 
 Recovery: Discord account that owns the application and the official guild.
-Login and billing succeed when the bot secrets are unset; join/role writes and
-shipped-PR posts skip.
+Login and billing succeed when the bot secrets are unset; join/role writes skip.
 
 ## Google
 

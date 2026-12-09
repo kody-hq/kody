@@ -1,7 +1,8 @@
 name: 🧹 Preview Sweep
 
 # Removes Cloudflare resources left by PR previews whose PR is closed but whose
-# close-time cleanup never ran or failed (#3396), and by branch previews whose
+# close-time cleanup never ran or failed (#3396), by opted-in PR previews
+# that have gone idle, and by branch previews whose
 # worker is already gone (#3563) or whose source branch's PRs are all closed
 # (#3707). Leftover preview Workers keep their Durable
 # Object namespaces until the account cap blocks new previews.
@@ -20,7 +21,7 @@ on:
   workflow_dispatch:
     inputs:
       max:
-        description: Most closed-PR previews to clean up in this run
+        description: Most previews to process per sweep category in this run
         required: false
         type: string
         default: '10'
@@ -33,9 +34,8 @@ on:
 permissions:
   contents: read
   pull-requests: read
-  # Lets tools/ci/preview-sweep.ts check for an in-progress preview.yml run
-  # before sweeping any branch preview (review follow-up on #3563).
-  actions: read
+  # Dispatch idle PR cleanup through the per-PR deploy concurrency group.
+  actions: write
 
 concurrency:
   group: preview-sweep
@@ -44,7 +44,7 @@ concurrency:
 jobs:
   sweep:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
-    name: 🧹 Sweep closed-PR previews
+    name: 🧹 Sweep preview resources
     # Each preview cleanup has a 150s budget (previewCleanupBudgetMsDefault).
     # preview-sweep.ts also tracks its own 30-minute wall-clock budget
     # (previewSweepWallClockBudgetMsDefault) shared across PR and branch
@@ -68,7 +68,7 @@ jobs:
           cache-node-modules: 'true'
           npm-cache: 'true'
 
-      - name: 🧹 Clean up previews of closed PRs
+      - name: 🧹 Sweep preview resources
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}

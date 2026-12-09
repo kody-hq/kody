@@ -220,7 +220,7 @@ flowchart TD
     A[Inspect code] --> B[Static review and checks]
     B --> C[Commit and open PR]
     C --> D[CI tests and build]
-    C --> E[Normal PR preview deployment]
+    C -->|If requested| E[PR preview deployment]
     D --> F[Inspect failures and fix root cause]
     F --> B
     E --> G[Verify deployed commit and preview behavior]

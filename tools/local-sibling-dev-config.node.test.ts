@@ -74,3 +74,56 @@ test('writeLocalSiblingDevConfig falls back to origin .env when forwarded keys a
 		await rm(root, { recursive: true, force: true })
 	}
 })
+
+test('writeLocalSiblingDevConfig strips quotes and trailing inline comments in origin .env fallback', async () => {
+	const root = await mkdtemp(path.join(tmpdir(), 'kody-sibling-dev-config-'))
+	const previousKeys = {
+		SECRET_STORE_KEY: process.env.SECRET_STORE_KEY,
+		ECP_FRAME_SIGNING_KEYS: process.env.ECP_FRAME_SIGNING_KEYS,
+	}
+	delete process.env.SECRET_STORE_KEY
+	delete process.env.ECP_FRAME_SIGNING_KEYS
+	try {
+		const platformDir = path.join(root, 'packages', 'platform-worker')
+		const workerDir = path.join(root, 'packages', 'worker')
+		await mkdir(platformDir, { recursive: true })
+		await mkdir(workerDir, { recursive: true })
+		const configPath = path.join(platformDir, 'wrangler.jsonc')
+		await writeFile(
+			configPath,
+			JSON.stringify({
+				name: 'kody-platform',
+				env: { development: { vars: {} } },
+			}),
+		)
+		await writeFile(
+			path.join(workerDir, '.env'),
+			[
+				'SECRET_STORE_KEY="secret-from-dotenv" # inline comment',
+				`ECP_FRAME_SIGNING_KEYS='[{"kid":"ecp-frame-test-1","secret":"ecp-from-dotenv"}]' # local key`,
+			].join('\n'),
+		)
+
+		const outputPath = await writeLocalSiblingDevConfig({
+			configPath,
+			envName: 'development',
+			mainWorkerDevName: 'kody-development',
+			port: '3742',
+		})
+		const generated = JSON.parse(await readFile(outputPath, 'utf8')) as {
+			env: { development: { vars: Record<string, string> } }
+		}
+		expect(generated.env.development.vars.SECRET_STORE_KEY).toBe(
+			'secret-from-dotenv',
+		)
+		expect(generated.env.development.vars.ECP_FRAME_SIGNING_KEYS).toBe(
+			'[{"kid":"ecp-frame-test-1","secret":"ecp-from-dotenv"}]',
+		)
+	} finally {
+		for (const [key, value] of Object.entries(previousKeys)) {
+			if (value === undefined) delete process.env[key]
+			else process.env[key] = value
+		}
+		await rm(root, { recursive: true, force: true })
+	}
+})

@@ -15,8 +15,11 @@ npm run control-kody -- preview --pr 42 --request 'GET /session' --check /onboar
 ## When
 
 Prefer [local control-kody](../control-kody/SKILL.md). Drafts and forks have no
-preview. Use the CLI's discovery and seed flow, not PR-comment scraping,
-preview-targeted local E2E, or raw D1 writes. Keep `npm run validate`.
+preview. For a ready-for-review PR in this repo, add the `preview` label or
+dispatch Preview for the PR before trying to discover it. The PR invitation is
+advice, not a merge requirement. Use the CLI's discovery and seed flow, not
+PR-comment scraping, preview-targeted local E2E, or raw D1 writes. Keep
+`npm run validate`.
 
 ## Data and accounts
 
