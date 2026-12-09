@@ -1,6 +1,9 @@
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
-import { resolvePostAuthLandingPath } from '#universal/safe-redirect.ts'
+import {
+	normalizeRedirectTo,
+	oauthAuthorizeRequiresFreshAuth,
+} from '#universal/safe-redirect.ts'
 
 const actor = z
 	.string()
@@ -51,6 +54,10 @@ export const switchAccount = createServerFn({ method: 'POST' })
 	.handler(async ({ data }) => {
 		const { request, env, operations, publish } =
 			await accountSwitchContext(true)
+		const location =
+			data.expectedActor === null ? normalizeRedirectTo(data.redirectTo) : null
+		if (oauthAuthorizeRequiresFreshAuth(location))
+			throw new Error('Sign in to continue authorization.')
 		publish(
 			await operations.switchBrowserAccount(
 				request,
@@ -60,12 +67,7 @@ export const switchAccount = createServerFn({ method: 'POST' })
 				data.targetId,
 			),
 		)
-		return {
-			location:
-				(data.expectedActor === null
-					? resolvePostAuthLandingPath(data.redirectTo)
-					: null) ?? '/account',
-		}
+		return { location: location ?? '/account' }
 	})
 
 export const startAddAccount = createServerFn({ method: 'POST' })

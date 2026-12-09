@@ -1,5 +1,6 @@
 import { createServerFn } from '@tanstack/react-start'
 import { redirect } from '@tanstack/react-router'
+import { oauthAuthorizeRequiresFreshAuth } from '#universal/safe-redirect.ts'
 
 export const loadAuthPage = createServerFn({ method: 'GET' })
 	.validator((input: { redirectTo?: string | null; addAccount?: boolean }) => {
@@ -72,6 +73,7 @@ export const loadAuthPage = createServerFn({ method: 'GET' })
 			| null = null
 		if (
 			!user &&
+			!oauthAuthorizeRequiresFreshAuth(data.redirectTo) &&
 			/(?:^|;\s*)(?:__Host-)?kody_accounts=/.test(
 				request.headers.get('Cookie') ?? '',
 			)

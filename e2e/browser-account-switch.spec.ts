@@ -215,17 +215,24 @@ test('continues as a background account after the active session disappears', as
 
 	await page.goto('about:blank')
 	await page.context().clearCookies({ name: 'kody_session' })
+	const continueAs = page.getByRole('button', {
+		name: new RegExp(`Continue as ${background.username}`),
+	})
+	for (const constraint of ['prompt=login%20consent', 'max_age=0']) {
+		const redirectTo = `/oauth/authorize?${constraint}`
+		await page.goto(`/login?${new URLSearchParams({ redirectTo })}`)
+		await expect(
+			page.getByRole('button', { name: 'Sign in', exact: true }),
+		).toBeVisible()
+		await expect(continueAs).toHaveCount(0)
+	}
 	await page.goto('/login?redirectTo=%2Faccount%2Fsecurity')
 	await expect(page).toHaveURL(/\/login\?redirectTo=/)
 	await expect(
 		page.getByRole('button', { name: 'Sign in', exact: true }),
 	).toBeVisible()
 	await waitForClientHydration(page)
-	await page
-		.getByRole('button', {
-			name: new RegExp(`Continue as ${background.username}`),
-		})
-		.click()
+	await continueAs.click()
 	await expect(page).toHaveURL(/\/account\/security$/)
 	await expect(page.getByTestId('account-menu')).toHaveAccessibleName(
 		new RegExp(background.username),
