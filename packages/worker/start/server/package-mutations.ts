@@ -53,17 +53,14 @@ export const approvePackagePublish = createServerFn({ method: 'POST' })
 			import('../../src/app/account-package-publish-lock.ts'),
 			import('@tanstack/react-start/server'),
 		])
-		return withWebsiteMutation(
-			{ guestCapability: { name: 'packagePublishExternalPush' } },
-			async (context) => {
-				const result = await approveAccountPackagePublish({
-					...context,
-					...data,
-				})
-				setResponseStatus(result.status)
-				return result.data
-			},
-		)
+		return withWebsiteMutation({}, async (context) => {
+			const result = await approveAccountPackagePublish({
+				...context,
+				...data,
+			})
+			setResponseStatus(result.status)
+			return result.data
+		})
 	})
 
 /**

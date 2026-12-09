@@ -28,6 +28,7 @@ import { resolveArtifactSourceHead } from '#worker/repo/artifacts.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
 import { runProtectedMainMigrationForPackage } from '#worker/app/package-merge-requests.ts'
+import { guestWebsiteWriteError } from '#worker/guest/guest-policy.ts'
 import { resolveListingBehindPublishHint } from '#worker/community/resolve-listing-behind-publish-hint.ts'
 import { loadSecretMountCompatNotice } from '#worker/package-runtime/secret-mount-compat.ts'
 import { buildCredentialAllowedPackagesPublishWarningNotice } from '#worker/credentials/credential-allowed-packages-publish-warning.ts'
@@ -367,6 +368,20 @@ async function changePackagePublishState(
 		})
 	}
 
+	if (!savedPackage.isPrivate || savedPackage.isInternetVisible) {
+		const guestError = await guestWebsiteWriteError({
+			env: input.env,
+			baseUrl: new URL(input.request.url).origin,
+			email: input.user.email,
+			personId: input.user.mcpUser.userId,
+			capability: { name: 'packagePublishExternalPush' },
+		})
+		if (guestError)
+			return packageMutationResult(
+				{ ok: false, error: guestError.message },
+				403,
+			)
+	}
 	const commit = ('commit' in input ? input.commit : '').trim().toLowerCase()
 	if (!isGitCommitSha(commit)) {
 		return packageMutationResult(
