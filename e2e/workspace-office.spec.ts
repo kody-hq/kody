@@ -2942,7 +2942,9 @@ test('a live audience follows muted media and sees only the data it can read', a
 				.getByRole('option', { name: `Invite ${viewer.email}`, exact: true })
 				.click()
 			await dialog.getByRole('button', { name: 'Share', exact: true }).click()
-			const url = await dialog.getByLabel('Invitation link').inputValue()
+			const url = await dialog
+				.getByRole('textbox', { name: 'Invitation link', exact: true })
+				.inputValue()
 			await dialog.getByRole('button', { name: 'Done', exact: true }).click()
 			await acceptance.goto(url)
 			await waitForClientHydration(acceptance)
@@ -10738,7 +10740,9 @@ test('a synced Page block follows its source without exposing sibling blocks', a
 		.getByRole('option', { name: `Invite ${guest.email}`, exact: true })
 		.click()
 	await permissions.getByRole('button', { name: 'Share', exact: true }).click()
-	const invite = await permissions.getByLabel('Invitation link').inputValue()
+	const invite = await permissions
+		.getByRole('textbox', { name: 'Invitation link', exact: true })
+		.inputValue()
 	await permissions.getByRole('button', { name: 'Done', exact: true }).click()
 	const guestContext = await browser.newContext({ baseURL })
 	try {
