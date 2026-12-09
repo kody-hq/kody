@@ -228,8 +228,10 @@ function stripQuotesPreservingKind(value: string): {
 			if (trailing === '' || trailing.startsWith('#')) {
 				return { value: trimmed.slice(1, index), quote }
 			}
-			break
 		}
+	}
+	if (trimmed.endsWith(quote) && trimmed.length >= 2) {
+		return { value: trimmed.slice(1, -1), quote }
 	}
 	return { value: trimmed, quote: null }
 }
