@@ -2,36 +2,30 @@
 id: package_apps
 title: Package apps
 summary:
-  Give a package a hosted Worker app on `*.kody.run`. Covers the fetch-handler
-  contract, mount-stripped URLs, `packageContext` / `kody:runtime`, the
-  platform-built browser client (`kody.app.client`) and static assets directory
-  (`kody.app.assets`), session handoff, optional CLI local testing with `kody
-  dev` when available, MCP-only validate via `repoRunChecks`, smoke tests with
-  appFetch, a Remix recipe (Example A), the same-origin proxy, lean forks,
-  compiled clients, and listing verification.
+  Build a hosted Worker app on `*.kody.run`. Find the fetch-handler and browser
+  contracts, app identity and approvals, realtime, and local and hosted testing.
 category: platform
 ---
 
 # Package apps
 
-A package app is a hosted **Worker entry**: `kody.app.entry` default-exports a
-fetch handler (a function, `{ fetch }`, or a named `fetch` export). The host
-strips the mount, so the entry sees `/notes` for `/<package-name>/notes`.
+Set `kody.app.entry` to serve a package as a Worker app on `*.kody.run`. Start
+with [Making a great app](./making-great-apps.md) if you need a starter.
 
-1. New app: start with [Making a great app](./making-great-apps.md) and fork a
-   starter.
-2. Build: [Fetch handlers](#fetch-handlers), or the
-   [Remix recipe](#remix-recipe) (Example A, a recipe, not a host mode).
-3. Test locally: [Local testing with `kody dev`](#local-testing-with-kody-dev);
-   after publish, [Smoke with appFetch](#smoke-with-appfetch).
-4. Browser code and files:
-   [Browser client and static assets](#browser-client-and-static-assets).
-5. Defaults (404s, head tags, limits): [Platform defaults](#platform-defaults).
+- **Build:** [Fetch handlers](#fetch-handlers),
+  [browser client and static assets](#browser-client-and-static-assets), or the
+  [Remix recipe](#remix-recipe).
+- **Test:** [Local testing with `kody dev`](#local-testing-with-kody-dev) or
+  [smoke a published app with `appFetch`](#smoke-with-appfetch).
+- **Configure access and live updates:** [Session handoff](#session-handoff),
+  [app identity and approvals](#who-the-app-runs-as), or
+  [realtime from package runs](#realtime-from-package-runs).
+- **Related guides:** [Package authoring](./package-authoring.md),
+  [integration bootstrap](./integration-bootstrap.md), and
+  [custom domains](./package-app-custom-domains.md).
 
-Package shape and docs: [Package authoring](./package-authoring.md). Prove the
-integration first: [Integration bootstrap](./integration-bootstrap.md). Own
-domain: [Custom domains](./package-app-custom-domains.md). Open one recipe with
-`search({ entity: "guide:package_apps#remix-recipe" })`.
+Open just one section in search, for example
+`search({ entity: "guide:package_apps#fetch-handlers" })`.
 
 ## Browse apps in the workspace
 
@@ -383,12 +377,13 @@ npx @kodycodes/cli@latest dev fetch /health    # agent-friendly probe
 npx @kodycodes/cli@latest dev --target prod    # local app, real Kody
 ```
 
-**`--target mock` runs a real Kody locally.** The first run installs
-`@kodycodes/dev-runtime` (same version as the CLI): the hosted origin, platform,
-runtime, jobs and highlight workers under local wrangler with local D1, Durable
-Objects, KV, R2, queues, workflows and worker loaders. Each rebuild syncs the
-working tree over loopback Git (no 5 MiB `POST /v1/packages` limit). Nothing is
-proxied to, or touches, your hosted account. Hosted code runs for:
+**`--target mock` runs Kody workers locally.** The published CLI installs
+`@kodycodes/dev-runtime` using the `cli-v1` compatibility tag: the origin,
+platform, runtime, jobs and highlight workers under Wrangler with local D1,
+Durable Objects, KV, R2, queues, workflows and worker loaders. Each rebuild
+syncs the working tree over loopback Git (no 5 MiB `POST /v1/packages` limit).
+[Worker bindings use local state](../../packages/dev-runtime/src/index.ts). The
+local runtime runs the hosted handlers for:
 
 - `kody:runtime` and every bridge method: `packageStorage` (real StorageRunner
   SQLite Durable Object), `events`, `email`, `workflows`, `packages`,

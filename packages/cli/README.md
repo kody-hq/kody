@@ -308,9 +308,10 @@ Run `npm run build && npm run bench` from the CLI directory. The
 
 ## Releases
 
-Conventional commits on main publish to npm with provenance. See
-[semantic-release](https://github.com/semantic-release/semantic-release) and the
-[publish config](./package.json).
+On main, a scoped `feat(cli):` commit with shipped CLI changes or a
+`Client-Release: cli` trailer signals an npm release. See
+[CLI release planning](../../docs/contributing/cloud-agents.md#changing-the-cli)
+for version selection and the packed-content check.
 
 ## License
 
