@@ -23,6 +23,7 @@ import {
 } from '#app/auth-session.ts'
 import { prepareRevokedAuthSessionLookup } from '#app/auth-session-revocation.ts'
 import { createDb, usersTable } from '#worker/db.ts'
+import { readsD1Replica, runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import {
 	parseUserRolesAndPermissionRows,
 	type PermissionRow,
@@ -116,15 +117,26 @@ async function loadUserAndRoles(
 		personId: stableUserId,
 		sessionId,
 	})
+	// A sign-out writes the primary; a lagging replica would still accept a
+	// copied cookie, so on replica reads the revocation check reads the primary.
+	const revocationOnPrimary = readsD1Replica()
 	try {
-		const [userResult, rolesResult, revokedResult] = await env.APP_DB.batch([
-			env.APP_DB.prepare(authUserLookupSql).bind(stableUserId),
-			env.APP_DB.prepare(authRolesLookupSql).bind(stableUserId),
-			revocationLookup,
-		])
+		const [[userResult, rolesResult, revokedResult], revokedOnPrimary] =
+			await Promise.all([
+				env.APP_DB.batch([
+					env.APP_DB.prepare(authUserLookupSql).bind(stableUserId),
+					env.APP_DB.prepare(authRolesLookupSql).bind(stableUserId),
+					...(revocationOnPrimary ? [] : [revocationLookup]),
+				]),
+				revocationOnPrimary
+					? runOnD1Primary(() => revocationLookup.first())
+					: null,
+			])
 		const userRecord =
 			d1ResultRows<AuthUserRow>(userResult as D1Result<AuthUserRow>)[0] ?? null
-		const sessionRevoked = d1ResultRows(revokedResult).length > 0
+		const sessionRevoked = revocationOnPrimary
+			? revokedOnPrimary != null
+			: d1ResultRows(revokedResult).length > 0
 		let roles: Array<RoleName> = []
 		let permissions: Array<PermissionString> = []
 		try {
@@ -152,7 +164,7 @@ async function loadUserAndRoles(
 			}
 		}
 		// Fail closed: if the revocation read throws, the request errors.
-		const revoked = await revocationLookup.first()
+		const revoked = await runOnD1Primary(() => revocationLookup.first())
 		return {
 			userRecord,
 			roles: [],

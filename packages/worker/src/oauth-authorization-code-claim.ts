@@ -21,8 +21,14 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
  *   code goes to the provider, which authenticates the client and revokes the
  *   grant (RFC 6749 section 4.1.2); if stale KV lets it mint again, those tokens
  *   are revoked with the grant and never returned.
- * - A holder whose lease expired mid-exchange (another request took over) does
- *   not return its tokens either.
+ * - The provider commits a redemption by writing the grant. The holder's
+ *   exchange writes it through a fenced `OAUTH_KV` that first renews the lease,
+ *   so a holder whose lease expired never commits; a request that took over
+ *   redeems the code alone.
+ * - A holder that loses its lease after committing does not return its
+ *   tokens and deletes only its own access token. Grant-wide revocation would
+ *   also revoke the replacement's tokens, and its refresh token was never
+ *   disclosed.
  */
 
 /** How long a pending claim blocks other exchanges if its isolate dies. */
@@ -116,6 +122,94 @@ async function claimAuthorizationCode(input: {
 	return row?.state === 'consumed' ? { kind: 'consumed' } : { kind: 'pending' }
 }
 
+/**
+ * Renews a held pending claim, so its holder may commit. False when the lease
+ * already expired or another request took the claim over.
+ */
+async function renewClaim(input: {
+	db: D1Database
+	codeHash: string
+	claimId: string
+	now: number
+}) {
+	const row = await input.db
+		.prepare(
+			`UPDATE oauth_authorization_code_claims
+			 SET expires_at = ?
+			 WHERE code_hash = ? AND claim_id = ? AND state = 'pending'
+				AND expires_at > ?
+			 RETURNING code_hash`,
+		)
+		.bind(
+			isoAt(input.now + pendingClaimLeaseMs),
+			input.codeHash,
+			input.claimId,
+			isoAt(input.now),
+		)
+		.first<{ code_hash: string }>()
+	return row !== null
+}
+
+class AuthorizationCodeLeaseLostError extends Error {
+	constructor() {
+		super('Authorization code claim lease was lost before the grant write.')
+	}
+}
+
+/** `env` whose `OAUTH_KV` renews the claim before writing `grantKey`. */
+function fenceGrantWrite(
+	env: Env,
+	grantKey: string,
+	renew: () => Promise<boolean>,
+	onLeaseLost: () => void,
+): Env {
+	const kv = env.OAUTH_KV
+	if (!kv) return env
+	const fencedKv = new Proxy(kv, {
+		get(target, property) {
+			if (property === 'put') {
+				return async (key: string, ...rest: Array<unknown>) => {
+					if (key === grantKey && !(await renew())) {
+						onLeaseLost()
+						throw new AuthorizationCodeLeaseLostError()
+					}
+					return (target.put as (...args: Array<unknown>) => unknown)(
+						key,
+						...rest,
+					)
+				}
+			}
+			const value = Reflect.get(target, property, target) as unknown
+			return typeof value === 'function' ? value.bind(target) : value
+		},
+	})
+	return new Proxy(env, {
+		get(target, property) {
+			return property === 'OAUTH_KV'
+				? fencedKv
+				: Reflect.get(target, property, target)
+		},
+	})
+}
+
+/** Deletes the access token a successful exchange minted, keeping the grant. */
+async function deleteMintedAccessToken(
+	env: Env,
+	code: AuthorizationCodeParts,
+	response: Response,
+) {
+	try {
+		const body = await response.clone().json<{ access_token?: unknown }>()
+		if (typeof body.access_token !== 'string') return
+		const tokenId = await sha256Hex(body.access_token)
+		await env.OAUTH_KV?.delete(
+			`token:${code.userId}:${code.grantId}:${tokenId}`,
+		)
+	} catch (error) {
+		reportHandledError('oauth-authorization-code-token-delete', error)
+	}
+}
+
 async function revokeGrant(env: Env, code: AuthorizationCodeParts) {
 	try {
 		const helpers = await resolveOAuthHelpers<OAuthGrantHelpers>(env)
@@ -184,7 +278,8 @@ async function settleClaim(input: {
 export async function runSingleUseAuthorizationCodeExchange(input: {
 	env: Env
 	code: string | null
-	exchange: () => Promise<Response>
+	/** Runs the provider with `env`, whose grant write is fenced by the claim. */
+	exchange: (env: Env) => Promise<Response>
 	/** Applied to the responses this guard writes itself (CORS headers). */
 	decorateRejection?: (response: Response) => Response
 	now?: () => number
@@ -192,7 +287,7 @@ export async function runSingleUseAuthorizationCodeExchange(input: {
 	const reject = (response: Response) =>
 		input.decorateRejection ? input.decorateRejection(response) : response
 	const parsed = input.code ? parseAuthorizationCode(input.code) : null
-	if (!input.code || !parsed) return input.exchange()
+	if (!input.code || !parsed) return input.exchange(input.env)
 	const now = input.now ?? Date.now
 	const db = input.env.APP_DB
 	const codeHash = await sha256Hex(input.code)
@@ -211,34 +306,44 @@ export async function runSingleUseAuthorizationCodeExchange(input: {
 	// The holder may still be writing its grant; nothing to revoke safely yet.
 	if (claim.kind === 'pending') return reject(codeAlreadyUsedResponse())
 	if (claim.kind === 'consumed') {
-		const response = await input.exchange()
+		const response = await input.exchange(input.env)
 		if (!response.ok) return response
 		await revokeGrant(input.env, parsed)
 		return reject(codeAlreadyUsedResponse())
 	}
+	const { claimId } = claim
+	let leaseLost = false
+	const fencedEnv = fenceGrantWrite(
+		input.env,
+		`grant:${parsed.userId}:${parsed.grantId}`,
+		() => renewClaim({ db, codeHash, claimId, now: now() }),
+		() => {
+			leaseLost = true
+		},
+	)
 	let response: Response
 	try {
-		response = await input.exchange()
+		response = await input.exchange(fencedEnv)
 	} catch (error) {
-		await settleClaim({
-			db,
-			codeHash,
-			claimId: claim.claimId,
-			consumed: true,
-			now: now(),
-		})
+		if (leaseLost) return reject(codeAlreadyUsedResponse())
+		await settleClaim({ db, codeHash, claimId, consumed: true, now: now() })
 		throw error
+	}
+	// The fence stopped the grant write, so this exchange redeemed nothing.
+	if (leaseLost) {
+		await settleClaim({ db, codeHash, claimId, consumed: false, now: now() })
+		return reject(codeAlreadyUsedResponse())
 	}
 	const rejectedByProvider = response.status >= 400 && response.status < 500
 	const held = await settleClaim({
 		db,
 		codeHash,
-		claimId: claim.claimId,
+		claimId,
 		consumed: !rejectedByProvider,
 		now: now(),
 	})
 	if (!held && response.ok) {
-		await revokeGrant(input.env, parsed)
+		await deleteMintedAccessToken(input.env, parsed, response)
 		return reject(codeAlreadyUsedResponse())
 	}
 	return response

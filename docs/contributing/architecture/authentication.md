@@ -42,9 +42,11 @@ Session cookie behavior is implemented in
 - sign-out (`signOut` in `start/server/security-mutations.ts` and
   `/oauth/logout`) records the cookie's session id in D1 `revoked_auth_sessions`
   (`app/auth-session-revocation.ts`) as well as clearing it, and
-  `resolveRequestAuth` refuses any copy of a revoked id. The id survives
-  remember-me renewal, so a copy that renews itself is still revoked. Rows are
-  pruned 30 days after sign-out, past the longest cookie lifetime.
+  `resolveRequestAuth` refuses any copy of a revoked id. That check reads the
+  primary even when the request reads a D1 replica, so a lagging replica cannot
+  accept a signed-out cookie. The id survives remember-me renewal, so a copy
+  that renews itself is still revoked. Rows are pruned 30 days after sign-out,
+  past the longest cookie lifetime.
 
 Referral share links set a separate last-wins `kody_ref` cookie (one week, not
 `httpOnly`) so a later `?ref=` on any page (for example `/?ref=<username>`)
@@ -920,7 +922,11 @@ claim get `invalid_grant`. A provider 4xx releases the claim; success, 5xx or a
 throw marks it consumed for 1 hour. A replay of a consumed code goes to the
 provider, which authenticates the client and revokes the grant; tokens a stale
 KV read lets it mint are revoked, not returned. A pending claim expires after 60
-seconds, and a holder that lost its lease does not return its tokens.
+seconds. The holder's grant write goes through a fenced `OAUTH_KV` that first
+renews the lease, so a holder whose lease expired never commits and a request
+that took over redeems the code alone. A holder that loses its lease after
+committing does not return its tokens and deletes only its own access token,
+leaving the replacement's tokens working.
 
 **Refresh families** (`oauth-refresh-family.ts` intercepts refresh grants):
 

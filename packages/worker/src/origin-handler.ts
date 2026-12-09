@@ -1244,8 +1244,10 @@ async function handleOriginAppFetch(
 				await discardUnreadRequestBody(request)
 				const { handleDeviceCodeTokenRequest } =
 					await import('#worker/oauth-device/token-grant.ts')
-				const fetchProvider = (providerRequest: Request) =>
-					oauthProvider.fetch(providerRequest, env, ctx)
+				const fetchProvider = (
+					providerRequest: Request,
+					providerEnv: Env = env,
+				) => oauthProvider.fetch(providerRequest, providerEnv, ctx)
 				const result = await handleDeviceCodeTokenRequest({
 					request,
 					env,
@@ -1265,8 +1267,8 @@ async function handleOriginAppFetch(
 			const { response, grantType } = await handleMcpOAuthTokenRequest({
 				request,
 				env,
-				fetchProvider: (providerRequest) =>
-					oauthProvider.fetch(providerRequest, env, ctx),
+				fetchProvider: (providerRequest, providerEnv = env) =>
+					oauthProvider.fetch(providerRequest, providerEnv, ctx),
 			})
 			return enrichOAuthTokenResponse(request, response, env, {
 				grantType,

@@ -9,6 +9,14 @@ import {
 } from '#app/auth-session.ts'
 import { revokeRequestAuthSession } from '#app/auth-session-revocation.ts'
 import { loadResolvedRequestAuth } from '#app/request-auth-cache.ts'
+import {
+	allowReplicaReads,
+	beginD1ReplicaReads,
+	d1ReplicaReadsFlagKey,
+	installD1ReplicaReads,
+	refreshD1ReplicaReadRollout,
+} from '#worker/d1-replica-reads.ts'
+import { runWithRequestContext } from '#worker/request-context.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
@@ -21,15 +29,22 @@ const dayMs = 24 * 60 * 60 * 1000
 
 let env: Env
 
-beforeEach(() => {
-	setAuthSessionSecret(testCookieSecret)
+function createDatabase() {
 	const db = new DatabaseSync(':memory:')
 	applyAllMigrations(db, new URL('../../migrations/', import.meta.url))
 	db.prepare(
 		'INSERT INTO users (id, email, username, password_hash, stable_user_id, personal_org_id) VALUES (?, ?, ?, ?, ?, ?)',
 	).run(1, email, 'revoke-user', 'x', stableUserId, stableUserId)
+	db.prepare(
+		'INSERT INTO feature_flags (key, enabled, rollout_percent) VALUES (?, 1, NULL)',
+	).run(d1ReplicaReadsFlagKey)
+	return db
+}
+
+beforeEach(() => {
+	setAuthSessionSecret(testCookieSecret)
 	env = {
-		APP_DB: createD1FromSqlite(db),
+		APP_DB: createD1FromSqlite(createDatabase()),
 		COOKIE_SECRET: testCookieSecret,
 	} as Env
 })
@@ -107,4 +122,31 @@ test('cookies minted before session ids are revoked by their signed issuedAt', a
 
 	expect(await isSignedIn(legacy)).toBe(false)
 	expect(await isSignedIn(renewed!)).toBe(false)
+})
+
+test('a replica that has not seen the sign-out does not accept a copied cookie', async () => {
+	const copied = await createAuthCookie(session, true)
+	await revokeRequestAuthSession(requestWith(copied), env)
+	// The replica is a copy taken before the sign-out reached it.
+	const replica = createD1FromSqlite(createDatabase())
+	const sessions = new Array<string>()
+	Object.assign(env.APP_DB, {
+		withSession(start: string) {
+			sessions.push(start)
+			return replica
+		},
+	})
+	installD1ReplicaReads(env)
+	await refreshD1ReplicaReadRollout(env)
+	const request = requestWith(copied)
+
+	const resolved = await runWithRequestContext(request, () => {
+		beginD1ReplicaReads(request, env)
+		allowReplicaReads(request)
+		return loadResolvedRequestAuth(request, env)
+	})
+
+	expect(sessions).toEqual(['first-unconstrained'])
+	expect(resolved.user).toBeNull()
+	expect(resolved.setCookie ?? '').toContain('Max-Age=0')
 })
