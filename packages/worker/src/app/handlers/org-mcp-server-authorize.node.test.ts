@@ -136,7 +136,7 @@ async function cookieFor(person: Person) {
 			email: people[person].email,
 			rememberMe: false,
 		},
-		false,
+		true,
 	)
 }
 

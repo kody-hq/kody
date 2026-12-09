@@ -23,7 +23,11 @@ Authorization (roles and permissions) is layered on top of authentication. See
 Session cookie behavior is implemented in
 `packages/worker/src/app/auth-session.ts`.
 
-- Cookie name: `kody_session`
+- Cookie name: `__Host-kody_session` on HTTPS (Secure, `Path=/`, no `Domain`),
+  so a sibling subdomain cannot plant a `Domain=` session cookie that shadows
+  the real one. HTTPS reads ignore the unprefixed `kody_session`; plain-HTTP
+  local dev keeps the unprefixed name because browsers refuse `__Host-` cookies
+  there.
 - `httpOnly: true`
 - `sameSite: 'Lax'`
 - signed with `COOKIE_SECRET`
