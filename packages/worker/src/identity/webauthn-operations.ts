@@ -49,16 +49,10 @@ import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 
 async function limitPasskeyRegistration({
 	env,
-	request,
-	url,
-	email,
 	userId,
 	step,
 }: {
 	env: Env
-	request: Request
-	url: URL
-	email: string
 	userId: number
 	step: 'options' | 'verify'
 }) {
@@ -67,17 +61,9 @@ async function limitPasskeyRegistration({
 		`passkey-registration:${step}:user:${String(userId)}`,
 		passkeyRegistrationRateLimitConfig,
 	)
+	// Blocked requests write nothing (no audit row) so a flood past the
+	// limit costs one indexed count, not a D1 write per attempt.
 	if (rateLimit.allowed) return null
-	deferAuditEvent({
-		db: auditDatabaseFromEnv(env),
-		category: 'account',
-		action: 'passkey_register',
-		result: 'rate_limited',
-		email,
-		ip: getRequestIp(request) ?? undefined,
-		path: url.pathname,
-		reason: step,
-	})
 	return authOperationResult(
 		{
 			ok: false,
@@ -98,7 +84,6 @@ async function limitPasskeyRegistration({
 export async function webauthnRegistrationOptions({
 	env,
 	request,
-	url,
 }: {
 	env: Env
 	request: Request
@@ -112,9 +97,6 @@ export async function webauthnRegistrationOptions({
 	}
 	const rateLimited = await limitPasskeyRegistration({
 		env,
-		request,
-		url,
-		email: user.email,
 		userId: user.userId,
 		step: 'options',
 	})
@@ -178,9 +160,6 @@ export async function webauthnRegistrationVerify({
 	}
 	const rateLimited = await limitPasskeyRegistration({
 		env,
-		request,
-		url,
-		email: user.email,
 		userId: user.userId,
 		step: 'verify',
 	})
