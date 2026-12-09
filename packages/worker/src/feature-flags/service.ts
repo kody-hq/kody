@@ -821,7 +821,9 @@ export async function listFeatureFlagsForAdmin(
 						rolloutPercent: isGlobalOnlyFeatureFlag(definition.key)
 							? null
 							: global.rollout_percent,
-						audience: normalizeAudience(global.audience),
+						audience: isGlobalOnlyFeatureFlag(definition.key)
+							? 'everyone'
+							: normalizeAudience(global.audience),
 						note: global.note,
 						updatedByStableUserId: global.updated_by_stable_user_id,
 						updatedAt: global.updated_at,

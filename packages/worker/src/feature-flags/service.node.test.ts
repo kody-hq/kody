@@ -418,7 +418,13 @@ test('browser account switching is global on or off and rejects percentage confi
 	await expect(evaluate()).resolves.toEqual({ enabled: true, source: 'global' })
 	const global = db.globals.get(key)!
 	global.rollout_percent = 0
+	global.audience = 'experiments_opt_in'
 	await expect(evaluate()).resolves.toEqual({ enabled: true, source: 'global' })
+	const flags = await listFeatureFlagsForAdmin(db)
+	expect(flags.find((flag) => flag.key === key)?.global).toMatchObject({
+		audience: 'everyone',
+		rolloutPercent: null,
+	})
 	await setGlobal(db, false, { key })
 	await expect(evaluate()).resolves.toEqual({
 		enabled: false,
