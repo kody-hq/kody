@@ -2837,6 +2837,7 @@ export type AccountPackageApproveCapabilitiesLoaderData = {
 			pinnedCommit?: string
 			livePublishedCommit?: string | null
 			anonymousRealtime?: 'receive' | 'two-way'
+			permissions?: Array<string>
 			matches?: Array<{
 				path: string
 				line: number

@@ -328,6 +328,25 @@ export async function loadServingPackageSourceBySourceId(input: {
 	)
 }
 
+export async function loadUnheldPackageSourceBySourceId(input: {
+	env: Env
+	baseUrl: string
+	userId: string
+	sourceId: string
+	expectedCommit: string
+}): Promise<LoadedPackageSource> {
+	return await loadPackageSourceForView(input, (row) => {
+		const source = toUnheldSourceView(row)
+		if (
+			source.published_commit !== input.expectedCommit ||
+			source.held_commit === input.expectedCommit
+		) {
+			throw new Error('The live package snapshot changed.')
+		}
+		return source
+	})
+}
+
 async function loadPackageSourceForView(
 	input: {
 		env: Env

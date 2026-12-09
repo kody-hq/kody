@@ -35,6 +35,7 @@ import {
 	PackageSecurityAuditReport,
 	PublicPackageSecurityAuditSection,
 } from '../components/package-security-audit-report.tsx'
+import { PublishDiffList } from '../components/publish-diff-list.tsx'
 import { Table } from '../components/table.tsx'
 import { Tab, TabList, TabPanel, Tabs } from '../components/tabs.tsx'
 import { TextLink } from '../components/text-link.tsx'
@@ -451,6 +452,23 @@ const uiGallerySections: ReadonlyArray<{
 					</Badge>
 				))}
 			</GalleryRow>
+		),
+	},
+	{
+		id: 'publish-diff-list',
+		title: 'Publish diff list',
+		render: () => (
+			<PublishDiffList
+				files={[
+					{
+						path: 'src/review\u202E.ts',
+						status: 'added',
+						patch: '+ export {}',
+					},
+					{ path: 'src/review\\u202E.ts', status: 'modified', patch: null },
+				]}
+				omittedCount={1}
+			/>
 		),
 	},
 	{

@@ -304,7 +304,10 @@ export function unlockAccountPackage(input: PublishMutationContext) {
 	return changePackagePublishState({ ...input, action: 'unlock' })
 }
 export function approveAccountPackagePublish(
-	input: PublishMutationContext & { commit: string },
+	input: PublishMutationContext & {
+		commit: string
+		target?: 'head' | 'pinned'
+	},
 ) {
 	return changePackagePublishState({ ...input, action: 'approve-publish' })
 }
@@ -312,7 +315,11 @@ async function changePackagePublishState(
 	input: PublishMutationContext &
 		(
 			| { action: 'lock' | 'unlock' }
-			| { action: 'approve-publish'; commit: string }
+			| {
+					action: 'approve-publish'
+					commit: string
+					target?: 'head' | 'pinned'
+			  }
 		),
 ): Promise<PackageMutationResult> {
 	const action = input.action
@@ -426,6 +433,25 @@ async function changePackagePublishState(
 		)
 	}
 	const sessionId = `approve-publish-${savedPackage.id}`
+	if (input.action === 'approve-publish' && input.target === 'head') {
+		const head = await withDeadline(
+			{
+				label: 'artifacts.source_head',
+				timeoutMs: outboundTimeoutMs.artifacts,
+			},
+			() => resolveArtifactSourceHead(input.env, source.repo_id),
+		)
+		if (head.commit !== commit) {
+			return packageMutationResult(
+				{
+					ok: false,
+					error:
+						'Default-branch HEAD changed. Reload and review it before publishing.',
+				},
+				409,
+			)
+		}
+	}
 	let publishResult: Awaited<
 		ReturnType<ReturnType<typeof repoSessionRpc>['publishFromExternalRef']>
 	>

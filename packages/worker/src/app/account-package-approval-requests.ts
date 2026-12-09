@@ -19,22 +19,10 @@ import {
 	resolvePackageApprovalRequest,
 	type PackageApprovalReason,
 } from '#worker/package-capabilities/approval-requests-repo.ts'
-import {
-	findPackageCapabilityApprovalByFingerprint,
-	getServedPackageCapabilityApproval,
-} from '#worker/package-capabilities/capability-approvals-repo.ts'
-import {
-	approvePackageCapabilitySet,
-	CapabilityApprovalError,
-	capabilityReviewFingerprint,
-	loadCapabilityApprovalSummary,
-} from '#worker/package-capabilities/capability-approval-service.ts'
+import { findPackageCapabilityApprovalByFingerprint } from '#worker/package-capabilities/capability-approvals-repo.ts'
+import { loadCapabilityApprovalSummary } from '#worker/package-capabilities/capability-approval-service.ts'
 import { sameDependencySnapshotPin } from '#worker/package-capabilities/dependency-snapshot.ts'
-import { capabilitySetWithinApproval } from '#worker/package-capabilities/serving-commit-advance.ts'
-import {
-	getPublicSelfPublish,
-	readWentPublicSummary,
-} from '#worker/package-capabilities/went-public-approval.ts'
+import { readWentPublicSummary } from '#worker/package-capabilities/went-public-approval.ts'
 import {
 	getSavedPackageById,
 	updateSavedPackage,
@@ -170,91 +158,10 @@ export type ApproveCredentialNeedsResult =
 	| { ok: false; status: 400 | 404 | 409; error: string }
 
 /**
- * After a needs-change publish lands on an internet-visible package, pin the
- * live capability set. Need reshapes still change the fingerprint; without
- * this pin the new commit stays refused for anonymous visitors until a
- * second Approve.
- */
-async function pinInternetVisibleCapabilitiesAfterNeedsPublish(input: {
-	env: Env
-	request: Request
-	savedPackage: SavedPackageRecord
-	ownerUserId: string
-	actorUserId: string
-	pendingCommit: string
-}): Promise<ApproveCredentialNeedsResult | null> {
-	if (!input.savedPackage.isInternetVisible) return null
-	const live =
-		(await getSavedPackageById(input.env.APP_DB, {
-			userId: input.ownerUserId,
-			packageId: input.savedPackage.id,
-		})) ?? input.savedPackage
-	if (!live.isInternetVisible) return null
-	try {
-		const summary = await loadCapabilityApprovalSummary({
-			env: input.env,
-			ownerUserId: input.ownerUserId as OwnerId,
-			savedPackage: live,
-			requestUrl: input.request.url,
-		})
-		if (!summary.publishedCommit) return null
-		if (await getPublicSelfPublish({ env: input.env, savedPackage: live })) {
-			if (summary.publishedCommit !== input.pendingCommit) {
-				return {
-					ok: false,
-					status: 409,
-					error:
-						'The published version changed. Review the current version before approving.',
-				}
-			}
-			const served = await getServedPackageCapabilityApproval(
-				input.env.APP_DB,
-				{
-					packageId: live.id,
-					ownerUserId: live.userId,
-					sourceId: live.sourceId,
-				},
-			)
-			if (
-				!served ||
-				!capabilitySetWithinApproval(summary.capabilitySet, served)
-			) {
-				if (summary.heldForApproval) return null
-				return {
-					ok: false,
-					status: 409,
-					error:
-						'Review the current capability set before approving its access.',
-				}
-			}
-		}
-		await approvePackageCapabilitySet({
-			env: input.env,
-			ownerUserId: input.ownerUserId as OwnerId,
-			actorUserId: input.actorUserId,
-			savedPackage: live,
-			requestUrl: input.request.url,
-			expectedFingerprint: capabilityReviewFingerprint(summary),
-			enqueueWentPublic: false,
-			recordPin: true,
-			reviewedCredentialNeedsCommit: input.pendingCommit,
-		})
-		return null
-	} catch (error) {
-		if (error instanceof CapabilityApprovalError) {
-			return { ok: false, status: 409, error: error.message }
-		}
-		throw error
-	}
-}
-
-/**
  * Publishes a paused commit whose credential needs changed. The click
  * (`package:publish`) is the owner's approval of that exact commit, so it also
  * counts as the locked-publish approval (`package:write`); checks and the
- * fast-forward rules still apply. On an internet-visible package it also pins
- * the live capability set so anonymous serving is not left waiting on a second
- * Approve after a visitor-flag (or other fingerprint) change.
+ * fast-forward rules still apply. This does not approve any capabilities.
  */
 export async function approveCredentialNeedsRequest(input: {
 	env: Env
@@ -310,11 +217,6 @@ export async function approveCredentialNeedsRequest(input: {
 		})
 		return { ok: true as const }
 	}
-	const pinApprovedCapabilities = () =>
-		pinInternetVisibleCapabilitiesAfterNeedsPublish({
-			...input,
-			pendingCommit: approval.pendingCommit,
-		})
 	const { uploadedBuildId, ...overwriteOptions } = readPausedExternalPublish(
 		approval.details,
 	)
@@ -324,8 +226,6 @@ export async function approveCredentialNeedsRequest(input: {
 		source.held_commit === approval.pendingCommit
 	// The source pointer can move before an uploaded build is finalized.
 	if (commitRecorded && (!uploadedBuildId || artifactsReady)) {
-		const pinFailed = await pinApprovedCapabilities()
-		if (pinFailed) return pinFailed
 		return await approved()
 	}
 	if (!commitRecorded && source.published_commit !== approval.baseCommit) {
@@ -384,8 +284,6 @@ export async function approveCredentialNeedsRequest(input: {
 		}
 		switch (sessionResult.status) {
 			case 'ok': {
-				const pinFailed = await pinApprovedCapabilities()
-				if (pinFailed) return pinFailed
 				return await approved()
 			}
 			case 'base_moved':
@@ -501,8 +399,6 @@ export async function approveCredentialNeedsRequest(input: {
 					return { ok: false, status: 400, error: message }
 				}
 			}
-			const pinFailed = await pinApprovedCapabilities()
-			if (pinFailed) return pinFailed
 			return await approved()
 		}
 		case 'not_fast_forward':

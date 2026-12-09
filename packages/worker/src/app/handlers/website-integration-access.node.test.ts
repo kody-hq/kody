@@ -1249,6 +1249,15 @@ test('website integration, MCP server, and package reads only list what the call
 	expect(chooser.options.some((option) => option.kind === 'connection')).toBe(
 		false,
 	)
+	const readApprovalPackages = async (user: WebsiteUser) =>
+		(
+			await loadAccountMcpServersData({
+				env,
+				user,
+				packageOptions: { approvalPackageId: ' team-package ' },
+			})
+		).savedPackages
+	expect(await readApprovalPackages(otherMember)).toEqual([])
 
 	grantRead('credential', credentialId, 'integration:read')
 	grantRead('credential', 'team-mcp-server', 'integration:read')
@@ -1256,4 +1265,7 @@ test('website integration, MCP server, and package reads only list what the call
 	// Effective permissions are memoized per request; a new page load re-reads grants.
 	const grantedMember = userFor('other', { id: teamId, role: 'member' })
 	expect(await read(grantedMember)).toEqual(everything)
+	expect(await readApprovalPackages(grantedMember)).toEqual([
+		{ id: 'team-package', kodyId: 'tools' },
+	])
 })

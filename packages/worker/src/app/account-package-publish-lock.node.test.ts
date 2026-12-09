@@ -173,7 +173,12 @@ function sourceRow(publishedCommit: string) {
 	}
 }
 
-function act(input: { action: string; packageId: string; commit?: string }) {
+function act(input: {
+	action: string
+	packageId: string
+	commit?: string
+	target?: 'head' | 'pinned'
+}) {
 	const context = {
 		env,
 		request: new Request('https://example.com/_serverFn/package', {
@@ -187,6 +192,7 @@ function act(input: { action: string; packageId: string; commit?: string }) {
 	return approveAccountPackagePublish({
 		...context,
 		commit: input.commit ?? '',
+		target: input.target,
 	})
 }
 
@@ -453,6 +459,24 @@ test('approve-publish mutation rejects a short commit SHA', async () => {
 	expect(response?.status).toBe(400)
 	expect(response?.data).toMatchObject({ ok: false })
 	expect(response?.data.error).toContain('full commit SHA')
+	expect(mockModule.publishFromExternalRef).not.toHaveBeenCalled()
+})
+
+test('approve-publish rejects stale HEAD review before dispatching the publish', async () => {
+	mockModule.writablePackage = unlockedPackage
+	mockModule.getEntitySourceById.mockResolvedValue(sourceRow(fullCommit))
+	mockModule.resolveArtifactSourceHead.mockResolvedValue({
+		commit: 'b'.repeat(40),
+	})
+	mockModule.publishFromExternalRef.mockClear()
+	const response = await act({
+		action: 'approve-publish',
+		packageId: 'pkg-1',
+		commit: fullCommit,
+		target: 'head',
+	})
+	expect(response?.status).toBe(409)
+	expect(response?.data.error).toContain('HEAD changed')
 	expect(mockModule.publishFromExternalRef).not.toHaveBeenCalled()
 })
 
