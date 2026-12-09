@@ -82,7 +82,11 @@ orgs reuse `stable_user_id`; newer ones use `users.personal_org_id`.
   `credential_mapping_proposals`, `package_app_capability_allowances`,
   `saved_package_search_index_debt`) are deleted by the
   `package_dependents_delete_on_saved_package_delete` trigger (0356) in the same
-  statement as any hard delete; soft-deleted packages keep them until purge.
+  statement as any hard delete; soft-deleted packages keep them until purge. The
+  `package_grants_revoke_on_saved_package_delete` trigger (0385) soft-deletes
+  the package's `package` and `app` grants, revokes its pending grant invites,
+  and bumps the org `access_epoch` in that same statement, so a grant-only
+  outside collaborator is no longer bound to the org.
 - `mcp_event_subscriptions` (0083): MCP Events webhooks with encrypted `whsec_`
   secrets, redacted from export ([MCP Events](../../../guides/mcp-events.md),
   [0059](../../decisions/0059-mcp-events-extension-behind-flag.md),
