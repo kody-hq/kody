@@ -12,6 +12,7 @@ import {
 	createPackageAppRequestVisit,
 	endPackageAppVisit,
 	endPackageAppVisitWithResponse,
+	setPackageAppVisitWork,
 	mintPackageAppAnonymousVisitTicket,
 	mintPackageAppVisitTicket,
 	packageAppAnonymousVisitTicketPrefix,
@@ -398,6 +399,41 @@ test('visit cleanup failure does not replace successful HTTP responses', async (
 		failedCleanup,
 	)
 	await expect(streamed.text()).resolves.toBe('chunk')
+})
+
+test.each(['response', 'work'] as const)(
+	'visit stays live when %s finishes first, then revokes on the second signal',
+	async (first) => {
+		const { nonce, ticket } = await mintFor(visitorA)
+		const db = secretEnv.APP_DB
+		await setPackageAppVisitWork(db, nonce, 'started')
+		const responseDone = () =>
+			endPackageAppVisitWithResponse(new Response(null, { status: 204 }), () =>
+				endPackageAppVisit(db, nonce),
+			)
+		const workDone = () => setPackageAppVisitWork(db, nonce, 'settled')
+		const verify = () =>
+			verifyPackageAppVisitTicket({ env: secretEnv, ticket, audience })
+		await (first === 'response' ? responseDone() : workDone())
+		await expect(verify()).resolves.toMatchObject({ nonce })
+		await (first === 'response' ? workDone() : responseDone())
+		await expect(verify()).rejects.toBeInstanceOf(PackageAppVisitTicketError)
+	},
+)
+
+test('pending visit work cannot extend the existing expiry cap', async () => {
+	const now = Date.now()
+	const { nonce, ticket } = await mintFor(visitorA, { now })
+	await setPackageAppVisitWork(secretEnv.APP_DB, nonce, 'started')
+	await endPackageAppVisit(secretEnv.APP_DB, nonce)
+	await expect(
+		verifyPackageAppVisitTicket({
+			env: secretEnv,
+			ticket,
+			audience,
+			now: now + 5 * packageAppVisitTicketTtlMs,
+		}),
+	).rejects.toBeInstanceOf(PackageAppVisitTicketError)
 })
 
 test('a failed visit deletion does not override a completed invocation', async () => {

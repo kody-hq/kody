@@ -440,14 +440,54 @@ export async function endPackageAppVisit(
 	if (!nonce) return
 	try {
 		await runOnD1Primary(() =>
-			db
-				.prepare('DELETE FROM package_app_visits WHERE nonce = ?')
-				.bind(nonce)
-				.run(),
+			db.batch([
+				db
+					.prepare(
+						'UPDATE package_app_visits SET response_done = 1 WHERE nonce = ?',
+					)
+					.bind(nonce),
+				db
+					.prepare(
+						'DELETE FROM package_app_visits WHERE nonce = ? AND work_pending = 0',
+					)
+					.bind(nonce),
+			]),
 		)
 	} catch (error) {
 		reportHandledError('package-app-visit-delete', error)
 	}
+}
+
+export async function setPackageAppVisitWork(
+	db: D1Database,
+	nonce: string,
+	state: 'started' | 'settled',
+) {
+	if (state === 'started') {
+		await runOnD1Primary(() =>
+			db
+				.prepare(
+					'UPDATE package_app_visits SET work_pending = 1 WHERE nonce = ? AND response_done = 0',
+				)
+				.bind(nonce)
+				.run(),
+		)
+		return
+	}
+	await runOnD1Primary(() =>
+		db.batch([
+			db
+				.prepare(
+					'UPDATE package_app_visits SET work_pending = 0 WHERE nonce = ?',
+				)
+				.bind(nonce),
+			db
+				.prepare(
+					'DELETE FROM package_app_visits WHERE nonce = ? AND response_done = 1',
+				)
+				.bind(nonce),
+		]),
+	)
 }
 
 /**

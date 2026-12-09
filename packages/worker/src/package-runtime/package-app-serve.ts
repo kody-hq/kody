@@ -1541,6 +1541,11 @@ async function servePackageAppRequestWithId(input: {
 	let clientReadableCookieNames: ReadonlyArray<string> = []
 	let appDescription: string | null = null
 	let visitNonce: string | null = null
+	const endVisit = () => {
+		const nonce = visitNonce
+		visitNonce = null
+		if (nonce) scheduleWorkerWaitUntil(endPackageAppVisit(env.APP_DB, nonce))
+	}
 	try {
 		// The supplier flag depends only on the owning org, so it runs beside
 		// the manifest and billing reads instead of after them.
@@ -1870,8 +1875,8 @@ async function servePackageAppRequestWithId(input: {
 				},
 			}),
 		)
-		entrypoint = appWorker.stub.getEntrypoint(appWorker.entrypointName)
 		visitNonce = appWorker.visit.nonce
+		entrypoint = appWorker.stub.getEntrypoint(appWorker.entrypointName)
 		const forwardedUrl = new URL(requestUrl)
 		forwardedUrl.pathname = forwardedPackageRestPath
 		forwardedRequest = applyTrustedPackageAppDispatch(
@@ -1893,7 +1898,7 @@ async function servePackageAppRequestWithId(input: {
 			packageAppRequestIdFromRequest(request),
 		)
 	} catch (error) {
-		await endPackageAppVisit(env.APP_DB, visitNonce)
+		endVisit()
 		const expected = resolveExpectedPackageAppHostSetupFailure({
 			request,
 			error,
@@ -1933,7 +1938,7 @@ async function servePackageAppRequestWithId(input: {
 	const finishVisit = (response: Response) =>
 		endPackageAppVisitWithResponse(
 			response,
-			visitNonce ? () => endPackageAppVisit(env.APP_DB, visitNonce) : null,
+			visitNonce ? async () => endVisit() : null,
 		)
 	const findUnpublishedChanges = () =>
 		resolveUnpublishedChanges({
@@ -1962,8 +1967,7 @@ async function servePackageAppRequestWithId(input: {
 				Date.now(),
 			)
 		} catch (error) {
-			await endPackageAppVisit(env.APP_DB, visitNonce)
-			visitNonce = null
+			endVisit()
 			if (request.method === 'OPTIONS') {
 				return attachPackageAppServerTiming(
 					unhandledPackageAppOptionsResponse(),
@@ -2005,8 +2009,7 @@ async function servePackageAppRequestWithId(input: {
 			)
 		}
 		if (isPackageAppRuntimeThrownResponse(fetched)) {
-			await endPackageAppVisit(env.APP_DB, visitNonce)
-			visitNonce = null
+			endVisit()
 			if (request.method === 'OPTIONS') {
 				return attachPackageAppServerTiming(
 					unhandledPackageAppOptionsResponse(),
@@ -2035,11 +2038,8 @@ async function servePackageAppRequestWithId(input: {
 		if (fetched.status >= 500) {
 			const unpublishedChanges = await findUnpublishedChanges()
 			if (unpublishedChanges) {
-				await Promise.all([
-					fetched.body?.cancel(),
-					endPackageAppVisit(env.APP_DB, visitNonce),
-				])
-				visitNonce = null
+				endVisit()
+				await fetched.body?.cancel()
 				return attachPackageAppServerTiming(
 					createPackageAppErrorResponse({
 						request,
@@ -2099,7 +2099,7 @@ async function servePackageAppRequestWithId(input: {
 			],
 		})
 	} catch (error) {
-		await endPackageAppVisit(env.APP_DB, visitNonce)
+		endVisit()
 		throw error
 	}
 }

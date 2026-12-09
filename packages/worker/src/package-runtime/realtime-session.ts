@@ -1152,7 +1152,9 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 			})
 			return normalizeHookActions(result)
 		} finally {
-			await endPackageAppVisit(this.env.APP_DB, visitNonce)
+			if (visitNonce) {
+				this.ctx.waitUntil(endPackageAppVisit(this.env.APP_DB, visitNonce))
+			}
 		}
 	}
 

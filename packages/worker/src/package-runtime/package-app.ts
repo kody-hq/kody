@@ -224,6 +224,7 @@ import {
 	createPackageAppRequestVisit,
 	packageAppAnonymousVisitTicketPrefix,
 	packageAppVisitTicketHeaderName,
+	setPackageAppVisitWork,
 	type PackageAppRequestVisit,
 	type PackageAppVisitAudience,
 	type PackageAppVerifiedVisit,
@@ -304,6 +305,7 @@ export const packageAppSandboxBridgeMethods = [
 	'packageEventDispatch',
 	'packageRuntimeRunFinish',
 	'packageRuntimeRunStart',
+	'packageRuntimeVisitWork',
 	'packageSecretGet',
 	'packageSecretHas',
 	'packageStorageClear',
@@ -1461,6 +1463,69 @@ function finishRuntimeRun(runtimeBridge, executionCtx, input) {
 	);
 }
 
+async function trackVisitWork(runtimeBridge, executionCtx, ticket) {
+	const signal = (state) =>
+		runtimeBridge.packageRuntimeVisitWork(__kodyPackageBindingToken, ticket, state);
+	if (ticket) await signal('started');
+	const pending = new Set();
+	const ctx = new Proxy(executionCtx, {
+		get(target, key) {
+			if (key === 'waitUntil') return (work) => {
+				const promise = Promise.resolve(work);
+				pending.add(promise);
+				const remove = () => pending.delete(promise);
+				promise.then(remove, remove);
+				target.waitUntil(promise);
+			};
+			const value = Reflect.get(target, key, target);
+			return typeof value === 'function' ? value.bind(target) : value;
+		},
+	});
+	let finished = false;
+	const finish = () => {
+		if (finished || !ticket) return;
+		finished = true;
+		executionCtx.waitUntil((async () => {
+			while (pending.size) await Promise.allSettled(pending);
+			await signal('settled');
+		})().catch((error) => console.warn('package-app-visit-work-cleanup-failed', error)));
+	};
+	return {
+		ctx,
+		finish,
+		withResponse(response) {
+			if (!ticket || !response.body || response.webSocket || response.status === 101) {
+				finish();
+				return response;
+			}
+			const reader = response.body.getReader();
+			return new Response(new ReadableStream({
+				async pull(controller) {
+					try {
+						const { done, value } = await reader.read();
+						if (done) {
+							finish();
+							controller.close();
+						} else {
+							controller.enqueue(value);
+						}
+					} catch (error) {
+						finish();
+						throw error;
+					}
+				},
+				async cancel(reason) {
+					try {
+						await reader.cancel(reason);
+					} finally {
+						finish();
+					}
+				},
+			}), response);
+		},
+	};
+}
+
 // When the caller disconnects, the runtime cancels this invocation and only
 // waitUntil work keeps running. Holding the handler in waitUntil lets it
 // finish and record its outcome. A handler still running after the grace is
@@ -1677,7 +1742,9 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 				});
 			},
 			handle: async () => {
+		let visitWork;
 		try {
+			visitWork = await trackVisitWork(runtimeBridge, this.ctx, visitTicket);
 			consoleCapture.install();
 			const response = await __kodyVisitStorage.run({ ticket: visitTicket }, async () => await __kodyRuntimeStorage.run(runtime, async () => await __kodyRunUserCode(this.env, async () => {
 				const userModule = await __kodyTimeAppPhase('kody.app.user_module', timing, 'userModule', () => import(${JSON.stringify(`./${input.mainModule}`)}));
@@ -1692,7 +1759,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 				if (!fetchHandler) {
 					throw new Error('Package apps must default export a fetch handler or an object with fetch().');
 				}
-				return await __kodyTimeAppPhase('kody.app.handler', timing, 'handler', () => fetchHandler(request, runtimeEnv, this.ctx));
+				return await __kodyTimeAppPhase('kody.app.handler', timing, 'handler', () => fetchHandler(request, runtimeEnv, visitWork.ctx));
 			}, identityOnlyVisitor)));
 			// Authors (or proxied upstreams) must not set the internal throw
 			// marker; only the catch path below may attach it.
@@ -1739,8 +1806,13 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 					httpStatus: response.status,
 				},
 			});
-			return outgoing;
+			if (request.method === 'HEAD') {
+				visitWork.finish();
+				return outgoing;
+			}
+			return visitWork.withResponse(outgoing);
 		} catch (error) {
+			visitWork?.finish();
 			const enrichedError = enrichUnboundPackagesInvokeError(error);
 			const runtimeRunId = await readRuntimeRunId(runtimeRun);
 			const serializedError = serializeRuntimeError(enrichedError);
@@ -1808,7 +1880,9 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 			this.env.__kodyPackageApps ?? null,
 			${mcpServerNamesExpr},
 		);
+		let visitWork;
 		try {
+			visitWork = await trackVisitWork(runtimeBridge, this.ctx, visitTicket);
 			consoleCapture.install();
 			const result = await __kodyVisitStorage.run({ ticket: visitTicket }, async () => await __kodyRuntimeStorage.run(runtime, async () => await __kodyRunUserCode(this.env, async () => {
 				const userModule = await import(${JSON.stringify(`./${input.mainModule}`)});
@@ -1818,10 +1892,10 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 					return { actions: [] };
 				}
 				if (resolved.kind === 'function') {
-					return await resolved.exported(userPayload, runtimeEnv, this.ctx);
+					return await resolved.exported(userPayload, runtimeEnv, visitWork.ctx);
 				}
 				if (resolved.kind === 'bound-method') {
-					return await resolved.exported.onRealtimeEvent(userPayload, runtimeEnv, this.ctx);
+					return await resolved.exported.onRealtimeEvent(userPayload, runtimeEnv, visitWork.ctx);
 				}
 				const state = createInternalDurableObjectState(
 					runtimeBridge,
@@ -1833,7 +1907,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 				if (typeof instance.onRealtimeEvent !== 'function') {
 					throw new Error(\`Package app facet "\${buildFacetName(userPayload?.facet)}" must implement onRealtimeEvent().\`);
 				}
-				return await instance.onRealtimeEvent(userPayload, runtimeEnv, this.ctx);
+				return await instance.onRealtimeEvent(userPayload, runtimeEnv, visitWork.ctx);
 			})));
 			finishRuntimeRun(runtimeBridge, this.ctx, {
 				run: runtimeRun,
@@ -1856,6 +1930,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 			});
 			throw enrichedError;
 		} finally {
+			visitWork?.finish();
 			consoleCapture.restore();
 		}
 	}
@@ -2436,6 +2511,27 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 			console.warn('package-app-run-record-finish-failed', finishError)
 		})
 		this.ctx.waitUntil(finishPromise)
+		return { ok: true }
+	}
+
+	async packageRuntimeVisitWork(
+		token: string,
+		ticket: string,
+		state: 'started' | 'settled',
+	) {
+		if (
+			typeof token !== 'string' ||
+			!(await timingSafeEqualString(token, this.ctx.props.packageBindingToken))
+		) {
+			throw new Error('Package binding capability is invalid.')
+		}
+		if (state !== 'started' && state !== 'settled') return
+		const visit = await this.requireVisit(ticket)
+		if (visit) {
+			const update = setPackageAppVisitWork(this.env.APP_DB, visit.nonce, state)
+			if (state === 'settled') this.ctx.waitUntil(update)
+			await update
+		}
 		return { ok: true }
 	}
 

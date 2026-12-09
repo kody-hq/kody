@@ -10,7 +10,8 @@ export async function ensurePackageAppVisitTestSchema() {
 		TEST_MIGRATIONS.filter(
 			({ name }) =>
 				name.endsWith('-package-app-last-opened.sql') ||
-				name.endsWith('-package-app-visits.sql'),
+				name.endsWith('-package-app-visits.sql') ||
+				name.endsWith('-package-app-visit-work.sql'),
 		),
 	)
 }
