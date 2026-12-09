@@ -10,7 +10,7 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 
-export const packageReadmeAssetCacheControl = 'public, max-age=3600'
+export const packageReadmeAssetCacheControl = 'public, max-age=60'
 export const packageReadmeAssetPrivateCacheControl = 'private, no-store'
 export const packageReadmeAssetSvgContentSecurityPolicy =
 	"default-src 'none'; sandbox"
