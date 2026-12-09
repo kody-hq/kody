@@ -48,16 +48,20 @@ afterAll(() => {
 	msw.close()
 })
 
-test.each([false, true, 'abandoned intent'] as const)(
+test.each([false, true, 'abandoned intent', 'reauth 2fa'] as const)(
 	'OAuth links without add intent and switches with add intent (%s)',
 	async (scenario) => {
-		const adding = scenario === true
+		const adding = scenario === true || scenario === 'reauth 2fa'
 		const { sqlite, db } = createMigratedDb()
 		const env = createEnv(db)
 		const active = await seedPerson(sqlite, 1, 'existing-account', true)
 		const target = adding
 			? await seedPerson(sqlite, 2, 'second-account', true)
 			: active
+		if (scenario === 'reauth 2fa') {
+			sqlite.exec(`INSERT INTO verifications (type, target, secret, algorithm, digits, period, char_set)
+				VALUES ('2fa', '2', 'test-secret', 'SHA1', 6, 30, '0123456789')`)
+		}
 		sqlite.exec(
 			"INSERT INTO feature_flags (key, enabled) VALUES ('browser-account-switching', 1)",
 		)
@@ -99,7 +103,12 @@ test.each([false, true, 'abandoned intent'] as const)(
 			request: new Request(url, {
 				headers: { Cookie: requestCookies.join('; ') },
 			}),
-			body: adding ? { addAccount: true } : {},
+			body: adding
+				? {
+						addAccount: true,
+						...(scenario === 'reauth 2fa' ? { reauthIndex: 0 } : {}),
+					}
+				: {},
 		})
 		expect(start.status).toBe(200)
 		const startCookies = start.headers.getSetCookie()
@@ -134,6 +143,12 @@ test.each([false, true, 'abandoned intent'] as const)(
 			{ provider: 'google' },
 		)
 		const cookies = callback.headers.getSetCookie()
+		if (scenario === 'reauth 2fa') {
+			const verify = new URL(callback.headers.get('Location')!, url)
+			expect(verify.pathname).toBe('/verify')
+			expect(verify.searchParams.get('index')).toBe('0')
+			return
+		}
 		const sessionCookie = cookies.find((cookie) =>
 			cookie.startsWith('kody_session='),
 		)

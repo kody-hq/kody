@@ -393,8 +393,12 @@ export function createAuthProviderCallbackHandler(env: Env) {
 					path: url.pathname,
 					reason: `provider=${provider}`,
 				})
-				const verifyPath = redirectTo
-					? `/verify?redirectTo=${encodeURIComponent(redirectTo)}`
+				const verifyParams = new URLSearchParams()
+				if (redirectTo) verifyParams.set('redirectTo', redirectTo)
+				if (adding && loginState?.reauthIndex !== undefined)
+					verifyParams.set('index', String(loginState.reauthIndex))
+				const verifyPath = verifyParams.size
+					? `/verify?${verifyParams}`
 					: '/verify'
 				const cookies = [
 					verifyCookie,
