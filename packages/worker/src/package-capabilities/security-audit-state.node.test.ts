@@ -354,3 +354,38 @@ test('owner and public audit views re-redact Slack and AWS secrets stored before
 		}
 	}
 })
+
+test('public audit evidence redacts ambiguous path-shaped text', async () => {
+	const { db } = createDb()
+	const evidence =
+		'See src/Routes1/Settings2/Account3/Configuration4/View5.ts:10'
+	await insertPackageSecurityAudit(
+		db,
+		gradedPackageSecurityAudit({
+			...ids,
+			grades: packageSecurityAuditGrades({
+				secrets: { grade: 'fail', evidence },
+			}),
+		}),
+	)
+	approvals.getServedPackageCapabilityApproval.mockResolvedValue({
+		publishedCommit,
+		fingerprint,
+	})
+
+	const owner = await loadState(db, { publishedCommit, fingerprint })
+	if (owner.status !== 'audited') throw new Error('expected audited')
+	expect(owner.criteria?.find((c) => c.id === 'secrets')?.evidence).toBe(
+		evidence,
+	)
+
+	const publicView = await loadPublicPackageSecurityAudit(db, {
+		id: 'pkg-1',
+		userId: ownerIdFromStored('owner-1'),
+		sourceId: 'source-1',
+		isInternetVisible: true,
+	})
+	expect(publicView?.criteria?.find((c) => c.id === 'secrets')?.evidence).toBe(
+		'See [REDACTED].ts:10',
+	)
+})

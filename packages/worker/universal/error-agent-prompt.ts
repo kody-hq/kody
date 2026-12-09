@@ -167,7 +167,10 @@ function redactSecretQueryParams(text: string) {
  * Strip tokens, secrets, and opaque credential-shaped strings from prompt
  * text. Never include secret values, session cookies, or other users’ data.
  */
-function redactPlainErrorAgentPromptText(text: string) {
+function redactPlainErrorAgentPromptText(
+	text: string,
+	redactAmbiguousPaths: boolean,
+) {
 	let next = text
 	next = next.replace(bearerPattern, `Bearer ${REDACTED}`)
 	next = next.replace(jwtPattern, REDACTED)
@@ -178,7 +181,7 @@ function redactPlainErrorAgentPromptText(text: string) {
 	next = redactSecretQueryParams(next)
 	next = next.replace(longHexPattern, REDACTED)
 	next = next.replace(mixedOpaqueTokenPattern, (match) =>
-		isOpaqueCredential(match) ? REDACTED : match,
+		redactAmbiguousPaths || isOpaqueCredential(match) ? REDACTED : match,
 	)
 	return next
 }
@@ -188,8 +191,8 @@ function redactPlainErrorAgentPromptText(text: string) {
  * so `access_token%3D…` is caught, without turning literal `+` into spaces
  * (which would corrupt base64-ish tokens).
  */
-export function redactErrorAgentPromptText(text: string) {
-	const original = redactPlainErrorAgentPromptText(text)
+function redactCredentialText(text: string, redactAmbiguousPaths: boolean) {
+	const original = redactPlainErrorAgentPromptText(text, redactAmbiguousPaths)
 	let decoded = text
 	try {
 		decoded = decodeURIComponent(text)
@@ -201,7 +204,15 @@ export function redactErrorAgentPromptText(text: string) {
 	// string. Token matchers stop at `%`, so an encoded JWT/Bearer can look
 	// "already redacted" in the raw copy while the remainder of the secret
 	// stays visible — comparing REDACTED hit counts hid that leak.
-	return redactPlainErrorAgentPromptText(decoded)
+	return redactPlainErrorAgentPromptText(decoded, redactAmbiguousPaths)
+}
+
+export function redactErrorAgentPromptText(text: string) {
+	return redactCredentialText(text, false)
+}
+
+export function redactPublicSecurityAuditText(text: string) {
+	return redactCredentialText(text, true)
 }
 
 function pushIdLine(

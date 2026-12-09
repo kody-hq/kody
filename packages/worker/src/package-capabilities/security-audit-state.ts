@@ -1,4 +1,7 @@
-import { redactErrorAgentPromptText } from '#universal/error-agent-prompt.ts'
+import {
+	redactErrorAgentPromptText,
+	redactPublicSecurityAuditText,
+} from '#universal/error-agent-prompt.ts'
 import type { AccountPackageSecurityAudit } from '#universal/loader-data.ts'
 import { buildPackageSecurityAuditPrompt } from '#universal/package-security-audit-prompt.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
@@ -34,16 +37,15 @@ async function lookupRecorderUsername(db: D1Database, personId: string) {
  */
 function redactStoredAudit(
 	audit: PackageSecurityAuditRecord,
+	redact: (text: string) => string,
 ): PackageSecurityAuditRecord {
 	const redactOptional = (value: string | undefined) =>
-		value === undefined ? undefined : redactErrorAgentPromptText(value)
+		value === undefined ? undefined : redact(value)
 	return {
 		...audit,
-		summary: redactErrorAgentPromptText(audit.summary),
+		summary: redact(audit.summary),
 		auditorLabel:
-			audit.auditorLabel === null
-				? null
-				: redactErrorAgentPromptText(audit.auditorLabel),
+			audit.auditorLabel === null ? null : redact(audit.auditorLabel),
 		grades:
 			audit.grades?.map((grade) => {
 				const evidence = redactOptional(grade.evidence)
@@ -57,11 +59,11 @@ function redactStoredAudit(
 					...(note === undefined ? {} : { note }),
 				}
 			}) ?? null,
-		packageVersion: redactErrorAgentPromptText(audit.packageVersion),
-		model: redactErrorAgentPromptText(audit.model),
-		harnessName: redactErrorAgentPromptText(audit.harnessName),
-		harnessVersion: redactErrorAgentPromptText(audit.harnessVersion),
-		startedAt: redactErrorAgentPromptText(audit.startedAt),
+		packageVersion: redact(audit.packageVersion),
+		model: redact(audit.model),
+		harnessName: redact(audit.harnessName),
+		harnessVersion: redact(audit.harnessVersion),
+		startedAt: redact(audit.startedAt),
 	}
 }
 
@@ -106,7 +108,7 @@ export async function loadCurrentPackageSecurityAudit(
 ): Promise<OwnerPackageSecurityAuditView | null> {
 	const stored = await getLatestPackageSecurityAudit(db, input)
 	if (!stored) return null
-	const audit = redactStoredAudit(stored)
+	const audit = redactStoredAudit(stored, redactErrorAgentPromptText)
 	const recorder =
 		(await lookupRecorderUsername(db, audit.recordedByUserId)) ??
 		'a former member'
@@ -173,7 +175,9 @@ export async function loadPublicPackageSecurityAudit(
 		fingerprint: served.fingerprint,
 	})
 	return audit
-		? toPublicPackageSecurityAuditView(redactStoredAudit(audit))
+		? toPublicPackageSecurityAuditView(
+				redactStoredAudit(audit, redactPublicSecurityAuditText),
+			)
 		: null
 }
 
