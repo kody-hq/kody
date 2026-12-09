@@ -1649,15 +1649,18 @@ export async function insertCommunityReport(
 		created_at?: string
 		updated_at?: string
 	},
-): Promise<void> {
+): Promise<boolean> {
 	const now = new Date().toISOString()
-	await db
+	// idx_community_reports_open_listing_reporter keeps one open report per
+	// reporter per listing; a repeat report inserts nothing.
+	const result = await db
 		.prepare(
 			`INSERT INTO community_reports (
 				id, listing_id, listing_name, listing_owner_user_id, reporter_user_id,
 				reason, status, resolved_by_user_id, resolved_at, resolution_note,
 				created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT DO NOTHING`,
 		)
 		.bind(
 			row.id,
@@ -1674,6 +1677,7 @@ export async function insertCommunityReport(
 			row.updated_at ?? now,
 		)
 		.run()
+	return (result.meta.changes ?? 0) > 0
 }
 
 export async function listCommunityReports(

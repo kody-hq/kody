@@ -199,6 +199,7 @@ const {
 	publishCommunityListing,
 	unpublishCommunityListing,
 	resolveCommunityReport,
+	reportCommunityListing,
 	rateCommunityListing,
 	forkCommunityListing,
 	adoptCommunityFork,
@@ -662,6 +663,26 @@ test('unpublish and hard delete keep the listing row when the legacy snapshot de
 		expect.anything(),
 		expect.objectContaining({ reportId: 'report-1', status: 'resolved' }),
 	)
+})
+
+test('reportCommunityListing rejects a repeat report while the reporter has one open', async () => {
+	mockModule.getCommunityListingById.mockResolvedValue(sampleListing())
+	mockModule.insertCommunityReport.mockResolvedValue(false)
+	mockModule.getCommunityReportById.mockClear()
+
+	await expect(
+		reportCommunityListing({
+			env: createEnv(),
+			userId: ownerIdFromStored('reporter-1'),
+			listingId: 'listing-1',
+			reason: 'spam',
+		}),
+	).rejects.toSatisfy(
+		(error) =>
+			error instanceof CommunityActionError &&
+			error.message.includes('already have an open report'),
+	)
+	expect(mockModule.getCommunityReportById).not.toHaveBeenCalled()
 })
 
 test('rateCommunityListing finds a fork owned by the rater org when it differs from the person id', async () => {
