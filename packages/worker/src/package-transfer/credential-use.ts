@@ -19,6 +19,7 @@ import {
 	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
+import { chunkArray } from '@kody-internal/shared/chunk.ts'
 import { mapWithConcurrency } from '#worker/concurrency.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { UsableCredential } from '#worker/credentials/credential-candidates.ts'
@@ -87,6 +88,12 @@ type ArtifactRow = {
 	updated_at: string | null
 }
 
+function artifactMetadataKey(
+	row: Pick<ArtifactRow, 'source_id' | 'kv_key'> & { artifact_rowid: number },
+) {
+	return [row.source_id, row.kv_key, row.artifact_rowid]
+}
+
 type Dependency = {
 	sourceId: string
 	publishedCommit: string
@@ -147,21 +154,36 @@ function parseIds(json: string): Array<string> {
 	}
 }
 
-async function rows<T>(
-	db: D1Database,
-	sql: string,
-	...binds: Array<string>
-): Promise<Array<T>> {
-	const maxRows = 2000
-	const { results } = await db
-		.prepare(`${sql} LIMIT ${maxRows + 1}`)
-		.bind(...binds)
-		.all<T>()
-	if ((results?.length ?? 0) > maxRows) throw new CredentialScanMetadataLimit()
-	return results ?? []
+const metadataPageSize = 128
+
+function metadataReader(db: D1Database, canRead: () => boolean) {
+	return async function rows<T>(
+		sql: string,
+		binds: Array<string>,
+		order: ReadonlyArray<string>,
+		key: (row: T) => ReadonlyArray<string | number>,
+	): Promise<Array<T>> {
+		const rows: Array<T> = []
+		let after: ReadonlyArray<string | number> = []
+		const columns = order.join(', ')
+		for (;;) {
+			if (!canRead()) throw new CredentialScanMetadataDeadline()
+			const seek = after.length
+				? `AND (${columns}) > (${after.map(() => '?').join(', ')})`
+				: ''
+			const { results } = await db
+				.prepare(`${sql} ${seek} ORDER BY ${columns} LIMIT ${metadataPageSize}`)
+				.bind(...binds, ...after)
+				.all<T>()
+			rows.push(...results)
+			const last = results.at(-1)
+			if (!last || results.length < metadataPageSize) return rows
+			after = key(last)
+		}
+	}
 }
 
-class CredentialScanMetadataLimit extends Error {}
+class CredentialScanMetadataDeadline extends Error {}
 
 /**
  * Bump when the scanner's logic changes: every cached result keyed under the
@@ -187,13 +209,13 @@ export async function scanPackagesCredentialUse(
 	try {
 		return await scanPackagesCredentialUseWithinBudget(input)
 	} catch (error) {
-		if (!(error instanceof CredentialScanMetadataLimit)) throw error
+		if (!(error instanceof CredentialScanMetadataDeadline)) throw error
 		return input.packages.map((pkg) => ({
 			package_id: pkg.id,
 			package: pkg.name,
 			status: 'unknown',
-			unknown_reason:
-				'Credential usage scan exceeded the metadata budget of 2000 rows per lookup.',
+			unknown_reason: 'credential metadata not read (scan budget)',
+			deferred: true,
 			uses: [],
 		}))
 	}
@@ -204,6 +226,7 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 	ownerId: string
 	packages: ReadonlyArray<CredentialUsePackage>
 	credentials: ReadonlyArray<UsableCredential>
+	excludedAppPackageIds?: ReadonlySet<string>
 	budget?: {
 		concurrency: number
 		maxReads: number
@@ -217,7 +240,14 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 	const budget = input.budget ?? packageTransferCredentialUseBudget
 	const nowMs = input.nowMs ?? Date.now
 	const startedAt = nowMs()
-	const db = input.env.APP_DB
+	const leadBudgetMs = Math.max(
+		budget.budgetMs,
+		budget.leadBudgetMs ?? budget.budgetMs,
+	)
+	const rows = metadataReader(
+		input.env.APP_DB,
+		() => input.digestsOnly || nowMs() - startedAt < leadBudgetMs,
+	)
 	const kv = (input.env as Env & { BUNDLE_ARTIFACTS_KV?: KVNamespace })
 		.BUNDLE_ARTIFACTS_KV
 	// Results only (ids, names, refs), never values, keyed by a digest of
@@ -227,95 +257,98 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 	if (input.packages.length === 0) return []
 	const sourceIdsJson = JSON.stringify(input.packages.map((p) => p.sourceId))
 	const packageIdsJson = JSON.stringify(input.packages.map((p) => p.id))
-	const [
-		sources,
-		artifacts,
-		mappings,
-		packageKeyRows,
-		publishedSources,
-		redirects,
-	] = await Promise.all([
-		rows<{
-			id: string
-			published_commit: string | null
-			serving_commit: string | null
-			updated_at: string | null
-		}>(
-			db,
-			`SELECT id, published_commit, serving_commit, updated_at FROM entity_sources
+	const sources = await rows<{
+		id: string
+		published_commit: string | null
+		serving_commit: string | null
+		updated_at: string | null
+	}>(
+		`SELECT id, published_commit, serving_commit, updated_at FROM entity_sources
 			 WHERE user_id = ?1 AND entity_kind = 'package'
 			   AND id IN (SELECT value FROM json_each(?2))`,
-			input.ownerId,
-			sourceIdsJson,
-		),
-		rows<ArtifactRow>(
-			db,
-			`SELECT a.source_id, a.published_commit, a.kv_key, a.dependencies_json,
-			   a.bundle_sha256, a.updated_at
-			 FROM published_bundle_artifacts a
+		[input.ownerId, sourceIdsJson],
+		['id'],
+		(row) => [row.id],
+	)
+	const artifacts = await rows<ArtifactRow & { artifact_rowid: number }>(
+		`SELECT a.source_id, a.published_commit, a.kv_key, a.dependencies_json,
+			   a.bundle_sha256, a.updated_at, a.rowid AS artifact_rowid
+			 FROM json_each(?2) wanted
+			 CROSS JOIN published_bundle_artifacts a
 			 JOIN entity_sources s ON s.id = a.source_id AND s.user_id = a.user_id
 			 WHERE a.user_id = ?1
-			   AND a.source_id IN (SELECT value FROM json_each(?2))
-			   AND (s.serving_commit IS NULL OR a.published_commit = s.serving_commit)
-			 ORDER BY a.source_id, a.kv_key`,
-			input.ownerId,
-			sourceIdsJson,
-		),
-		rows<MappingRow>(
-			db,
-			`SELECT package_id, need_key, target, person_user_id, enablement_id, credential_ids_json
+			   AND a.source_id = wanted.value
+			   AND (s.serving_commit IS NULL OR a.published_commit = s.serving_commit)`,
+		[input.ownerId, sourceIdsJson],
+		['a.source_id', 'a.kv_key', 'a.rowid'],
+		artifactMetadataKey,
+	)
+	const mappingOrder = [
+		'package_id',
+		'need_key',
+		'target',
+		'person_user_id',
+		'enablement_id',
+	] as const
+	const mappings = await rows<MappingRow>(
+		`SELECT package_id, need_key, target, person_user_id, enablement_id, credential_ids_json
 			 FROM credential_mappings
-			 WHERE org_id = ?1 AND package_id IN (SELECT value FROM json_each(?2))
-			 ORDER BY package_id, need_key, target, person_user_id, enablement_id`,
-			input.ownerId,
-			packageIdsJson,
-		),
-		// Keys bound to each package take part in its auto-resolve and shadow
-		// an org secret of the same name, as in a run.
-		rows<{
-			id: string
-			name: string
-			kind: string
-			provider: string | null
-			allowed_hosts: string
-			package_id: string
-			expires_at: string | null
-			bucket_expires_at: string | null
-		}>(
-			db,
-			`SELECT e.id, e.name, e.kind, e.provider, e.allowed_hosts,
+			 WHERE org_id = ?1 AND package_id IN (SELECT value FROM json_each(?2))`,
+		[input.ownerId, packageIdsJson],
+		mappingOrder,
+		(row) => mappingOrder.map((column) => row[column]),
+	)
+	const mappingsByPackage = new Map<string, Array<MappingRow>>()
+	for (const row of mappings) {
+		const own = mappingsByPackage.get(row.package_id) ?? []
+		own.push(row)
+		mappingsByPackage.set(row.package_id, own)
+	}
+	// Keys bound to each package take part in its auto-resolve and shadow
+	// an org secret of the same name, as in a run.
+	const packageKeyRows = await rows<{
+		id: string
+		name: string
+		kind: string
+		provider: string | null
+		allowed_hosts: string
+		package_id: string
+		expires_at: string | null
+		bucket_expires_at: string | null
+	}>(
+		`SELECT e.id, e.name, e.kind, e.provider, e.allowed_hosts,
 				b.binding_key AS package_id, e.expires_at, b.expires_at AS bucket_expires_at
 			 FROM secret_entries e JOIN secret_buckets b ON b.id = e.bucket_id
 			 WHERE b.user_id = ?1 AND b.scope = 'package'
 			   AND e.deleted_at IS NULL AND b.deleted_at IS NULL
 			   AND e.id IS NOT NULL
-			   AND e.encrypted_value IS NOT NULL AND e.encrypted_value != ''
-			 ORDER BY b.binding_key, e.name`,
-			input.ownerId,
-		),
-		// Permanent: snapshot closure reconstruction follows current imports,
-		// including transitive imports absent from recorded bundle metadata.
-		rows<{
-			id: string
-			name: string
-			source_id: string
-			published_commit: string | null
-			serving_commit: string | null
-			held_commit: string | null
-		}>(
-			db,
-			`SELECT p.id, p.name, p.source_id, s.published_commit,
+			   AND e.encrypted_value IS NOT NULL AND e.encrypted_value != ''`,
+		[input.ownerId],
+		['b.binding_key', 'e.name', 'e.id'],
+		(row) => [row.package_id, row.name, row.id],
+	)
+	// Permanent: snapshot closure reconstruction follows current imports,
+	// including transitive imports absent from recorded bundle metadata.
+	const publishedSources = await rows<{
+		id: string
+		name: string
+		source_id: string
+		published_commit: string | null
+		serving_commit: string | null
+		held_commit: string | null
+	}>(
+		`SELECT p.id, p.name, p.source_id, s.published_commit,
 					s.serving_commit, s.held_commit
 			 FROM saved_packages p
 			 LEFT JOIN entity_sources s ON s.id = p.source_id AND s.user_id = p.user_id
 			   AND s.deleted_at IS NULL
-			 WHERE p.user_id = ?1 AND p.deleted_at IS NULL
-				ORDER BY p.name, p.source_id`,
-			input.ownerId,
-		),
-		rows<{ name: string; package_id: string }>(
-			db,
-			`WITH active_orgs AS (
+			 WHERE p.user_id = ?1 AND p.deleted_at IS NULL`,
+		[input.ownerId],
+		['p.name'],
+		(row) => [row.name],
+	)
+	const redirects = await rows<{ name: string; package_id: string }>(
+		`WITH active_orgs AS (
 					SELECT id, slug FROM orgs WHERE deleted_at IS NULL AND suspended_at IS NULL
 				), claimed_handles AS (
 					SELECT h.handle, h.org_id FROM handles h JOIN active_orgs o ON o.id = h.org_id
@@ -329,11 +362,11 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 				FROM saved_packages p
 				JOIN package_owner_redirects r ON r.package_id = p.id
 				JOIN owner_names n ON n.org_id = r.old_owner_id
-				WHERE p.user_id = ?1 AND p.deleted_at IS NULL AND r.old_owner_id != ?1
-				ORDER BY name, r.package_id`,
-			input.ownerId,
-		),
-	])
+				WHERE p.user_id = ?1 AND p.deleted_at IS NULL AND r.old_owner_id != ?1`,
+		[input.ownerId],
+		["'@' || n.handle || '/' || r.old_slug", 'r.package_id'],
+		(row) => [row.name, row.package_id],
+	)
 	// Needs are read at the commit runtime serves (`servingCommitForSource`).
 	const servingCommit = new Map(
 		sources.map((row) => [row.id, row.serving_commit ?? row.published_commit]),
@@ -386,46 +419,63 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 			)
 		}
 	}
-	const dependencyArtifacts =
-		dependencyKeys.size === 0
-			? []
-			: await rows<ArtifactRow & { artifact_kind: string }>(
-					db,
-					`SELECT source_id, published_commit, kv_key, dependencies_json,
-					   artifact_kind, bundle_sha256, updated_at
-					 FROM published_bundle_artifacts
-					 WHERE source_id IN (SELECT value FROM json_each(?1))
-					   AND artifact_kind IN ('importable-module', 'module')
-					 ORDER BY source_id, kv_key`,
-					JSON.stringify([
-						...new Set([...dependencyKeys.values()].map((d) => d.sourceId)),
-					]),
-				)
 	// Retention drops artifact rows of commits a dependency no longer
 	// publishes or serves, while importers still pin them. Static imports are
 	// bundled into the importer, so its own bundle covers that code; dynamic
 	// imports load the dependency's serving commit, which stands in here.
-	const dependencySources =
-		dependencyKeys.size === 0
-			? []
-			: await rows<{
-					id: string
-					published_commit: string | null
-					serving_commit: string | null
-				}>(
-					db,
-					`SELECT id, published_commit, serving_commit FROM entity_sources
-					 WHERE id IN (SELECT value FROM json_each(?1))`,
-					JSON.stringify([
-						...new Set([...dependencyKeys.values()].map((d) => d.sourceId)),
-					]),
-				)
-	const dependencyServing = new Map(
-		dependencySources.map((row) => [
-			row.id,
-			row.serving_commit ?? row.published_commit,
-		]),
+	const dependencyServing = new Map<string, string>()
+	const dependencySourceIds = new Set(
+		[...dependencyKeys.values()].map((dependency) => dependency.sourceId),
 	)
+	for (const sourceIds of chunkArray(
+		[...dependencySourceIds],
+		metadataPageSize,
+	)) {
+		const dependencySources = await rows<{
+			id: string
+			published_commit: string | null
+			serving_commit: string | null
+		}>(
+			`SELECT id, published_commit, serving_commit FROM entity_sources
+			 WHERE id IN (SELECT value FROM json_each(?1))`,
+			[JSON.stringify(sourceIds)],
+			['id'],
+			(row) => [row.id],
+		)
+		for (const row of dependencySources) {
+			const commit = row.serving_commit ?? row.published_commit
+			if (commit !== null) dependencyServing.set(row.id, commit)
+		}
+	}
+	const commitsBySource = new Map<string, Set<string>>()
+	for (const { sourceId, publishedCommit } of dependencyKeys.values()) {
+		const commits = commitsBySource.get(sourceId) ?? new Set<string>()
+		commits.add(publishedCommit)
+		const serving = dependencyServing.get(sourceId)
+		if (serving !== undefined) commits.add(serving)
+		commitsBySource.set(sourceId, commits)
+	}
+	type DependencyArtifact = Omit<ArtifactRow, 'dependencies_json'> & {
+		artifact_kind: string
+		artifact_rowid: number
+	}
+	const dependencyArtifacts: Array<DependencyArtifact> = []
+	for (const sources of chunkArray([...commitsBySource], metadataPageSize)) {
+		dependencyArtifacts.push(
+			...(await rows<DependencyArtifact>(
+				`SELECT a.source_id, a.published_commit, a.kv_key,
+				   a.artifact_kind, a.bundle_sha256, a.updated_at, a.rowid AS artifact_rowid
+				 FROM json_each(?1) wanted
+				 CROSS JOIN published_bundle_artifacts a
+				 WHERE a.source_id = json_extract(wanted.value, '$[0]')
+				   AND a.published_commit IN (SELECT value FROM json_each(wanted.value, '$[1]'))
+				   AND a.artifact_kind IN ('importable-module', 'module')`,
+				[JSON.stringify(sources.map(([id, commits]) => [id, [...commits]]))],
+				['a.source_id', 'a.kv_key', 'a.rowid'],
+				artifactMetadataKey,
+			)),
+		)
+	}
 	// Exports publish an importable-module artifact next to their module one;
 	// older publishes only have the module artifact, so it stands in there.
 	const importable = new Set(
@@ -470,10 +520,6 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 	let reads = 0
 	let leadReads = 0
 	const leadId = input.packages[0]?.id
-	const leadBudgetMs = Math.max(
-		budget.budgetMs,
-		budget.leadBudgetMs ?? budget.budgetMs,
-	)
 	// Only a full lead allowance (the apply workflow's) or the read cap rules
 	// a package too large; a shorter one defers it like any other package.
 	const leadIsFinal =
@@ -547,8 +593,9 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 		env: input.env,
 		ownerId: input.ownerId,
 		packageIds: input.packages.map((pkg) => pkg.id),
+		excludedAppPackageIds: input.excludedAppPackageIds,
 		keyPackageIds: [...packageKeys.keys()],
-		concurrency: budget.concurrency,
+		concurrency: Math.min(4, budget.concurrency),
 		timeoutMs: budget.budgetMs,
 	})
 	const cacheKeyFor = async (pkg: CredentialUsePackage) => {
@@ -580,15 +627,13 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 								)?.map((kvKey) => [kvKey, artifactStamp.get(kvKey) ?? null]) ??
 									null,
 							]),
-				mappings: mappings
-					.filter((row) => row.package_id === pkg.id)
-					.map((row) => [
-						row.need_key,
-						row.target,
-						row.person_user_id,
-						row.enablement_id,
-						row.credential_ids_json,
-					]),
+				mappings: (mappingsByPackage.get(pkg.id) ?? []).map((row) => [
+					row.need_key,
+					row.target,
+					row.person_user_id,
+					row.enablement_id,
+					row.credential_ids_json,
+				]),
 				keys: (packageKeys.get(pkg.id) ?? []).map((key) => [
 					key.id,
 					key.name,
@@ -679,7 +724,7 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 				if (!uses.has(key)) uses.set(key, entry)
 			}
 			const unknown: Array<string> = []
-			const ownMappings = mappings.filter((row) => row.package_id === pkg.id)
+			const ownMappings = mappingsByPackage.get(pkg.id) ?? []
 
 			const commit = servingCommit.get(pkg.sourceId)
 			const ownKeys = packageKeys.get(pkg.id) ?? []

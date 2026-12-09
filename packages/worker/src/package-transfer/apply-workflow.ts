@@ -15,7 +15,6 @@ import type { OrgTransferMcpConnection } from '#worker/org-transfer/post-commit-
 import { packageTransferCredentialUseBudget } from './credential-use.ts'
 import {
 	credentialSourceUsagePage,
-	credentialUseUnknownFinding,
 	driveCredentialSourceUsageScan,
 	orgTransferApplyMaxScanPages,
 	scanCredentialSourceUsage,
@@ -404,47 +403,64 @@ export async function runOrgTransferApply(input: {
 				const denied = await actorDenied(env, payload)
 				if (denied) return [denied]
 				if (credentialIds.size === 0) return []
-				const now = await scanCredentialSourceUsage({
-					env,
+				const now = await driveCredentialSourceUsageScan({
 					from: planned.from,
-					credentialIds,
-					packageIds,
-					cursor: null,
-					digestsOnly: true,
+					runPage: async (cursor) =>
+						credentialSourceUsagePage(
+							await scanCredentialSourceUsage({
+								env,
+								from: planned.from,
+								credentialIds,
+								packageIds,
+								cursor,
+								digestsOnly: true,
+							}),
+						),
 				})
+				if (now.refusals.length > 0) return now.refusals
 				const changed = new Set(
-					now.digests
+					[...now.digests]
 						.filter(([id, digest]) => digests.get(id) !== digest)
 						.map(([id]) => id),
 				)
 				rechecked = changed.size
 				if (changed.size === 0) return []
-				const recheck = await scanCredentialSourceUsage({
-					env,
+				const nowMs = input.nowMs ?? Date.now
+				const startedAt = nowMs()
+				const budget = packageTransferCredentialUseBudget
+				const remainingMs = () => budget.leadBudgetMs - (nowMs() - startedAt)
+				const recheck = await driveCredentialSourceUsageScan({
 					from: planned.from,
-					credentialIds,
-					packageIds,
-					cursor: null,
-					onlyPackageIds: changed,
-					budget: packageTransferCredentialUseBudget,
-					nowMs: input.nowMs,
-				})
-				return [
-					...recheck.blockers,
-					...(recheck.unknown.length > 0
-						? [credentialUseUnknownFinding(recheck.unknown, planned.from.slug)]
-						: []),
-					...(recheck.next_cursor !== null
-						? [
-								{
-									code: 'credential_use_unscanned' as const,
+					stop: async () =>
+						remainingMs() <= 0
+							? {
+									code: 'credential_use_unscanned',
 									message: `${changed.size} package(s) in @${planned.from.slug} changed during the scan and could not all be rechecked under the write lease; nothing moved. Apply again.`,
 									table: 'saved_packages',
 									subject: `${changed.size} package(s) changed`,
+								}
+							: null,
+					runPage: async (cursor) => {
+						const left = Math.max(1, remainingMs())
+						return credentialSourceUsagePage(
+							await scanCredentialSourceUsage({
+								env,
+								from: planned.from,
+								credentialIds,
+								packageIds,
+								cursor,
+								onlyPackageIds: changed,
+								budget: {
+									...budget,
+									budgetMs: Math.min(budget.budgetMs, left),
+									leadBudgetMs: left,
 								},
-							]
-						: []),
-				]
+								nowMs,
+							}),
+						)
+					},
+				})
+				return recheck.refusals
 			},
 		})
 		const completion: TransferCompletion = {

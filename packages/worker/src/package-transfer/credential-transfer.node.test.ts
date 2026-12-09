@@ -502,6 +502,53 @@ test('an import of a dependency published before importable-module artifacts rea
 	])
 })
 
+test('dependency scans read pinned and serving bundles without reading unrelated historical artifacts', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	insertArtifact(sqlite, {
+		kodyId: 'gamma',
+		code: `const token = '{{secret:API_KEY}}'`,
+	})
+	insertArtifact(sqlite, {
+		kodyId: 'beta',
+		dependencies: [{ ...gammaDependency, publishedCommit: 'pinned' }],
+	})
+	insertArtifact(sqlite, {
+		kodyId: 'alpha',
+		dependencies: [{ ...gammaDependency, publishedCommit: 'pruned' }],
+	})
+	sqlite
+		.prepare(`WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n + 1 FROM seq WHERE n < 2001)
+		INSERT INTO published_bundle_artifacts (
+			id, user_id, source_id, published_commit, artifact_kind, entry_point,
+			kv_key, created_at, updated_at
+		)
+		SELECT 'historical-' || n, ?, 'src-gamma', 'old-' || n, 'module',
+			'old/' || n, 'kv-old-' || n, ?, ?
+		FROM seq`)
+		.run(src, now, now)
+	sqlite
+		.prepare(`INSERT INTO published_bundle_artifacts (
+		id, user_id, source_id, published_commit, artifact_kind, entry_point,
+		kv_key, created_at, updated_at
+	) VALUES ('pinned-artifact', ?, 'src-gamma', 'pinned', 'module', 'pinned.ts', 'kv-pinned', ?, ?)`)
+		.run(src, now, now)
+	kvValues.set('kv-pinned', `const token = '{{secret:API_KEY}}'`)
+	kvGets.length = 0
+	const usage = await scanUsage({
+		db,
+		credentialIds: [credentialId],
+		packageIds: [pkgC],
+	})
+	expect(usage.next_cursor).toBeNull()
+	expect(usage.unknown).toEqual([])
+	expect(usage.source_users.map((user) => user.subject)).toEqual([
+		'@bradhave/alpha through @bradhave/gamma',
+		'@bradhave/beta through @bradhave/gamma',
+	])
+	expect(kvGets).toEqual(expect.arrayContaining(['kv-gamma', 'kv-pinned']))
+	expect(kvGets.some((key) => key.startsWith('kv-old-'))).toBe(false)
+})
+
 test('a package dry run reports credentials used through imports, and unknown when unreadable', async () => {
 	const { sqlite, db } = await seedCredential()
 	insertArtifact(sqlite, {
@@ -805,6 +852,57 @@ function seedLargeOrg(sqlite: DatabaseSync, packageCount: number) {
 	sqlite.exec('COMMIT')
 	return packageCount + 3
 }
+
+test('the credential source scan resumes across more than 2000 staying packages and finds use on the final page', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	const staying = seedLargeOrg(sqlite, 2001)
+	const consumerId = 'zz-consumer'
+	sqlite
+		.prepare("UPDATE saved_packages SET id = ? WHERE kody_id = 'bulk-2000'")
+		.run(consumerId)
+	insertArtifact(sqlite, {
+		kodyId: 'bulk-2000',
+		code: `const token = '{{secret:API_KEY}}'`,
+	})
+	let metadataChecks = 0
+	const metadataCapped = await scanUsage({
+		db,
+		credentialIds: [credentialId],
+		budget: { concurrency: 1, maxReads: 4, budgetMs: 25_000 },
+		nowMs: () => (metadataChecks++ < 2 ? 0 : 25_000),
+	})
+	expect(metadataCapped).toMatchObject({
+		scanned: 0,
+		next_cursor: expect.any(String),
+		stopped_at: { reason: 'credential metadata not read (scan budget)' },
+		unknown: [],
+	})
+	const first = await scanUsage({
+		db,
+		credentialIds: [credentialId],
+		cursor: metadataCapped.next_cursor,
+		budget: { concurrency: 1, maxReads: 10, budgetMs: 25_000 },
+	})
+	expect(first.scanned).toBeGreaterThan(0)
+	expect(first.next_cursor).not.toBeNull()
+	expect(first.unknown).toEqual([])
+	expect(first.source_users).toEqual([])
+	const covered = first.digests.map(([id]) => id)
+	let cursor = first.next_cursor
+	while (cursor !== null) {
+		const page = await scanUsage({ db, credentialIds: [credentialId], cursor })
+		expect(page.next_cursor).not.toBe(cursor)
+		expect(page.unknown).toEqual([])
+		expect(page.source_users.map((user) => user.subject)).toEqual(
+			page.next_cursor === null ? ['@bradhave/bulk-2000'] : [],
+		)
+		covered.push(...page.digests.map(([id]) => id))
+		cursor = page.next_cursor
+	}
+	expect(covered).toHaveLength(staying)
+	expect(new Set(covered).size).toBe(staying)
+	expect(covered.at(-1)).toBe(consumerId)
+})
 
 test('a credential dry run out of a kentcdodds-sized org is stable, pages to completion, and applies within budget', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()
@@ -1504,7 +1602,10 @@ test('a scan page that makes no progress names the package and cursor and says n
 
 test('the apply workflow uses cached pages as an accelerator and rechecks only packages that changed', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()
-	seedLargeOrg(sqlite, 60)
+	seedLargeOrg(sqlite, 140)
+	sqlite
+		.prepare("UPDATE saved_packages SET id = ? WHERE kody_id = 'bulk-5'")
+		.run('zz-changed')
 	const planned = await transfer({
 		db,
 		from: src,
