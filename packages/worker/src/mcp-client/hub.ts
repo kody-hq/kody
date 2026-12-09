@@ -1885,6 +1885,15 @@ class McpClientHubBase extends DurableObject<Env> {
 				resource: outcome.lastError.resource,
 				authServer: outcome.lastError.authServer,
 			})
+		} else if (
+			!outcome.authSuccess &&
+			!outcome.authorizationNeeded &&
+			outcome.authError &&
+			input.serverId
+		) {
+			const live = this.manager.mcpConnections[input.serverId]
+			if (live) live.connectionError = outcome.authError
+			this.lastDiscoverErrors.delete(input.serverId)
 		}
 		return outcome
 	}

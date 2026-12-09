@@ -760,24 +760,24 @@ async function filterUploadedTargetsNeedingPersist(input: {
 		sourceId: input.sourceId,
 		publishedCommit: input.publishedCommit,
 	})
+	const entryByTarget = new Map(
+		input.targets.map((entry) => [entry.target, entry]),
+	)
 	const remaining: Array<UploadedPublishBuildTarget> = []
-	for (const chunk of chunkArray(
-		input.targets,
-		publishedArtifactPreloadChunkSize,
-	)) {
+	for (const targetBatch of batchUploadedBuildTargets(input.targets)) {
 		input.signal?.throwIfAborted()
 		const loadedByIdentity =
 			await loadPublishedBundleArtifactsForPackageTargets({
 				env: input.env,
 				userId: input.userId,
 				sourceId: input.sourceId,
-				targets: chunk.map(({ target }) => target),
+				targets: targetBatch,
 			})
-		for (const entry of chunk) {
+		for (const target of targetBatch) {
 			input.signal?.throwIfAborted()
 			const preloaded = publishedBundleArtifactForPackageTarget({
 				sourceId: input.sourceId,
-				target: entry.target,
+				target,
 				loadedByIdentity,
 			})
 			const built = await isPublishedPackageArtifactBuiltForCommit({
@@ -785,11 +785,14 @@ async function filterUploadedTargetsNeedingPersist(input: {
 				userId: input.userId,
 				sourceId: input.sourceId,
 				publishedCommit: input.publishedCommit,
-				target: entry.target,
+				target,
 				publishedSnapshot,
 				preloaded,
 			})
-			if (!built) remaining.push(entry)
+			if (!built) {
+				const entry = entryByTarget.get(target)
+				if (entry) remaining.push(entry)
+			}
 		}
 	}
 	return remaining
