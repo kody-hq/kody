@@ -494,6 +494,7 @@ export async function saveSecret(
 					db: input.env.APP_DB,
 					row,
 					createOnly: input.createOnly,
+					preserveAllowedHosts: credential.allowedHosts === null,
 					credential: {
 						id: credentialId,
 						kind: credential.kind,
