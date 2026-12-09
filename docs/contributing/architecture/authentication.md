@@ -727,15 +727,15 @@ configuration is missing or unsafe.
 
 ## Account secret reveal
 
-The account secrets page (`packages/worker/src/app/handlers/account-secrets.ts`,
-loaded by `loadSecretsPage`) returns a decrypted secret value to the **owner**
-only, and only for the selected secret:
+The account secrets page (`loadSecretsPage`) lists secret metadata only. The
+`revealAccountSecret` server function (`readAccountSecretValue` in
+`packages/worker/src/app/account-secrets-data.ts`) returns one decrypted value:
 
-- Selecting a secret resolves the value into the `selectedSecret.value` field of
-  the page payload
-- Requires an active `kody_session` cookie; the value is scoped to the
-  authenticated user's `mcpUser.userId`, so a session can only ever read its own
-  secrets
+- Requires an active `kody_session` cookie and a secret in the current org's
+  list
+- Requires `secret:read` on that credential (`authorizeSecret`). The permission
+  is never grantable, so only org Owners and Admins pass; a Member who can see
+  or even write the secret gets `notFound`
 - All responses set `Cache-Control: no-store`
 - There is **no** separate `/@<slug>/-/secrets/reveal` endpoint and **no**
   password reauthentication step — revealing a secret is inside the owner's own
