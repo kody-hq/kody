@@ -1,4 +1,7 @@
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
+import { DatabaseSync } from 'node:sqlite'
+import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -23,9 +26,12 @@ import {
 } from './package-app-visit-ticket.ts'
 import { packageAppVisitorHeaderName } from './package-app-visitor-header.ts'
 
+const sqlite = new DatabaseSync(':memory:')
+applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 const secretEnv = {
+	APP_DB: createD1FromSqlite(sqlite),
 	SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
-} as Pick<Env, 'SECRET_STORE_KEY'>
+}
 
 const audience: PackageAppVisitAudience = {
 	host: 'https://apps.example',
@@ -138,7 +144,8 @@ test('a replayed, expired, or forged visit ticket is refused', async () => {
 		now,
 	})
 
-	endPackageAppVisit(minted.nonce)
+	await endPackageAppVisit(secretEnv.APP_DB, minted.nonce)
+	resetIsolateState()
 	await expect(
 		verifyPackageAppVisitTicket({
 			env: secretEnv,
@@ -162,7 +169,7 @@ test('a replayed, expired, or forged visit ticket is refused', async () => {
 			env: secretEnv,
 			ticket: otherIsolate.ticket,
 			audience,
-			now: now + packageAppVisitTicketTtlMs + 1,
+			now: now + 5 * 60_000,
 		}),
 	).rejects.toBeInstanceOf(PackageAppVisitTicketError)
 
@@ -201,7 +208,10 @@ test('a replayed, expired, or forged visit ticket is refused', async () => {
 	).rejects.toBeInstanceOf(PackageAppVisitTicketError)
 	await expect(
 		verifyPackageAppVisitTicket({
-			env: { SECRET_STORE_KEY: 'a-different-secret-store-key-32chars' },
+			env: {
+				...secretEnv,
+				SECRET_STORE_KEY: 'a-different-secret-store-key-32chars',
+			},
 			ticket: live.ticket,
 			audience,
 			now,
@@ -353,7 +363,7 @@ test('an anonymous ticket names nobody, binds one request, and follows the ticke
 	).rejects.toBeInstanceOf(PackageAppVisitTicketError)
 
 	// The request's end burns it; the other request is unaffected.
-	endPackageAppVisit(first.nonce)
+	await endPackageAppVisit(secretEnv.APP_DB, first.nonce)
 	await expect(verify(first.ticket!)).rejects.toBeInstanceOf(
 		PackageAppVisitTicketError,
 	)
@@ -381,9 +391,9 @@ test('endPackageAppVisitWithResponse keeps the ticket live until the body ends',
 	resetIsolateState()
 	const minted = await mintFor(visitorA)
 	const { readable, writable } = new TransformStream()
-	const response = endPackageAppVisitWithResponse(
+	const response = await endPackageAppVisitWithResponse(
 		new Response(readable),
-		minted.nonce,
+		() => endPackageAppVisit(secretEnv.APP_DB, minted.nonce),
 	)
 	await verifyPackageAppVisitTicket({
 		env: secretEnv,
@@ -409,9 +419,9 @@ test('endPackageAppVisitWithResponse burns the nonce when the client cancels', a
 	resetIsolateState()
 	const minted = await mintFor(visitorA)
 	const { readable } = new TransformStream()
-	const response = endPackageAppVisitWithResponse(
+	const response = await endPackageAppVisitWithResponse(
 		new Response(readable),
-		minted.nonce,
+		() => endPackageAppVisit(secretEnv.APP_DB, minted.nonce),
 	)
 	await verifyPackageAppVisitTicket({
 		env: secretEnv,

@@ -133,6 +133,7 @@ import { resolvePackageAppBilling } from '#worker/package-runtime/package-app-bi
 import { withPackageAppVisitorHeader } from '#worker/package-runtime/package-app-visitor-header.ts'
 import {
 	endPackageAppVisit,
+	endPackageAppVisitWithResponse,
 	withPackageAppVisitTicket,
 } from '#worker/package-runtime/package-app-visit-ticket.ts'
 import {
@@ -908,12 +909,10 @@ function createPackageAppErrorResponse(input: {
 function attachPackageAppServerTiming(
 	response: Response,
 	serverTiming: Array<ServerTimingEntry>,
-	visitNonce?: string | null,
 ) {
 	// WebSocket upgrades skip timing inside the rewrite (see function doc).
 	return deferPackageAppResponseRewrite(response, {
 		serverTiming,
-		...(visitNonce ? { visitNonce } : {}),
 	})
 }
 
@@ -1894,7 +1893,7 @@ async function servePackageAppRequestWithId(input: {
 			packageAppRequestIdFromRequest(request),
 		)
 	} catch (error) {
-		endPackageAppVisit(visitNonce)
+		await endPackageAppVisit(env.APP_DB, visitNonce)
 		const expected = resolveExpectedPackageAppHostSetupFailure({
 			request,
 			error,
@@ -1931,6 +1930,11 @@ async function servePackageAppRequestWithId(input: {
 		)
 	}
 
+	const finishVisit = (response: Response) =>
+		endPackageAppVisitWithResponse(
+			response,
+			visitNonce ? () => endPackageAppVisit(env.APP_DB, visitNonce) : null,
+		)
 	const findUnpublishedChanges = () =>
 		resolveUnpublishedChanges({
 			env,
@@ -1958,11 +1962,12 @@ async function servePackageAppRequestWithId(input: {
 				Date.now(),
 			)
 		} catch (error) {
+			await endPackageAppVisit(env.APP_DB, visitNonce)
+			visitNonce = null
 			if (request.method === 'OPTIONS') {
 				return attachPackageAppServerTiming(
 					unhandledPackageAppOptionsResponse(),
 					serverTiming,
-					visitNonce,
 				)
 			}
 			console.error('Package app entrypoint failed:', error)
@@ -1984,7 +1989,6 @@ async function servePackageAppRequestWithId(input: {
 				return attachPackageAppServerTiming(
 					createKodyDevErrorResponse(serializeKodyDevError(error)),
 					serverTiming,
-					visitNonce,
 				)
 			}
 			const unpublishedChanges = await findUnpublishedChanges()
@@ -1998,22 +2002,21 @@ async function servePackageAppRequestWithId(input: {
 					unpublishedChanges,
 				}),
 				serverTiming,
-				visitNonce,
 			)
 		}
 		if (isPackageAppRuntimeThrownResponse(fetched)) {
+			await endPackageAppVisit(env.APP_DB, visitNonce)
+			visitNonce = null
 			if (request.method === 'OPTIONS') {
 				return attachPackageAppServerTiming(
 					unhandledPackageAppOptionsResponse(),
 					serverTiming,
-					visitNonce,
 				)
 			}
 			if (isKodyDevStack(env)) {
 				return attachPackageAppServerTiming(
 					createKodyDevErrorResponse(await readKodyDevError(fetched)),
 					serverTiming,
-					visitNonce,
 				)
 			}
 			const unpublishedChanges = await findUnpublishedChanges()
@@ -2027,13 +2030,16 @@ async function servePackageAppRequestWithId(input: {
 					unpublishedChanges,
 				}),
 				serverTiming,
-				visitNonce,
 			)
 		}
 		if (fetched.status >= 500) {
 			const unpublishedChanges = await findUnpublishedChanges()
 			if (unpublishedChanges) {
-				await fetched.body?.cancel()
+				await Promise.all([
+					fetched.body?.cancel(),
+					endPackageAppVisit(env.APP_DB, visitNonce),
+				])
+				visitNonce = null
 				return attachPackageAppServerTiming(
 					createPackageAppErrorResponse({
 						request,
@@ -2045,7 +2051,6 @@ async function servePackageAppRequestWithId(input: {
 						unpublishedChanges,
 					}),
 					serverTiming,
-					visitNonce,
 				)
 			}
 		}
@@ -2070,10 +2075,9 @@ async function servePackageAppRequestWithId(input: {
 				kodyId: appName,
 			})}/`,
 		})
-		// One pass for cookie scrub/filter/HttpOnly, timing, and the visit
-		// watch; inside the origin boundary it merges with cache headers and
-		// the run-id strip.
-		return deferPackageAppResponseRewrite(served, {
+		// One pass for cookie scrub/filter/HttpOnly and timing; inside the
+		// origin boundary it merges with cache headers and the run-id strip.
+		return deferPackageAppResponseRewrite(await finishVisit(served), {
 			domainScrub: {
 				responseHostname: requestUrl.hostname,
 				packageAppApexHostnames: listPackageAppOrigins({ env }).map(
@@ -2083,7 +2087,6 @@ async function servePackageAppRequestWithId(input: {
 			cookiePrefix,
 			httpOnly: { clientReadable: clientReadableCookieNames },
 			serverTiming,
-			visitNonce,
 			onReport: [
 				(report) => {
 					recordPackageAppServeCookieReport({
@@ -2096,7 +2099,7 @@ async function servePackageAppRequestWithId(input: {
 			],
 		})
 	} catch (error) {
-		endPackageAppVisit(visitNonce)
+		await endPackageAppVisit(env.APP_DB, visitNonce)
 		throw error
 	}
 }

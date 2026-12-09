@@ -6,11 +6,9 @@
  * it on the request (inbound `X-Kody-*` already stripped), and the wrapper
  * attaches it to every bridge and gateway call. The ticket is HMAC-signed with a
  * host-held key package code never sees, bound to one request nonce, and
- * capped at 60 seconds. Verify is HMAC + audience + not burned + (unexpired
- * or still live on this isolate). Live is not required: mint and verify may
- * run on different isolates. Reuse after the request ends, after expiry
- * without a live nonce, on another app, commit, or host, or with a forged
- * signature is refused.
+ * stamped with a 60-second expiry. Verification requires a valid HMAC,
+ * matching audience, and a live nonce on the D1 primary. Only the live
+ * request can extend use past the signed expiry, up to the streaming cap.
  *
  * A ticket records the live grant and scopes observed at serve time. Visitor
  * credential access checks the grant again before each use.
@@ -22,10 +20,7 @@
  * nowhere else. Every identity, storage, and capability path treats it as no
  * visit.
  */
-import {
-	isolateCollection,
-	isolateState,
-} from '@kody-internal/shared/isolate-state.ts'
+import { isolateState } from '@kody-internal/shared/isolate-state.ts'
 import {
 	base64UrlToBytes,
 	bytesToBase64Url,
@@ -54,13 +49,12 @@ import {
 import type { RuntimePackageAppVisitor } from '@kody-internal/shared/runtime-worker.ts'
 import { newRunCredentialClientBinding } from '#worker/credentials/credential-client-handle.ts'
 import { isolateMemoByKey } from '#worker/isolate-memo.ts'
+import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 
 export const packageAppVisitTicketHeaderName = 'X-Kody-Visit-Ticket'
 export const packageAppVisitTicketTtlMs = 60_000
 /**
- * How long a mint isolate may keep a nonce live after mint so the same
- * isolate can still accept the ticket past the 60s cap (streamed bodies,
- * waitUntil, outbound fetch). Forgotten if `endPackageAppVisit` never runs.
+ * Maximum lifetime of an unfinished visit, including streaming.
  */
 const packageAppVisitLiveHoldMs = 5 * 60_000
 export const packageAppVisitTicketPrefix = 'kvt1.'
@@ -187,8 +181,6 @@ type StoredAnonymousVisitTicket = {
 	binding: string
 }
 
-const liveNonces = isolateCollection(new Map<string, number>())
-const burnedNonces = isolateCollection(new Map<string, number>())
 const signingKeys = isolateMemoByKey(async (secret) => {
 	const base = await crypto.subtle.importKey(
 		'raw',
@@ -238,15 +230,6 @@ function signingSecret(secretStoreKey: string | undefined) {
 
 function derivationKey(secretStoreKey: string | undefined) {
 	return signingKeys(signingSecret(secretStoreKey))
-}
-
-function pruneNonceMaps(now: number) {
-	for (const [nonce, until] of burnedNonces) {
-		if (until <= now) burnedNonces.delete(nonce)
-	}
-	for (const [nonce, until] of liveNonces) {
-		if (until <= now) liveNonces.delete(nonce)
-	}
 }
 
 const isText = (field: unknown) => typeof field === 'string'
@@ -426,19 +409,40 @@ function audienceMatches(
 }
 
 /** Mark a visit nonce live for this request. Mint already does this. */
-function beginPackageAppVisit(nonce: string, now = Date.now()) {
-	pruneNonceMaps(now)
-	liveNonces.set(nonce, now + packageAppVisitLiveHoldMs)
+async function beginPackageAppVisit(
+	db: D1Database,
+	nonce: string,
+	now: number,
+) {
+	await runOnD1Primary(() =>
+		db.batch([
+			db
+				.prepare('DELETE FROM package_app_visits WHERE live_until <= ?')
+				.bind(now),
+			db
+				.prepare(
+					'INSERT INTO package_app_visits (nonce, live_until) VALUES (?, ?)',
+				)
+				.bind(nonce, now + packageAppVisitLiveHoldMs),
+		]),
+	)
 }
 
 /**
- * End-of-request revocation on this host isolate. Later verify of the same
+ * End-of-request revocation across all verifiers. Later verify of the same
  * nonce is a replay and is refused.
  */
-export function endPackageAppVisit(nonce: string | null | undefined) {
+export async function endPackageAppVisit(
+	db: D1Database,
+	nonce: string | null | undefined,
+) {
 	if (!nonce) return
-	liveNonces.delete(nonce)
-	burnedNonces.set(nonce, Date.now() + packageAppVisitTicketTtlMs)
+	await runOnD1Primary(() =>
+		db
+			.prepare('DELETE FROM package_app_visits WHERE nonce = ?')
+			.bind(nonce)
+			.run(),
+	)
 }
 
 /**
@@ -446,68 +450,57 @@ export function endPackageAppVisit(nonce: string | null | undefined) {
  * watched. Header resolve is not the end of the visit: streamed bodies and
  * waitUntil work still need the ticket.
  */
-export function endPackageAppVisitWithResponse(
+export async function endPackageAppVisitWithResponse(
 	response: Response,
-	nonce: string | null | undefined,
+	endVisit: (() => Promise<void>) | null | undefined,
 ) {
-	if (!nonce) return response
+	if (!endVisit) return response
 	const webSocket = 'webSocket' in response ? response.webSocket : null
 	if (webSocket || response.status === 101 || !response.body) {
-		endPackageAppVisit(nonce)
+		await endVisit()
 		return response
 	}
-	return new Response(watchPackageAppVisitBody(response.body, nonce), response)
+	try {
+		return new Response(
+			watchPackageAppVisitBody(response.body, endVisit),
+			response,
+		)
+	} catch (error) {
+		await endVisit()
+		throw error
+	}
 }
 
-/**
- * The body stream that burns `nonce` when it completes, cancels, or cannot
- * be watched. A null body ends the visit now.
- */
-export function watchPackageAppVisitBody(
-	body: ReadableStream<Uint8Array> | null,
-	nonce: string | null | undefined,
-): ReadableStream<Uint8Array> | null {
-	if (!nonce) return body
-	if (!body) {
-		endPackageAppVisit(nonce)
-		return null
-	}
-	try {
-		const reader = body.getReader()
-		let settled = false
-		const settle = () => {
-			if (settled) return
-			settled = true
-			endPackageAppVisit(nonce)
-		}
-		return new ReadableStream<Uint8Array>({
-			async pull(controller) {
-				try {
-					const { done, value } = await reader.read()
-					if (done) {
-						settle()
-						controller.close()
-						return
-					}
-					controller.enqueue(value)
-				} catch (error) {
-					settle()
-					throw error
+function watchPackageAppVisitBody(
+	body: ReadableStream<Uint8Array>,
+	endVisit: () => Promise<void>,
+): ReadableStream<Uint8Array> {
+	const reader = body.getReader()
+	let settled: Promise<void> | undefined
+	const settle = () => (settled ??= endVisit())
+	return new ReadableStream<Uint8Array>({
+		async pull(controller) {
+			try {
+				const { done, value } = await reader.read()
+				if (done) {
+					await settle()
+					controller.close()
+					return
 				}
-			},
-			async cancel(reason) {
-				settle()
-				await reader.cancel(reason)
-			},
-		})
-	} catch {
-		endPackageAppVisit(nonce)
-		return body
-	}
+				controller.enqueue(value)
+			} catch (error) {
+				await settle()
+				throw error
+			}
+		},
+		async cancel(reason) {
+			await Promise.all([settle(), reader.cancel(reason)])
+		},
+	})
 }
 
 export async function mintPackageAppVisitTicket(input: {
-	env: Pick<Env, 'SECRET_STORE_KEY'>
+	env: Pick<Env, 'SECRET_STORE_KEY' | 'APP_DB'>
 	visitor: RuntimePackageAppVisitor
 	owner: PackageAppVisitClaims['owner']
 	audience: PackageAppVisitAudience
@@ -570,7 +563,7 @@ export async function mintPackageAppVisitTicket(input: {
 			...(input.billing ? { bo: input.billing.orgId } : {}),
 		},
 	})
-	beginPackageAppVisit(nonce, now)
+	await beginPackageAppVisit(input.env.APP_DB, nonce, now)
 	return { ticket, nonce, exp }
 }
 
@@ -579,7 +572,7 @@ export async function mintPackageAppVisitTicket(input: {
  * carries only the request's credential-client binding.
  */
 export async function mintPackageAppAnonymousVisitTicket(input: {
-	env: Pick<Env, 'SECRET_STORE_KEY'>
+	env: Pick<Env, 'SECRET_STORE_KEY' | 'APP_DB'>
 	audience: PackageAppVisitAudience
 	credentialClientBinding: string
 	nonce?: string
@@ -606,12 +599,12 @@ export async function mintPackageAppAnonymousVisitTicket(input: {
 			binding: input.credentialClientBinding,
 		},
 	})
-	beginPackageAppVisit(nonce, now)
+	await beginPackageAppVisit(input.env.APP_DB, nonce, now)
 	return { ticket, nonce, exp }
 }
 
 export async function verifyPackageAppVisitTicket(input: {
-	env: Pick<Env, 'SECRET_STORE_KEY'>
+	env: Pick<Env, 'SECRET_STORE_KEY' | 'APP_DB'>
 	ticket: string
 	audience: PackageAppVisitAudience
 	now?: number
@@ -655,12 +648,8 @@ export async function verifyPackageAppVisitTicket(input: {
 	}
 	const stored = parsed as StoredVisitTicket | StoredAnonymousVisitTicket
 	const now = input.now ?? Date.now()
-	pruneNonceMaps(now)
-	const liveUntil = liveNonces.get(stored.nonce) ?? 0
 	if (
-		(stored.exp <= now && liveUntil <= now) ||
 		stored.exp > now + packageAppVisitTicketTtlMs ||
-		burnedNonces.has(stored.nonce) ||
 		!audienceMatches(input.audience, {
 			host: stored.host,
 			packageId: stored.pkg,
@@ -671,6 +660,14 @@ export async function verifyPackageAppVisitTicket(input: {
 	) {
 		throw fail()
 	}
+	const live = await runOnD1Primary(() =>
+		input.env.APP_DB.prepare(
+			'SELECT 1 FROM package_app_visits WHERE nonce = ? AND live_until > ?',
+		)
+			.bind(stored.nonce, now)
+			.first(),
+	)
+	if (!live) throw fail()
 	return 'anon' in stored
 		? anonymousClaimsFromStored(stored)
 		: claimsFromStored(stored)
@@ -678,7 +675,7 @@ export async function verifyPackageAppVisitTicket(input: {
 
 /** Read and verify the platform-set visit ticket on a package-code request. */
 export async function verifyPackageAppVisitTicketFromRequest(input: {
-	env: Pick<Env, 'SECRET_STORE_KEY'>
+	env: Pick<Env, 'SECRET_STORE_KEY' | 'APP_DB'>
 	request: Request
 	audience: PackageAppVisitAudience
 	now?: number
@@ -741,7 +738,7 @@ export function requestContextFromVisitClaims(
 }
 
 export async function createPackageAppRequestVisit(input: {
-	env: Pick<Env, 'SECRET_STORE_KEY'>
+	env: Pick<Env, 'SECRET_STORE_KEY' | 'APP_DB'>
 	visitor: RuntimePackageAppVisitor | null
 	owner: PackageAppVisitClaims['owner']
 	audience: PackageAppVisitAudience

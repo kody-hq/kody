@@ -1152,7 +1152,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 			})
 			return normalizeHookActions(result)
 		} finally {
-			endPackageAppVisit(visitNonce)
+			await endPackageAppVisit(this.env.APP_DB, visitNonce)
 		}
 	}
 
