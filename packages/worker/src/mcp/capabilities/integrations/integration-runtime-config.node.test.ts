@@ -296,7 +296,7 @@ test('a personal connection granted to the run org resolves and fetches', async 
 		integration: {
 			name: 'svc',
 			apiBaseUrl: 'https://ann.example.com',
-			editHostsHref: `https://example.com/@acme-fetch/-/credentials/${ann.credentialId}#edit-hosts`,
+			editHostsHref: `https://example.com/@ann/-/credentials/${ann.credentialId}#edit-hosts`,
 			requiredHosts: ['ann.example.com', 'auth.example.com'],
 		},
 	})

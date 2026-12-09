@@ -13,7 +13,7 @@ export async function findOAuthHostApprovalTargets(input: {
 }) {
 	const { env, request } = input
 	const orgSlug = request.org.slug
-	if (!orgSlug) return []
+	if (!orgSlug) return { targets: [], unmatchedNames: [...input.names] }
 	const names = new Set(input.names.map(canonicalIntegrationName))
 	const credentials = await listCredentialsForViewer({
 		env,
@@ -22,13 +22,14 @@ export async function findOAuthHostApprovalTargets(input: {
 	})
 	const unmatched = new Set(names)
 	for (const credential of credentials) unmatched.delete(credential.name)
-	if (credentials.length === 0) return []
+	if (credentials.length === 0)
+		return { targets: [], unmatchedNames: [...input.names] }
 	const personalOwnerId =
 		request.actor && credentials.some(({ scope }) => scope === 'personal')
 			? await loadPersonalOrgIdForPerson(env.APP_DB, request.actor.userId)
 			: null
 	const [orgConnections, personalConnections, personalOrg] = await Promise.all([
-		unmatched.size > 0
+		credentials.some(({ scope }) => scope === 'org')
 			? listJoinedIntegrationsForUser({
 					db: env.APP_DB,
 					userId: request.org.id,
@@ -47,14 +48,32 @@ export async function findOAuthHostApprovalTargets(input: {
 			(item) => [item.connection.credentialId, item] as const,
 		),
 	)
-	return credentials.flatMap(({ id, name, scope }) => {
+	const matched = new Set<string>()
+	const targets = credentials.flatMap(({ id, name, scope }) => {
 		const item = joined.get(id)
-		if (!names.has(name) && !(item && unmatched.has(item.app.slug))) return []
+		if (!item) return []
+		const appMatch = unmatched.has(item.app.slug)
+		if (!names.has(name) && !appMatch) return []
 		const pinnedHere =
-			item?.lane === 'user' && item.app.userId === request.org.id
+			item.lane === 'user' && item.app.userId === request.org.id
 		const slug = scope === 'org' || pinnedHere ? orgSlug : personalOrg?.slug
-		return slug
-			? [{ name, scope, href: credentialEditHostsHref(slug, id) }]
-			: []
+		const href = slug && credentialEditHostsHref(slug, id)
+		if (item.lane !== 'platform' && !href) return []
+		if (names.has(name)) matched.add(name)
+		if (appMatch) matched.add(item.app.slug)
+		return [
+			{
+				id,
+				name,
+				scope,
+				href: item.lane === 'platform' ? null : (href ?? null),
+			},
+		]
 	})
+	return {
+		targets,
+		unmatchedNames: input.names.filter(
+			(name) => !matched.has(canonicalIntegrationName(name)),
+		),
+	}
 }

@@ -292,11 +292,37 @@ test('a missing Key that matches an OAuth connection links to its host settings'
 	const html = await renderOrgScoped('names=google&hosts=api.example.com', {
 		secrets: [],
 		approvalError: 'None of the listed secrets were found.',
-		oauthHostApprovalTargets: [{ name: 'google', scope: 'personal', href }],
+		oauthHostApprovalTargets: [
+			{ id: 'test-credential', name: 'google', scope: 'personal', href },
+		],
 	})
 	expect(html).toContain('not OAuth connections')
 	expect(html).toContain(href)
 	expect(html).not.toContain('None of the listed secrets were found.')
+})
+
+test('a built-in OAuth match offers support and keeps the error for an unmatched name', async () => {
+	const html = await renderOrgScoped(
+		'names=google,MISSING&hosts=api.example.com',
+		{
+			secrets: [],
+			approvalError: 'None of the listed secrets were found.',
+			oauthHostApprovalTargets: [
+				{
+					id: 'test-credential',
+					name: 'google',
+					scope: 'personal',
+					href: null,
+				},
+			],
+			oauthHostApprovalUnmatchedNames: ['MISSING'],
+		},
+	)
+	expect(html).toContain('Ask support to add a host.')
+	expect(html).not.toMatch(/href="[^"]*#edit-hosts"/)
+	expect(html).toContain(
+		'No Key or OAuth connection was found in this org for: MISSING.',
+	)
 })
 
 test('a link that names its org disables the org chooser and says why', async () => {

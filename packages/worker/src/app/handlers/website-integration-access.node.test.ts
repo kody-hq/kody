@@ -429,15 +429,19 @@ test('a Member manages only their own credential through the team OAuth app', as
 		await findOAuthHostApprovalTargets({
 			env,
 			request: teamMember.request,
-			names: [name],
+			names: [name, 'missing'],
 		}),
-	).toEqual([
-		{
-			name,
-			scope: 'personal',
-			href: `/@${teamSlug}/-/credentials/${credentialId}#edit-hosts`,
-		},
-	])
+	).toEqual({
+		unmatchedNames: ['missing'],
+		targets: [
+			{
+				id: credentialId,
+				name,
+				scope: 'personal',
+				href: `/@${teamSlug}/-/credentials/${credentialId}#edit-hosts`,
+			},
+		],
+	})
 	const ownUser = () => userFor('member', { id: teamId, role: 'member' })
 	const pinnedLookup = vi.spyOn(
 		pinnedEditTarget,

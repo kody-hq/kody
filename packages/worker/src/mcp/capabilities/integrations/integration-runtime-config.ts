@@ -21,7 +21,8 @@ import { assertCallerCanAccessCapability } from '#mcp/capabilities/access-contro
 import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
 import type { Capability } from '#mcp/capabilities/types.ts'
 import { canonicalIntegrationName } from './integration-shared.ts'
-import { credentialEditHostsHref } from '#universal/credential-host-link.ts'
+import { resolveOAuthHostEditHref } from '#worker/credentials/oauth-host-edit-href.ts'
+import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 
 export type IntegrationRuntimeConfig = {
 	name: string
@@ -30,7 +31,7 @@ export type IntegrationRuntimeConfig = {
 	editHostsHref?: string
 }
 
-function toRuntimeConfig(
+async function toRuntimeConfig(
 	integration: {
 		name: string
 		apiBaseUrl?: string | null
@@ -38,21 +39,24 @@ function toRuntimeConfig(
 		credentialId?: string
 	} | null,
 	callerContext: McpCallerContext,
-): IntegrationRuntimeConfig | null {
+	db: D1Database,
+	ownerId: OwnerId,
+): Promise<IntegrationRuntimeConfig | null> {
 	if (!integration) return null
-	const orgSlug = callerContext.request?.org.slug
+	const editHostsHref = integration.credentialId
+		? await resolveOAuthHostEditHref({
+				db,
+				ownerId,
+				credentialId: integration.credentialId,
+				request: callerContext.request,
+				baseUrl: callerContext.baseUrl,
+			})
+		: undefined
 	return {
 		name: integration.name,
 		apiBaseUrl: integration.apiBaseUrl ?? null,
 		requiredHosts: [...(integration.requiredHosts ?? [])],
-		...(orgSlug && integration.credentialId
-			? {
-					editHostsHref: new URL(
-						credentialEditHostsHref(orgSlug, integration.credentialId),
-						callerContext.baseUrl,
-					).href,
-				}
-			: {}),
+		...(editHostsHref ? { editHostsHref } : {}),
 	}
 }
 
@@ -103,6 +107,8 @@ async function readGrantedPersonalConfig(input: {
 	return toRuntimeConfig(
 		await getIntegration({ env, userId: lookup.ownerId, name }),
 		callerContext,
+		env.APP_DB,
+		lookup.ownerId,
 	)
 }
 
@@ -135,6 +141,11 @@ export async function readIntegrationRuntimeConfig(input: {
 		{ env, callerContext },
 	)) as { integration?: Parameters<typeof toRuntimeConfig>[0] }
 	return {
-		integration: toRuntimeConfig(result.integration ?? null, callerContext),
+		integration: await toRuntimeConfig(
+			result.integration ?? null,
+			callerContext,
+			env.APP_DB,
+			ownerIdFromCaller(callerContext),
+		),
 	}
 }

@@ -97,7 +97,7 @@ export const readConnectSecrets = createServerOnlyFn(
 			data.approval.scope === 'user' &&
 			selection.approvalError &&
 			approvalSecretsMissingErrors.has(selection.approvalError)
-		const [approvalOtherOrgs, oauthHostApprovalTargets] = missingUserSecrets
+		const [approvalOtherOrgs, oauthHostApproval] = missingUserSecrets
 			? await Promise.all([
 					findApprovalSecretsInOtherOrgs({
 						env: bindings,
@@ -115,16 +115,17 @@ export const readConnectSecrets = createServerOnlyFn(
 										names: approvalNames,
 									}),
 							)
-						: [],
+						: null,
 				])
-			: [[], []]
+			: [[], null]
 		const scoped: AccountSecretsLoaderData = {
 			...selection,
 			approvalOrg: approvalOrgSlug
 				? { slug: approvalOrgSlug, fromLink: Boolean(data.orgSlug) }
 				: null,
 			approvalOtherOrgs,
-			oauthHostApprovalTargets,
+			oauthHostApprovalTargets: oauthHostApproval?.targets,
+			oauthHostApprovalUnmatchedNames: oauthHostApproval?.unmatchedNames,
 		}
 		const payload: AccountSecretsLoaderData = placement
 			? { ...scoped, ...placement }

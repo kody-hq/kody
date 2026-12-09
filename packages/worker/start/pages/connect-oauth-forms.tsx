@@ -105,7 +105,9 @@ function renderScopePicker(input: {
 						</p>
 						<CopyTextButton
 							value={buildChangeIntegrationScopesPrompt({
-								name: input.memberConnectionName ?? currentConfig.providerKey,
+								name: currentConfig.pinnedAppSlug
+									? (input.memberConnectionName ?? '')
+									: currentConfig.providerKey,
 								platform: Boolean(currentConfig.platformAppSlug),
 								currentScopes: currentConfig.scopes,
 								allowedScopes: currentConfig.platformAllowedScopes,

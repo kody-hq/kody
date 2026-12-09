@@ -92,7 +92,7 @@ export function buildChangeIntegrationScopesPrompt(input: {
 			mode: 'personal',
 		})
 		return [
-			`Add the missing scopes to my connection "${name}" through the "${input.memberAppSlug}" OAuth app in ${orgSlug}. This is my own connection, not the shared org connection.`,
+			`Add the missing scopes to my connection${input.name.trim() ? ` "${name}"` : ''} through the "${input.memberAppSlug}" OAuth app in ${orgSlug}. This is my own connection, not the shared org connection.`,
 			`It currently requests: ${currentList}.`,
 			`Check the provider's documentation for the least-privilege scopes the failing API requires. Do not call integrationSave or change the shared connection or OAuth app.`,
 			`Send me ${href} with a scopes query parameter containing the URL-encoded additional scopes separated by spaces. Keep mode=personal and app unchanged.`,

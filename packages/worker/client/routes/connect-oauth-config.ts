@@ -98,6 +98,9 @@ export function toStoredIntegrationConfig(
 		...(integration.pinnedAppSlug
 			? { pinnedAppSlug: integration.pinnedAppSlug }
 			: {}),
+		...(integration.memberConnectionName
+			? { memberConnectionName: integration.memberConnectionName }
+			: {}),
 		...(integration.platform === true
 			? {
 					platformAppSlug: integration.appSlug,
@@ -343,6 +346,9 @@ export function mergeConnectOauthConfig(input: {
 		appSlug: storedAppSlug,
 		platformAppSlug,
 		pinnedAppSlug: input.storedIntegration?.pinnedAppSlug ?? null,
+		...(input.storedIntegration?.memberConnectionName
+			? { memberConnectionName: input.storedIntegration.memberConnectionName }
+			: {}),
 		platformLogoPath: platformAppSlug
 			? parsePlatformLogoPath(input.storedIntegration?.platformLogoPath)
 			: null,
@@ -503,6 +509,10 @@ export function parseSessionConnectOauthConfig(
 				: null,
 		pinnedAppSlug:
 			typeof record.pinnedAppSlug === 'string' ? record.pinnedAppSlug : null,
+		...(typeof record.memberConnectionName === 'string' &&
+		record.memberConnectionName
+			? { memberConnectionName: record.memberConnectionName }
+			: {}),
 		platformLogoPath: parsePlatformLogoPath(record.platformLogoPath),
 		logoPath: parsePlatformLogoPath(record.logoPath),
 		autoLogoPath: parsePlatformLogoPath(record.autoLogoPath),

@@ -17,6 +17,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useRouteContext } from '@tanstack/react-router'
 import { connectSecretsQuery } from '../connect-approval-queries.ts'
 import type { AccountSecretsLoaderData } from '#universal/loader-data.ts'
+import { builtInOAuthHostsGuidance } from '#universal/credential-host-link.ts'
 import { ConnectSecretsPlacementApproval } from './connect-secrets-placement.tsx'
 import {
 	ConnectSecretsOrg,
@@ -146,6 +147,14 @@ export function ConnectSecretsRoute({
 	})
 	const { onlyInvalid, fullyAllowed, leftoverInvalid, showBackToSecrets } = view
 	const oauthTargets = data.oauthHostApprovalTargets ?? []
+	const unmatchedNames = data.oauthHostApprovalUnmatchedNames ?? []
+	const approvalError = oauthTargets.length
+		? unmatchedNames.length
+			? `No Key or OAuth connection was found in this org for: ${unmatchedNames.join(', ')}.`
+			: null
+		: !data.approvalOtherOrgs?.length
+			? data.approvalError
+			: null
 
 	if (data.placementApproval || data.placementApprovalError) {
 		return <ConnectSecretsPlacementApproval data={data} href={href} />
@@ -185,25 +194,29 @@ export function ConnectSecretsRoute({
 
 			{oauthTargets.length > 0 ? (
 				<section css={cardCss} data-testid="connect-secrets-oauth">
-					<p>
-						This link approves hosts for Keys, not OAuth connections. To add a
-						host to an OAuth connection, open its host settings:
-					</p>
+					<p>This link approves hosts for Keys, not OAuth connections.</p>
 					<ul>
-						{oauthTargets.map(({ href, name, scope }) => (
-							<li key={href}>
-								<SiteLink href={href}>
-									Edit hosts for {name} (
-									{scope === 'personal' ? 'your connection' : 'org connection'})
-								</SiteLink>
+						{oauthTargets.map(({ id, href, name, scope }) => (
+							<li key={id}>
+								{href ? (
+									<SiteLink href={href}>
+										Edit hosts for {name} (
+										{scope === 'personal'
+											? 'your connection'
+											: 'org connection'}
+										)
+									</SiteLink>
+								) : (
+									<>
+										{name}: {builtInOAuthHostsGuidance}
+									</>
+								)}
 							</li>
 						))}
 					</ul>
 				</section>
 			) : null}
-			{data?.approvalError &&
-			!data.approvalOtherOrgs?.length &&
-			oauthTargets.length === 0 ? (
+			{approvalError ? (
 				<section
 					css={{
 						...cardCss,
@@ -211,12 +224,12 @@ export function ConnectSecretsRoute({
 					}}
 					data-testid="connect-secrets-error"
 				>
-					<p css={{ margin: 0, color: colors.danger }}>{data.approvalError}</p>
+					<p css={{ margin: 0, color: colors.danger }}>{approvalError}</p>
 					<ErrorAgentPromptButton
 						prompt={buildHumanApprovalErrorAgentPrompt({
 							activity:
 								'Allowing secret hosts from a /connect/secrets approval link.',
-							errorMessage: data.approvalError,
+							errorMessage: approvalError,
 							ids: { path: '/connect/secrets' },
 						})}
 					/>

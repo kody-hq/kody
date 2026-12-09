@@ -16,7 +16,7 @@ import {
 } from '#worker/integrations/credentials.ts'
 import { refreshIntegrationTokens } from '#worker/integrations/token-refresh.ts'
 import { oauthEditHostsHint } from '#mcp/execute-modules/integration-host-allowlist.ts'
-import { credentialEditHostsHref } from '#universal/credential-host-link.ts'
+import { resolveOAuthHostEditHref } from './oauth-host-edit-href.ts'
 import {
 	findCredentialById,
 	type UsableCredential,
@@ -141,26 +141,18 @@ function assertRequestOnHosts(
 	hosts: ReadonlyArray<string>,
 	requestUrl: URL,
 	label: string,
-	hint?: string,
 ) {
 	assertHttpsUrl(requestUrl)
 	if (hosts.length === 0) {
 		throw new CredentialRequestRefusedError(
 			'host_not_allowed',
-			['This credential has no hosts, so it is not sent anywhere.', hint]
-				.filter(Boolean)
-				.join(' '),
+			'This credential has no hosts, so it is not sent anywhere.',
 		)
 	}
 	if (!credentialHostsAllow(hosts, requestUrl.hostname)) {
 		throw new CredentialRequestRefusedError(
 			'host_not_allowed',
-			[
-				`${label} is not sent to ${requestUrl.hostname}; that host is not one of its hosts.`,
-				hint,
-			]
-				.filter(Boolean)
-				.join(' '),
+			`${label} is not sent to ${requestUrl.hostname}; that host is not one of its hosts.`,
 		)
 	}
 }
@@ -529,22 +521,30 @@ function oauthHandle(
 	return {
 		async authorize() {
 			await authorizeOauthConnection(call, found)
-			assertRequestOnHosts(
-				found!.connection.hosts,
-				call.credential.requestUrl,
-				'This connection',
-				oauthEditHostsHint(
-					call.input.actor?.org.slug
-						? new URL(
-								credentialEditHostsHref(
-									call.input.actor.org.slug,
-									found!.connection.id,
-								),
-								call.input.baseUrl,
-							).href
-						: undefined,
-				),
-			)
+			try {
+				assertRequestOnHosts(
+					found!.connection.hosts,
+					call.credential.requestUrl,
+					'This connection',
+				)
+			} catch (error) {
+				if (
+					!(error instanceof CredentialRequestRefusedError) ||
+					error.code !== 'host_not_allowed'
+				)
+					throw error
+				const href = await resolveOAuthHostEditHref({
+					db: call.input.env.APP_DB,
+					ownerId: found!.owner,
+					credentialId: found!.connection.id,
+					request: call.input.actor,
+					baseUrl: call.input.baseUrl,
+				})
+				throw new CredentialRequestRefusedError(
+					error.code,
+					`${error.message} ${oauthEditHostsHint(href)}`,
+				)
+			}
 		},
 		async apply() {
 			const resolved = await resolveIntegrationAccessToken({

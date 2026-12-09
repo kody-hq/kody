@@ -161,6 +161,9 @@ export async function loadConnectOauthLoaderData(
 				connectionName: providerKey,
 			}),
 		])
+		const connectionName =
+			existing?.connection.name ??
+			pinnedConnectionName(app.slug, orgApps.orgSlug)
 		const record = toAppOnlyIntegrationRecord(
 			oauthAppToSetupPrefill(app),
 			app.slug,
@@ -177,15 +180,17 @@ export async function loadConnectOauthLoaderData(
 		return {
 			...base,
 			provider: record.name,
-			integration: { ...record, pinnedAppSlug: app.slug },
+			integration: {
+				...record,
+				pinnedAppSlug: app.slug,
+				memberConnectionName: connectionName,
+			},
 			hasStoredClientSecret: app.hasClientSecret,
 			pinnedConnect: {
 				orgSlug: orgApps.orgSlug,
 				appSlug: app.slug,
 				appLabel: app.label,
-				connectionName:
-					existing?.connection.name ??
-					pinnedConnectionName(app.slug, orgApps.orgSlug),
+				connectionName,
 				existing: existing
 					? {
 							credentialId: existing.connection.credentialId,
