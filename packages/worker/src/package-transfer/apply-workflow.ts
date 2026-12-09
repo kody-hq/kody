@@ -114,7 +114,9 @@ async function runPackageTransferDryRunJob(input: {
 			dryRunJobId: instanceId,
 			mode: 'dry-run',
 			background: {
-				deadline,
+				get deadline() {
+					return windows.deadline
+				},
 				clock: windows.clock,
 				timings,
 				checkpoint: async (name, work) => {

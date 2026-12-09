@@ -20,7 +20,10 @@ export async function expectWindowedDryRunToMatch(
 		const windowed = await runPackageTransfer({
 			...input,
 			background: {
-				...windows,
+				get deadline() {
+					return windows.deadline
+				},
+				clock: windows.clock,
 				checkpoint: async (_name, work) => {
 					checkpointCount += 1
 					if (checkpointCount === 1) await vi.advanceTimersByTimeAsync(599_000)
@@ -48,6 +51,11 @@ export async function expectWindowedDryRunToMatch(
 		expect(windowed.fingerprint).toBe(singleWindow.fingerprint)
 		expect(windowed.refusals).toEqual(singleWindow.refusals)
 		expect(windowed.applied).toBe(false)
+		expect(singleWindow.sourceReferenceScan?.scanned).toBeGreaterThan(0)
+		expect(windowed.sourceReferenceScan).toEqual(
+			singleWindow.sourceReferenceScan,
+		)
+		expect(windowed.credentialUse).toEqual(singleWindow.credentialUse)
 	} finally {
 		vi.useRealTimers()
 	}

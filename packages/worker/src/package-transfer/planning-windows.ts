@@ -8,8 +8,9 @@ export function packageTransferPlanningWindows(
 	startedAt: number,
 	stagingTtlMs: number,
 ) {
-	const deadline = startedAt + initialWindowMs
+	const initialDeadline = startedAt + initialWindowMs
 	const finalDeadline = startedAt + stagingTtlMs - cutoverHeadroomMs
+	let deadline = initialDeadline
 	let lastCheckpoint = -Infinity
 	const clock: DeadlineClock = {
 		setTimer(ms, onExpire) {
@@ -20,9 +21,10 @@ export function packageTransferPlanningWindows(
 				if (
 					remaining > 0 &&
 					lastCheckpoint >=
-						deadline - transferCheckpointTimeoutMinutes * 60_000 &&
-					lastCheckpoint < deadline
+						initialDeadline - transferCheckpointTimeoutMinutes * 60_000 &&
+					lastCheckpoint < initialDeadline
 				) {
+					deadline = finalDeadline
 					timer = setTimeout(onExpire, remaining)
 				} else {
 					onExpire()
@@ -32,7 +34,9 @@ export function packageTransferPlanningWindows(
 		},
 	}
 	return {
-		deadline,
+		get deadline() {
+			return deadline
+		},
 		clock,
 		checkpointCompleted() {
 			lastCheckpoint = Date.now()
