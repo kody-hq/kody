@@ -531,11 +531,15 @@ export async function renderWithReplicaReads(
 		const state = getRequestContext(request)?.d1ReplicaReads
 		const replay =
 			state?.start && !isRead(request) ? (request.clone() as Request) : null
-		if (replay) shareRequestContext(request, replay)
 		const response = await renderWithPrimaryRetry(
 			request,
 			() => render(request),
-			() => render(replay ?? request),
+			() => {
+				// Request-keyed caches such as auth must start fresh on replay.
+				const attempt = replay ?? (request.clone() as Request)
+				shareRequestContext(request, attempt)
+				return render(attempt)
+			},
 		)
 		status = response.status
 		return response

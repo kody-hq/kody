@@ -237,6 +237,37 @@ test('listOrgsForPerson unions memberships and live grant orgs', async () => {
 	])
 })
 
+test('listOrgsForPerson seeks only the memberships and grants for the person', async () => {
+	using sqlite = new DatabaseSync(':memory:')
+	const queries: Array<string> = []
+	const db = createD1FromSqlite(sqlite, { queries })
+	await ensureOrgsTestSchema(db)
+	sqlite.exec(`
+		CREATE INDEX IF NOT EXISTS org_memberships_user_idx ON org_memberships (user_id);
+		CREATE INDEX IF NOT EXISTS team_members_user_idx ON team_members (user_id);
+		CREATE INDEX IF NOT EXISTS grants_subject ON grants (subject_type, subject_id)
+		WHERE deleted_at IS NULL;
+	`)
+	queries.length = 0
+
+	await listOrgsForPerson(db, testStableUserIdFromEmail('viewer@example.com'))
+
+	expect(queries).toHaveLength(1)
+	const sql = queries[0]!
+	const bindings = Array.from(sql.matchAll(/\?/g), () => 'fixture')
+	const plan = sqlite
+		.prepare(`EXPLAIN QUERY PLAN ${sql}`)
+		.all(...bindings)
+		.map((row) => row['detail'])
+		.join('\n')
+	expect(plan).toContain('org_memberships_user_idx (user_id=?)')
+	expect(plan).toContain('team_members_user_idx (user_id=?)')
+	expect(
+		plan.match(/grants_subject \(subject_type=\? AND subject_id=\?\)/g),
+	).toHaveLength(2)
+	expect(plan).not.toMatch(/\bSCAN (?:o|g|tm)\b/)
+})
+
 test('listOrganizationsForPerson marks a minted personal org id as personal', async () => {
 	const db = await createDb()
 	const stableUserId = testStableUserIdFromEmail('nova@example.com')
