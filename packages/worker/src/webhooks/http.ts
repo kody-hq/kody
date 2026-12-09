@@ -185,12 +185,21 @@ async function retirePreviousWebhookUrlIfConfirmed(input: {
 	) {
 		return
 	}
-	await clearWebhookEndpointPreviousUrlSecret({
-		db: input.env.APP_DB,
-		userId: input.endpoint.userId,
-		endpointId: input.endpoint.id,
-		urlSecretHash: input.endpoint.urlSecretHash,
-	})
+	try {
+		await clearWebhookEndpointPreviousUrlSecret({
+			db: input.env.APP_DB,
+			userId: input.endpoint.userId,
+			endpointId: input.endpoint.id,
+			urlSecretHash: input.endpoint.urlSecretHash,
+		})
+	} catch (error) {
+		// Bookkeeping only: never change the delivery outcome after dispatch
+		// was accepted. The overlap still expires on its own.
+		console.error('webhook-previous-url-retire-failed', {
+			endpointId: input.endpoint.id,
+			error,
+		})
+	}
 }
 
 /**
