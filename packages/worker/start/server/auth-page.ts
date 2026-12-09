@@ -40,10 +40,13 @@ export const loadAuthPage = createServerFn({ method: 'GET' })
 		const { user, setCookie } = await loadSessionViewer(request, appEnv)
 		let intentCookie: string | undefined
 		let adding = false
+		let addExpectedActor: string | null = null
 		if (data.addAccount) {
-			const { browserAccountAddState } =
+			const { browserAccountAddState, browserAccountSwitchingEnabled } =
 				await import('#app/browser-account-switch.ts')
 			adding = (await browserAccountAddState(request, appEnv)) === 'valid'
+			if (user && (adding || (await browserAccountSwitchingEnabled(appEnv))))
+				addExpectedActor = user.mcpUser.userId
 			if (!adding) {
 				const { clearAddAccountIntent } =
 					await import('#app/account-switch-cookies.ts')
@@ -59,7 +62,7 @@ export const loadAuthPage = createServerFn({ method: 'GET' })
 			const cookie = setCookie ?? intentCookie
 			if (cookie) setResponseHeader('Set-Cookie', cookie)
 		}
-		if (user && !adding)
+		if (user && !addExpectedActor)
 			throw redirect({
 				href: normalizeRedirectTo(data.redirectTo) ?? '/account',
 				statusCode: 302,
@@ -84,6 +87,7 @@ export const loadAuthPage = createServerFn({ method: 'GET' })
 		}
 		return {
 			adding,
+			addExpectedActor,
 			continueAccounts,
 			authConfig: {
 				ok: true as const,

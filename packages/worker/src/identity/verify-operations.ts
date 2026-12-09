@@ -43,21 +43,19 @@ export async function verifyWebsiteTwoFactor(input: {
 }) {
 	setVerifySessionSecret(input.env.COOKIE_SECRET)
 	const pending = await readVerifySession(input.request)
-	return withBrowserAccountAdd(
+	const result = await withBrowserAccountAdd(
 		input.request,
 		input.env,
 		pending?.addAccount === true,
-		async (adding) => {
-			const result = await finishWebsiteTwoFactor(input)
-			if (adding && result.status >= 400) {
-				result.headers.append(
-					'Set-Cookie',
-					await destroyVerifySessionCookie(isSecureRequest(input.request)),
-				)
-			}
-			return result
-		},
+		() => finishWebsiteTwoFactor(input),
 	)
+	if (pending?.addAccount && result.status >= 400) {
+		result.headers.append(
+			'Set-Cookie',
+			await destroyVerifySessionCookie(isSecureRequest(input.request)),
+		)
+	}
+	return result
 }
 
 async function finishWebsiteTwoFactor({

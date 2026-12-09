@@ -37,6 +37,7 @@ function AuthPage() {
 				currentHref={location.href}
 				authConfig={data.authConfig}
 				adding={data.adding}
+				addExpectedActor={data.addExpectedActor}
 				continueAccounts={data.continueAccounts}
 			/>
 		</NativeAuth>

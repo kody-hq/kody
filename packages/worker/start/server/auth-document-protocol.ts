@@ -12,6 +12,7 @@ import { getStartRequestEnv } from './request-env.ts'
 // side-effect import.
 import type { AuthFormError } from '../../universal/auth-form-errors.ts'
 import { mediaType } from '@kody-internal/shared/media-type.ts'
+import { deletedAccountAddMessage } from '#universal/account-switching.ts'
 
 export function isSameOriginFormPost(request: Request) {
 	const requestOrigin = new URL(request.url).origin
@@ -109,14 +110,17 @@ function pagePath(
 	path: '/login' | '/verify',
 	redirectTo: string | null,
 	error: AuthFormError,
+	adding = false,
 ) {
 	const params = new URLSearchParams()
 	if (redirectTo) params.set('redirectTo', redirectTo)
 	params.set('formError', error)
+	if (adding) params.set('intent', 'add-account')
 	return `${path}?${params.toString()}`
 }
 
 function errorForStatus(status: number, error: unknown): AuthFormError {
+	if (error === deletedAccountAddMessage) return 'account_deleted'
 	if (status === 429) return 'rate_limited'
 	if (status >= 500) return 'unavailable'
 	if (typeof error === 'string' && /human verification/i.test(error)) {
@@ -162,6 +166,7 @@ export async function loginDocumentPost({ request }: { request: Request }) {
 		return seeOther(pagePath('/login', redirectTo, 'invalid'))
 	}
 	const env = getStartRequestEnv()
+	const adding = url.searchParams.get('intent') === 'add-account'
 	setAuthSessionSecret(env.COOKIE_SECRET)
 	const result = await authenticateWebsite({
 		env,
@@ -171,7 +176,7 @@ export async function loginDocumentPost({ request }: { request: Request }) {
 			email: formString(form, 'email'),
 			password: formString(form, 'password'),
 			mode: 'login',
-			addAccount: url.searchParams.get('intent') === 'add-account',
+			addAccount: adding,
 			rememberMe: form.get('rememberMe') === 'on',
 			...protectionFields(form),
 		},
@@ -180,7 +185,12 @@ export async function loginDocumentPost({ request }: { request: Request }) {
 	if (result.status >= 400) {
 		const data = result.data as { error?: unknown }
 		return seeOther(
-			pagePath('/login', redirectTo, errorForStatus(result.status, data.error)),
+			pagePath(
+				'/login',
+				redirectTo,
+				errorForStatus(result.status, data.error),
+				adding,
+			),
 			cookies,
 		)
 	}
@@ -194,9 +204,11 @@ export async function loginDocumentPost({ request }: { request: Request }) {
 	}
 	if (data.requiresTwoFactor === true) {
 		return seeOther(
-			redirectTo
-				? `/verify?redirectTo=${encodeURIComponent(redirectTo)}`
-				: '/verify',
+			adding
+				? `/verify?intent=add-account${redirectTo ? `&redirectTo=${encodeURIComponent(redirectTo)}` : ''}`
+				: redirectTo
+					? `/verify?redirectTo=${encodeURIComponent(redirectTo)}`
+					: '/verify',
 			cookies,
 		)
 	}
@@ -238,6 +250,17 @@ export async function verifyDocumentPost({ request }: { request: Request }) {
 	const cookies = result.headers.getSetCookie()
 	const data = result.data as { ok?: unknown; code?: unknown; error?: unknown }
 	if (result.status >= 400 || data.ok !== true) {
+		if (url.searchParams.get('intent') === 'add-account') {
+			return seeOther(
+				pagePath(
+					'/login',
+					redirectTo,
+					errorForStatus(result.status, data.error),
+					true,
+				),
+				cookies,
+			)
+		}
 		if (data.code === 'expired') {
 			return seeOther(pagePath('/login', redirectTo, 'expired'), cookies)
 		}

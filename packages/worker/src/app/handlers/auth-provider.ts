@@ -128,13 +128,18 @@ function redirectToLoginWithError(
 	code: OauthLoginErrorCode,
 	cookies: Array<string> = [],
 	redirectTo: string | null = null,
+	adding = false,
 ) {
 	// Keep the deep-link target alive across failures so retrying from the
 	// login page still lands the user where they were headed.
 	const redirectToSuffix = redirectTo
 		? `&redirectTo=${encodeURIComponent(redirectTo)}`
 		: ''
-	return redirect(`/login?oauthError=${code}${redirectToSuffix}`, cookies)
+	const addSuffix = adding ? '&intent=add-account' : ''
+	return redirect(
+		`/login?oauthError=${code}${redirectToSuffix}${addSuffix}`,
+		cookies,
+	)
 }
 
 function oauthResultLocation(
@@ -267,7 +272,7 @@ export function createAuthProviderCallbackHandler(env: Env) {
 					failureCookies,
 				)
 			}
-			return redirectToLoginWithError(code, failureCookies, redirectTo)
+			return redirectToLoginWithError(code, failureCookies, redirectTo, adding)
 		}
 
 		const providerParam = params.provider

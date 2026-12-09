@@ -44,18 +44,43 @@ test('adds a password account, scopes organizations to the active account, and s
 	await login({ email: first.email, password: first.password, mode: 'login' })
 	await page.goto('/account')
 
-	async function addSecond() {
+	async function addSecond(testRestart = false) {
 		const accounts = await openAccounts(page)
 		await accounts.getByRole('menuitem', { name: 'Add account' }).click()
 		await expect(page).toHaveURL(/\/login\?intent=add-account$/)
 		await waitForClientHydration(page)
 		await page.locator('input[name=email]').fill(second.email)
+		if (testRestart) {
+			const signIn = page.getByRole('button', { name: 'Sign in', exact: true })
+			const restart = page.getByRole('button', { name: 'Start again' })
+			await expect(restart).toBeHidden()
+			await page.locator('input[name=password]').fill('incorrect-password')
+			await signIn.click()
+			await expect(restart).toBeVisible()
+			await expect(page.getByRole('alert')).toContainText(/email or password/i)
+			await expect(signIn).toBeDisabled()
+			await expect(page.locator('input[name=email]')).toHaveValue(second.email)
+			expect(
+				(await page.context().cookies()).some(({ name }) =>
+					/^(?:__Host-)?kody_add_account$/.test(name),
+				),
+			).toBe(false)
+			await restart.click()
+			await expect(restart).toBeHidden()
+			await expect(signIn).toBeEnabled()
+			await expect(page.locator('input[name=email]')).toHaveValue(second.email)
+			expect(
+				(await page.context().cookies()).some(({ name }) =>
+					/^(?:__Host-)?kody_add_account$/.test(name),
+				),
+			).toBe(true)
+		}
 		await page.locator('input[name=password]').fill(second.password)
 		await page.getByRole('button', { name: 'Sign in', exact: true }).click()
 		await expect(page).toHaveURL(/\/account$/)
 	}
 
-	await addSecond()
+	await addSecond(true)
 	await addSecond()
 	const accounts = await openAccounts(page)
 	await expect(

@@ -1,3 +1,5 @@
+import { deletedAccountAddMessage } from './account-switching.ts'
+
 /**
  * `?formError=` codes the server-rendered `/login` and `/verify` forms show
  * after a plain HTML form POST (ADR 0094). Codes, not server text, travel in
@@ -9,6 +11,7 @@ export type AuthFormError =
 	| 'rate_limited'
 	| 'unavailable'
 	| 'expired'
+	| 'account_deleted'
 
 /**
  * The sentence a server-rendered auth form shows for `?formError=`.
@@ -32,6 +35,8 @@ export function authFormErrorMessage(
 			return 'Sign-in is unavailable right now. Try again in a minute.'
 		case 'expired':
 			return 'Your sign-in expired. Sign in again.'
+		case 'account_deleted':
+			return deletedAccountAddMessage
 		default:
 			return null
 	}

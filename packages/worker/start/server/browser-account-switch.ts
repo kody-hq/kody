@@ -69,7 +69,12 @@ export const startAddAccount = createServerFn({ method: 'POST' })
 				data.index,
 			),
 		])
-		return { location: '/login?intent=add-account' }
+		return {
+			location:
+				data.index === undefined
+					? '/login?intent=add-account'
+					: `/login?intent=add-account&index=${data.index}`,
+		}
 	})
 
 export const cancelAddAccount = createServerFn({ method: 'POST' }).handler(
