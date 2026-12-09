@@ -2,7 +2,12 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { createCookie } from 'remix/cookie'
 import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { createAuthCookie, isSecureRequest } from '#app/auth-session.ts'
+import { isSecureRequest } from '#app/auth-session.ts'
+import {
+	BrowserAccountAddError,
+	issueBrowserSession,
+} from '#app/browser-account-switch.ts'
+import { clearAddAccountIntent } from '#app/account-switch-cookies.ts'
 import { buildAccountDeviceSignInApprovedEmail } from '#app/email/messages.ts'
 import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
 import { buildQrCodePath } from '#app/package-app-device-sign-in.ts'
@@ -487,10 +492,20 @@ export async function handleAccountDeviceSignInDocument(input: {
 	if (!user || user.deleted_at) return fail('approver_unavailable')
 	const stableUserId = personIdFromStored(user.stable_user_id)
 	const secure = isSecureRequest(request)
-	const sessionCookie = await createAuthCookie(
-		{ stableUserId, email: user.email, rememberMe: details.rememberMe },
-		secure,
-	)
+	let sessionCookies: Array<string>
+	try {
+		sessionCookies = await issueBrowserSession(request, env, {
+			stableUserId,
+			email: user.email,
+			rememberMe: details.rememberMe,
+		})
+	} catch (error) {
+		if (!(error instanceof BrowserAccountAddError)) throw error
+		return seeOther('/account', [
+			await serializeDeviceCookie({ env, secure, deviceCode: null }),
+			await clearAddAccountIntent(request, env.COOKIE_SECRET),
+		])
+	}
 	await touchLastActiveAt(env.APP_DB, { stableUserId })
 	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
@@ -505,7 +520,7 @@ export async function handleAccountDeviceSignInDocument(input: {
 		resolvePostAuthLandingPath(details.redirectTo) ?? '/account',
 		[
 			await serializeDeviceCookie({ env, secure, deviceCode: null }),
-			sessionCookie,
+			...sessionCookies,
 		],
 	)
 }

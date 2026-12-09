@@ -171,6 +171,7 @@ export async function loginDocumentPost({ request }: { request: Request }) {
 			email: formString(form, 'email'),
 			password: formString(form, 'password'),
 			mode: 'login',
+			addAccount: url.searchParams.get('intent') === 'add-account',
 			rememberMe: form.get('rememberMe') === 'on',
 			...protectionFields(form),
 		},

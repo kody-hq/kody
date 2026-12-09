@@ -24,6 +24,7 @@ import {
 	setAuthSessionSecret,
 } from '#app/auth-session.ts'
 import { readLiveAuthSession } from '#app/request-auth-cache.ts'
+import { browserAccountSwitchingEnabled } from '#app/browser-account-switch.ts'
 import {
 	createVerifySessionCookie,
 	setVerifySessionSecret,
@@ -1213,6 +1214,7 @@ export async function loadOAuthAuthorizeData(
 			orgs,
 			selectedOrgSlug,
 			requiredOrgSlug,
+			expectedActor: authorizeSession.stableUserId ?? '',
 		},
 		setCookies: [...clearResetVerificationCookie, sessionSetCookie],
 	}
@@ -1810,6 +1812,21 @@ export async function decideOAuthAuthorization({
 	}
 
 	if (!formData) return decisionError('Invalid form data')
+	const authorizeSession = await resolveAuthorizeSession(request, env)
+	const expectedActor = formData.get('expectedActor')
+	if (
+		(expectedActor !== null ||
+			(/(?:^|;\s*)(?:__Host-)?kody_accounts=/.test(
+				request.headers.get('Cookie') ?? '',
+			) &&
+				(await browserAccountSwitchingEnabled(env)))) &&
+		expectedActor !== (authorizeSession.stableUserId ?? '')
+	) {
+		return decisionError(
+			'Your browser account changed. Reload and review access again.',
+			409,
+		)
+	}
 
 	if (
 		isOAuthAuthorizeClobberedResubmit({
@@ -1889,7 +1906,6 @@ export async function decideOAuthAuthorization({
 	const email = String(formData.get('email') ?? '').trim()
 	const password = String(formData.get('password') ?? '')
 	const normalizedEmail = email.toLowerCase()
-	const authorizeSession = await resolveAuthorizeSession(request, env)
 	let setCookie = authorizeSession.setCookie
 	const sessionEmail = oidcGate.treatAsSignedOut ? null : authorizeSession.email
 	const session = oidcGate.treatAsSignedOut ? null : authorizeSession.session

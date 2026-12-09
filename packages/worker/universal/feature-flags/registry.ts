@@ -89,6 +89,12 @@ export type FeatureFlagDefinition = FeatureFlagLifecycle & {
 
 export const featureFlagDefinitions = [
 	{
+		key: 'browser-account-switching',
+		removeWhen: 'Browser account switching is available to everyone.',
+		defaultEnabled: false,
+		description: 'Keep multiple signed-in accounts in the same web browser.',
+	},
+	{
 		key: 'run-worker-logs',
 		removeWhen:
 			'Scoped Worker hop diagnostics are available to all org members.',

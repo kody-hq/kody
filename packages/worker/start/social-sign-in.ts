@@ -68,6 +68,7 @@ export function useSocialSignIn() {
 			redirectTo: string | null,
 			protection: PublicFormProtectionFields = emptyPublicFormProtection(),
 			signal?: AbortSignal,
+			addAccount?: boolean,
 		): Promise<string | null> {
 			const payload = await send({
 				data: {
@@ -76,7 +77,7 @@ export function useSocialSignIn() {
 						buildProviderStartPath(providerId, redirectTo),
 						'http://localhost',
 					).search,
-					body: { ...protection },
+					body: { ...protection, ...(addAccount ? { addAccount } : {}) },
 				},
 				signal,
 			})

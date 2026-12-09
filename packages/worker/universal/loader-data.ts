@@ -3428,6 +3428,7 @@ export type OAuthAuthorizeLoaderData =
 			emailVerified: boolean | null
 			/** When true, authorize UI must collect credentials (prompt=login / max_age). */
 			requireCredentials: boolean
+			expectedActor?: string
 			orgs: Array<OAuthAuthorizeConsentOrg>
 			/** From `?org=`, the sole accessible org, or null when multi and unspecified. */
 			selectedOrgSlug: string | null

@@ -54,6 +54,13 @@ import { ProviderIcon } from '../components/provider-icons.tsx'
 import { SiteLink } from '../components/site-link.tsx'
 import { useHydrated } from '../components/use-hydrated.ts'
 import { useSocialSignIn, type PublicAuthConfig } from '../social-sign-in.ts'
+import type { AccountPickerData } from '#universal/account-switching.ts'
+import { cancelAddAccount } from '#start/server/browser-account-switch'
+import {
+	ContinueBrowserAccounts,
+	PickerButton,
+} from '../components/account-picker.tsx'
+import { navigateAfterAccountChange } from '../account-change.ts'
 import { useUsernameAvailability } from '../components/username-choice-field.tsx'
 import { AuthForm, formMessageCss } from './login-sections.tsx'
 /**
@@ -73,12 +80,21 @@ export function LoginPage({
 	mode,
 	currentHref,
 	authConfig,
+	adding = false,
+	continueAccounts = null,
 }: {
 	mode: 'login' | 'signup'
 	currentHref: string
 	authConfig: PublicAuthConfig
+	adding?: boolean
+	continueAccounts?: AccountPickerData | null
 }) {
 	const startSocialSignIn = useSocialSignIn()
+	const cancelAdd = useServerFn(cancelAddAccount)
+	const leaveAdd = async () => {
+		const result = await cancelAdd()
+		window.location.assign(result.location)
+	}
 	const authenticateWebsite = useServerFn(authenticateWebsiteFn)
 	const webauthnAuthenticationOptions = useServerFn(
 		webauthnAuthenticationOptionsFn,
@@ -233,6 +249,7 @@ export function LoginPage({
 					password,
 					mode,
 					rememberMe,
+					...(adding ? { addAccount: true } : {}),
 					...protection,
 					...(mode === 'signup'
 						? {
@@ -274,7 +291,11 @@ export function LoginPage({
 			}
 
 			if (typeof window !== 'undefined') {
-				window.location.assign(
+				const navigate =
+					adding && payload?.requiresTwoFactor !== true
+						? navigateAfterAccountChange
+						: (location: string) => window.location.assign(location)
+				navigate(
 					resolvePasswordAuthRedirect({
 						mode,
 						requiresTwoFactor: payload?.requiresTwoFactor === true,
@@ -304,6 +325,7 @@ export function LoginPage({
 				redirectTo,
 				protection,
 				lifecycle.current?.signal,
+				adding,
 			)
 			if (errorMessage) {
 				setSubmitError(errorMessage)
@@ -339,6 +361,7 @@ export function LoginPage({
 					optionsJSON: optionsPayload.options,
 				})
 			} catch {
+				if (adding) await leaveAdd()
 				sendFormEvent({ type: 'CANCEL', data: {} })
 				return
 			}
@@ -358,6 +381,7 @@ export function LoginPage({
 				data: {
 					response: authenticationResponse,
 					rememberMe,
+					...(adding ? { addAccount: true } : {}),
 					...protection,
 				},
 			})
@@ -372,7 +396,10 @@ export function LoginPage({
 				return
 			}
 
-			window.location.assign(
+			const navigate = adding
+				? navigateAfterAccountChange
+				: (location: string) => window.location.assign(location)
+			navigate(
 				resolvePasswordAuthRedirect({
 					mode: 'login',
 					requiresTwoFactor: verificationPayload.requiresTwoFactor === true,
@@ -408,7 +435,11 @@ export function LoginPage({
 			: null
 	const isSignup = mode === 'signup'
 	const isSubmitting = status === 'submitting'
-	const title = isSignup ? 'Create your account' : 'Welcome back'
+	const title = adding
+		? 'Add account'
+		: isSignup
+			? 'Create your account'
+			: 'Welcome back'
 	const description = isSignup
 		? 'Create an account and start building automations you own.'
 		: 'Sign in to pick up where you left off.'
@@ -441,6 +472,9 @@ export function LoginPage({
 				</>
 			) : null}
 
+			{continueAccounts ? (
+				<ContinueBrowserAccounts picker={continueAccounts} />
+			) : null}
 			<AuthForm
 				handleId={handleId}
 				turnstileSiteKey={turnstileSiteKey}
@@ -537,7 +571,20 @@ export function LoginPage({
 				style={{ '--rise': '5' } as CSSProperties}
 				css={authFootCss}
 			>
-				{isSignup ? (
+				{adding ? (
+					<>
+						<SiteLink
+							href={
+								isSignup
+									? '/login?intent=add-account'
+									: '/signup?intent=add-account'
+							}
+						>
+							{isSignup ? 'Sign in' : 'Create an account'}
+						</SiteLink>
+						<PickerButton onClick={() => void leaveAdd()}>Cancel</PickerButton>
+					</>
+				) : isSignup ? (
 					<p>
 						Already have an account?{' '}
 						<SiteLink href={buildAuthPath('login', redirectTo)}>

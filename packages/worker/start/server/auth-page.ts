@@ -2,14 +2,17 @@ import { createServerFn } from '@tanstack/react-start'
 import { redirect } from '@tanstack/react-router'
 
 export const loadAuthPage = createServerFn({ method: 'GET' })
-	.validator((input: { redirectTo?: string | null }) => {
+	.validator((input: { redirectTo?: string | null; addAccount?: boolean }) => {
 		if (
 			!input ||
 			typeof input !== 'object' ||
 			(input.redirectTo != null && typeof input.redirectTo !== 'string')
 		)
 			throw new Error('Invalid auth return destination')
-		return { redirectTo: input.redirectTo ?? null }
+		return {
+			redirectTo: input.redirectTo ?? null,
+			addAccount: input.addAccount === true,
+		}
 	})
 	.handler(async ({ data }) => {
 		const [
@@ -33,14 +36,50 @@ export const loadAuthPage = createServerFn({ method: 'GET' })
 		])
 		const appEnv = getEnv(env)
 		setAuthSessionSecret(appEnv.COOKIE_SECRET)
-		const { user, setCookie } = await loadSessionViewer(getRequest(), appEnv)
-		if (setCookie) setResponseHeader('Set-Cookie', setCookie)
-		if (user)
+		const request = getRequest()
+		const { user, setCookie } = await loadSessionViewer(request, appEnv)
+		let cookies = setCookie ? [setCookie] : []
+		let adding = false
+		if (data.addAccount) {
+			const { browserAccountAddState } =
+				await import('#app/browser-account-switch.ts')
+			adding = (await browserAccountAddState(request, appEnv)) === 'valid'
+			if (!adding) {
+				const { clearAddAccountIntent } =
+					await import('#app/account-switch-cookies.ts')
+				cookies = [
+					...cookies,
+					await clearAddAccountIntent(request, appEnv.COOKIE_SECRET),
+				]
+			}
+		}
+		if (cookies.length) setResponseHeader('Set-Cookie', cookies)
+		if (user && !adding)
 			throw redirect({
 				href: normalizeRedirectTo(data.redirectTo) ?? '/account',
 				statusCode: 302,
 			})
+		let continueAccounts:
+			| import('#universal/account-switching.ts').AccountPickerData
+			| null = null
+		if (
+			!user &&
+			/(?:^|;\s*)(?:__Host-)?kody_accounts=/.test(
+				request.headers.get('Cookie') ?? '',
+			)
+		) {
+			const { browserAccountSwitchingEnabled, loadBrowserAccountPicker } =
+				await import('#app/browser-account-switch.ts')
+			if (await browserAccountSwitchingEnabled(appEnv)) {
+				continueAccounts = await loadBrowserAccountPicker(request, appEnv)
+				continueAccounts.rows = continueAccounts.rows.filter(
+					(row) => row.status === 'ready',
+				)
+			}
+		}
 		return {
+			adding,
+			continueAccounts,
 			authConfig: {
 				ok: true as const,
 				turnstileSiteKey: getTurnstileSiteKey(appEnv),

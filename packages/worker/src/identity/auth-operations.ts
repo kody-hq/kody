@@ -10,11 +10,11 @@ import {
 	startAccountRecovery,
 } from './account-recovery-operations.ts'
 import { enum_, object, parseSafe, string } from 'remix/data-schema'
+import { destroyAuthCookie, isSecureRequest } from '#app/auth-session.ts'
 import {
-	createAuthCookie,
-	destroyAuthCookie,
-	isSecureRequest,
-} from '#app/auth-session.ts'
+	issueBrowserSession,
+	withBrowserAccountAdd,
+} from '#app/browser-account-switch.ts'
 import { isTwoFactorEnabled } from '#worker/identity/two-factor.ts'
 import {
 	createVerifySessionCookie,
@@ -136,16 +136,32 @@ function signupAcceptedBody(mode: AuthMode) {
 	}
 }
 
-export async function authenticateWebsite({
+export function authenticateWebsite(input: {
+	env: Env
+	request: Request
+	url: URL
+	body: Record<string, unknown>
+}) {
+	return withBrowserAccountAdd(
+		input.request,
+		input.env,
+		input.body.addAccount === 'true' || input.body.addAccount === true,
+		(adding) => runWebsiteAuthentication({ ...input, adding }),
+	)
+}
+
+async function runWebsiteAuthentication({
 	env,
 	request,
 	url,
 	body,
+	adding,
 }: {
 	env: Env
 	request: Request
 	url: URL
 	body: Record<string, unknown>
+	adding: boolean
 }) {
 	const db = createDb(env.APP_DB)
 
@@ -779,14 +795,11 @@ export async function authenticateWebsite({
 		}
 
 		const secure = isSecureRequest(request)
-		const cookie = await createAuthCookie(
-			{
-				stableUserId: record.stableUserId,
-				email: normalizedEmail,
-				rememberMe: false,
-			},
-			secure,
-		)
+		const cookies = await issueBrowserSession(request, env, {
+			stableUserId: record.stableUserId,
+			email: normalizedEmail,
+			rememberMe: false,
+		})
 		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
@@ -801,7 +814,7 @@ export async function authenticateWebsite({
 			userId: record.stableUserId,
 		})
 		const headers = new Headers()
-		headers.append('Set-Cookie', cookie)
+		for (const cookie of cookies) headers.append('Set-Cookie', cookie)
 		headers.append(
 			'Set-Cookie',
 			serializeReferralCookie({ code: null, secure }),
@@ -844,6 +857,7 @@ export async function authenticateWebsite({
 				account: restorable,
 				proof: 'password',
 				rememberMe,
+				...(adding ? { addAccount: true as const } : {}),
 			})) {
 				headers.append('Set-Cookie', cookie)
 			}
@@ -909,7 +923,7 @@ export async function authenticateWebsite({
 		headers.append('Set-Cookie', verifyCookie)
 		// A pre-existing session must not stay usable while the second
 		// factor is still pending for this new login.
-		headers.append('Set-Cookie', await destroyAuthCookie(secure))
+		if (!adding) headers.append('Set-Cookie', await destroyAuthCookie(secure))
 		return authOperationResult(
 			{ ok: true, mode: normalizedMode, requiresTwoFactor: true },
 			{ headers },
@@ -917,14 +931,11 @@ export async function authenticateWebsite({
 	}
 
 	const stableUserId = personIdFromStored(liveUserRecord.stable_user_id)
-	const cookie = await createAuthCookie(
-		{
-			stableUserId,
-			email: normalizedEmail,
-			rememberMe,
-		},
-		isSecureRequest(request),
-	)
+	const cookies = await issueBrowserSession(request, env, {
+		stableUserId,
+		email: normalizedEmail,
+		rememberMe,
+	})
 	await touchLastActiveAt(env.APP_DB, {
 		stableUserId,
 	})
@@ -941,12 +952,7 @@ export async function authenticateWebsite({
 		ip: requestIp,
 		path: url.pathname,
 	})
-	return authOperationResult(
-		{ ok: true, mode: normalizedMode },
-		{
-			headers: {
-				'Set-Cookie': cookie,
-			},
-		},
-	)
+	const headers = new Headers()
+	for (const cookie of cookies) headers.append('Set-Cookie', cookie)
+	return authOperationResult({ ok: true, mode: normalizedMode }, { headers })
 }

@@ -1,4 +1,13 @@
-import { setAuthSessionSecret } from '#app/auth-session.ts'
+import {
+	createAuthCookie,
+	readParsedAuthSession,
+	setAuthSessionSecret,
+} from '#app/auth-session.ts'
+import {
+	readBackgroundAccounts,
+	writeAddAccountIntent,
+} from '#app/account-switch-cookies.ts'
+import { startWebsiteOAuth } from '#worker/identity/oauth-start-operation.ts'
 import { setOauthPendingSignupSecret } from '#app/oauth-pending-signup.ts'
 import { rewardReferralForPaidInvoice } from '#worker/entitlements/referral-program.ts'
 import {
@@ -36,6 +45,111 @@ afterEach(() => {
 afterAll(() => {
 	msw.close()
 })
+
+test.each([false, true])(
+	'OAuth links without add intent and switches with add intent (%s)',
+	async (adding) => {
+		const { sqlite, db } = createMigratedDb()
+		const env = createEnv(db)
+		const active = await seedPerson(sqlite, 1, 'existing-account', true)
+		const target = adding
+			? await seedPerson(sqlite, 2, 'second-account', true)
+			: active
+		sqlite.exec(
+			"INSERT INTO feature_flags (key, enabled) VALUES ('browser-account-switching', 1)",
+		)
+		const url = new URL('http://example.com/auth/google')
+		const activeCookie = (
+			await createAuthCookie({ ...active, rememberMe: false }, false)
+		).split(';')[0]!
+		const activeRequest = new Request(url, {
+			headers: { Cookie: activeCookie },
+		})
+		const requestCookies = [activeCookie]
+		if (adding) {
+			requestCookies.push(
+				(
+					await writeAddAccountIntent(
+						activeRequest,
+						testCookieSecret,
+						active.stableUserId,
+					)
+				).split(';')[0]!,
+			)
+		}
+		msw.use(
+			http.post('https://oauth2.googleapis.com/token', () =>
+				HttpResponse.json({ access_token: 'test-token' }),
+			),
+			http.get('https://openidconnect.googleapis.com/v1/userinfo', () =>
+				HttpResponse.json({
+					email_verified: true,
+					sub: 'test-provider-id',
+					email: target.email,
+				}),
+			),
+		)
+		const start = await startWebsiteOAuth({
+			env,
+			provider: 'google',
+			url,
+			request: new Request(url, {
+				headers: { Cookie: requestCookies.join('; ') },
+			}),
+			body: adding ? { addAccount: true } : {},
+		})
+		expect(start.status).toBe(200)
+		if (!('authorizeUrl' in start.data))
+			throw new Error('Expected OAuth authorization URL')
+		const state = new URL(String(start.data.authorizeUrl)).searchParams.get(
+			'state',
+		)
+		const callback = await runHandler(
+			createAuthProviderCallbackHandler(env),
+			new Request(
+				`http://example.com/auth/google/callback?code=test-code&state=${state}`,
+				{
+					headers: {
+						Cookie: [
+							...requestCookies,
+							...start.headers
+								.getSetCookie()
+								.map((cookie) => cookie.split(';')[0]),
+						].join('; '),
+					},
+				},
+			),
+			{ provider: 'google' },
+		)
+		const cookies = callback.headers.getSetCookie()
+		const sessionCookie = cookies.find((cookie) =>
+			cookie.startsWith('kody_session='),
+		)
+		if (!adding) {
+			expect(sessionCookie).toBeUndefined()
+			expect(callback.headers.get('Location')).toContain('oauthLinked=google')
+			return
+		}
+		const switched = new Request(url, {
+			headers: {
+				Cookie: cookies.map((cookie) => cookie.split(';')[0]).join('; '),
+			},
+		})
+		expect((await readParsedAuthSession(switched))?.session.stableUserId).toBe(
+			target.stableUserId,
+		)
+		expect(
+			await readBackgroundAccounts(switched, testCookieSecret),
+		).toMatchObject([active])
+		expect(
+			cookies.some(
+				(cookie) =>
+					cookie.startsWith('kody_add_account=') &&
+					cookie.includes('Max-Age=0'),
+			),
+		).toBe(true)
+	},
+)
 
 // Linking a provider to an unverified account revokes its OAuth grants first.
 function createEnv(db: D1Database) {

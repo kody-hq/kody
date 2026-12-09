@@ -14,22 +14,27 @@ import {
 	switcherRowTextCss,
 	type SwitcherRow,
 } from './switcher-menu.tsx'
-import { useCallback, useRef } from 'react'
-import { useLoaderData } from '@tanstack/react-router'
+import { useCallback, useRef, useState } from 'react'
+import { useLoaderData, useRouteContext } from '@tanstack/react-router'
+import { useServerFn } from '@tanstack/react-start'
+import { AccountsPicker, PickerButton } from './account-picker.tsx'
+import { navigateAfterAccountChange } from '../account-change.ts'
+import { useShellData } from '../routes/__root.tsx'
+import { useHydrated } from './use-hydrated.ts'
+import { renderIcon, type IconName } from './icon.tsx'
 import { useCloseOnNavigation } from './close-on-navigation.ts'
 import { workspaceHomeHref } from '#client/routes/account-rail.ts'
-import type { IconName } from './icon.tsx'
 import { UserAvatar } from './user-avatar.tsx'
 import {
 	urlOrgSlug,
 	orderOrganizations,
-	orgOverviewPath,
 	orgRoleManagesBilling,
 	orgSlugFromOrgOwnedPath,
 	orgSlugFromPathname,
 	orgUsagePath,
 	organizationsWithSignupFallback,
 	type OrganizationSummary,
+	orgRoleLabel,
 } from '#universal/org-pages.ts'
 import { routes } from '#universal/routes.ts'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
@@ -43,12 +48,14 @@ import {
 import { hoverMq } from '#universal/styles/style-primitives.ts'
 function LogoutRow({ menu = false }: { menu?: boolean }) {
 	const queryClient = useQueryClient()
+	const logout = useServerFn(signOut)
+	const { actorKey } = useRouteContext({ from: '__root__' })
 	const mutation = useMutation({
-		mutationFn: () => signOut(),
-		onSuccess: async () => {
+		mutationFn: () => logout({ data: { expectedActor: actorKey } }),
+		onSuccess: async ({ location }) => {
 			await queryClient.cancelQueries()
 			queryClient.clear()
-			window.location.assign('/login')
+			navigateAfterAccountChange(location)
 		},
 	})
 	const button = (
@@ -98,27 +105,35 @@ export function PhoneAccountGroups(props: {
 	session: OrganizationSession
 	currentPathname: string
 }) {
+	const switcher = useAccountPicker()
 	const organizations = organizationsWithSignupFallback({
 		organizations: props.session.organizations,
 		username: props.session.username,
 	})
 	return (
 		<div data-testid="site-menu-account">
-			{renderManageGroup({
-				links: accountMenuManageLinks({
-					pathname: props.currentPathname,
-					organizations,
-				}),
-				currentPathname: props.currentPathname,
-				divided: false,
-			})}
-			{renderAccountGroup({
-				username: props.session.username,
-				currentPathname: props.currentPathname,
-				organizations,
-				heading: true,
-				divided: true,
-			})}
+			{switcher.open ? (
+				switcher.picker
+			) : (
+				<>
+					{renderManageGroup({
+						links: accountMenuManageLinks({
+							pathname: props.currentPathname,
+							organizations,
+						}),
+						currentPathname: props.currentPathname,
+						divided: false,
+					})}
+					{switcher.trigger}
+					{renderAccountGroup({
+						username: props.session.username,
+						currentPathname: props.currentPathname,
+						organizations,
+						heading: true,
+						divided: true,
+					})}
+				</>
+			)}
 		</div>
 	)
 }
@@ -207,7 +222,7 @@ export type AccountMenuManageLink = {
 }
 
 /**
- * The account menu's Manage links: one @slug row per workspace, the current
+ * The account menu's Organizations links: one @slug row per workspace, the current
  * one first, each opening that workspace's home. Each workspace rail lists every
  * section, so any section stays two clicks from the avatar. Unlike switcher
  * rows, which keep the current page, these always open a workspace home.
@@ -221,18 +236,7 @@ function accountMenuManageLinks(input: {
 	if (!currentSlug) return ordered.map(manageLink)
 	const current = ordered.find((org) => org.slug === currentSlug)
 	return [
-		current
-			? manageLink(current)
-			: {
-					key: `manage-${currentSlug}`,
-					// A URL org missing from a stale session list could be a renamed
-					// person's signup org, so its kind is unknown. `/-/overview`
-					// serves the signup org and redirects a team to its home.
-					href: orgOverviewPath(currentSlug),
-					label: `@${currentSlug}`,
-					detail: null,
-					icon: 'home',
-				},
+		...(current ? [manageLink(current)] : []),
 		...ordered.filter((org) => org.slug !== currentSlug).map(manageLink),
 	]
 }
@@ -242,7 +246,7 @@ function manageLink(org: OrganizationSummary): AccountMenuManageLink {
 		key: `manage-${org.slug}`,
 		href: workspaceHomeHref(org),
 		label: `@${org.slug}`,
-		detail: null,
+		detail: orgRoleLabel(org.role),
 		icon: org.personal ? 'user' : 'users',
 	}
 }
@@ -257,11 +261,11 @@ function renderManageGroup(input: {
 	return (
 		<div
 			role="group"
-			aria-label="Manage"
+			aria-label="Organizations"
 			data-testid="account-menu-manage-group"
 			css={input.divided ? switcherActionsCss : switcherAccountListCss}
 		>
-			<p css={switcherEyebrowCss}>Manage</p>
+			<p css={switcherEyebrowCss}>Organizations</p>
 			{input.links.map((link) =>
 				renderSwitcherRow(
 					{
@@ -280,6 +284,41 @@ function renderManageGroup(input: {
 			)}
 		</div>
 	)
+}
+
+function useAccountPicker(menu = false) {
+	const [open, setOpen] = useState(false)
+	const { accountSwitching } = useShellData()
+	const { actorKey } = useRouteContext({ from: '__root__' })
+	const hydrated = useHydrated()
+	const enabled = accountSwitching && hydrated && !window.kodyDesktop
+	const trigger = useRef<HTMLButtonElement>(null)
+	return {
+		open: enabled && open,
+		trigger: enabled ? (
+			<PickerButton
+				menu={menu}
+				buttonRef={trigger}
+				onClick={() => setOpen(true)}
+				testId="switch-account"
+			>
+				<span css={switcherLeadingCss}>{renderIconWell('users')}</span>
+				<span css={switcherRowLabelCss}>Switch account</span>
+				{renderIcon('chevron-right', { size: '1rem' })}
+			</PickerButton>
+		) : null,
+		picker:
+			enabled && open ? (
+				<AccountsPicker
+					expectedActor={actorKey}
+					menu={menu}
+					onBack={() => {
+						setOpen(false)
+						requestAnimationFrame(() => trigger.current?.focus())
+					}}
+				/>
+			) : null,
+	}
 }
 
 function renderAccountGroup(input: {
@@ -312,6 +351,7 @@ export function AccountMenu(props: {
 	avatarUrl: string | null
 }) {
 	const desktop = useDesktopMachine()
+	const switcher = useAccountPicker(true)
 	const menuActions = useRef<MenuActions>(null)
 	const {
 		shellLocation: { pathname },
@@ -357,41 +397,48 @@ export function AccountMenu(props: {
 					align={props.placement === 'sidebar' ? 'start' : 'end'}
 					width="16rem"
 				>
-					<div css={accountMenuIdentityCss}>
-						<span css={switcherRowLabelCss}>{name}</span>
-						{props.username ? (
-							<span css={switcherRowDetailCss}>{`@${props.username}`}</span>
-						) : null}
-					</div>
-					{desktop
-						? renderSwitcherRow(
-								{
-									key: 'this-machine',
-									href: '/account/execution-contexts',
-									label: 'This machine',
-									detail: null,
-									ariaCurrent: undefined,
-									selected: false,
-									leading: renderIconWell('server'),
-									badge: null,
-								},
-								true,
-							)
-						: null}
-					{renderManageGroup({
-						links: manageLinks,
-						currentPathname: pathname,
-						divided: false,
-						menu: true,
-					})}
-					{renderAccountGroup({
-						username: props.username,
-						currentPathname: pathname,
-						organizations,
-						heading: false,
-						divided: manageLinks.length > 0,
-						menu: true,
-					})}
+					{switcher.open ? (
+						switcher.picker
+					) : (
+						<>
+							<div css={accountMenuIdentityCss}>
+								<span css={switcherRowLabelCss}>{name}</span>
+								{props.username ? (
+									<span css={switcherRowDetailCss}>{`@${props.username}`}</span>
+								) : null}
+							</div>
+							{desktop
+								? renderSwitcherRow(
+										{
+											key: 'this-machine',
+											href: '/account/execution-contexts',
+											label: 'This machine',
+											detail: null,
+											ariaCurrent: undefined,
+											selected: false,
+											leading: renderIconWell('server'),
+											badge: null,
+										},
+										true,
+									)
+								: null}
+							{renderManageGroup({
+								links: manageLinks,
+								currentPathname: pathname,
+								divided: false,
+								menu: true,
+							})}
+							{switcher.trigger}
+							{renderAccountGroup({
+								username: props.username,
+								currentPathname: pathname,
+								organizations,
+								heading: false,
+								divided: manageLinks.length > 0,
+								menu: true,
+							})}
+						</>
+					)}
 				</SwitcherPopup>
 			</Menu>
 		</div>

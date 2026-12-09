@@ -1,0 +1,261 @@
+/** @jsxImportSource @emotion/react */
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { useServerFn } from '@tanstack/react-start'
+import { spacing } from '#universal/styles/tokens.ts'
+import type { ReactNode, Ref } from 'react'
+import {
+	loadAccountPicker,
+	signOutAllAccounts,
+	startAddAccount,
+	switchAccount,
+} from '#start/server/browser-account-switch'
+import {
+	maxBrowserAccounts,
+	type AccountPickerData,
+	type AccountPickerRow,
+} from '#universal/account-switching.ts'
+import { navigateAfterAccountChange } from '../account-change.ts'
+import { renderIcon } from './icon.tsx'
+import { MenuItem } from './menu.tsx'
+import {
+	renderIconWell,
+	switcherActionsCss,
+	switcherEyebrowCss,
+	switcherLeadingCss,
+	switcherRowCss,
+	switcherRowDetailCss,
+	switcherRowLabelCss,
+	switcherRowTextCss,
+} from './switcher-menu.tsx'
+import { UserAvatar } from './user-avatar.tsx'
+
+export function PickerButton(props: {
+	children: ReactNode
+	onClick: () => void
+	menu?: boolean
+	disabled?: boolean
+	current?: boolean
+	label?: string
+	title?: string
+	testId?: string
+	buttonRef?: Ref<HTMLButtonElement>
+}) {
+	const row = (
+		// oxlint-disable-next-line kody-custom/prefer-shared-button -- switcher row uses the shared MenuItem
+		<button
+			ref={props.buttonRef}
+			type="button"
+			css={pickerButtonCss}
+			disabled={props.disabled}
+			aria-current={props.current ? 'true' : undefined}
+			aria-label={props.label}
+			title={props.title}
+			data-testid={props.testId}
+			onClick={props.onClick}
+		>
+			{props.children}
+		</button>
+	)
+	return props.menu ? (
+		<MenuItem
+			nativeButton
+			disabled={props.disabled}
+			closeOnClick={false}
+			render={row}
+		/>
+	) : (
+		row
+	)
+}
+
+function PickerIdentity({
+	row,
+	continuing,
+}: {
+	row: AccountPickerRow
+	continuing?: boolean
+}) {
+	return (
+		<>
+			<span css={switcherLeadingCss}>
+				<UserAvatar
+					displayName={row.name}
+					avatarUrl={row.avatarUrl}
+					size={28}
+					variant="well"
+				/>
+			</span>
+			<span css={switcherRowTextCss}>
+				<span css={switcherRowLabelCss}>
+					{continuing ? `Continue as ${row.name}` : row.name}
+				</span>
+				<span css={switcherRowDetailCss}>{`@${row.username}`}</span>
+				{row.status === 'sign-in-again' ? (
+					<span css={switcherRowDetailCss}>Sign in again</span>
+				) : null}
+			</span>
+			{row.status === 'current' ? renderIcon('check', { size: '1rem' }) : null}
+		</>
+	)
+}
+
+type PickerAction =
+	| { type: 'switch'; index: number }
+	| { type: 'add'; index?: number }
+	| { type: 'sign-out' }
+
+function usePickerActions(expectedActor: string | null) {
+	const add = useServerFn(startAddAccount)
+	const activate = useServerFn(switchAccount)
+	const signOut = useServerFn(signOutAllAccounts)
+	return useMutation({
+		mutationFn: async (action: PickerAction) => {
+			switch (action.type) {
+				case 'add':
+					if (!expectedActor) throw new Error('Sign in to add an account.')
+					return add({ data: { expectedActor, index: action.index } })
+				case 'switch':
+					return activate({ data: { expectedActor, index: action.index } })
+				case 'sign-out':
+					return signOut({ data: { expectedActor } })
+			}
+		},
+		onSuccess: ({ location }, action) => {
+			if (action.type === 'add') window.location.assign(location)
+			else navigateAfterAccountChange(location)
+		},
+		onError: (error) => {
+			if (error.message.startsWith('Your browser account changed'))
+				window.location.reload()
+		},
+	})
+}
+
+export function AccountsPicker({
+	expectedActor,
+	onBack,
+	menu = false,
+}: {
+	expectedActor: string | null
+	onBack: () => void
+	menu?: boolean
+}) {
+	const load = useServerFn(loadAccountPicker)
+	const query = useQuery({
+		queryKey: ['browser-account-picker', expectedActor],
+		queryFn: () => load(),
+		gcTime: 0,
+	})
+	const actions = usePickerActions(expectedActor)
+	const rows = query.data?.rows
+	const atCapacity = (rows?.length ?? 0) >= maxBrowserAccounts
+	const error = actions.error ?? query.error
+	return (
+		<div
+			role="group"
+			aria-label="Accounts"
+			aria-busy={query.isPending || actions.isPending}
+		>
+			<PickerButton menu={menu} onClick={onBack} label="Back to your account">
+				<span css={switcherLeadingCss}>
+					{renderIcon('arrow-left', { size: '1rem' })}
+				</span>
+				<span css={switcherEyebrowCss}>Accounts</span>
+			</PickerButton>
+			<div css={{ position: 'relative', minHeight: '3rem' }}>
+				{rows?.map((row) => (
+					<PickerButton
+						menu={menu}
+						key={row.index}
+						current={row.status === 'current'}
+						disabled={actions.isPending || row.status === 'current'}
+						onClick={() =>
+							actions.mutate({
+								type: row.status === 'sign-in-again' ? 'add' : 'switch',
+								index: row.index,
+							})
+						}
+					>
+						<PickerIdentity row={row} />
+					</PickerButton>
+				))}
+				{query.isPending ? (
+					<span role="status" css={pickerStatusCss}>
+						Loading accounts…
+					</span>
+				) : null}
+			</div>
+			<div css={switcherActionsCss}>
+				<PickerButton
+					menu={menu}
+					onClick={() => actions.mutate({ type: 'add' })}
+					disabled={!rows || actions.isPending || atCapacity}
+					title={
+						atCapacity
+							? 'Sign out of an account before adding another.'
+							: undefined
+					}
+				>
+					<span css={switcherLeadingCss}>{renderIconWell('plus')}</span>
+					<span css={switcherRowTextCss}>
+						<span css={switcherRowLabelCss}>Add account</span>
+						{atCapacity ? (
+							<span css={switcherRowDetailCss}>Account limit reached</span>
+						) : null}
+					</span>
+				</PickerButton>
+				{rows && rows.length > 1 ? (
+					<PickerButton
+						menu={menu}
+						disabled={actions.isPending}
+						onClick={() => actions.mutate({ type: 'sign-out' })}
+					>
+						<span css={switcherLeadingCss}>{renderIconWell('lock')}</span>
+						<span css={switcherRowLabelCss}>Sign out of all accounts</span>
+					</PickerButton>
+				) : null}
+			</div>
+			{error ? <p role="alert">{error.message}</p> : null}
+		</div>
+	)
+}
+
+export function ContinueBrowserAccounts({
+	picker,
+}: {
+	picker: AccountPickerData
+}) {
+	const actions = usePickerActions(null)
+	if (!picker.rows.length) return null
+	return (
+		<div role="group" aria-label="Continue as" aria-busy={actions.isPending}>
+			{picker.rows.map((row) => (
+				<PickerButton
+					key={row.index}
+					disabled={actions.isPending}
+					onClick={() => actions.mutate({ type: 'switch', index: row.index })}
+				>
+					<PickerIdentity row={row} continuing />
+				</PickerButton>
+			))}
+			{actions.error ? <p role="alert">{actions.error.message}</p> : null}
+		</div>
+	)
+}
+
+const pickerButtonCss = {
+	...switcherRowCss,
+	font: 'inherit',
+	textAlign: 'start',
+	width: '100%',
+	background: 'transparent',
+	border: 0,
+	cursor: 'pointer',
+	'&:disabled': { cursor: 'default' },
+} as const
+
+const pickerStatusCss = {
+	position: 'absolute',
+	inset: 0,
+	padding: spacing.sm,
+} as const

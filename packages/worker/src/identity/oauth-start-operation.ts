@@ -1,8 +1,12 @@
 import { authOperationResult } from './auth-operation-result.ts'
 import { getCallbackRedirectUri } from './oauth-provider-redirect.ts'
 import { normalizeRedirectTo } from '#universal/safe-redirect.ts'
-import { isSecureRequest } from '#app/auth-session.ts'
+import { isSecureRequest, setAuthSessionSecret } from '#app/auth-session.ts'
 import { readLiveAuthSession } from '#app/request-auth-cache.ts'
+import {
+	browserAccountSwitchingEnabled,
+	withBrowserAccountAdd,
+} from '#app/browser-account-switch.ts'
 import { checkPublicFormProtection } from '#app/public-form-protection.ts'
 import {
 	oauthLoginErrorMessages,
@@ -19,28 +23,47 @@ import {
 	createOauthLoginStateCookie,
 } from '#app/oauth-login-state.ts'
 
-export async function startWebsiteOAuth({
+export function startWebsiteOAuth(input: {
+	env: Env
+	request: Request
+	url: URL
+	body: Record<string, unknown>
+	provider: string
+	guestClaim?: { code: string; username: string | null } | null
+}) {
+	return withBrowserAccountAdd(
+		input.request,
+		input.env,
+		input.body.addAccount === true,
+		(adding) => beginWebsiteOAuth({ ...input, adding }),
+	)
+}
+
+async function beginWebsiteOAuth({
 	env,
 	request,
 	url,
 	body,
 	provider,
 	guestClaim = null,
+	adding,
 }: {
 	env: Env
 	request: Request
 	url: URL
 	body: Record<string, unknown>
 	provider: string
+	adding: boolean
 	/** Server-side claim page starts only; the claim code is the proof. */
 	guestClaim?: { code: string; username: string | null } | null
 }) {
 	const redirectTo = guestClaim
 		? `/claim/${encodeURIComponent(guestClaim.code)}`
 		: normalizeRedirectTo(url.searchParams.get('redirectTo'))
+	setAuthSessionSecret(env.COOKIE_SECRET)
 	const session = (await readLiveAuthSession(request, env)).parsed?.session
 
-	if (!session && !guestClaim) {
+	if ((!session || adding) && !guestClaim) {
 		const protection = await checkPublicFormProtection({
 			env,
 			request,
@@ -82,6 +105,11 @@ export async function startWebsiteOAuth({
 			codeVerifier,
 			redirectTo,
 			guestClaim,
+			...(adding
+				? { addAccount: true }
+				: session || (await browserAccountSwitchingEnabled(env))
+					? { linkPersonId: session?.stableUserId ?? null }
+					: {}),
 		},
 		isSecureRequest(request),
 	)

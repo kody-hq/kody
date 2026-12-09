@@ -19,6 +19,9 @@ export const Route = createFileRoute('/login')({
 			signal: abortController.signal,
 			data: {
 				redirectTo: new URLSearchParams(location.searchStr).get('redirectTo'),
+				addAccount:
+					new URLSearchParams(location.searchStr).get('intent') ===
+					'add-account',
 			},
 		}),
 	component: AuthPage,
@@ -33,6 +36,8 @@ function AuthPage() {
 				mode="login"
 				currentHref={location.href}
 				authConfig={data.authConfig}
+				adding={data.adding}
+				continueAccounts={data.continueAccounts}
 			/>
 		</NativeAuth>
 	)

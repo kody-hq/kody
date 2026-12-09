@@ -2465,6 +2465,30 @@ test('authorize recovers when a pre-hydration submit clobbers the OAuth query', 
 	})
 })
 
+test('consent rejects a submission rendered for a different browser account', async () => {
+	const completion = completingWith('https://example.com/callback?code=test')
+	const bindings = createEnv(
+		createHelpers({ completeAuthorization: completion }),
+		await createDatabase('password123'),
+	)
+	const response = await handleAuthorizeRequest(
+		formRequest(
+			{
+				decision: 'approve',
+				expectedActor: testStableUserIdFromEmail('other@example.com'),
+			},
+			{ ...jsonAccept, Cookie: getCookiePair(await sessionCookie()) },
+		),
+		bindings,
+	)
+	expect(response.status).toBe(409)
+	await expect(response.json()).resolves.toMatchObject({
+		ok: false,
+		error: 'Your browser account changed. Reload and review access again.',
+	})
+	expect(completion).not.toHaveBeenCalled()
+})
+
 test('website authorization uses explicit protocol parameters with the original RPC session and cookies', async () => {
 	const completion = completingWith(
 		'https://example.com/callback?code=website-ok',

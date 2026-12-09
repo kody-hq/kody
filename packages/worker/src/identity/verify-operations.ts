@@ -8,11 +8,11 @@ import {
 	getRequestIp,
 	deferAuditEvent,
 } from '#worker/audit-log.ts'
+import { isSecureRequest, setAuthSessionSecret } from '#app/auth-session.ts'
 import {
-	createAuthCookie,
-	isSecureRequest,
-	setAuthSessionSecret,
-} from '#app/auth-session.ts'
+	issueBrowserSession,
+	withBrowserAccountAdd,
+} from '#app/browser-account-switch.ts'
 import {
 	twoFactorVerificationType,
 	verifyTwoFactorCode,
@@ -35,7 +35,32 @@ const verifyRequestSchema = object({
 	code: string(),
 })
 
-export async function verifyWebsiteTwoFactor({
+export async function verifyWebsiteTwoFactor(input: {
+	env: Env
+	request: Request
+	url: URL
+	body: Record<string, unknown>
+}) {
+	setVerifySessionSecret(input.env.COOKIE_SECRET)
+	const pending = await readVerifySession(input.request)
+	return withBrowserAccountAdd(
+		input.request,
+		input.env,
+		pending?.addAccount === true,
+		async (adding) => {
+			const result = await finishWebsiteTwoFactor(input)
+			if (adding && result.status >= 400) {
+				result.headers.append(
+					'Set-Cookie',
+					await destroyVerifySessionCookie(isSecureRequest(input.request)),
+				)
+			}
+			return result
+		},
+	)
+}
+
+async function finishWebsiteTwoFactor({
 	env,
 	request,
 	url,
@@ -160,17 +185,12 @@ export async function verifyWebsiteTwoFactor({
 		'Cache-Control': 'no-store',
 		'Content-Type': 'application/json; charset=utf-8',
 	})
-	headers.append(
-		'Set-Cookie',
-		await createAuthCookie(
-			{
-				stableUserId: pendingSession.stableUserId,
-				email: pendingSession.email,
-				rememberMe: pendingSession.rememberMe,
-			},
-			secure,
-		),
-	)
+	for (const cookie of await issueBrowserSession(request, env, {
+		stableUserId: pendingSession.stableUserId,
+		email: pendingSession.email,
+		rememberMe: pendingSession.rememberMe,
+	}))
+		headers.append('Set-Cookie', cookie)
 	headers.append('Set-Cookie', await destroyVerifySessionCookie(secure))
 
 	await touchLastActiveAt(env.APP_DB, {

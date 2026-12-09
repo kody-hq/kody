@@ -59,7 +59,9 @@ function getSessionCookie() {
 	return session.current.cookie
 }
 
-function isStoredAuthSession(value: unknown): value is StoredAuthSession {
+export function isStoredAuthSession(
+	value: unknown,
+): value is StoredAuthSession {
 	if (!value || typeof value !== 'object') return false
 	const record = value as Record<string, unknown>
 	return (
@@ -220,6 +222,19 @@ export async function destroyAuthCookie(secure: boolean) {
 	})
 }
 
+export async function restoreAuthCookie(
+	session: AuthSession & { issuedAt: number },
+	secure: boolean,
+	now = Date.now(),
+) {
+	const maxAge = Math.floor((getAuthSessionExpiresAtMs(session) - now) / 1000)
+	if (maxAge <= 0) return destroyAuthCookie(secure)
+	return getSessionCookie().serialize(
+		JSON.stringify(createStoredAuthSession(session, session.issuedAt)),
+		{ secure, maxAge },
+	)
+}
+
 export type ParsedAuthSession = {
 	session: AuthSession
 	issuedAt: number | undefined
@@ -244,9 +259,11 @@ export async function readParsedAuthSession(
 		const parsed = JSON.parse(stored)
 		if (!isStoredAuthSession(parsed)) return null
 		const session = normalizeAuthSession(parsed)
-		const setCookie = shouldRenewRememberedSession(parsed, now)
-			? await createAuthCookie(session, isSecureRequest(request), now)
-			: null
+		const setCookie =
+			!/(?:^|;\s*)(?:__Host-)?kody_add_account=/.test(cookieHeader) &&
+			shouldRenewRememberedSession(parsed, now)
+				? await createAuthCookie(session, isSecureRequest(request), now)
+				: null
 		return {
 			session,
 			issuedAt: parsed.issuedAt,
