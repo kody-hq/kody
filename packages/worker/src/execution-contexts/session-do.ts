@@ -3178,7 +3178,12 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				ok: false
 				code: 'revoked' | 'bad_signature' | 'clock_skew' | 'replay'
 		  }
-		| { ok: false; code: 'lease_ended'; owner?: HopDiagnosticOwner }
+		| {
+				ok: false
+				code: 'lease_ended'
+				normalCompletion: boolean
+				owner?: HopDiagnosticOwner
+		  }
 	> {
 		const startedAt = Date.now()
 		const snapshot = this.#snapshot()
@@ -3209,13 +3214,16 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			return { ok: false, code: 'replay' }
 		}
 		const run = this.#run(input.runId)
-		if (!run) return { ok: false, code: 'lease_ended' }
+		if (!run) return { ok: false, code: 'lease_ended', normalCompletion: false }
 		if (run.state !== 'committed' || now > run.deadline) {
-			if (run.started_at === null) return { ok: false, code: 'lease_ended' }
+			if (run.started_at === null) {
+				return { ok: false, code: 'lease_ended', normalCompletion: false }
+			}
 			const lease = JSON.parse(run.lease_json) as ExecutionContextLease
 			return {
 				ok: false,
 				code: 'lease_ended',
+				normalCompletion: run.state === 'succeeded' || run.state === 'failed',
 				owner: {
 					runId: lease.runId,
 					orgId: lease.orgId,

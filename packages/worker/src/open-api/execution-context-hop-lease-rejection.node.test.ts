@@ -19,7 +19,10 @@ import {
 	hopDiagnosticEventType,
 	runIdFromHopDiagnosticId,
 } from '#worker/execution-contexts/hop-diagnostic.ts'
-import { consoleInfo } from '#worker/test-support/console-spies.ts'
+import {
+	consoleInfo,
+	silenceExpectedConsoleWarns,
+} from '#worker/test-support/console-spies.ts'
 import { createOpenApiTestHarness } from '#worker/test-support/open-api-http.ts'
 import type { ExecutionContextLease } from '#worker/execution-contexts/session-do.ts'
 
@@ -237,7 +240,11 @@ test('explicit session verdict rejection returns an actionable 401 ApiError and 
 		'replay',
 	] as const) {
 		vi.clearAllMocks()
-		mocks.authorizeRunCall.mockResolvedValueOnce({ ok: false, code })
+		mocks.authorizeRunCall.mockResolvedValueOnce({
+			ok: false,
+			code,
+			...(code === 'lease_ended' ? { normalCompletion: false } : {}),
+		})
 
 		const error = await authenticateApiRequest({
 			...authBase,
@@ -286,6 +293,7 @@ test('missing hop signature or disallowed route returns 401 without consuming Se
 })
 
 test('a successful authenticated hop returns its correlation id and emits one bound diagnostic', async () => {
+	silenceExpectedConsoleWarns(['kody-first-capability-dispatch-slow'])
 	const api = await createOpenApiTestHarness()
 	const lease = {
 		runId: 'run_success',
@@ -349,47 +357,61 @@ test('a successful authenticated hop returns its correlation id and emits one bo
 	])
 })
 
-test('the response and diagnostic for a signed ended lease use only server-resolved ownership', async () => {
-	const owner = {
-		runId: 'run_bound',
-		orgId: 'org_bound',
-		requesterId: 'person_bound',
-	}
-	mocks.authorizeRunCall.mockResolvedValueOnce({
-		ok: false,
-		code: 'lease_ended',
-		owner,
-	})
-	const pending: Array<Promise<unknown>> = []
-	const response = await handleOpenApiRequest({
-		...authBase,
-		env: {
-			...env,
-			COOKIE_SECRET: 'local signing fixture, not a deployed credential',
-		},
-		request: signedHopRequest({ runId: owner.runId }),
-		waitUntil: (promise) => pending.push(promise),
-	})
-	await Promise.all(pending)
-	expect(response.status).toBe(401)
-	const hopId = response.headers.get(hopDiagnosticHeader)
-	expect(hopId && runIdFromHopDiagnosticId(hopId)).toBe(owner.runId)
-	const event = consoleInfo.mock.calls
-		.map(([value]) => value)
-		.find((value) => value?.diagnosticType === hopDiagnosticEventType)
-	expect(event).toEqual({
-		diagnosticType: hopDiagnosticEventType,
-		diagnosticRunId: owner.runId,
-		diagnosticOrgId: owner.orgId,
-		diagnosticRequesterId: owner.requesterId,
-		diagnosticProof: expect.any(String),
-		hop_id: hopId,
-		at: expect.any(String),
-		status_code: 401,
-		lease_rejection: 'lease_ended',
-	})
-	expect(mocks.captureException).toHaveBeenCalledOnce()
-})
+test.each([false, true])(
+	'an ended lease keeps its response and diagnostic (normal completion: %s)',
+	async (normalCompletion) => {
+		const owner = {
+			runId: 'run_bound',
+			orgId: 'org_bound',
+			requesterId: 'person_bound',
+		}
+		mocks.authorizeRunCall.mockResolvedValueOnce({
+			ok: false,
+			code: 'lease_ended',
+			normalCompletion,
+			owner,
+		})
+		const pending: Array<Promise<unknown>> = []
+		const response = await handleOpenApiRequest({
+			...authBase,
+			env: {
+				...env,
+				COOKIE_SECRET: 'local signing fixture, not a deployed credential',
+			},
+			request: signedHopRequest({ runId: owner.runId }),
+			waitUntil: (promise) => pending.push(promise),
+		})
+		await Promise.all(pending)
+		expect(response.status).toBe(401)
+		expect(await response.json()).toMatchObject({
+			error: {
+				code: 'execution_context_lease_invalid',
+				message: expect.stringContaining(
+					'Retry the run if it ended unexpectedly.',
+				),
+			},
+		})
+		const hopId = response.headers.get(hopDiagnosticHeader)
+		expect(hopId && runIdFromHopDiagnosticId(hopId)).toBe(owner.runId)
+		const event = consoleInfo.mock.calls
+			.map(([value]) => value)
+			.find((value) => value?.diagnosticType === hopDiagnosticEventType)
+		expect(event).toEqual({
+			diagnosticType: hopDiagnosticEventType,
+			diagnosticRunId: owner.runId,
+			diagnosticOrgId: owner.orgId,
+			diagnosticRequesterId: owner.requesterId,
+			diagnosticProof: expect.any(String),
+			hop_id: hopId,
+			at: expect.any(String),
+			status_code: 401,
+			lease_rejection: 'lease_ended',
+		})
+		expect(mocks.captureException).toHaveBeenCalledTimes(
+			normalCompletion ? 0 : 1,
+		)
+	},
+)
 
 test('a spoofed run header without an authenticated binding earns no diagnostic', async () => {
 	const response = await handleOpenApiRequest({
@@ -410,6 +432,7 @@ test('a lease verdict for another run cannot be used to correlate a hop', async 
 	mocks.authorizeRunCall.mockResolvedValueOnce({
 		ok: false,
 		code: 'lease_ended',
+		normalCompletion: false,
 		owner: {
 			runId: 'run_bound',
 			orgId: 'org_bound',

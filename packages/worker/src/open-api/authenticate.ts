@@ -663,13 +663,15 @@ async function authenticateWithExecutionContextLease(input: {
 			})
 		}
 		const message = leaseRejectionMessage(verdict.code)
-		reportExecutionContextHopLeaseRejection({
-			reason: verdict.code,
-			message,
-			runId: input.runId,
-			ecid: signature.ec,
-			path: url.pathname,
-		})
+		if (verdict.code !== 'lease_ended' || !verdict.normalCompletion) {
+			reportExecutionContextHopLeaseRejection({
+				reason: verdict.code,
+				message,
+				runId: input.runId,
+				ecid: signature.ec,
+				path: url.pathname,
+			})
+		}
 		throw leaseDenied(message)
 	}
 	const { lease } = verdict
