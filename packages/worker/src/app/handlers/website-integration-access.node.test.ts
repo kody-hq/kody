@@ -1075,6 +1075,36 @@ test('editing a selected OAuth app to match another app writes only the selected
 	).toBe('replacement-second-secret')
 })
 
+test('adding another account with different credentials leaves the in-use OAuth app unchanged', async () => {
+	const { appRows, connect, save, secretFor } = await setupStoredSecret()
+	expect(await connect({ appSlug: 'github' })).toMatchObject({ ok: true })
+	const before = await appRows()
+	const setupFields = {
+		...githubAppWithoutSecret,
+		provider: 'github-another',
+		appSlug: 'github',
+		clientId: 'another-client',
+	}
+	expect(await save(setupFields)).toMatchObject({
+		ok: false,
+		error: expect.stringContaining('Nothing was changed.'),
+	})
+	expect(await appRows()).toEqual(before)
+	expect(
+		await save({ ...setupFields, clientSecret: 'another-secret' }),
+	).toMatchObject({
+		ok: true,
+		app: { slug: 'github-another', clientId: 'another-client' },
+	})
+	expect(
+		await connect({ ...setupFields, appSlug: 'github-another' }),
+	).toMatchObject({ ok: true, integrationName: 'github-another' })
+	expect((await appRows()).results).toEqual(
+		expect.arrayContaining(before.results),
+	)
+	expect(await secretFor(githubApp.tokenUrl)).toBe(githubApp.clientSecret)
+})
+
 test('the OAuth callback attaches to the selected app even when another app has the same effective exchange style', async () => {
 	const { db, env, teamId, teamOwner } = await setup()
 	expect(

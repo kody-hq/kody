@@ -1434,6 +1434,14 @@ async function resolveOrCreateOauthApp(input: {
 		})
 		return { appSlug: slug }
 	}
+	const create = async () =>
+		save(
+			await allocateAppSlug({
+				db,
+				userId: input.userId,
+				preferredSlug: input.config.name,
+			}),
+		)
 	if (input.appSlug && !input.connecting) {
 		const app = await getOauthAppBySlug({
 			db,
@@ -1444,16 +1452,23 @@ async function resolveOrCreateOauthApp(input: {
 			throw new Error(
 				'The selected OAuth app no longer exists. Nothing was changed.',
 			)
-		return save(app.slug, app)
-	}
-	const create = async () =>
-		save(
-			await allocateAppSlug({
+		if (
+			oauthClientSecretBindingChanged(app, buildRow(app.slug, app)) &&
+			(await countConnectionsForApp({
 				db,
 				userId: input.userId,
-				preferredSlug: input.config.name,
-			}),
-		)
+				appSlug: app.slug,
+			})) > 0
+		) {
+			if (
+				!clientSecret &&
+				(app.hasClientSecret || input.config.flow === 'confidential')
+			)
+				throw new Error(oauthClientSecretReentryMessage)
+			return create()
+		}
+		return save(app.slug, app)
+	}
 	if (input.newApp) return create()
 
 	const match = (appSlug?: string | null) =>
