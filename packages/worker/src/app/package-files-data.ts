@@ -323,7 +323,7 @@ async function resolvePublicTreeCommit(input: {
 	if (/^[0-9a-f]{7,40}$/i.test(ref)) {
 		return { commit: ref, defaultBranch }
 	}
-	if (headLookupFailed && input.allowNamedRefFallback && input.sourceRepoId) {
+	if (input.allowNamedRefFallback && input.sourceRepoId) {
 		try {
 			const commit = await resolveArtifactSourceNamedRef(
 				input.env,
@@ -473,16 +473,16 @@ async function loadCommunityListingPublicTree(input: {
 			defaultBranch = head.branch?.trim() || fallbackDefaultBranchName
 		} catch (error) {
 			reportHandledError('resolve-public-tree-commit-head-read', error)
-			if (input.allowNamedRefFallback && !isAlias && ref !== defaultBranch) {
-				try {
-					namedCommit = await resolveArtifactSourceNamedRef(
-						input.env,
-						source.repo_id,
-						ref,
-					)
-				} catch (error) {
-					reportHandledError('resolve-public-tree-commit-named-ref-read', error)
-				}
+		}
+		if (input.allowNamedRefFallback && !isAlias && ref !== defaultBranch) {
+			try {
+				namedCommit = await resolveArtifactSourceNamedRef(
+					input.env,
+					source.repo_id,
+					ref,
+				)
+			} catch (error) {
+				reportHandledError('resolve-public-tree-commit-named-ref-read', error)
 			}
 		}
 	}
