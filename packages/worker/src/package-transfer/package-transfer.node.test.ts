@@ -400,6 +400,9 @@ test('package transfer apply keeps the id, forwards the old name, and leaves sec
 test('moving a listed package preserves fork lineage and resolves the former name for forks', async () => {
 	const { db, sqlite } = await seed()
 	sqlite
+		.prepare('UPDATE saved_packages SET is_private = 0 WHERE id = ?')
+		.run(pkgA)
+	sqlite
 		.prepare(
 			`INSERT INTO community_listings (id, owner_user_id, package_id, source_id, kody_id, name, description, license, pinned_commit, created_at, updated_at, published_at)
 		 VALUES ('listing-alpha', ?, ?, 'src-alpha', 'alpha', '@bradhave/alpha', '', 'MIT', 'commit-1', ?, ?, ?)`,
