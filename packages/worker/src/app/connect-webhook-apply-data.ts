@@ -60,7 +60,6 @@ async function loadAuthorizedApprovalView(input: {
 	} catch (error) {
 		if (
 			error instanceof AuthorizationError &&
-			error.code === 'missing_permission' &&
 			error.permission === 'package:write'
 		) {
 			return { ok: false, error: unavailableApprovalLinkMessage }

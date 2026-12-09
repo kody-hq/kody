@@ -426,7 +426,7 @@ function describeResource(
 		resource.type === 'credential'
 			? (permission.split(':')[0] ?? 'credential')
 			: resource.type.replaceAll('_', ' ')
-	if (access && canNameResource(access, resource)) {
+	if (access && canNameResource(access, resource, permission)) {
 		return `${noun} ${resource.label ?? `"${resource.id}"`}`
 	}
 	if (resource.label || !resource.id) {
@@ -440,19 +440,26 @@ function capitalize(text: string) {
 }
 
 /**
- * Denials name a resource only to someone who may see it: any permission on
- * it, like `canSeeResource`. Anyone else gets a generic noun, so a denial
- * never reveals a hidden resource's name or that it exists.
+ * Denials name a resource only to someone who may see it: Owner authority or
+ * a non-create permission on it in the denied family (a credential is a
+ * secret or an integration, never both). Anyone else gets a generic noun, so
+ * a denial never reveals a hidden resource's name or that it exists.
  */
-function canNameResource(access: EffectivePermissions, resource: OrgResource) {
+function canNameResource(
+	access: EffectivePermissions,
+	resource: OrgResource,
+	deniedPermission: OrgPermission,
+) {
 	if (resource.orgId !== access.orgId) return false
 	if (hasOwnerAuthority(access)) return true
-	const families: ReadonlyArray<string> =
-		resource.type === 'credential' ? ['secret', 'integration'] : [resource.type]
+	const family =
+		resource.type === 'credential'
+			? deniedPermission.split(':')[0]
+			: resource.type
 	return orgPermissions.some((permission) => {
-		const [family, action] = permission.split(':')
+		const [permissionFamily, action] = permission.split(':')
 		return (
-			families.includes(family ?? '') &&
+			permissionFamily === family &&
 			action !== 'create' &&
 			holdsPermission(access, permission, resource)
 		)
@@ -631,7 +638,7 @@ function describeProfileTarget(
 	if (resource.type !== 'credential') {
 		return describeResource(access, resource, permission)
 	}
-	return resource.label && canNameResource(access, resource)
+	return resource.label && canNameResource(access, resource, permission)
 		? `credential "${resource.label}"`
 		: 'this credential'
 }

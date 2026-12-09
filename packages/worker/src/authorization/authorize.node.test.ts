@@ -250,6 +250,20 @@ test('a credential denial names the credential by family and name, not by id, on
 	)
 	expect(hidden).not.toContain('prod-stripe-key')
 	expect(hidden).not.toContain('cred-2')
+	const integrationReader = access({
+		isOwner: false,
+		permissions: new Set(['integration:read']),
+		resourcePermissions: new Map(),
+	})
+	expect(
+		denial(
+			checkPermission(
+				integrationReader,
+				'secret:write',
+				credential('prod-stripe-key', 'cred-2'),
+			),
+		).message,
+	).toBe('Missing secret:write on this secret. An org Owner can grant it.')
 })
 
 test('a resource in another org is denied before permissions are read', () => {
