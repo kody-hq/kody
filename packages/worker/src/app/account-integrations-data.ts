@@ -323,7 +323,7 @@ function buildOauthAppRecords(
 }
 
 /** Connections and MCP servers the caller may see: the `integrationList` scope. */
-export function loadIntegrationReadScope(env: Env, user: AuthenticatedUser) {
+function loadIntegrationReadScope(env: Env, user: AuthenticatedUser) {
 	return loadResourceListScope(
 		{ env, request: user.request },
 		'integration:read',
