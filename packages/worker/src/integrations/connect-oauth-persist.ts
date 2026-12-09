@@ -294,8 +294,8 @@ export async function persistConnectOauthTokens(
 /**
  * The stored secret for a token exchange the caller describes. A stored
  * secret only goes to its own app's token URL with its own client id, so a
- * request naming a provider cannot send that app's secret elsewhere. Matching
- * on the endpoint also finds an app reused under another provider name.
+ * request naming a provider cannot send that app's secret elsewhere. Device
+ * authorization also supplies and matches the device URL it will contact.
  */
 export async function resolveTokenEndpointClientSecret(input: {
 	env: Env
@@ -306,7 +306,7 @@ export async function resolveTokenEndpointClientSecret(input: {
 	tokenUrl: string
 	clientSecret?: string | null
 	tokenExchangeStyle?: TokenExchangeStyle | null
-	deviceAuthorizationUrl?: string | null
+	deviceAuthorizationUrl?: string
 }): Promise<string | null> {
 	const inline = input.clientSecret?.trim()
 	if (inline) return inline
@@ -336,8 +336,8 @@ export async function resolveTokenEndpointClientSecret(input: {
 		!app ||
 		app.clientId !== clientId ||
 		app.tokenUrl !== tokenUrl ||
-		app.deviceAuthorizationUrl !==
-			(input.deviceAuthorizationUrl?.trim() || null) ||
+		(input.deviceAuthorizationUrl !== undefined &&
+			app.deviceAuthorizationUrl !== input.deviceAuthorizationUrl.trim()) ||
 		resolveTokenExchangeStyle(app) !== resolveTokenExchangeStyle(input)
 	)
 		return null

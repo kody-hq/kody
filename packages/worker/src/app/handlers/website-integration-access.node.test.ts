@@ -1185,3 +1185,52 @@ test('a saved client secret only backs the authorization_code exchange', async (
 		error: 'Only the authorization_code grant is allowed.',
 	})
 })
+
+test('browser code exchange can use the saved secret when the app also has a device URL', async () => {
+	const { env, teamOwner, teamId } = await setup()
+	const deviceAuthorizationUrl = 'https://github.com/login/device/code'
+	await saveAccountOAuthApp({
+		env,
+		user: teamOwner,
+		fields: { ...githubApp, deviceAuthorizationUrl },
+	})
+	const fetchMock = vi
+		.spyOn(globalThis, 'fetch')
+		.mockResolvedValue(Response.json({ access_token: 'fixture-access-token' }))
+	try {
+		const { exchangeAccountOAuthToken } = await import('./account-secrets.ts')
+		const result = await exchangeAccountOAuthToken({
+			env,
+			user: teamOwner,
+			fields: {
+				provider: 'github',
+				tokenUrl: githubApp.tokenUrl,
+				flow: 'confidential',
+				params: new URLSearchParams({
+					grant_type: 'authorization_code',
+					client_id: githubApp.clientId,
+					code: 'fixture-code',
+				}).toString(),
+			},
+		})
+		expect(result.status).toBe(200)
+		expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+			githubApp.tokenUrl,
+			expect.objectContaining({
+				body: expect.stringContaining('client_secret=team-github-secret'),
+			}),
+		)
+		expect(
+			await resolveTokenEndpointClientSecret({
+				env,
+				userId: teamId,
+				provider: 'github',
+				clientId: githubApp.clientId,
+				tokenUrl: githubApp.tokenUrl,
+				deviceAuthorizationUrl: 'https://github.com/login/device/other',
+			}),
+		).toBeNull()
+	} finally {
+		fetchMock.mockRestore()
+	}
+})
