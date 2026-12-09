@@ -96,6 +96,17 @@ test('background sessions never authenticate requests and promotion skips expire
 		{ status: 'sign-in-again' },
 		{ status: 'ready' },
 	])
+	const disabled = await signOutBrowserAccount(
+		signedIn,
+		env,
+		current!.stableUserId,
+		false,
+	)
+	expect(disabled.location).toBe('/login')
+	expect(await readParsedAuthSession(request(disabled.cookies))).toBeNull()
+	sqlite.exec(
+		"INSERT INTO feature_flags (key, enabled) VALUES ('browser-account-switching', 1)",
+	)
 	const promoted = await signOutBrowserAccount(
 		signedIn,
 		env,

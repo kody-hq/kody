@@ -224,9 +224,10 @@ export async function signOutBrowserAccount(
 ) {
 	const current = await readActive(request, env)
 	requireExpectedActor(current, expectedActor)
-	const background = all
-		? []
-		: await readBackgroundAccounts(request, env.COOKIE_SECRET)
+	const background =
+		all || !(await browserAccountSwitchingEnabled(env))
+			? []
+			: await readBackgroundAccounts(request, env.COOKIE_SECRET)
 	const users = await loadAccountUsers(env, background)
 	const remaining = background
 		.filter(
