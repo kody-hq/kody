@@ -1393,3 +1393,45 @@ test('runJobNow keeps a turn-off and a publish that land while it runs', async (
 	expect(after?.record.lastRunStatus).toBe('success')
 	expect(result.job.enabled).toBe(false)
 })
+
+test('package job runs pass params set with jobUpdate to the entry', async () => {
+	silenceIncidentalRuntimeWarnings()
+	const { db, env } = createExecuteEnv()
+	const callerContext = createBaseCallerContext()
+	const ownerId = personalOrgId(callerContext.user.userId)
+	const { jobView } = await publishInsertedPackageJob({
+		env,
+		callerContext,
+		name: 'params-entry',
+		code: 'export default async (params) => params',
+	})
+	const executeSpy = vi
+		.spyOn(registry, 'runBundledModuleWithRegistry')
+		.mockResolvedValue({ result: { ok: true }, logs: [] })
+	const runScheduled = async () => {
+		const row = await getJobRowById(db, ownerId, jobView.id)
+		if (!row) throw new Error('Expected job row.')
+		await executeJobOnce({
+			source: { kind: 'schedule', jobId: jobView.id },
+			env,
+			job: row.record,
+			callerContext: row.callerContext,
+		})
+		return executeSpy.mock.lastCall?.[3]
+	}
+
+	await updateJob({
+		env,
+		callerContext,
+		// Off keeps the update off the cron enablement path this fake DB lacks.
+		body: { id: jobView.id, enabled: false, params: { budgetMinutes: 3 } },
+	})
+	expect(await runScheduled()).toEqual({ budgetMinutes: 3 })
+
+	await updateJob({
+		env,
+		callerContext,
+		body: { id: jobView.id, enabled: false, params: null },
+	})
+	expect(await runScheduled()).toBeUndefined()
+})

@@ -648,7 +648,7 @@ export async function runDevJob(input: {
 			target: input.target,
 		})
 	}
-	// Scheduler contract: no params. Without a running kody dev this runs once.
+	// Runs without the job's params. Without a running kody dev this runs once.
 	return await runPackageModuleOnce({
 		manifest,
 		modulePath,

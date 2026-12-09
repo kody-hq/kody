@@ -671,6 +671,9 @@ Recurring schedules live in `package.json#kody.jobs` with package-local entry
 modules
 ([Triggers](../guides/triggers.md#jobs-recurring-schedules-that-travel-with-the-package)).
 
+- The entry's default export receives the job's `params` (set with `jobUpdate`)
+  as its first argument on every run, including `jobRunNow`; with none set it
+  gets `undefined`.
 - Schedule metadata is package-owned (D1 rows keyed to the package); secrets and
   mounts stay keyed by package id; shared data uses `packageStorage()`.
 - Each run gets a run-local scratch bucket
