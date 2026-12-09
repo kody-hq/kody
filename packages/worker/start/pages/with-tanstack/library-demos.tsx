@@ -586,6 +586,7 @@ export function PacerDemo() {
 			<Input
 				id="ts-pacer-input"
 				className="ts-input"
+				maxLength={40}
 				value={text}
 				placeholder="Type quickly…"
 				autoComplete="off"
@@ -623,7 +624,7 @@ export function PacerDemo() {
 			</div>
 			<p className="ts-demo-note" aria-live="polite">
 				{query
-					? `Searched for “${query}”`
+					? `Searched for “${query.length > 24 ? `${query.slice(0, 24)}…` : query}”`
 					: `Waits ${pacerWait} ms after the last key.`}
 			</p>
 		</DemoWindow>

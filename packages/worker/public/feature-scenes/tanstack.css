@@ -25,7 +25,7 @@
 	--color-primary-hover: color-mix(in oklab, var(--accent) 86%, var(--text));
 	--color-primary-active: color-mix(in oklab, var(--accent) 78%, var(--text));
 	--color-on-primary: var(--on-accent);
-	--ts-ok: light-dark(oklch(0.5 0.13 152), oklch(0.8 0.15 152));
+	--ts-ok: light-dark(oklch(0.43 0.12 152), oklch(0.8 0.15 152));
 	--ts-bad: light-dark(oklch(0.52 0.18 25), oklch(0.78 0.13 25));
 	--ts-term-bg: light-dark(oklch(0.25 0.02 240), oklch(0.16 0.012 240));
 	--ts-term-text: oklch(0.93 0.01 240);
@@ -1070,7 +1070,8 @@
 	display: grid;
 	align-content: start;
 	gap: 6px;
-	min-height: calc(4 * 38px + 3 * 6px);
+	/* Four 38px rows, three gaps, 8px padding and a 1px border on each side. */
+	min-height: calc(4 * 38px + 3 * 6px + 2 * 8px + 2 * 1px);
 	margin: 0;
 	padding: 8px;
 	border: 1px dashed var(--border);
@@ -1088,6 +1089,8 @@
 	border-radius: 8px;
 	background: var(--surface);
 	font-size: 13px;
+	white-space: nowrap;
+	overflow: hidden;
 	cursor: pointer;
 }
 
@@ -1602,11 +1605,6 @@
 		margin-bottom: 28px;
 	}
 
-	/* The shared track scrolls sideways on phones; fade its edge as a hint. */
-	.feature-detail .tanstack .ts-tabs {
-		mask-image: linear-gradient(90deg, #000 85%, transparent);
-	}
-
 	.feature-detail .tanstack .ts-panel-info h3 {
 		font-size: 24px;
 	}
@@ -1687,16 +1685,22 @@
 		overflow-wrap: anywhere;
 	}
 
-	.ts-table th:nth-child(3),
-	.ts-table td:nth-child(3) {
-		display: none;
+	/* Keep every column (and its sort button); long Job text wraps. The rows
+	   are the same in every sort order, so the table height does not change. */
+	.ts-table td {
+		white-space: normal;
+		overflow-wrap: anywhere;
 	}
 
 	.ts-table th:first-child,
 	.ts-table td:first-child,
 	.ts-table th:nth-child(2),
 	.ts-table td:nth-child(2) {
-		width: 50%;
+		width: 27%;
+	}
+
+	.ts-db {
+		grid-template-columns: minmax(0, 1fr);
 	}
 }
 
