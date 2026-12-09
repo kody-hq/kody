@@ -60,12 +60,22 @@ export async function completeOauthPendingSignup(input: {
 }) {
 	setOauthPendingSignupSecret(input.env.COOKIE_SECRET)
 	const pending = await readOauthPendingSignup(input.request)
-	return withBrowserAccountAdd(
+	const result = await withBrowserAccountAdd(
 		input.request,
 		input.env,
 		pending?.addAccount === true,
 		(adding) => finishOauthPendingSignup({ ...input, adding }),
 	)
+	if (pending?.addAccount && result.status >= 400) {
+		const params = new URLSearchParams({ intent: 'add-account' })
+		const redirectTo = normalizeRedirectTo(pending.redirectTo)
+		if (redirectTo) params.set('redirectTo', redirectTo)
+		return {
+			...result,
+			data: { ...result.data, restartAddTo: `/login?${params}` },
+		}
+	}
+	return result
 }
 
 async function finishOauthPendingSignup({
