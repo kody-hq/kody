@@ -19,6 +19,7 @@ import {
 	AuthorizationError,
 	authorize,
 } from '#worker/authorization/authorize.ts'
+import { credentialResource } from '#worker/credentials/credential-ids.ts'
 import { createMcpClientHubClient } from '#worker/mcp-client/hub-client.ts'
 import { mcpOAuthAttemptActorFromIds } from '#worker/mcp-client/oauth-attempt.ts'
 import { enrichMcpOAuthProviderError } from '#worker/mcp-client/oauth-provider-error.ts'
@@ -85,7 +86,17 @@ async function callbackRequestForServer(input: {
 		source: { kind: 'session' },
 		orgBinding,
 	})
-	await authorize({ env: input.env, request }, 'integration:write')
+	const setting = await getMcpServerSettingById({
+		env: input.env,
+		userId: request.org.id,
+		id: serverId,
+	})
+	if (!setting) return fallback
+	await authorize(
+		{ env: input.env, request },
+		'integration:write',
+		credentialResource(request.org.id, setting),
+	)
 	return request
 }
 
@@ -389,11 +400,12 @@ async function handleOAuthClientAction(input: {
 	request: Request
 	kind: 'set' | 'remove'
 }) {
+	const setting = await requireSetting(input)
 	await authorize(
 		{ env: input.env, request: input.user.request },
 		'integration:write',
+		credentialResource(input.user.request.org.id, setting),
 	)
-	const setting = await requireSetting(input)
 	let client: { clientId: string; clientSecret: string } | null = null
 	if (input.kind === 'set') {
 		const parsed = normalizeMcpPreRegisteredOAuthClientInput({

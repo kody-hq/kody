@@ -11,6 +11,10 @@ import {
 	authorize,
 } from '#worker/authorization/authorize.ts'
 import {
+	credentialResource,
+	missingCredentialResource,
+} from '#worker/credentials/credential-ids.ts'
+import {
 	createMcpServerAuthorizeConsentToken,
 	verifyMcpServerAuthorizeConsentToken,
 } from '#worker/mcp-client/authorize-consent.ts'
@@ -82,12 +86,6 @@ export async function loadConsentContext(input: {
 			orgBinding: resolution,
 		}),
 	}
-	try {
-		await authorize({ env, request: user.request }, 'integration:write')
-	} catch (error) {
-		if (!(error instanceof AuthorizationError)) throw error
-		return { kind: 'forbidden', title: 'MCP server authorization unavailable' }
-	}
 	const ownerId = ownerIdFromCaller({
 		request: user.request,
 		user: user.mcpUser,
@@ -97,6 +95,19 @@ export async function loadConsentContext(input: {
 		userId: ownerId,
 		id: params.serverId,
 	})
+	const orgId = user.request.org.id
+	try {
+		await authorize(
+			{ env, request: user.request },
+			'integration:write',
+			setting
+				? credentialResource(orgId, setting)
+				: missingCredentialResource(orgId, params.serverId),
+		)
+	} catch (error) {
+		if (!(error instanceof AuthorizationError)) throw error
+		return { kind: 'forbidden', title: 'MCP server authorization unavailable' }
+	}
 	if (!setting) return { kind: 'not-found', title: 'MCP server not found' }
 	const hub = createMcpClientHubClient({ env, userId: ownerId, waitUntil })
 	const pending = await hub.readPendingAuthorization({ serverId: setting.id })
