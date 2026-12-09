@@ -5375,6 +5375,7 @@ class RunLogBase extends DurableObject<Env> {
 		const limit = normalizePageSize(input.limit, runRecordMaxPageSize)
 		const clauses = [`status = 'error'`]
 		const params: Array<SqlStorageValue> = []
+		let redactedErrorMessage: string | undefined
 		// Reopening already-open rows is a no-op and must not inflate matched or
 		// updated counts, regardless of selector type.
 		if (input.errorTriage == null) {
@@ -5413,8 +5414,14 @@ class RunLogBase extends DurableObject<Env> {
 				params.push(filter.errorName)
 			}
 			if (filter.errorMessage) {
-				clauses.push('error_message = ?')
-				params.push(filter.errorMessage)
+				const message = redactGuestClaimLinks(filter.errorMessage)
+				if (/\/claim\/\[REDACTED\]/i.test(message)) {
+					redactedErrorMessage = message
+					clauses.push("instr(lower(error_message), '/claim/') > 0")
+				} else {
+					clauses.push('error_message = ?')
+					params.push(message)
+				}
 			}
 			const filterTriage =
 				filter.errorTriage ??
@@ -5435,17 +5442,26 @@ class RunLogBase extends DurableObject<Env> {
 			}
 		}
 
-		const rows = this.sql
-			.exec<{ id: string }>(
-				`SELECT id FROM runs
+		const rows = this.sql.exec<{ id: string; error_message: string | null }>(
+			`SELECT id, error_message FROM runs
 				WHERE ${clauses.join(' AND ')}
 				ORDER BY started_at DESC, id DESC
-				LIMIT ${limit + 1}`,
-				...params,
+				${redactedErrorMessage === undefined ? `LIMIT ${limit + 1}` : ''}`,
+			...params,
+		)
+		const matchedRunIds: Array<string> = []
+		for (const row of rows) {
+			if (
+				redactedErrorMessage !== undefined &&
+				(row.error_message == null ||
+					redactGuestClaimLinks(row.error_message) !== redactedErrorMessage)
 			)
-			.toArray()
-		const hasMore = rows.length > limit
-		const matchedRunIds = rows.slice(0, limit).map((row) => row.id)
+				continue
+			matchedRunIds.push(row.id)
+			if (matchedRunIds.length > limit) break
+		}
+		const hasMore = matchedRunIds.length > limit
+		if (hasMore) matchedRunIds.pop()
 		if (input.dryRun || matchedRunIds.length === 0) {
 			return { matchedRunIds, updatedCount: 0, hasMore }
 		}

@@ -676,6 +676,55 @@ test('later job success soft-resolves prior open errors for only that job', asyn
 	})
 })
 
+test('bulk triage matches legacy and current errors by their displayed redacted message', async () => {
+	const userId = uniqueUserId('bulk-claim-redaction')
+	const now = Date.now()
+	const link = 'https://kody.test/CLAIM/'
+	const displayed = `Claim account: ${link}[REDACTED]`
+	await seedRuns(userId, [
+		{
+			id: 'legacy',
+			status: 'error',
+			startedAt: iso(now - 2),
+			errorMessage: `Claim account: ${link}${'a'.repeat(24)}`,
+		},
+		{
+			id: 'current',
+			status: 'error',
+			startedAt: iso(now - 1),
+			errorMessage: displayed,
+		},
+		{
+			id: 'different',
+			status: 'error',
+			startedAt: iso(now),
+			errorMessage: `Try again: ${link}${'b'.repeat(24)}`,
+		},
+	])
+	const detail = await getRun(userId, 'legacy')
+	expect(detail?.run.errorMessage).toBe(displayed)
+	const input = {
+		env,
+		userId,
+		filter: { errorMessage: displayed },
+		errorTriage: 'resolved',
+	} as const
+	await expect(
+		bulkUpdateRunErrorTriage({ ...input, limit: 1 }),
+	).resolves.toEqual({
+		matchedRunIds: ['current'],
+		updatedCount: 1,
+		hasMore: true,
+	})
+	await expect(
+		bulkUpdateRunErrorTriage({ ...input, limit: 1 }),
+	).resolves.toEqual({
+		matchedRunIds: ['legacy'],
+		updatedCount: 1,
+		hasMore: false,
+	})
+})
+
 test('bulk triage honors the public limit of 100 across write paths', async () => {
 	for (const limit of [25, 100]) {
 		const userId = uniqueUserId(`bulk-triage-${limit}`)
