@@ -137,6 +137,7 @@ beforeEach(async () => {
 test('compares archived published files and binds reads to the signed-in org', async () => {
 	const result = await loadSkillHistory({ data })
 	expect(result.versions.map((entry) => entry.commit)).toEqual(['new', 'old'])
+	expect(result.publishPendingApproval).toBe(false)
 	expect(result.changes).toEqual([
 		{ added: false, removed: true, value: 'Old instructions\n' },
 		{ added: true, removed: false, value: 'New instructions\n' },
@@ -169,6 +170,7 @@ test('excludes a held commit even when its skill index already exists', async ()
 	expect(state.snapshot).not.toHaveBeenCalled()
 	const result = await loadSkillHistory({ data })
 	expect(result.versions.map((entry) => entry.commit)).toEqual(['new'])
+	expect(result.publishPendingApproval).toBe(true)
 })
 test('detects corrupted historical content instead of displaying it', async () => {
 	state.snapshot.mockResolvedValue({
