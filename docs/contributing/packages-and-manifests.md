@@ -252,6 +252,12 @@ A saved package is a repo with the package extension activated. Four concepts:
   graph collapses into one module. Hydration regenerates per-package runtime
   modules from the id encoded in the path, exactly like the shared runtime
   module.
+- The
+  [bundle dependency walk](../../packages/worker/src/package-runtime/module-graph-workspace.ts)
+  starts at the bundle entry point and follows each statically imported export
+  through the loaded package sources. An unrelated export does not add its
+  dependencies to the bundle's metadata. A package reached both directly and
+  transitively is recorded as direct.
 - The stamp routes identity but is not the security boundary. At execution,
   `packageStorage()` bucket access and stamp-aligned secret authority are
   granted only from host-controlled provenance metadata: the run's own package

@@ -2471,7 +2471,7 @@ test('silent authorization reuses consent only for the redirect URI it was grant
 			email,
 			rememberMe: false,
 		},
-		false,
+		true,
 	)
 	const silent = async (redirectUri: string, state: string) => {
 		const url = await authorizeUrlFor(redirectUri, state)
