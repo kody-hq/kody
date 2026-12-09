@@ -52,6 +52,9 @@ test('dry-run workflow rechecks ownership for every new checkpoint and does not 
 			expect(enablements).toBe('leave')
 			const checkpoint = background!.checkpoint!
 			expect(await checkpoint('first', work)).toBe('staged')
+			const build = background!.timings!.startBuilds('package', 2)
+			build.startStep(1).finish(true)
+			build.finish()
 			owned = ['to']
 			await checkpoint('next', work)
 			throw new Error('Expected staging to be refused')
@@ -71,6 +74,15 @@ test('dry-run workflow rechecks ownership for every new checkpoint and does not 
 		outcome: 'refused',
 		plan: null,
 		reason: expect.stringContaining('nothing moved'),
+		timings: [
+			expect.objectContaining({
+				phase: 'builds',
+				build_progress: expect.objectContaining({
+					steps_completed: 1,
+					steps_total: 2,
+				}),
+			}),
+		],
 	})
 	expect(work).toHaveBeenCalledTimes(1)
 })

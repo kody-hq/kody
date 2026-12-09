@@ -36,6 +36,7 @@ import {
 import { isolatedArtifactRebuildStagingTtlSeconds } from '#worker/repo/isolated-artifact-rebuild.ts'
 import { TransferCheckpointRefused } from './stage-release.ts'
 import type { DependencyRewrite } from './dependency-rewrites.ts'
+import { createPackageTransferTimings } from './timings.ts'
 
 const inlineCheckpointMaxBytes = 384 * 1024
 
@@ -82,6 +83,7 @@ async function runPackageTransferDryRunJob(input: {
 	}
 	const deadline = input.startedAt + 10 * 60_000
 	const authorizationLabel = 'package_transfer.dry_run.authorize'
+	const timings = createPackageTransferTimings()
 	try {
 		const timeoutMs = deadline - Date.now()
 		const denied = await withDeadline(
@@ -105,6 +107,7 @@ async function runPackageTransferDryRunJob(input: {
 			mode: 'dry-run',
 			background: {
 				deadline,
+				timings,
 				checkpoint: async (name, work) => {
 					const result = await step.do(
 						name,
@@ -175,6 +178,7 @@ async function runPackageTransferDryRunJob(input: {
 				? 'Transfer refused: authorization did not complete within the background planning budget. No fingerprint was issued.'
 				: error.message,
 			plan: null,
+			timings: timings.report(),
 		}
 	}
 }
