@@ -19,7 +19,7 @@ test('every Worker keeps error names across RPC so caller failures stay typed', 
 			compatibility_flags?: Array<string>
 		}>(content)
 		const flags = config.compatibility_flags ?? []
-		if (flags.includes('no_enhanced_error_serialization')) missing.push(name)
+		if (flags.includes('legacy_error_serialization')) missing.push(name)
 		else if (
 			(config.compatibility_date ?? '') < defaultOnDate &&
 			!flags.includes('enhanced_error_serialization')
