@@ -236,6 +236,7 @@ export async function saveAccountOAuthApp(input: {
 	try {
 		const app = await upsertOauthAppWithoutConnection({
 			env: input.env,
+			appSlug: input.fields.appSlug,
 			liveConnectionGuard: {
 				confirmed: input.fields.replaceLiveConnection === true,
 				newConnection: input.fields.newConnection === true,

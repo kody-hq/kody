@@ -621,6 +621,7 @@ export function ConnectOauthRoute({
 				...nextConfig,
 				clientId: result.clientId,
 				appSlug: result.appSlug,
+				extraAuthorizeParams: result.extraAuthorizeParams,
 			}
 			persistConnectOauthConfig(saved)
 			update({

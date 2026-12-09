@@ -253,6 +253,66 @@ test('connection operations retain token results and propagate ordinary failures
 	expect(hooks.navigate).not.toHaveBeenCalled()
 })
 
+test('OAuth setup saves link defaults only when creating a separate app from a selected prefill', async () => {
+	const { connection } = await renderAuthHooks()
+	const original = oauthConfig()
+	const url = new URL('https://kody.codes/connect/oauth?provider=example')
+	url.searchParams.set(
+		'extraAuthorizeParams',
+		JSON.stringify({ prompt: 'consent' }),
+	)
+	const query = readConnectOauthQueryConfig(url)
+	if (!query.ok || !original.authorizeUrl)
+		throw new Error('Invalid OAuth fixture')
+	const config = mergeConnectOauthConfig({
+		queryConfig: query.value,
+		storedIntegration: {
+			...original,
+			name: original.provider,
+			appSlug: 'selected-app',
+			requiredHosts: original.allowedHosts,
+			authorization: {
+				authorizeUrl: original.authorizeUrl,
+				scopes: [],
+				scopeSeparator: ' ',
+				extraAuthorizeParams: { access_type: 'offline' },
+			},
+		},
+	})
+	if (!config) throw new Error('Expected a selected OAuth app')
+	state.saveApp.mockResolvedValueOnce({
+		app: { clientId: config.clientId, slug: config.appSlug },
+	})
+	await connection.saveApp(config, 'fixture-secret')
+	expect(state.saveApp.mock.calls[0]?.[0].data.fields).toMatchObject({
+		appSlug: 'selected-app',
+		extraAuthorizeParams: { access_type: 'offline' },
+	})
+	expect(
+		state.saveApp.mock.calls[0]?.[0].data.fields.extraAuthorizeParams,
+	).not.toHaveProperty('prompt')
+
+	state.saveApp.mockResolvedValueOnce({
+		app: { clientId: config.clientId, slug: 'example-new' },
+	})
+	const result = await connection.saveApp(
+		{ ...config, provider: 'example-new', providerKey: 'example-new' },
+		'fixture-secret',
+		null,
+		{ newConnection: true },
+	)
+	expect(state.saveApp.mock.calls[1]?.[0].data.fields).toMatchObject({
+		appSlug: undefined,
+		newConnection: true,
+		extraAuthorizeParams: { prompt: 'consent' },
+	})
+	expect(result).toMatchObject({
+		ok: true,
+		appSlug: 'example-new',
+		extraAuthorizeParams: { prompt: 'consent' },
+	})
+})
+
 test('verification polling preserves transport failures while retaining native signed-out results', async () => {
 	const { session } = await renderAuthHooks(true)
 	const failure = new Error('session network failed')

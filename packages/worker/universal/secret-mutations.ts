@@ -39,7 +39,7 @@ const oauthFields = {
 	/** "Save as a new connection": refuse a name that already exists. */
 	newConnection: z.boolean().optional(),
 }
-export const saveOAuthAppSchema = z.object(oauthFields)
+export const saveOAuthAppSchema = z.object({ ...oauthFields, appSlug: text })
 export const connectOAuthSchema = z.object({
 	...oauthFields,
 	appSlug: text,

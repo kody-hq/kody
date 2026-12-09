@@ -47,7 +47,10 @@ import { updateOrgMemberCreation } from '#worker/orgs/member-creation.ts'
 import { listCredentialsForViewer } from '#worker/credentials/credential-list.ts'
 import { authorizePersonalCredentialUse } from '#worker/credentials/personal-credentials.ts'
 import { getIntegrationCredentialCiphertexts } from '#worker/integrations/repo.ts'
-import { connectOAuthSchema } from '#universal/secret-mutations.ts'
+import {
+	connectOAuthSchema,
+	saveOAuthAppSchema,
+} from '#universal/secret-mutations.ts'
 import { loadConnectOauthLoaderData } from './connect-oauth.ts'
 import { setCredentialHosts } from '#app/credential-host-mutation.ts'
 import { setCredentialPlacement } from '#app/credential-placement-mutation.ts'
@@ -1021,6 +1024,57 @@ test('re-saving an unchanged OAuth app keeps its stored client secret', async ()
 	expect(await secretFor(githubApp.tokenUrl)).toBe(githubApp.clientSecret)
 })
 
+test('editing a selected OAuth app to match another app writes only the selected slug', async () => {
+	const { env, db, teamOwner, teamId } = await setup()
+	const save = (fields: unknown) =>
+		saveAccountOAuthApp({
+			env,
+			user: teamOwner,
+			fields: saveOAuthAppSchema.parse(fields),
+		})
+	await save(githubApp)
+	const appSlug = 'github-second'
+	const oldClientId = 'second-client'
+	expect(
+		await save({
+			...githubApp,
+			provider: appSlug,
+			clientId: oldClientId,
+			clientSecret: 'original-second-secret',
+		}),
+	).toMatchObject({ status: 200, data: { app: { slug: appSlug } } })
+	const readApps = () =>
+		db
+			.prepare('SELECT * FROM user_oauth_apps WHERE user_id = ? ORDER BY slug')
+			.bind(teamId)
+			.all()
+	const before = await readApps()
+	const fields = { ...githubAppWithoutSecret, provider: appSlug, appSlug }
+	expect(await save(fields)).toMatchObject({
+		status: 400,
+		data: { error: expect.stringContaining('Nothing was changed.') },
+	})
+	expect(await readApps()).toEqual(before)
+
+	expect(
+		await save({ ...fields, clientSecret: 'replacement-second-secret' }),
+	).toMatchObject({
+		status: 200,
+		data: { app: { slug: appSlug, clientId: githubApp.clientId } },
+	})
+	expect((await readApps()).results[0]).toEqual(before.results[0])
+	expect(
+		await resolveTokenEndpointClientSecret({
+			env,
+			userId: teamId,
+			provider: appSlug,
+			appSlug,
+			clientId: githubApp.clientId,
+			tokenUrl: githubApp.tokenUrl,
+		}),
+	).toBe('replacement-second-secret')
+})
+
 test('the OAuth callback attaches to the selected app even when another app has the same effective exchange style', async () => {
 	const { db, env, teamId, teamOwner } = await setup()
 	expect(
@@ -1113,6 +1167,8 @@ test.each([undefined, 'github'])(
 			await connect({
 				provider: 'github-second',
 				appSlug,
+				scopeSeparator: ',',
+				scopes: ['read:user'],
 				extraAuthorizeParams: {
 					prompt: 'consent',
 					login_hint: 'account@example.test',

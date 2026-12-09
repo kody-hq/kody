@@ -95,7 +95,12 @@ type OAuthExchangeResult =
 	| { ok: false; status: number; error: string }
 
 type SaveOauthAppResult =
-	| { ok: true; clientId: string; appSlug: string }
+	| {
+			ok: true
+			clientId: string
+			appSlug: string
+			extraAuthorizeParams: Record<string, string>
+	  }
 	| { ok: false; error: string }
 
 export type OAuthCallback =
@@ -616,11 +621,17 @@ async function saveConnectOauthApp(
 	orgSlug: string | null = null,
 	options: { replaceLiveConnection?: boolean; newConnection?: boolean } = {},
 ): Promise<SaveOauthAppResult> {
+	const overrides = nextConfig.authorizeParamOverrides
+	const extraAuthorizeParams =
+		options.newConnection && overrides && Object.keys(overrides).length
+			? overrides
+			: nextConfig.extraAuthorizeParams
 	const payload = (await saveOAuthApp({
 		data: {
 			orgSlug: orgSlug ?? undefined,
 			fields: {
 				provider: nextConfig.provider,
+				appSlug: options.newConnection ? undefined : nextConfig.appSlug,
 				authorizeUrl: nextConfig.authorizeUrl,
 				...(nextConfig.deviceAuthorizationUrl
 					? { deviceAuthorizationUrl: nextConfig.deviceAuthorizationUrl }
@@ -633,7 +644,7 @@ async function saveConnectOauthApp(
 				clientId: nextConfig.clientId,
 				...(clientSecret ? { clientSecret } : {}),
 				scopeSeparator: nextConfig.scopeSeparator,
-				extraAuthorizeParams: nextConfig.extraAuthorizeParams,
+				extraAuthorizeParams,
 				...(options.replaceLiveConnection
 					? { replaceLiveConnection: true }
 					: {}),
@@ -653,7 +664,12 @@ async function saveConnectOauthApp(
 	) {
 		return { ok: false, error: 'Unable to save OAuth app configuration.' }
 	}
-	return { ok: true, clientId: app.clientId, appSlug: app.slug }
+	return {
+		ok: true,
+		clientId: app.clientId,
+		appSlug: app.slug,
+		extraAuthorizeParams,
+	}
 }
 
 /**

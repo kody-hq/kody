@@ -279,11 +279,10 @@ export async function findOauthAppByClientCredentials(input: {
 	return row ? mapOauthAppRow(row) : null
 }
 
-/** Match app settings, ignoring request authorization parameters for a known app. */
+/** Match an app only when the full app-level tuple agrees (not just credentials). */
 export async function findOauthAppByAppTuple(input: {
 	db: D1Database
 	userId: string
-	appSlug?: string
 	clientId: string
 	tokenUrl: string
 	authorizeUrl: string | null
@@ -293,14 +292,13 @@ export async function findOauthAppByAppTuple(input: {
 	usePkce: number | null
 	tokenExchangeStyle: UserOauthAppRow['token_exchange_style']
 	scopeSeparator: string | null
-	extraAuthorizeParamsJson?: string
+	extraAuthorizeParamsJson: string
 }): Promise<UserOauthApp | null> {
 	const row = await input.db
 		.prepare(
 			`SELECT ${appSelectColumns}
 			FROM user_oauth_apps
 			WHERE user_id = ?
-				AND slug = COALESCE(?, slug)
 				AND client_id = ?
 				AND token_url = ?
 				AND authorize_url IS ?
@@ -310,12 +308,11 @@ export async function findOauthAppByAppTuple(input: {
 				AND use_pkce IS ?
 				AND COALESCE(token_exchange_style, ?) = ?
 				AND scope_separator IS ?
-				AND extra_authorize_params_json = COALESCE(?, extra_authorize_params_json)${andLiveDeletedAtSql()}
+				AND extra_authorize_params_json = ?${andLiveDeletedAtSql()}
 			LIMIT 1`,
 		)
 		.bind(
 			input.userId,
-			input.appSlug ?? null,
 			input.clientId,
 			input.tokenUrl,
 			input.authorizeUrl,
@@ -326,7 +323,7 @@ export async function findOauthAppByAppTuple(input: {
 			resolveTokenExchangeStyle({ tokenUrl: input.tokenUrl }),
 			resolveTokenExchangeStyle(input),
 			input.scopeSeparator,
-			input.extraAuthorizeParamsJson ?? null,
+			input.extraAuthorizeParamsJson,
 		)
 		.first<UserOauthAppRow>()
 	return row ? mapOauthAppRow(row) : null
