@@ -1733,3 +1733,14 @@
 .feature-detail .tanstack .ts-tab {
 	flex: none;
 }
+
+/* feature-pages.css stops element animations under reduced motion but not
+   pseudo-elements; the Live dot and the fetching bar use ::before/::after.
+   Their resting state (a solid dot, a static bar) stays visible. */
+@media (prefers-reduced-motion: reduce) {
+	.feature-detail .tanstack *::before,
+	.feature-detail .tanstack *::after {
+		animation: none !important;
+		transition: none !important;
+	}
+}

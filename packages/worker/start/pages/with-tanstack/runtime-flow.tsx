@@ -73,7 +73,7 @@ const runtimeServices: ReadonlyArray<{
 		code: 'kody.jobs',
 		body: 'Cron schedules declared in package.json.',
 		example:
-			'"jobs": { "digest": { "schedule": { "type": "cron", "expression": "0 8 * * *" } } }',
+			'"jobs": { "digest": { "entry": "./src/digest.ts", "schedule": { "type": "cron", "expression": "0 8 * * *" } } }',
 	},
 	{
 		id: 'credentials',

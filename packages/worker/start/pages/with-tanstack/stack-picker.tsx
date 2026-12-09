@@ -37,6 +37,9 @@ export function StackPicker() {
 	const [publishShot, setPublishShot] = useState(0)
 	const [liveCount, setLiveCount] = useState(0)
 	const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+	// Bumped on every toggle, so a publish that finishes after the selection
+	// changed reports "Unpublished changes" instead of going live.
+	const revision = useRef(0)
 
 	useResourceLifetime(
 		() => () => {
@@ -51,6 +54,7 @@ export function StackPicker() {
 		else next.add(id)
 		setSelected(next)
 		setLastToggled((value) => ({ id, shot: (value?.shot ?? 0) + 1 }))
+		revision.current += 1
 		if (publish === 'live' || publish === 'changed') setPublish('changed')
 	}
 
@@ -64,9 +68,10 @@ export function StackPicker() {
 			return
 		}
 		setPublish('publishing')
+		const publishedRevision = revision.current
 		timer.current = setTimeout(() => {
 			setLiveCount(count)
-			setPublish('live')
+			setPublish(revision.current === publishedRevision ? 'live' : 'changed')
 		}, publishMs)
 	}
 
