@@ -1087,18 +1087,15 @@ export async function loadOAuthAuthorizeData(
 				resolution.error ?? 'Unable to parse OAuth request.',
 				authorizeUrl,
 			)
+		const expectedActor = allowClientReset
+			? (await resolveAuthorizeSession(request, env)).stableUserId
+			: null
 		return {
 			data: {
 				ok: false,
 				error: resolution.error ?? 'Unable to parse OAuth request.',
 				allowClientReset,
-				...(allowClientReset
-					? {
-							expectedActor:
-								(await resolveAuthorizeSession(request, env)).stableUserId ??
-								'',
-						}
-					: {}),
+				...(expectedActor ? { expectedActor } : {}),
 				...(resolution.clientFailure
 					? { clientFailure: resolution.clientFailure }
 					: {}),
