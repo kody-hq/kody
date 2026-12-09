@@ -196,7 +196,7 @@ export async function ensureUsersTestSchema(input: {
 }
 
 /**
- * Mirrors `0386-revoked-auth-sessions.sql`. Every website session resolution
+ * Mirrors `0390-revoked-auth-sessions.sql`. Every website session resolution
  * reads it, so it is created with `users`.
  */
 async function ensureRevokedAuthSessionsTestTable(db: D1Database) {
