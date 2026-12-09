@@ -9,6 +9,32 @@ function scopesInclude(scopes: string, client: ReleaseClient) {
 	return scopes.split(',').some((scope) => scope.trim() === client)
 }
 
+function hasSquashReleaseTrailer(body: string, client: ReleaseClient) {
+	const blocks = body.trimEnd().split(/\n(?:[ \t]*\n)+/)
+	const attribution = blocks.at(-1)
+	const trailers = blocks.at(-2)
+	if (
+		!attribution ||
+		!trailers ||
+		!attribution
+			.split('\n')
+			.every((line) => /^Co-authored-by: [^<>]+ <[^<>\s]+>$/i.test(line))
+	) {
+		return false
+	}
+	const entries = trailers
+		.split('\n')
+		.map((line) => /^([a-z0-9-]+):[ \t]*(\S.*)$/i.exec(line))
+	return (
+		entries.every((entry) => entry !== null) &&
+		entries.some(
+			(entry) =>
+				entry?.[1]?.toLowerCase() === 'client-release' &&
+				scopesInclude(entry[2]!, client),
+		)
+	)
+}
+
 export function featureReleaseIntent(
 	client: ReleaseClient,
 	{
@@ -97,8 +123,12 @@ export function clientReleaseIntents(
 				if (paths.some((path) => isClientShipPath(client, path)))
 					return [{ sha, bump: feature }]
 			}
-			if (trailers.split('\x1d').some((value) => scopesInclude(value, client)))
+			if (
+				trailers.split('\x1d').some((value) => scopesInclude(value, client)) ||
+				hasSquashReleaseTrailer(body, client)
+			) {
 				return [{ sha, bump: 'patch' }]
+			}
 			return []
 		})
 }

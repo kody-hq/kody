@@ -494,6 +494,55 @@ test('scoped features require client ship paths and only actual trailers opt in 
 	})
 })
 
+test('the 561ca6f squash message still opts in when GitHub separates the co-authors', () => {
+	withReleaseRepo(({ cwd, git, commit }) => {
+		const base = commit('README.md', 'Initial commit', '')
+		const squash = commit(
+			'packages/cli/publish-builder-fallback/v3.bin',
+			'fix(cli): preserve entry extensions in the frozen publish builder (#6185)',
+			[
+				'Client-Release: cli',
+				'',
+				'Co-authored-by: Test Bot <123+test[bot]@users.noreply.github.com>',
+				'Co-authored-by: Test Contributor <test@example.com>',
+			].join('\n'),
+		)
+		expect(
+			git(
+				'show',
+				'-s',
+				'--format=%(trailers:key=Client-Release,valueonly)',
+				squash,
+			),
+		).toBe('')
+		expect(clientReleaseIntents('cli', base, squash, cwd)).toEqual([
+			{ sha: squash, bump: 'patch' },
+		])
+		expect(clientReleaseIntents('dev-runtime', base, squash, cwd)).toEqual([])
+	})
+})
+
+test.each([
+	[
+		'not adjacent',
+		'Client-Release: cli\n\nThis is only an example.\n\nCo-authored-by: Test <test@example.com>',
+	],
+	[
+		'mixed with prose',
+		'This is only an example:\nClient-Release: cli\n\nCo-authored-by: Test <test@example.com>',
+	],
+	[
+		'not followed by a co-author-only block',
+		'Client-Release: cli\n\nCo-authored-by: Test <test@example.com>\nSigned-off-by: Test <test@example.com>',
+	],
+])('ignores apparent squash release intent when %s', (_scenario, body) => {
+	withReleaseRepo(({ cwd, commit }) => {
+		const base = commit('README.md', 'Initial commit', '')
+		const fix = commit('packages/cli/src/cli.ts', 'fix(cli): retry login', body)
+		expect(clientReleaseIntents('cli', base, fix, cwd)).toEqual([])
+	})
+})
+
 test('the same shared-only fix selects a CLI release only with a trailer', () => {
 	withReleaseRepo(({ cwd, git, commit }) => {
 		const base = commit('README.md', 'Initial commit', '')
