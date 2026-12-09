@@ -34,10 +34,7 @@ import {
 	resolveProfileTokenTarget,
 } from '#worker/profiles/tokens.ts'
 import { listProfileRows, loadProfileChain } from '#worker/profiles/store.ts'
-import {
-	authorizeCredentialScope,
-	type AuthorizationError,
-} from '#worker/authorization/authorize.ts'
+import type { AuthorizationError } from '#worker/authorization/authorize.ts'
 import {
 	createProfile,
 	requireProfilesCaller,
@@ -304,7 +301,6 @@ async function ownProfileTokenFilter(
 	const request = ctx.callerContext.request
 	const actorId = request?.actor?.userId
 	if (!request || !actorId || request.credential.profileId) throw routeDenied
-	authorizeCredentialScope(request, routeDenied.permission)
 	const orgId = request.org.id
 	const profiles = await listProfileRows(ctx.env.APP_DB, {
 		orgId,

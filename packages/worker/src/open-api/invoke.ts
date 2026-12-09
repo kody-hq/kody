@@ -4,6 +4,7 @@ import { getStaticRegistry } from '#mcp/capabilities/registry.ts'
 import type { Capability } from '#mcp/capabilities/types.ts'
 import {
 	AuthorizationError,
+	authorizeCredentialScope,
 	authorizeSurface,
 	type SurfacePermission,
 } from '#worker/authorization/authorize.ts'
@@ -134,7 +135,8 @@ export function getApiOperation(operationId: string): ApiOperation {
 /**
  * Checks an operation's route permission. A native operation that narrows on
  * denial gets the caller's `missing_permission` denial back instead of a
- * throw, for its handler to narrow the call with.
+ * throw, for its handler to narrow the call with. Only a person acting
+ * directly gets it, and only when the credential carries the permission.
  */
 export async function authorizeApiRoute(
 	ctx: Parameters<typeof authorizeSurface>[0],
@@ -150,8 +152,11 @@ export async function authorizeApiRoute(
 			nativeApiOperationDefinitions[operation.operationId]
 				.narrowsOnRouteDenial &&
 			error instanceof AuthorizationError &&
-			error.code === 'missing_permission'
+			error.code === 'missing_permission' &&
+			ctx.request?.actor?.userId &&
+			!ctx.request.credential.profileId
 		) {
+			authorizeCredentialScope(ctx.request, error.permission)
 			return error
 		}
 		throw error
