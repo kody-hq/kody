@@ -549,9 +549,10 @@ export async function buildConnectOauthAuthorizeUrl(input: {
 		url.searchParams.set('code_challenge_method', 'S256')
 		url.searchParams.set('code_challenge', challenge)
 	}
-	for (const [key, value] of Object.entries(
-		input.config.extraAuthorizeParams,
-	)) {
+	for (const [key, value] of Object.entries({
+		...input.config.extraAuthorizeParams,
+		...input.config.authorizeParamOverrides,
+	})) {
 		if (!key) continue
 		if (reservedAuthorizeParams.has(key.toLowerCase())) continue
 		url.searchParams.set(key, value)
@@ -679,7 +680,10 @@ export async function startConnectOauthDevice(input: {
 					apiBaseUrl: config.apiBaseUrl,
 					scopes: config.scopes,
 					scopeSeparator: config.scopeSeparator,
-					extraAuthorizeParams: config.extraAuthorizeParams,
+					extraAuthorizeParams: {
+						...config.extraAuthorizeParams,
+						...config.authorizeParamOverrides,
+					},
 					usePkce: config.usePkce,
 					tokenExchangeStyle: config.tokenExchangeStyle,
 					clientId: config.clientId,

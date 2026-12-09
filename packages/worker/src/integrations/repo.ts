@@ -279,7 +279,7 @@ export async function findOauthAppByClientCredentials(input: {
 	return row ? mapOauthAppRow(row) : null
 }
 
-/** Match an app only when the full app-level tuple agrees (not just credentials). */
+/** Match app settings, ignoring request authorization parameters for a known app. */
 export async function findOauthAppByAppTuple(input: {
 	db: D1Database
 	userId: string
@@ -293,7 +293,7 @@ export async function findOauthAppByAppTuple(input: {
 	usePkce: number | null
 	tokenExchangeStyle: UserOauthAppRow['token_exchange_style']
 	scopeSeparator: string | null
-	extraAuthorizeParamsJson: string
+	extraAuthorizeParamsJson?: string
 }): Promise<UserOauthApp | null> {
 	const row = await input.db
 		.prepare(
@@ -310,7 +310,7 @@ export async function findOauthAppByAppTuple(input: {
 				AND use_pkce IS ?
 				AND COALESCE(token_exchange_style, ?) = ?
 				AND scope_separator IS ?
-				AND extra_authorize_params_json = ?${andLiveDeletedAtSql()}
+				AND extra_authorize_params_json = COALESCE(?, extra_authorize_params_json)${andLiveDeletedAtSql()}
 			LIMIT 1`,
 		)
 		.bind(
@@ -326,7 +326,7 @@ export async function findOauthAppByAppTuple(input: {
 			resolveTokenExchangeStyle({ tokenUrl: input.tokenUrl }),
 			resolveTokenExchangeStyle(input),
 			input.scopeSeparator,
-			input.extraAuthorizeParamsJson,
+			input.extraAuthorizeParamsJson ?? null,
 		)
 		.first<UserOauthAppRow>()
 	return row ? mapOauthAppRow(row) : null

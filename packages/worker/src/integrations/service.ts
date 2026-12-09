@@ -434,6 +434,7 @@ export async function upsertIntegration(
 		userId: string
 		config: IntegrationConfig
 		appSlug?: string | null
+		connecting?: boolean
 		clientSecret?: string | null
 		description?: string | null
 		accountLabel?: string | null
@@ -464,6 +465,7 @@ export async function upsertIntegration(
 		config: oauthAppWriteConfigFromIntegration(config),
 		existingConnectionApp: existing?.lane === 'user' ? existing.app : null,
 		appSlug: input.appSlug,
+		connecting: input.connecting,
 		clientSecret: input.clientSecret,
 	})
 
@@ -852,7 +854,7 @@ export async function getOauthApp(input: {
  */
 export type OauthAppSetupPrefill = {
 	userId: string
-	slug: string
+	slug: string | null
 	provider: string
 	label: string | null
 	clientId: string | null
@@ -956,13 +958,11 @@ function mergeOauthAppFamilyPrefill(input: {
 	}
 	return {
 		userId,
-		slug: family,
+		slug: null,
 		provider: family,
 		label: null,
 		clientId: agreedSetupValue(candidates.map((app) => app.clientId)),
-		hasClientSecret: agreedSetupValue(
-			candidates.map((app) => app.hasClientSecret),
-		),
+		hasClientSecret: null,
 		tokenUrl: agreedSetupValue(candidates.map((app) => app.tokenUrl)),
 		authorizeUrl: agreedSetupValue(candidates.map((app) => app.authorizeUrl)),
 		deviceAuthorizationUrl: agreedSetupValue(
@@ -1369,7 +1369,9 @@ async function findOauthAppMatchingConfig(input: {
 		usePkce: appTupleFields.use_pkce,
 		tokenExchangeStyle: appTupleFields.token_exchange_style,
 		scopeSeparator: appTupleFields.scope_separator,
-		extraAuthorizeParamsJson: appTupleFields.extra_authorize_params_json,
+		extraAuthorizeParamsJson: input.appSlug
+			? undefined
+			: appTupleFields.extra_authorize_params_json,
 	})
 }
 
@@ -1379,6 +1381,7 @@ async function resolveOrCreateOauthApp(input: {
 	config: OauthAppWriteConfig
 	existingConnectionApp: UserOauthApp | null
 	appSlug?: string | null
+	connecting?: boolean
 	clientSecret?: string | null
 }): Promise<{ appSlug: string }> {
 	const db = input.env.APP_DB
@@ -1393,7 +1396,7 @@ async function resolveOrCreateOauthApp(input: {
 			createdAt: app?.createdAt ?? now,
 			updatedAt: now,
 		})
-	const save = async (slug: string, app?: UserOauthApp) => {
+	const save = async (slug: string, app?: UserOauthApp, reuse = false) => {
 		const key = input.env.SECRET_STORE_KEY
 		if (clientSecret && !key) throw new Error('Secret storage is unavailable.')
 		const clientSecretEncrypted =
@@ -1405,24 +1408,35 @@ async function resolveOrCreateOauthApp(input: {
 						value: clientSecret,
 					})
 				: undefined
+		const row = buildRow(slug, app)
+		if (reuse && app) {
+			row.extra_authorize_params_json = JSON.stringify(app.extraAuthorizeParams)
+		}
 		await upsertOauthApp({
 			db,
-			row: buildRow(slug, app),
+			row,
 			clientSecretEncrypted,
 		})
 		return { appSlug: slug }
 	}
-	const matchedApp = await findOauthAppMatchingConfig({
-		db,
-		userId: input.userId,
-		config: input.config,
-		appSlug: input.appSlug,
-	})
+	const match = (appSlug?: string | null) =>
+		findOauthAppMatchingConfig({
+			db,
+			userId: input.userId,
+			config: input.config,
+			appSlug,
+		})
+	const selectedSlug =
+		input.appSlug ||
+		(input.connecting ? input.existingConnectionApp?.slug : null)
+	const selected = selectedSlug ? await match(selectedSlug) : null
+	const matchedApp = selected ?? (input.appSlug ? null : await match())
 
 	if (matchedApp) {
 		// Additive reuse: attach/return only. Do not rewrite slug-derived
 		// identity (provider), label, created_at, or updated_at on the app.
-		if (clientSecret) return save(matchedApp.slug, matchedApp)
+		if (clientSecret)
+			return save(matchedApp.slug, matchedApp, Boolean(selected))
 		return { appSlug: matchedApp.slug }
 	}
 	if (input.appSlug) {

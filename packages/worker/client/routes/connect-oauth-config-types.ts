@@ -40,6 +40,7 @@ export type ConnectOauthConfig = {
 	tokenExchangeStyle: TokenExchangeStyle
 	scopeSeparator: string
 	extraAuthorizeParams: Record<string, string>
+	authorizeParamOverrides?: Record<string, string>
 	loginHint?: string
 	providerSetupInstructions: string | null
 	dashboardUrl: string | null

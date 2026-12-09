@@ -66,7 +66,7 @@ export function toStoredIntegrationConfig(
 ): StoredIntegrationConfig {
 	return {
 		name: integration.name,
-		appSlug: integration.appSlug,
+		appSlug: integration.appSlug || undefined,
 		tokenUrl: integration.tokenUrl,
 		apiBaseUrl: integration.apiBaseUrl?.trim() || null,
 		...(integration.flow ? { flow: integration.flow } : {}),
@@ -326,6 +326,10 @@ export function mergeConnectOauthConfig(input: {
 					platformAllowedScopes.includes(scope),
 				)
 	const loginHint = input.queryConfig.loginHint?.trim()
+	const storedAppSlug = input.storedIntegration?.appSlug
+	const storedAuthorizeParams =
+		input.storedIntegration?.authorization?.extraAuthorizeParams ?? {}
+	const queryAuthorizeParams = input.queryConfig.extraAuthorizeParams
 	const allowedHosts = normalizeHosts([
 		tokenHost,
 		...(deviceHost ? [deviceHost] : []),
@@ -334,7 +338,7 @@ export function mergeConnectOauthConfig(input: {
 	])
 	if (allowedHosts.length === 0) return null
 	return {
-		appSlug: input.storedIntegration?.appSlug,
+		appSlug: storedAppSlug,
 		platformAppSlug,
 		pinnedAppSlug: input.storedIntegration?.pinnedAppSlug ?? null,
 		platformLogoPath: platformAppSlug
@@ -368,7 +372,16 @@ export function mergeConnectOauthConfig(input: {
 			input.queryConfig.scopeSeparator ??
 			input.storedIntegration?.authorization?.scopeSeparator ??
 			' ',
-		extraAuthorizeParams: { ...resolveConnectOauthExtraAuthorizeParams(input) },
+		extraAuthorizeParams: {
+			...(!storedAppSlug &&
+			queryAuthorizeParams &&
+			Object.keys(queryAuthorizeParams).length
+				? queryAuthorizeParams
+				: storedAuthorizeParams),
+		},
+		...(storedAppSlug && queryAuthorizeParams
+			? { authorizeParamOverrides: queryAuthorizeParams }
+			: {}),
 		...(loginHint ? { loginHint } : {}),
 		providerSetupInstructions: input.queryConfig.providerSetupInstructions,
 		dashboardUrl: input.queryConfig.dashboardUrl,
@@ -411,17 +424,6 @@ function resolveConnectOauthScopes(input: {
 		fillDefaults: true,
 	})
 	return resolved.ok ? resolved.scopes : []
-}
-
-function resolveConnectOauthExtraAuthorizeParams(input: {
-	queryConfig: ConnectOauthQueryConfig
-	storedIntegration: StoredIntegrationConfig | null
-}) {
-	const queryParams = input.queryConfig.extraAuthorizeParams
-	if (queryParams && Object.keys(queryParams).length > 0) {
-		return queryParams
-	}
-	return input.storedIntegration?.authorization?.extraAuthorizeParams ?? {}
 }
 
 /**

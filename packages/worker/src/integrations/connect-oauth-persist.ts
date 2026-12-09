@@ -401,6 +401,7 @@ async function saveIntegrationConfig(input: {
 		userId: input.userId,
 		config: normalizeIntegrationConfig(parsed.data),
 		appSlug: input.appSlug,
+		connecting: true,
 		clientSecret: input.clientSecret,
 		waitUntil,
 		audit: input.audit,

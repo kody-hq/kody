@@ -48,6 +48,7 @@ import { listCredentialsForViewer } from '#worker/credentials/credential-list.ts
 import { authorizePersonalCredentialUse } from '#worker/credentials/personal-credentials.ts'
 import { getIntegrationCredentialCiphertexts } from '#worker/integrations/repo.ts'
 import { connectOAuthSchema } from '#universal/secret-mutations.ts'
+import { toStoredIntegrationConfig } from '../../../client/routes/connect-oauth-config.ts'
 import { loadConnectOauthLoaderData } from './connect-oauth.ts'
 import { setCredentialHosts } from '#app/credential-host-mutation.ts'
 import { setCredentialPlacement } from '#app/credential-placement-mutation.ts'
@@ -1100,22 +1101,79 @@ test('the OAuth callback attaches to the selected app even when another app has 
 	}
 })
 
-test('reconnecting one of two connections without a secret does not fork its confidential app', async () => {
-	const { connect, appRows } = await setupStoredSecret()
-	expect(await connect({})).toMatchObject({ ok: true })
-	expect(await connect({ provider: 'github-second' })).toMatchObject({
-		ok: true,
+test.each([undefined, 'github'])(
+	'a reconnect with app slug %s keeps the shared app when consent parameters change',
+	async (appSlug) => {
+		const { connect, appRows } = await setupStoredSecret()
+		expect(await connect({})).toMatchObject({ ok: true })
+		expect(await connect({ provider: 'github-second' })).toMatchObject({
+			ok: true,
+		})
+		const before = await appRows()
+		expect(
+			await connect({
+				provider: 'github-second',
+				appSlug,
+				extraAuthorizeParams: {
+					prompt: 'consent',
+					login_hint: 'account@example.test',
+				},
+			}),
+		).toMatchObject({ ok: true, accessTokenSaved: true })
+		expect(await appRows()).toEqual(before)
+	},
+)
+
+test('a merged public app prefill saves a connection without selecting a family slug', async () => {
+	const { db, env, teamId, teamOwner } = await setup()
+	for (const [suffix, apiBaseUrl] of [
+		['one', 'https://one.example.test'],
+		['two', 'https://two.example.test'],
+	]) {
+		expect(
+			await saveAccountOAuthApp({
+				env,
+				user: teamOwner,
+				fields: {
+					...githubAppWithoutSecret,
+					provider: `github-${suffix}`,
+					flow: 'pkce',
+					apiBaseUrl,
+				},
+			}),
+		).toMatchObject({ status: 200 })
+	}
+	const name = 'github-new'
+	const prefill = await loadAccountIntegrationByName(env, teamOwner, name)
+	expect(prefill).toMatchObject({
+		clientId: githubApp.clientId,
+		tokenUrl: githubApp.tokenUrl,
+		apiBaseUrl: null,
 	})
-	const before = await appRows()
-	await expect(
-		connect({
-			provider: 'github-second',
-			extraAuthorizeParams: { prompt: 'consent' },
+	const stored = toStoredIntegrationConfig(prefill!)
+	expect(stored.appSlug).toBeUndefined()
+	expect(
+		await connectAccountOAuth({
+			request: new Request('https://kody.local/connect/oauth'),
+			refresh: {} as never,
+			env,
+			user: teamOwner,
+			fields: connectOAuthSchema.parse({
+				...stored,
+				provider: name,
+				authorizeUrl: stored.authorization?.authorizeUrl,
+				tokenPayload: { access_token: 'fixture-access-token' },
+			}),
 		}),
-	).rejects.toThrow(
-		'Re-enter the client secret to create a separate OAuth app. Nothing was changed.',
-	)
-	expect(await appRows()).toEqual(before)
+	).toMatchObject({ status: 200, data: { integrationName: name } })
+	expect(
+		await db
+			.prepare(
+				'SELECT app_slug FROM user_integrations WHERE user_id = ? AND name = ?',
+			)
+			.bind(teamId, name)
+			.first(),
+	).toEqual({ app_slug: name })
 })
 
 test.each([

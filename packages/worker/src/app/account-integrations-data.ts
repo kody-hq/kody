@@ -181,12 +181,10 @@ export function toAppOnlyIntegrationRecord(
 	requestedName: string,
 ): AccountIntegrationRecord {
 	const providerKey =
-		canonicalIntegrationName(requestedName) ||
-		canonicalIntegrationName(prefill.slug) ||
-		prefill.slug
+		canonicalIntegrationName(requestedName) || prefill.slug || prefill.provider
 	return {
 		name: providerKey,
-		appSlug: prefill.slug,
+		appSlug: prefill.slug ?? '',
 		provider: prefill.provider,
 		appLabel: prefill.label,
 		accountLabel: null,
@@ -219,11 +217,13 @@ export function toAppOnlyIntegrationRecord(
 					extraAuthorizeParams: prefill.extraAuthorizeParams ?? {},
 				}
 			: null,
-		...buildUserOauthAppLogoPaths({
-			slug: prefill.slug,
-			logoKey: prefill.logoKey,
-			logoSource: prefill.logoSource,
-		}),
+		...(prefill.slug
+			? buildUserOauthAppLogoPaths({
+					slug: prefill.slug,
+					logoKey: prefill.logoKey,
+					logoSource: prefill.logoSource,
+				})
+			: {}),
 		createdAt: prefill.createdAt,
 		updatedAt: prefill.updatedAt,
 	}
