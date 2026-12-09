@@ -2,11 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
-import {
-	getOpenCommunityReportByListingAndReporter,
-	insertCommunityReport,
-	resolveCommunityReportRow,
-} from './repo.ts'
+import { insertCommunityReport, resolveCommunityReportRow } from './repo.ts'
 
 const migrationsDirectory = new URL('../../migrations/', import.meta.url)
 const migrationFileName = '0385-community-report-open-per-reporter.sql'
@@ -95,13 +91,13 @@ test('a repeat report from the same reporter inserts nothing until the open repo
 		await insertCommunityReport(db, reportRow('other', 'reporter-2')),
 	).toBe(true)
 	expect(
-		(
-			await getOpenCommunityReportByListingAndReporter(db, {
-				listingId: 'listing-1',
-				reporterUserId: 'reporter-1',
-			})
-		)?.id,
-	).toBe('first')
+		await db
+			.prepare(
+				`SELECT id FROM community_reports
+				WHERE listing_id = 'listing-1' AND reporter_user_id = 'reporter-1'`,
+			)
+			.all<{ id: string }>(),
+	).toMatchObject({ results: [{ id: 'first' }] })
 
 	await resolveCommunityReportRow(db, {
 		reportId: 'first',

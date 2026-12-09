@@ -1680,23 +1680,6 @@ export async function insertCommunityReport(
 	return (result.meta.changes ?? 0) > 0
 }
 
-export async function getOpenCommunityReportByListingAndReporter(
-	db: D1Database,
-	input: { listingId: string; reporterUserId: string },
-): Promise<CommunityReportRecord | null> {
-	const row = await db
-		.prepare(
-			`SELECT id, listing_id, listing_name, listing_owner_user_id, reporter_user_id,
-				reason, status, resolved_by_user_id, resolved_at, resolution_note,
-				created_at, updated_at
-			FROM community_reports
-			WHERE listing_id = ? AND reporter_user_id = ? AND status = 'open'`,
-		)
-		.bind(input.listingId, input.reporterUserId)
-		.first<Record<string, unknown>>()
-	return row ? mapCommunityReportRow(row) : null
-}
-
 export async function listCommunityReports(
 	db: D1Database,
 	input: {

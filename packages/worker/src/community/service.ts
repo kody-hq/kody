@@ -108,7 +108,6 @@ import {
 	listOrphanedCommunityForks,
 	insertCommunityBan,
 	insertCommunityReport,
-	getOpenCommunityReportByListingAndReporter,
 	countActiveCommunityListingsByCategory,
 	listCommunityIndexOverviewCandidates,
 	listCommunityListingCandidates,
@@ -2818,15 +2817,15 @@ export async function reportCommunityListing(input: {
 		resolution_note: null,
 	})
 
-	// A repeat report from the same reporter returns their open report.
-	const report = inserted
-		? await getCommunityReportById(input.env.APP_DB, reportId)
-		: await getOpenCommunityReportByListingAndReporter(input.env.APP_DB, {
-				listingId: listing.id,
-				reporterUserId: input.userId,
-			})
+	if (!inserted) {
+		throw new CommunityActionError(
+			'You already have an open report for this catalog entry. An admin will review it.',
+		)
+	}
+
+	const report = await getCommunityReportById(input.env.APP_DB, reportId)
 	if (!report) {
-		throw new Error(`Community report for "${listing.id}" could not be loaded.`)
+		throw new Error(`Community report "${reportId}" could not be loaded.`)
 	}
 	return report
 }

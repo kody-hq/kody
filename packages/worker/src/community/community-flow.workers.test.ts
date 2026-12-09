@@ -502,11 +502,12 @@ test('public package flow works end-to-end through capability handlers', async (
 		reporterCtx,
 	)
 	expect(reportResult.status).toBe('open')
-	const repeatReport = await communityReportCapability.handler(
-		{ listing_id: listingId, reason: 'Reporting the same listing again' },
-		reporterCtx,
-	)
-	expect(repeatReport.report_id).toBe(reportResult.report_id)
+	await expect(
+		communityReportCapability.handler(
+			{ listing_id: listingId, reason: 'Reporting the same listing again' },
+			reporterCtx,
+		),
+	).rejects.toThrow('You already have an open report for this catalog entry.')
 	await resolveCommunityReport({
 		env: testEnv,
 		adminUserId: admin.userId,

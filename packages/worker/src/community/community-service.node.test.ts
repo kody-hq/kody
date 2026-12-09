@@ -41,7 +41,6 @@ const { mockModule, pickMocks } = vi.hoisted(() => {
 		upsertCommunityRating: vi.fn(),
 		insertCommunityReport: vi.fn(),
 		getCommunityReportById: vi.fn(),
-		getOpenCommunityReportByListingAndReporter: vi.fn(),
 		resolveSavedPackageRef: vi.fn(),
 		getSavedPackageByName: vi.fn(),
 		updateSavedPackage: vi.fn(),
@@ -171,7 +170,6 @@ vi.mock('./repo.ts', async (importOriginal) => {
 			'upsertCommunityRating',
 			'insertCommunityReport',
 			'getCommunityReportById',
-			'getOpenCommunityReportByListingAndReporter',
 			'insertCommunityFork',
 			'deleteCommunityForksForPackage',
 			'deleteCommunityListing',
@@ -667,33 +665,23 @@ test('unpublish and hard delete keep the listing row when the legacy snapshot de
 	)
 })
 
-test('reportCommunityListing returns the open report instead of filing a duplicate', async () => {
-	const openReport = {
-		id: 'report-1',
-		listingId: 'listing-1',
-		status: 'open',
-	}
+test('reportCommunityListing rejects a repeat report while the reporter has one open', async () => {
 	mockModule.getCommunityListingById.mockResolvedValue(sampleListing())
 	mockModule.insertCommunityReport.mockResolvedValue(false)
-	mockModule.getOpenCommunityReportByListingAndReporter.mockResolvedValue(
-		openReport,
-	)
 	mockModule.getCommunityReportById.mockClear()
 
-	const report = await reportCommunityListing({
-		env: createEnv(),
-		userId: ownerIdFromStored('reporter-1'),
-		listingId: 'listing-1',
-		reason: 'spam',
-	})
-
-	expect(report).toBe(openReport)
-	expect(
-		mockModule.getOpenCommunityReportByListingAndReporter,
-	).toHaveBeenCalledWith(expect.anything(), {
-		listingId: 'listing-1',
-		reporterUserId: 'reporter-1',
-	})
+	await expect(
+		reportCommunityListing({
+			env: createEnv(),
+			userId: ownerIdFromStored('reporter-1'),
+			listingId: 'listing-1',
+			reason: 'spam',
+		}),
+	).rejects.toSatisfy(
+		(error) =>
+			error instanceof CommunityActionError &&
+			error.message.includes('already have an open report'),
+	)
 	expect(mockModule.getCommunityReportById).not.toHaveBeenCalled()
 })
 
