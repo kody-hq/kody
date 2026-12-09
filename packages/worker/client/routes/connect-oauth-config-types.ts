@@ -90,6 +90,7 @@ export type StoredIntegrationConfig = Omit<
 	| 'accountLabel'
 > & {
 	apiBaseUrl: string | null
+	appSlug?: string
 	hasClientSecret: boolean
 	requiredHosts: Array<string>
 	usePkce?: boolean | null

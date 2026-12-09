@@ -66,6 +66,7 @@ export function toStoredIntegrationConfig(
 ): StoredIntegrationConfig {
 	return {
 		name: integration.name,
+		appSlug: integration.appSlug,
 		tokenUrl: integration.tokenUrl,
 		apiBaseUrl: integration.apiBaseUrl?.trim() || null,
 		...(integration.flow ? { flow: integration.flow } : {}),
@@ -181,6 +182,9 @@ function parseStoredIntegrationConfig(
 					}
 				: {}),
 			name,
+			...(typeof parsed.appSlug === 'string' && parsed.appSlug.trim()
+				? { appSlug: parsed.appSlug.trim() }
+				: {}),
 			tokenUrl,
 			apiBaseUrl:
 				typeof parsed.apiBaseUrl === 'string' && parsed.apiBaseUrl.trim()
@@ -336,6 +340,7 @@ export function mergeConnectOauthConfig(input: {
 	])
 	if (allowedHosts.length === 0) return null
 	return {
+		appSlug: input.storedIntegration?.appSlug,
 		platformAppSlug,
 		pinnedAppSlug: input.storedIntegration?.pinnedAppSlug ?? null,
 		platformLogoPath: platformAppSlug
