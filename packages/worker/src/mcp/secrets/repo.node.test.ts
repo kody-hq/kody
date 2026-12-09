@@ -116,6 +116,44 @@ test('value and credential field upserts preserve the latest approved hosts when
 	})
 })
 
+test('a Key rotation does not inherit hosts from a concurrent URL conversion', async () => {
+	const { sqlite, db } = createSecretsDb()
+	insertPackageSecret(sqlite, {
+		bucketId: 'bucket',
+		userId: 'user',
+		packageId: 'package',
+		name: 'key',
+	})
+	const existing = await getSecretEntry({ db, bucketId: 'bucket', name: 'key' })
+	if (!existing) throw new Error('Missing seeded Key')
+	const rotation = prepareUpsertCredentialSecretEntryStatement({
+		db,
+		row: { ...existing, allowed_hosts: '["previous-key.example.com"]' },
+		credential: {
+			id: existing.id,
+			kind: 'secret',
+			config_json: null,
+			provider: null,
+			inject_json:
+				'{"kind":"header","name":"Authorization","format":"Bearer {value}"}',
+			placement_json: null,
+		},
+		preserveAllowedHosts: true,
+	})
+	sqlite
+		.prepare(
+			"UPDATE secret_entries SET kind = 'url', allowed_hosts = ? WHERE id = ?",
+		)
+		.run('["url.example.com"]', existing.id)
+	await rotation.run()
+	expect(
+		await getSecretEntry({ db, bucketId: 'bucket', name: 'key' }),
+	).toMatchObject({
+		kind: 'secret',
+		allowed_hosts: '[]',
+	})
+})
+
 test('getSecretBucket shares one D1 read for concurrent identical lookups (KODY-9K)', async () => {
 	const queries: Array<string> = []
 	const { sqlite, db } = createSecretsDb({ queries })

@@ -489,7 +489,11 @@ export function prepareUpsertCredentialSecretEntryStatement(input: {
 			DO UPDATE SET
 				description = excluded.description,
 				encrypted_value = excluded.encrypted_value,
-				allowed_hosts = ${input.preserveAllowedHosts ? 'secret_entries.allowed_hosts' : 'excluded.allowed_hosts'},
+				allowed_hosts = ${
+					input.preserveAllowedHosts
+						? "CASE WHEN secret_entries.kind = excluded.kind THEN secret_entries.allowed_hosts ELSE '[]' END"
+						: 'excluded.allowed_hosts'
+				},
 				allowed_packages = excluded.allowed_packages,
 				expires_at = excluded.expires_at,
 				updated_at = excluded.updated_at,
