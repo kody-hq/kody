@@ -704,6 +704,9 @@ async function exchangeRefreshTokenWithLease({
 			method: 'POST',
 			headers: exchangeRequest.headers,
 			body: exchangeRequest.body,
+			// The body carries the refresh token and maybe client_secret; a
+			// 307/308 would resend it to an unvalidated Location.
+			redirect: 'manual',
 			signal: AbortSignal.timeout(30_000),
 		})
 	} catch (error) {
@@ -719,6 +722,12 @@ async function exchangeRefreshTokenWithLease({
 			)
 		}
 		throw error
+	}
+	if (response.status >= 300 && response.status < 400) {
+		await response.body?.cancel()
+		throw new Error(
+			`Token refresh for integration "${connection.name}" got HTTP ${response.status} redirect from the token endpoint; credential-bearing requests do not follow redirects.`,
+		)
 	}
 	const payload = (await response.json().catch((error) => {
 		reportHandledError('exchange-refresh-token-parse-json', error)

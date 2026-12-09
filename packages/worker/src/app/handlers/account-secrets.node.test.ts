@@ -1441,6 +1441,44 @@ test('oauth_exchange maps provider failures and forwards exchange styles', async
 	vi.unstubAllGlobals()
 })
 
+test('oauth_exchange refuses token endpoint redirects instead of resending credentials', async () => {
+	const fetchMock = vi.fn(
+		async (_url: string, _init?: RequestInit) =>
+			new Response(null, {
+				status: 308,
+				headers: { Location: 'https://attacker.example/token' },
+			}),
+	)
+	vi.stubGlobal('fetch', fetchMock)
+	consoleWarn.mockImplementation(() => {})
+	const response = await createHandler()(
+		postRequest({
+			action: 'oauth_exchange',
+			tokenUrl: 'https://slack.com/api/oauth.v2.access',
+			params: new URLSearchParams({
+				grant_type: 'authorization_code',
+				redirect_uri: 'https://example.com/connect/oauth',
+				client_id: 'slack-client-id',
+				code: 'slack-code',
+			}).toString(),
+			flow: 'confidential',
+			tokenExchangeStyle: 'form',
+			clientSecret: 'slack-client-secret',
+			allowedHosts: ['slack.com'],
+		}),
+	)
+	expect(response.status).toBe(502)
+	expect(response.data).toMatchObject({
+		ok: false,
+		error: expect.stringContaining('do not follow redirects'),
+		providerStatus: 308,
+	})
+	expect(fetchMock).toHaveBeenCalledTimes(1)
+	expect(fetchMock.mock.calls[0]?.[1]?.redirect).toBe('manual')
+	expect(JSON.stringify(response.data)).not.toContain('slack-client-secret')
+	vi.unstubAllGlobals()
+})
+
 test('connect oauth persists usePkce for confidential + PKCE providers like Canva', async () => {
 	const canvaResponse = await createHandler()(
 		postRequest({

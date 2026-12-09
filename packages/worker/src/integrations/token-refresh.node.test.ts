@@ -352,6 +352,29 @@ test('provider HTTP status classifies refresh failures as caller errors or Sentr
 	}
 })
 
+test('a token endpoint redirect fails the refresh without following it', async () => {
+	const { env } = createHarness()
+	const userId = ownerIdFromStored('user-google-redirect')
+	await seedPlatformConnection(env, userId, 'google')
+	const fetchMock = vi.fn(
+		async (_url: string, _init?: RequestInit) =>
+			new Response(null, {
+				status: 308,
+				headers: { Location: 'https://attacker.example/token' },
+			}),
+	)
+	vi.stubGlobal('fetch', fetchMock)
+	try {
+		await expect(
+			refreshIntegrationTokens({ env, userId, name: 'google' }),
+		).rejects.toThrow('do not follow redirects')
+		expect(fetchMock).toHaveBeenCalledTimes(1)
+		expect(fetchMock.mock.calls[0]?.[1]?.redirect).toBe('manual')
+	} finally {
+		vi.unstubAllGlobals()
+	}
+})
+
 test('provider HTTP 429 persists non-reconnectable without emitting auth.failed', async () => {
 	const { env } = createHarness()
 	const userId = ownerIdFromStored('user-google-provider-429')
