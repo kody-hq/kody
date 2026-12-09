@@ -39,6 +39,8 @@ WHERE kind = 'grant'
 		SELECT 1 FROM saved_packages sp WHERE sp.id = invites.resource_id
 	);
 
+DROP TRIGGER IF EXISTS package_grants_revoke_on_saved_package_delete;
+
 CREATE TRIGGER package_grants_revoke_on_saved_package_delete
 AFTER DELETE ON saved_packages
 BEGIN
