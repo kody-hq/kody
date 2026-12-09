@@ -1078,24 +1078,17 @@ export const loadMcpServersPage = createServerFn({ method: 'GET' })
 export const loadMcpServerUsagePackages = createServerFn({ method: 'GET' })
 	.validator(z.object({ orgSlug: z.string().regex(/^[a-zA-Z0-9_-]+$/) }))
 	.handler(async ({ data }) => {
-		const [{ loadScopedCollection }, { listSavedPackagesByUserId }] =
+		const [{ loadScopedCollection }, { loadIntegrationPackageOptions }] =
 			await Promise.all([
 				import('./collection-context.ts'),
-				import('#worker/package-registry/repo.ts'),
+				import('../../src/app/account-integrations-data.ts'),
 			])
 		const { bindings, user } = await loadScopedCollection({
 			orgSlug: data.orgSlug,
 			section: 'mcp-servers',
 			returnTo: routes.orgMcpServers.href(data),
 		})
-		const userId = ownerIdFromCaller({
-			request: user.request,
-			user: user.mcpUser,
-		})
-		const packages = await listSavedPackagesByUserId(bindings.APP_DB, {
-			userId,
-		})
-		return packages.map(({ id, kodyId }) => ({ id, kodyId }))
+		return loadIntegrationPackageOptions(bindings, user)
 	})
 
 export const loadIntegrationsPage = createServerFn({ method: 'GET' })
