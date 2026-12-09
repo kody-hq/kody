@@ -23,6 +23,7 @@ import { credentialResource } from '#worker/credentials/credential-ids.ts'
 import { createMcpClientHubClient } from '#worker/mcp-client/hub-client.ts'
 import { mcpOAuthAttemptActorFromIds } from '#worker/mcp-client/oauth-attempt.ts'
 import { enrichMcpOAuthProviderError } from '#worker/mcp-client/oauth-provider-error.ts'
+import { sanitizeMcpErrorSnippet } from '#worker/mcp-client/oauth-settle-error.ts'
 import { extractMcpServerIdFromOAuthState } from '#worker/mcp-client/oauth-state.ts'
 import { normalizeMcpPreRegisteredOAuthClientInput } from '#worker/mcp-client/preregistered-oauth-client.ts'
 import { getMcpServerOwnerId } from '#worker/mcp-client/settings-repo.ts'
@@ -167,7 +168,11 @@ export function createAccountMcpServersOauthCallbackHandler(env: Env) {
 		}
 
 		if (authError) {
-			authError = enrichMcpOAuthProviderError(authError, oauth)
+			authError = enrichMcpOAuthProviderError(
+				sanitizeMcpErrorSnippet(authError, mcpOAuthCallbackReasonLimit) ??
+					'Authorization failed.',
+				oauth,
+			)
 			if (lastError) lastError = { ...lastError, message: authError }
 		}
 
@@ -230,6 +235,9 @@ export function createAccountMcpServersOauthCallbackHandler(env: Env) {
 		return new Response(null, { status: 303, headers })
 	}
 }
+
+/** Provider error text is redacted and capped before it reaches the URL. */
+const mcpOAuthCallbackReasonLimit = 1000
 
 async function handleAddAction(input: {
 	env: Env
