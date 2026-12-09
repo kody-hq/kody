@@ -167,7 +167,7 @@ async function seedOwnerPackageApp(
 		.run()
 }
 
-async function seedOwnerSessionCookie() {
+async function seedOwnerSessionCookie(secure = true) {
 	await ensureAuditEventsTestSchema(env.AUDIT_DB)
 	await ensureRbacTestSchema(env.APP_DB)
 	await ensureOrgsTestSchema(env.APP_DB)
@@ -204,7 +204,7 @@ async function seedOwnerSessionCookie() {
 			email: ownerEmail,
 			rememberMe: false,
 		},
-		true,
+		secure,
 	)
 	return setCookie.split(';')[0] ?? ''
 }
@@ -764,7 +764,7 @@ test('package-app OAuth login on a real owner subdomain redirects to authorize w
 
 test('local inline package-app OAuth keeps its request origin through consent', async () => {
 	configureOrigins()
-	const sessionCookie = await seedOwnerSessionCookie()
+	const sessionCookie = await seedOwnerSessionCookie(false)
 	const mutableEnv = env as unknown as Record<string, string | undefined>
 	const previousLocalDev = mutableEnv.WRANGLER_IS_LOCAL_DEV
 	mutableEnv.WRANGLER_IS_LOCAL_DEV = 'true'

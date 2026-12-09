@@ -1,4 +1,5 @@
 import type { z } from 'zod'
+import type { AuthorizationError } from '#worker/authorization/authorize.ts'
 import {
 	normalizeCredentialCallMap,
 	type CredentialCallMap,
@@ -29,7 +30,17 @@ export type NativeApiOperationDefinition = {
 	inputSchema: z.ZodType
 	outputSchema: z.ZodType
 	readOnly: boolean
-	handler: (params: unknown, ctx: ApiInvocationContext) => Promise<unknown>
+	/**
+	 * Run even when the caller lacks the route's org permission
+	 * (`missing_permission`). The handler gets that denial as `routeDenied`
+	 * and must narrow the call to what the caller may still reach, or throw it.
+	 */
+	narrowsOnRouteDenial?: true
+	handler: (
+		params: unknown,
+		ctx: ApiInvocationContext,
+		options?: { routeDenied?: AuthorizationError },
+	) => Promise<unknown>
 	/** `api_call` entity id; defaults to the operationId. */
 	usageEntityId?: (params: unknown) => string
 }

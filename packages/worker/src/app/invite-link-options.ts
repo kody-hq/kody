@@ -1,6 +1,8 @@
 import { routes } from '#universal/routes.ts'
 
 const MAX_INVITE_LINK_EXPIRY_DAYS = 365
+const DAY_MS = 24 * 60 * 60 * 1000
+const expiryRangeError = `Expiry must be between 1 and ${MAX_INVITE_LINK_EXPIRY_DAYS} days from now.`
 
 export type InviteLinkOptions = {
 	allowedEmailDomains: Array<string>
@@ -61,13 +63,13 @@ export function readInviteLinkOptions(
 		}
 		maxUses = parsed
 	}
-	let expiresAt: string | undefined
+	let expiresAtMs: number | undefined
 	if (typeof body?.expiresAt === 'string' && body.expiresAt.trim()) {
 		const parsed = Date.parse(body.expiresAt)
 		if (Number.isNaN(parsed)) {
 			return { ok: false, error: 'Enter a valid expiry date.' }
 		}
-		expiresAt = new Date(parsed).toISOString()
+		expiresAtMs = parsed
 	} else if (
 		body?.expiresInDays !== undefined &&
 		body?.expiresInDays !== null &&
@@ -79,18 +81,22 @@ export function readInviteLinkOptions(
 				: typeof body.expiresInDays === 'string'
 					? Number(body.expiresInDays)
 					: NaN
-		if (
-			!Number.isFinite(days) ||
-			days <= 0 ||
-			days > MAX_INVITE_LINK_EXPIRY_DAYS
-		) {
-			return {
-				ok: false,
-				error: `Expiry days must be between 1 and ${MAX_INVITE_LINK_EXPIRY_DAYS}.`,
-			}
+		if (!Number.isFinite(days)) {
+			return { ok: false, error: expiryRangeError }
 		}
-		expiresAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString()
+		expiresAtMs = Date.now() + days * DAY_MS
 	}
+	if (expiresAtMs !== undefined) {
+		const now = Date.now()
+		if (
+			expiresAtMs <= now ||
+			expiresAtMs > now + MAX_INVITE_LINK_EXPIRY_DAYS * DAY_MS
+		) {
+			return { ok: false, error: expiryRangeError }
+		}
+	}
+	const expiresAt =
+		expiresAtMs === undefined ? undefined : new Date(expiresAtMs).toISOString()
 	return {
 		ok: true,
 		options: { allowedEmailDomains: domains, maxUses, expiresAt },

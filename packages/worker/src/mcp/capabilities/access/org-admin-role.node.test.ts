@@ -13,7 +13,7 @@ import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts
 import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
-import { inviteCreateCapability } from './invites.ts'
+import { inviteCreateCapability, inviteRevokeCapability } from './invites.ts'
 import {
 	orgMemberRemoveCapability,
 	orgMemberUpdateCapability,
@@ -167,6 +167,40 @@ test('an Admin cannot promote anyone, including themselves, to Owner', async () 
 	).rejects.toThrow(/Only an Owner can invite another Owner/)
 	expect(await roleOf('admin')).toBe('admin')
 	expect(await roleOf('member')).toBe('member')
+})
+
+test('only an Owner revokes an Owner invite, and only an Owner or Admin revokes an Admin invite', async () => {
+	const { as } = await setup()
+	async function createInvite(role: OrgRole) {
+		const { invite } = await inviteCreateCapability.handler(
+			{ kind: 'membership', email: `pending-${role}@example.com`, role },
+			as('owner'),
+		)
+		return invite.id
+	}
+	const ownerInvite = await createInvite('owner')
+	await expect(
+		inviteRevokeCapability.handler({ invite_id: ownerInvite }, as('admin')),
+	).rejects.toThrow(/Only an Owner can revoke an Owner invite/)
+	await expect(
+		inviteRevokeCapability.handler({ invite_id: ownerInvite }, as('manager')),
+	).rejects.toThrow(/Only an Owner can revoke an Owner invite/)
+	await expect(
+		inviteRevokeCapability.handler({ invite_id: ownerInvite }, as('owner2')),
+	).resolves.toMatchObject({ status: 'revoked' })
+
+	const adminInvite = await createInvite('admin')
+	await expect(
+		inviteRevokeCapability.handler({ invite_id: adminInvite }, as('manager')),
+	).rejects.toThrow(/Only an Owner or Admin can revoke an Admin invite/)
+	await expect(
+		inviteRevokeCapability.handler({ invite_id: adminInvite }, as('admin')),
+	).resolves.toMatchObject({ status: 'revoked' })
+
+	const memberInvite = await createInvite('member')
+	await expect(
+		inviteRevokeCapability.handler({ invite_id: memberInvite }, as('manager')),
+	).resolves.toMatchObject({ status: 'revoked' })
 })
 
 test('an Admin cannot remove an Owner', async () => {

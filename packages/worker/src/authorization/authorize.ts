@@ -916,6 +916,17 @@ export function checkOrgWide(
 	})
 }
 
+/**
+ * Whether `access` may read the org's private plain repos (`user_repos`):
+ * their source, icons, and inventory. Plain repos are not a grantable
+ * resource type, so this takes org-wide `package:read`; membership alone or a
+ * grant on one package is not enough. Every surface that shows a private plain
+ * repo uses this one decision.
+ */
+export function canReadPrivatePlainRepos(access: EffectivePermissions) {
+	return checkOrgWide(access, 'package:read').allowed
+}
+
 /** A resource in the request's own org, keyed the way grants store it. */
 export function orgResource(
 	request: RequestContext,

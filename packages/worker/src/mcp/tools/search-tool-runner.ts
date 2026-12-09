@@ -385,6 +385,7 @@ async function runSearchToolWithoutGuestBlock(input: {
 							personId: callerUserId!,
 							orgId: callerContext.request?.org.id ?? null,
 							email: callerContext.user?.email ?? '',
+							request: callerContext.request ?? null,
 						}),
 						SEARCH_WAITING_ITEMS_BUDGET_MS,
 					)

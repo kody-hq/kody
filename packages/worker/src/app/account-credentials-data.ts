@@ -9,6 +9,11 @@ import {
 	credentialPlaceholder,
 	loadCredentialDetail,
 } from '#worker/credentials/credential-detail.ts'
+import {
+	canSeeResource,
+	computeEffectivePermissions,
+	packageResource,
+} from '#worker/authorization/authorize.ts'
 import { listLocalReadSettings } from '#worker/credentials/local-read-store.ts'
 import { loadCredentialLocalReadsView } from '#app/credential-local-reads.ts'
 import { loadCredentialRawSigningView } from '#app/credential-raw-signing.ts'
@@ -34,8 +39,24 @@ export async function loadCredentialPackageChoices(input: {
 		request: input.user.request,
 		user: input.user.mcpUser,
 	})
-	const packages = await listSavedPackagesByUserId(input.env.APP_DB, { userId })
+	const packages = await visiblePackages(
+		input,
+		await listSavedPackagesByUserId(input.env.APP_DB, { userId }),
+	)
 	return packages.map(({ id, kodyId, name }) => ({ id, kodyId, name }))
+}
+
+/** Drop packages the caller cannot see, as package lists do. */
+async function visiblePackages<T extends { id: string; userId: string }>(
+	input: { env: Env; user: AuthenticatedAppUser },
+	packages: Array<T>,
+): Promise<Array<T>> {
+	if (packages.length === 0) return packages
+	const access = await computeEffectivePermissions({
+		env: input.env,
+		request: input.user.request,
+	})
+	return packages.filter((pkg) => canSeeResource(access, packageResource(pkg)))
 }
 
 /**
@@ -82,15 +103,17 @@ export async function loadAccountCredentialsData(input: {
 				? null
 				: listSavedPackagesByUserId(input.env.APP_DB, { userId: orgId }),
 	])
-	const packages =
+	const packages = await visiblePackages(
+		input,
 		allPackages ??
-		(await listSavedPackagesByIds(input.env.APP_DB, {
-			userId: orgId,
-			packageIds: [
-				...listed.map((item) => item.packageId),
-				...providers.map((binding) => binding.packageId),
-			].filter((id): id is string => Boolean(id)),
-		}))
+			(await listSavedPackagesByIds(input.env.APP_DB, {
+				userId: orgId,
+				packageIds: [
+					...listed.map((item) => item.packageId),
+					...providers.map((binding) => binding.packageId),
+				].filter((id): id is string => Boolean(id)),
+			})),
+	)
 	// `selected` does not depend on the filters.
 	const selectedItem = input.selectedId
 		? listed.find((item) => item.id === input.selectedId)

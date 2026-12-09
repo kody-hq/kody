@@ -1,4 +1,5 @@
 import type * as authenticatedUserModule from '#app/authenticated-user.ts'
+import type * as AuthorizeModule from '#worker/authorization/authorize.ts'
 import { sessionRequestContext } from '#worker/test-support/request-context.ts'
 import {
 	ownerIdFromStored,
@@ -48,6 +49,7 @@ const mockModule = vi.hoisted(() => ({
 		},
 		request: sessionRequestContext('stable-user-1'),
 	})),
+	authorizeOrgWide: vi.fn(async (..._args: Array<unknown>) => undefined),
 	listWorkflowRunsForUser: vi.fn(),
 	cancelWorkflowRunForUser: vi.fn(),
 	getWorkflowProjection: vi.fn(),
@@ -58,6 +60,11 @@ vi.mock('#app/authenticated-user.ts', () => ({
 		...args: Parameters<typeof authenticatedUserModule.readAuthenticatedAppUser>
 	) => mockModule.readAuthenticatedAppUser(...args),
 }))
+
+vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => {
+	const actual = await importOriginal<typeof AuthorizeModule>()
+	return { ...actual, authorizeOrgWide: mockModule.authorizeOrgWide }
+})
 
 vi.mock('#worker/package-runtime/package-workflows.ts', () => ({
 	listWorkflowRunsForUser: (...args: Array<unknown>) =>
@@ -148,6 +155,10 @@ test('workflows API lists, cancels, and rejects unauthenticated or invalid reque
 		userId: ownerIdFromStored('stable-user-1'),
 		workflowRunId: 'dynwf-1',
 	})
+	expect(mockModule.authorizeOrgWide).toHaveBeenCalledWith(
+		expect.objectContaining({ request: expect.anything() }),
+		'job:execute',
+	)
 	expect(cancelResponse.data).toMatchObject({
 		ok: true,
 		cancel: {
@@ -203,4 +214,21 @@ test('workflows API lists, cancels, and rejects unauthenticated or invalid reque
 		ok: false,
 		error: 'Invalid action.',
 	})
+})
+
+test('cancel refuses a caller without org-wide job:execute', async () => {
+	resetList()
+	const handler = testAccountWorkflowsApiHandler(createEnv())
+	mockModule.authorizeOrgWide.mockRejectedValueOnce(
+		new Error('Missing job:execute across this org.'),
+	)
+	const response = await handler.execute({
+		request: new Request('https://example.com/account/workflows.json', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ action: 'cancel', id: 'dynwf-1' }),
+		}),
+	})
+	expect(response.status).not.toBe(200)
+	expect(mockModule.cancelWorkflowRunForUser).not.toHaveBeenCalled()
 })

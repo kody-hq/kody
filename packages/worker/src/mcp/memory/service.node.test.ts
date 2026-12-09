@@ -90,12 +90,19 @@ function createMemoryTestDb() {
 								normalizedQuery.includes('from mcp_memories') &&
 								normalizedQuery.includes('and id in (')
 							) {
-								const [userId, ...rest] = params as Array<string>
+								const [userId, includeDeleted, ...rest] = params as [
+									string,
+									number,
+									...Array<string>,
+								]
 								const statusValues = new Set(['active', 'archived', 'deleted'])
 								const ids = rest.filter((value) => !statusValues.has(value))
 								const statuses = rest.filter((value) => statusValues.has(value))
 								const rows = [...memories.values()]
 									.filter((row) => row.user_id === userId)
+									.filter(
+										(row) => row.deleted_at === null || includeDeleted === 1,
+									)
 									.filter((row) => ids.includes(row.id))
 									.filter((row) =>
 										statuses.length === 0
@@ -109,13 +116,18 @@ function createMemoryTestDb() {
 								normalizedQuery.includes('from mcp_memories') &&
 								normalizedQuery.includes('order by updated_at desc')
 							) {
-								const [userId, ...rest] = params as Array<string | number>
+								const [userId, includeDeleted, ...rest] = params as Array<
+									string | number
+								>
 								const limit = Number(rest.at(-1) ?? 100)
 								const statusParams = rest.slice(0, -1).filter((value) => {
 									return typeof value === 'string'
 								}) as Array<string>
 								const rows = [...memories.values()]
 									.filter((row) => row.user_id === userId)
+									.filter(
+										(row) => row.deleted_at === null || includeDeleted === 1,
+									)
 									.filter((row) =>
 										statusParams.length === 0
 											? true
@@ -728,6 +740,103 @@ test('memory search online queries Vectorize first and hydrates vector hits by i
 	const matchedIds = result.matches.map((match) => match.id)
 	expect(matchedIds).toContain('memory-old-vector-hit')
 	expect(matchedIds).toContain('memory-recent')
+})
+
+test('memory search with includeDeleted returns soft-deleted rows on every read path', async () => {
+	const userId = ownerIdFromStored('user-123')
+	// Filler rows newer than the old memory push it outside the bounded
+	// lexical candidate set (most recent 50 rows) so only Vectorize finds it.
+	const seedDb = async (fillerCount: number) => {
+		const testDb = createMemoryTestDb()
+		const seed = (id: string, subject: string, ageMinutes: number) => {
+			const timestamp = new Date(
+				Date.parse('2026-06-01T00:00:00.000Z') - ageMinutes * 60_000,
+			).toISOString()
+			testDb.memories.set(id, {
+				id,
+				user_id: userId,
+				category: null,
+				status: 'active',
+				subject,
+				summary: `${subject} summary.`,
+				details: '',
+				tags_json: '[]',
+				source_uris_json: '[]',
+				dedupe_key: null,
+				created_at: timestamp,
+				updated_at: timestamp,
+				last_accessed_at: null,
+				deleted_at: null,
+			})
+		}
+		seed('memory-recent-deleted', 'Lifecycle probe recent', 0)
+		for (let index = 0; index < fillerCount; index += 1) {
+			seed(`filler-${index}`, `Filler note ${index}`, index + 1)
+		}
+		seed('memory-old-deleted', 'Lifecycle probe history', 10_000)
+		for (const memoryId of ['memory-recent-deleted', 'memory-old-deleted']) {
+			const deleted = await deleteMemory({
+				env: env(testDb.db),
+				userId,
+				memoryId,
+				force: false,
+				audit: null,
+			})
+			expect(deleted?.status).toBe('deleted')
+		}
+		// Keep the old row old so it stays outside the recent-row window.
+		testDb.memories.get('memory-old-deleted')!.updated_at =
+			'2026-01-01T00:00:00.000Z'
+		return testDb
+	}
+	const search = async (
+		runtimeEnv: ReturnType<typeof env>,
+		scope: Parameters<typeof searchMemoryRecords>[0]['scope'],
+		includeDeleted: boolean,
+	) =>
+		(
+			await searchMemoryRecords({
+				env: runtimeEnv,
+				scope,
+				userId,
+				query: 'lifecycle probe',
+				limit: 20,
+				includeDeleted,
+			})
+		).matches.map((match) => match.id)
+	const deletedIds = ['memory-old-deleted', 'memory-recent-deleted']
+
+	const offlineEnv = env((await seedDb(0)).db)
+	expect((await search(offlineEnv, { kind: 'all' }, true)).sort()).toEqual(
+		deletedIds,
+	)
+	expect(await search(offlineEnv, { kind: 'all' }, false)).toEqual([])
+	const grantedScope = {
+		kind: 'granted' as const,
+		ids: new Set(['memory-old-deleted']),
+	}
+	expect(await search(offlineEnv, grantedScope, true)).toEqual([
+		'memory-old-deleted',
+	])
+	expect(await search(offlineEnv, grantedScope, false)).toEqual([])
+
+	const vectorIndex: Pick<VectorizeIndex, 'query'> = {
+		async query() {
+			return {
+				count: 1,
+				matches: [{ id: 'memory_memory-old-deleted', score: 0.92 }],
+			}
+		},
+	}
+	const onlineEnv = env((await seedDb(60)).db, {
+		SENTRY_ENVIRONMENT: 'production',
+		AI: createDeterministicAiBinding(),
+		CAPABILITY_VECTOR_INDEX: vectorIndex as VectorizeIndex,
+	})
+	const online = await search(onlineEnv, { kind: 'all' }, true)
+	for (const id of deletedIds) expect(online).toContain(id)
+	const onlineLive = await search(onlineEnv, { kind: 'all' }, false)
+	for (const id of deletedIds) expect(onlineLive).not.toContain(id)
 })
 
 test('granted memory search ranks granted vectors by id without a namespace query', async () => {
