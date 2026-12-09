@@ -419,6 +419,29 @@ test('MCP server usage refuses to preapprove a missing or other-org package', as
 	expect(repo.updateMcpServerSettingUsageRow).not.toHaveBeenCalled()
 })
 
+test('MCP server usage drops a deleted package already in the allowlist', async () => {
+	repo.getMcpServerSettingRowById.mockResolvedValue({
+		...createSettingRow(),
+		usage_mode: 'packages',
+		allowedPackageIds: ['deleted'],
+	})
+	mockModule.getSavedPackageById.mockResolvedValue(null)
+	repo.updateMcpServerSettingUsageRow.mockResolvedValue(true)
+	await expect(
+		setMcpServerUsage({
+			env,
+			userId: ownerIdFromStored('user-1'),
+			id: 'server-1',
+			usageMode: 'packages',
+			allowedPackageIds: ['deleted'],
+			audit: null,
+		}),
+	).resolves.toMatchObject({ usageMode: 'packages', allowedPackageIds: [] })
+	expect(repo.updateMcpServerSettingUsageRow).toHaveBeenLastCalledWith(
+		expect.objectContaining({ usageMode: 'packages', allowedPackageIds: [] }),
+	)
+})
+
 test('MCP server usage lock hides the server from execute and grants a package', async () => {
 	invalidateEnabledMcpServerRefsCache({ userId: ownerIdFromStored('user-1') })
 	const lockedRow = {

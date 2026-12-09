@@ -580,23 +580,32 @@ export async function setMcpServerUsage(input: {
 		throw new McpCallerError(mcpServerSettingNotFoundMessage)
 	}
 	const usageMode = normalizeMcpServerUsageMode(input.usageMode)
-	const allowedPackageIds =
+	const requestedPackageIds =
 		usageMode === 'packages'
 			? normalizeAllowedPackages(input.allowedPackageIds ?? [])
 			: []
 	const packages = await Promise.all(
-		allowedPackageIds.map((packageId) =>
+		requestedPackageIds.map((packageId) =>
 			getSavedPackageById(input.env.APP_DB, {
 				userId: input.userId,
 				packageId,
 			}),
 		),
 	)
-	if (packages.some((savedPackage) => !savedPackage)) {
+	const previouslyAllowedPackageIds = new Set(existing.allowedPackageIds)
+	if (
+		requestedPackageIds.some(
+			(packageId, index) =>
+				!packages[index] && !previouslyAllowedPackageIds.has(packageId),
+		)
+	) {
 		throw new McpCallerError(
 			'Every allowed package must be a saved package in this organization.',
 		)
 	}
+	const allowedPackageIds = requestedPackageIds.filter(
+		(_packageId, index) => packages[index],
+	)
 	const updated = await updateMcpServerSettingUsageRow({
 		db: input.env.APP_DB,
 		userId: input.userId,
