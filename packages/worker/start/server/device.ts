@@ -67,29 +67,37 @@ export const loadDevicePage = createServerFn({ method: 'GET' })
 	.handler(async ({ data: search }): Promise<DevicePageData> => {
 		const [
 			{ getRequest, setResponseHeader },
-			{ setAuthSessionSecret },
+			{ setAuthSessionSecret, isSecureRequest },
 			{ readAuthenticatedAppUser },
 			{ lookupDeviceAuthorization },
 			{ redirect },
+			{ readFlowCompletion, destroyFlowCompletionCookie },
 		] = await Promise.all([
 			import('@tanstack/react-start/server'),
 			import('../../src/app/auth-session.ts'),
 			import('../../src/app/authenticated-user.ts'),
 			import('../../src/oauth-device/verification.ts'),
 			import('@tanstack/react-router'),
+			import('../../src/app/flow-completion-cookie.ts'),
 		])
 		const env = getStartRequestEnv()
 		const request = getRequest()
 		setAuthSessionSecret(env.COOKIE_SECRET)
 		setResponseHeader('Cache-Control', 'private, no-store')
 		const params = new URLSearchParams(search)
-		const result = params.get('result')
-		if (result === 'approved' || result === 'denied') {
-			const kind = params.get('kind')
-			return {
-				kind: 'done',
-				result,
-				target: kind === 'package_app' || kind === 'account' ? kind : 'cli',
+		// `?result=` only asks for the completion screen; what it shows comes
+		// from the one-time cookie the decision POST set on this browser.
+		if (params.has('result')) {
+			const done = await readFlowCompletion({ env, request, flow: 'device' })
+			if (done) {
+				setResponseHeader(
+					'Set-Cookie',
+					await destroyFlowCompletionCookie({
+						env,
+						secure: isSecureRequest(request),
+					}),
+				)
+				return { kind: 'done', result: done.result, target: done.target }
 			}
 		}
 		const userCode = params.get('user_code')?.trim() || null

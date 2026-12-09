@@ -39,6 +39,7 @@ import {
 } from './platform-apps.ts'
 import {
 	addPlatformIntegrationRequiredHosts,
+	clearIntegrationRefreshToken,
 	countConnectionsForApp,
 	deleteIntegrationConnection,
 	deleteOauthApp,
@@ -452,6 +453,20 @@ export async function upsertIntegration(
 		name: config.name,
 	})
 	assertLocallyManagedIntegration(existing)
+	// Before the connection points at the new app: a refresh that reads the
+	// new token endpoint must never find the old provider's refresh token.
+	if (
+		existing &&
+		(existing.lane !== 'user' ||
+			existing.app.tokenUrl !== config.tokenUrl ||
+			existing.app.clientId !== config.clientId)
+	) {
+		await clearIntegrationRefreshToken({
+			db: input.env.APP_DB,
+			userId: input.userId,
+			name: config.name,
+		})
+	}
 
 	const { appSlug } = await resolveOrCreateOauthApp({
 		db: input.env.APP_DB,
@@ -667,6 +682,16 @@ export async function upsertPlatformIntegration(input: {
 		name,
 	})
 	assertLocallyManagedIntegration(existing)
+	if (
+		existing &&
+		(existing.lane !== 'platform' || existing.app.slug !== app.slug)
+	) {
+		await clearIntegrationRefreshToken({
+			db: input.env.APP_DB,
+			userId: input.userId,
+			name,
+		})
+	}
 	const now = new Date().toISOString()
 	await upsertIntegrationConnection({
 		db: input.env.APP_DB,

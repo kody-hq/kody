@@ -115,21 +115,35 @@ export const loadProfile = createServerFn({ method: 'GET' })
 		}
 	})
 
-/** The team org at `slug` when the signed-in viewer's switcher lists it. */
+/**
+ * The team org at `slug` when the signed-in viewer's switcher lists it.
+ * The switcher's `personal` flag is viewer-relative (grant-only entries are
+ * never personal), so personal-ness comes from the target org itself: a
+ * personal workspace never falls back to an org home.
+ */
 async function loadMemberOrgHome(request: Request, env: Env, slug: string) {
-	const [{ loadSessionViewer }, { listAccountOrganizationsForViewer }] =
-		await Promise.all([
-			import('../../src/app/session-info.ts'),
-			import('../../src/app/account-organizations-data.ts'),
-		])
+	const [
+		{ loadSessionViewer },
+		{ listAccountOrganizationsForViewer },
+		{ getOrgBySlug },
+		{ isPersonalOrg },
+	] = await Promise.all([
+		import('../../src/app/session-info.ts'),
+		import('../../src/app/account-organizations-data.ts'),
+		import('../../src/orgs/repo.ts'),
+		import('../../src/orgs/is-personal-org.ts'),
+	])
 	const { user, setCookie } = await loadSessionViewer(request, env)
 	const organizations = user
 		? await listAccountOrganizationsForViewer(env, user.mcpUser.userId)
 		: []
-	const org =
+	const listed =
 		organizations.find(
 			(candidate) => candidate.slug === slug && !candidate.personal,
 		) ?? null
+	const target = listed ? await getOrgBySlug(env.APP_DB, listed.slug) : null
+	const org =
+		target && !(await isPersonalOrg(env.APP_DB, target.id)) ? listed : null
 	return { org, setCookie }
 }
 

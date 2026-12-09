@@ -112,7 +112,10 @@ export function emptyConnectionUsageTotals(): ConnectionUsageTotals {
 
 /** A package (or Ad hoc code) that ran through one connection. */
 export type ConnectionUsageCaller = {
-	/** Saved package id; empty for Ad hoc execute code. */
+	/**
+	 * Saved package id; empty for Ad hoc execute code. A package the viewer
+	 * cannot see gets a per-response alias instead of its real id.
+	 */
 	packageId: string
 	label: string
 	href: string | null

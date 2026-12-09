@@ -13,6 +13,7 @@ import {
 	viewerCanManageSavedPackage,
 	viewerCanManageSavedPackageAccess,
 	viewerCanPublishSavedPackage,
+	viewerCanReadPrivatePlainRepos,
 	viewerIsSavedPackageOrgOwner,
 } from './package-viewer-access.ts'
 
@@ -198,4 +199,63 @@ test('the package page viewer checks compile access once per request', async () 
 	// A new request re-reads the epoch, so a bump is never hidden across requests.
 	await runWithRequestContext(new Request('https://kody.test/acme/pkg'), checks)
 	expect(counts).toEqual({ epoch: 2, cache: 2 })
+})
+
+test('viewerCanReadPrivatePlainRepos takes org-wide package:read, not membership', async () => {
+	const env = createEnv()
+	const canRead = (personId: ReturnType<typeof personIdFromStored> | null) =>
+		viewerCanReadPrivatePlainRepos({
+			env,
+			viewer: personId ? viewer(personId) : null,
+			ownerId: teamId,
+		})
+
+	await expect(canRead(ownerId)).resolves.toBe(true)
+	await expect(canRead(memberId)).resolves.toBe(false)
+	await expect(canRead(ungrantedId)).resolves.toBe(false)
+	await expect(canRead(outsiderId)).resolves.toBe(false)
+	await expect(canRead(null)).resolves.toBe(false)
+
+	const grant = async (
+		id: string,
+		resourceType: 'org' | 'package',
+		resourceId: string,
+		permission: string,
+	) => {
+		await env.APP_DB.prepare(
+			`INSERT OR IGNORE INTO grants (
+				id, org_id, resource_type, resource_id, subject_type, subject_id,
+				preset, created_by_user_id, created_at, updated_at, deleted_at
+			) VALUES (?, ?, ?, ?, 'user', ?, NULL, ?, ?, ?, NULL)`,
+		)
+			.bind(
+				id,
+				teamId,
+				resourceType,
+				resourceId,
+				ungrantedId,
+				ownerId,
+				now,
+				now,
+			)
+			.run()
+		await env.APP_DB.prepare(
+			`INSERT INTO grant_permissions (grant_id, permission) VALUES (?, ?)`,
+		)
+			.bind(id, permission)
+			.run()
+		await env.APP_DB.prepare(
+			`UPDATE orgs SET access_epoch = access_epoch + 1 WHERE id = ?`,
+		)
+			.bind(teamId)
+			.run()
+	}
+
+	// Org-wide execute or read on one package does not open plain repos.
+	await grant('grant-org', 'org', teamId, 'package:execute')
+	await grant('grant-one', 'package', 'pkg-1', 'package:read')
+	await expect(canRead(ungrantedId)).resolves.toBe(false)
+
+	await grant('grant-org', 'org', teamId, 'package:read')
+	await expect(canRead(ungrantedId)).resolves.toBe(true)
 })

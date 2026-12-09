@@ -132,7 +132,7 @@ async function insertPackage(
 
 async function insertPlainRepo(
 	db: D1Database,
-	input: { ownerId: string; name: string },
+	input: { ownerId: string; name: string; isPrivate?: boolean },
 ) {
 	const repoId = crypto.randomUUID()
 	const sourceId = crypto.randomUUID()
@@ -142,6 +142,7 @@ async function insertPlainRepo(
 		user_id: ownerIdFromStored(input.ownerId),
 		name: input.name,
 		description: null,
+		is_private: input.isPrivate === false ? 0 : 1,
 		created_at: now,
 		updated_at: now,
 	})
@@ -462,6 +463,74 @@ test('plain repos list and open in the bound team org', async () => {
 			sourceId: teamRepo.sourceId,
 			userId: teamOrgId,
 		}),
+	)
+})
+
+test('repoList lists private plain repos only with org-wide package:read', async () => {
+	const { db, audit, kentId, teamOrgId, team, context } = await setup()
+	const privateRepo = await insertPlainRepo(db, {
+		ownerId: teamOrgId,
+		name: 'secret-notes',
+	})
+	const publicRepo = await insertPlainRepo(db, {
+		ownerId: teamOrgId,
+		name: 'public-notes',
+		isPrivate: false,
+	})
+	const memberEmail = 'member@example.com'
+	const memberId = testStableUserIdFromEmail(memberEmail)
+	await addOrgMember({
+		db,
+		orgId: teamOrgId,
+		userId: memberId,
+		role: 'member',
+		invitedByUserId: kentId,
+		audit,
+	})
+	// package:read on one package passes the capability's surface check but
+	// must not reveal every private plain repo.
+	await upsertGrant({
+		db,
+		orgId: teamOrgId,
+		resourceType: 'package',
+		resourceId: team.packageId,
+		subject: { type: 'user', id: memberId },
+		preset: 'use',
+		permissions: null,
+		createdByUserId: kentId,
+		audit,
+	})
+	const member = context({
+		personId: memberId,
+		username: 'member',
+		email: memberEmail,
+		org: { id: teamOrgId, slug: 'rocket-co', role: 'member' },
+	})
+	const listedByMember = await repoListCapability.handler({}, member)
+	expect(listedByMember.repos.map((repo) => repo.repo_id)).toEqual([
+		publicRepo.repoId,
+	])
+
+	await upsertGrant({
+		db,
+		orgId: teamOrgId,
+		resourceType: 'org',
+		resourceId: teamOrgId,
+		subject: { type: 'user', id: memberId },
+		preset: null,
+		permissions: ['package:read'],
+		createdByUserId: kentId,
+		audit,
+	})
+	const reader = context({
+		personId: memberId,
+		username: 'member',
+		email: memberEmail,
+		org: { id: teamOrgId, slug: 'rocket-co', role: 'member' },
+	})
+	const listedByReader = await repoListCapability.handler({}, reader)
+	expect(listedByReader.repos.map((repo) => repo.repo_id).sort()).toEqual(
+		[privateRepo.repoId, publicRepo.repoId].sort(),
 	)
 })
 

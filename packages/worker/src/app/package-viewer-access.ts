@@ -6,6 +6,7 @@ import type {
 	RequestCredential,
 } from '@kody-internal/shared/request-context.ts'
 import {
+	canReadPrivatePlainRepos,
 	checkPermission,
 	computeEffectivePermissions,
 	type EffectivePermissions,
@@ -58,6 +59,22 @@ export async function viewerCanManageSavedPackage(input: {
 		'package:write',
 		input,
 	)
+}
+
+/**
+ * Whether a signed-in viewer may read the private plain repos (`user_repos`)
+ * owned by `ownerId`: source files, README assets, and icons on
+ * `/@owner/<repo>`. Plain repos have no per-repo grants, so this is org-wide
+ * `package:read` in the owning org ({@link canReadPrivatePlainRepos}), not
+ * membership.
+ */
+export async function viewerCanReadPrivatePlainRepos(input: {
+	env: Env
+	viewer: Pick<McpUserContext, 'userId' | 'username'> | null
+	ownerId: string
+}): Promise<boolean> {
+	const resolved = await loadSavedPackageViewerAccess(input)
+	return resolved ? canReadPrivatePlainRepos(resolved.access) : false
 }
 
 export type SavedPackageViewerAccess = {

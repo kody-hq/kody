@@ -218,7 +218,8 @@ function automationLabel(
  * details), and units recorded before connection tracking.
  *
  * Package names follow the org Repositories list: a package the viewer
- * cannot see (`canSeePackage`) keeps its units but not its name.
+ * cannot see (`canSeePackage`) keeps its units but not its name or id; its
+ * `packageId` is a per-response alias.
  */
 export async function loadConnectionUsage(input: {
 	env: Env
@@ -317,10 +318,21 @@ export async function loadConnectionUsage(input: {
 		}
 	}
 
+	const hiddenPackageAliases = new Map<string, string>()
+	function callerPackageId(packageId: string) {
+		if (!packageId || input.canSeePackage(packageId)) return packageId
+		let alias = hiddenPackageAliases.get(packageId)
+		if (!alias) {
+			alias = `hidden-${hiddenPackageAliases.size + 1}`
+			hiddenPackageAliases.set(packageId, alias)
+		}
+		return alias
+	}
+
 	function callersFor(group: Group): Array<ConnectionUsageCaller> {
 		return [...group.callers.entries()]
 			.map(([packageId, totals]) => ({
-				packageId,
+				packageId: callerPackageId(packageId),
 				...callerLabel(packageId),
 				totals,
 			}))
