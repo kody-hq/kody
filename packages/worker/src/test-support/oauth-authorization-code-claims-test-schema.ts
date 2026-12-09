@@ -1,6 +1,6 @@
 /**
  * Workers-unit APP_DB starts empty; production applies migration
- * `0387-oauth-authorization-code-claims.sql`. Suites that exchange MCP OAuth
+ * `0393-oauth-authorization-code-claims.sql`. Suites that exchange MCP OAuth
  * authorization codes on `/oauth/token` create the claim table first.
  */
 export async function ensureOAuthAuthorizationCodeClaimsTestSchema(
