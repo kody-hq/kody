@@ -3441,7 +3441,9 @@ export type OAuthAuthorizeLoaderData =
 			ok: false
 			error: string
 			allowClientReset: boolean
-			code?: 'email_verification_required'
+			code?: 'email_verification_required' | 'rate_limited'
+			/** Set with `code: 'rate_limited'`. */
+			retryAfterSeconds?: number
 			/** Set when the OAuth client itself did not resolve. */
 			clientFailure?: OAuthAuthorizeClientFailure
 	  }

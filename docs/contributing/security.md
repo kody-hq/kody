@@ -446,6 +446,14 @@ with `Retry-After`.
 - `POST /oauth/package-app/authorize` (package-app OAuth)
 - `POST /webauthn/authentication` (passkey authentication)
 
+Authorize requests whose `client_id` is a Client ID Metadata Document URL
+(anything but a pinned document) consume `oauth-cimd:ip:<ip>` (30 per 60 s;
+`OAUTH_CIMD_RATE_LIMITER` deployed, D1 elsewhere) before the client lookup that
+may fetch the document, on every method: `GET /oauth/authorize` page loads,
+`/oauth/authorize-info`, decisions, and the stale-client reset check. One charge
+per request; excess gets `429` with `Retry-After` (the page load renders the
+error) and no metadata fetch.
+
 Password reset (`requestWebsitePasswordReset` / `confirmWebsitePasswordReset`)
 and `verifyWebsiteTwoFactor` consume `auth:ip` from Start functions; two-factor
 management adds per-user `auth:2fa-manage`; signed-in `changePassword` uses only

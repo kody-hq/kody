@@ -17,6 +17,11 @@ type AuthRateLimitEnv = {
 	AUTH_RATE_LIMITER?: RateLimit
 }
 
+type OAuthCimdLookupRateLimitEnv = {
+	APP_DB: D1Database
+	OAUTH_CIMD_RATE_LIMITER?: RateLimit
+}
+
 type SentryTunnelRateLimitEnv = {
 	APP_DB: D1Database
 	SENTRY_TUNNEL_RATE_LIMITER?: RateLimit
@@ -41,6 +46,17 @@ export const orgInviteJoinRateLimitConfig: RateLimitConfig = {
 export const twoFactorVerifyRateLimitConfig: RateLimitConfig = {
 	maxRequests: 5,
 	windowSeconds: 60 * 15,
+}
+
+/**
+ * Anonymous authorize page loads, authorize-info reads and decisions with a
+ * Client ID Metadata Document URL client_id can each trigger a live metadata
+ * fetch. One consent flow makes a few of these, so the ceiling clears normal
+ * browser use (and a shared NAT) while capping scripted probes per address.
+ */
+export const oauthCimdLookupRateLimitConfig: RateLimitConfig = {
+	maxRequests: 30,
+	windowSeconds: 60,
 }
 
 /**
@@ -81,6 +97,18 @@ export async function checkAuthRateLimit(
 		env.APP_DB,
 		key,
 		authRateLimitConfig,
+	)
+}
+
+export async function checkOAuthCimdLookupRateLimit(
+	env: OAuthCimdLookupRateLimitEnv,
+	key: string,
+): Promise<RateLimitResult> {
+	return checkBoundRateLimit(
+		env.OAUTH_CIMD_RATE_LIMITER,
+		env.APP_DB,
+		key,
+		oauthCimdLookupRateLimitConfig,
 	)
 }
 

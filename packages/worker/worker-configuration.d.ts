@@ -53,6 +53,7 @@ interface __BaseEnv_Env {
 	ARTIFACTS: Artifacts;
 	AUTH_RATE_LIMITER: RateLimit;
 	SENTRY_TUNNEL_RATE_LIMITER: RateLimit;
+	OAUTH_CIMD_RATE_LIMITER: RateLimit;
 	LOADER: WorkerLoader;
 	APP_LOADER: WorkerLoader;
 	AI: Ai;
