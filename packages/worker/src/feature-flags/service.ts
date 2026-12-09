@@ -10,6 +10,7 @@ import {
 	getFeatureFlagDefaultAudience,
 	getFeatureFlagDefinition,
 	isFeatureFlagKey,
+	isGlobalOnlyFeatureFlag,
 	type FeatureFlagKey,
 } from '#universal/feature-flags/registry.ts'
 import type { AdminFeatureFlag } from '#universal/feature-flags/types.ts'
@@ -130,6 +131,11 @@ export function evaluateFlagState(input: {
 	defaultAudience: FeatureFlagAudience
 	experimentsOptIn: boolean
 }): FeatureFlagEvaluation {
+	if (isGlobalOnlyFeatureFlag(input.key)) {
+		return input.global
+			? { enabled: input.global.enabled, source: 'global' }
+			: { enabled: input.defaultEnabled, source: 'default' }
+	}
 	const audience = input.global?.audience ?? input.defaultAudience
 	if (input.overrideEnabled !== null) {
 		return applyAudienceGate({
@@ -555,6 +561,11 @@ export async function setFeatureFlagGlobalState(
 	},
 ): Promise<void> {
 	assertValidRolloutPercent(input.rolloutPercent)
+	if (input.rolloutPercent !== null && isGlobalOnlyFeatureFlag(input.key)) {
+		throw new Error(
+			'This flag only supports global on or off, not a percentage rollout.',
+		)
+	}
 	// null note/audience = "leave unchanged" on update (defaults on first insert);
 	// callers omit the field to preserve an existing operator value.
 	const note = normalizeFeatureFlagNote(input.note)
@@ -807,7 +818,9 @@ export async function listFeatureFlagsForAdmin(
 			global: global
 				? {
 						enabled: global.enabled === 1,
-						rolloutPercent: global.rollout_percent,
+						rolloutPercent: isGlobalOnlyFeatureFlag(definition.key)
+							? null
+							: global.rollout_percent,
 						audience: normalizeAudience(global.audience),
 						note: global.note,
 						updatedByStableUserId: global.updated_by_stable_user_id,

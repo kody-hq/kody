@@ -73,6 +73,7 @@ export type FeatureFlagDefinition = FeatureFlagLifecycle & {
 	key: string
 	description: string
 	defaultEnabled: boolean
+	globalOnly?: boolean
 	/**
 	 * Audience used when no global row exists, and as the first-insert
 	 * default when an operator enables the flag without an explicit
@@ -90,6 +91,7 @@ export type FeatureFlagDefinition = FeatureFlagLifecycle & {
 export const featureFlagDefinitions = [
 	{
 		key: 'browser-account-switching',
+		globalOnly: true,
 		removeWhen: 'Browser account switching is available to everyone.',
 		defaultEnabled: false,
 		description: 'Keep multiple signed-in accounts in the same web browser.',
@@ -332,6 +334,12 @@ export const missingSuccessMetricNotice =
 
 export function isFeatureFlagKey(value: string): value is FeatureFlagKey {
 	return featureFlagDefinitionByKey.has(value as FeatureFlagKey)
+}
+
+export function isGlobalOnlyFeatureFlag(key: string) {
+	return (
+		isFeatureFlagKey(key) && getFeatureFlagDefinition(key).globalOnly === true
+	)
 }
 
 export function getFeatureFlagDefinition(
