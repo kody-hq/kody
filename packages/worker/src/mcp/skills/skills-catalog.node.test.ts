@@ -160,6 +160,23 @@ test('held publishes do not supply current skill content or get indexed', async 
 	)
 })
 
+test('serving skills stay visible when the held publish removes all skills', async () => {
+	mocks.listOwn.mockResolvedValue([
+		savedPackage({ hasApp: true, hasSkills: false }),
+	])
+	mocks.listEntitySourcesByIds.mockResolvedValue([
+		{
+			id: 'source-1',
+			published_commit: 'commit-2',
+			held_commit: 'commit-2',
+			serving_commit: 'commit-1',
+		},
+	])
+	const catalog = await loadCallerSkillsCatalog({ env, callerContext })
+	expect(catalog[0]?.index.publishedCommit).toBe('commit-1')
+	expect(catalog[0]?.index.skills).toHaveLength(1)
+})
+
 test('a superseded held commit is excluded from history without blocking restore', async () => {
 	mocks.listOwn.mockResolvedValue([savedPackage()])
 	mocks.listEntitySourcesByIds.mockImplementation(

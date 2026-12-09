@@ -91,7 +91,7 @@ async function listVisibleSkillPackageRecords(input: {
 	return records.filter(
 		(record) =>
 			!record.hidden &&
-			record.hasSkills &&
+			(record.hasSkills || record.hasApp) &&
 			checkPermission(access, 'package:read', packageResource(record)).allowed,
 	)
 }
@@ -160,6 +160,8 @@ export async function loadCallerSkillsCatalog(input: {
 		records.map(async (record) => {
 			const source = sourceById.get(record.sourceId)
 			if (!source) return null
+			const publishPendingApproval = heldForApprovalFromSource(source) !== null
+			if (!record.hasSkills && !publishPendingApproval) return null
 			const heldCommit = source.held_commit
 			const publishedCommit = toUnheldSourceView(source).published_commit
 			if (heldCommit && publishedCommit === heldCommit) return null
@@ -183,7 +185,7 @@ export async function loadCallerSkillsCatalog(input: {
 					sourceId: record.sourceId,
 					packageId: record.id,
 					...(heldCommit ? { heldCommit } : {}),
-					publishPendingApproval: heldForApprovalFromSource(source) !== null,
+					publishPendingApproval,
 					index,
 				} satisfies CallerSkillsCatalogPackage
 			} catch (error) {
