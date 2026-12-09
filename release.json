@@ -1,9 +1,9 @@
 {
-	"commit": "f969b2d57693c8b104291069b9f8334cb2bf82cb",
+	"commit": "a731fb41ef3f7c533b72c91848a3eb4034d03f05",
 	"versions": {
 		"platform": "de09361e-23c4-4747-8648-cad78488208f",
 		"runtime": "4fa3c286-b501-49d1-925f-b20d25fda0c2",
-		"origin": "92d27c21-511b-4cda-97b9-2f9209216ef1"
+		"origin": "35ca2b9a-76f5-4245-b067-3a097d96213f"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "e12b0e8f777b94b2ffb5d41403a6e73db5d7d182:0385-community-report-open-per-reporter.sql",
