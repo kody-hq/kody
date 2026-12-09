@@ -38,6 +38,7 @@ import {
 	parseStoredMcpServerLastError,
 	readAttemptIdFromSettleMessage,
 	readOAuthDiscoveryUrls,
+	sanitizeMcpErrorSnippet,
 	sanitizePublicUrl,
 } from './oauth-settle-error.ts'
 import {
@@ -1892,7 +1893,11 @@ class McpClientHubBase extends DurableObject<Env> {
 			input.serverId
 		) {
 			const live = this.manager.mcpConnections[input.serverId]
-			if (live) live.connectionError = outcome.authError
+			if (live) {
+				live.connectionError =
+					sanitizeMcpErrorSnippet(outcome.authError, 400) ??
+					'Authorization failed.'
+			}
 			this.lastDiscoverErrors.delete(input.serverId)
 		}
 		return outcome
