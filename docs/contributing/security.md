@@ -640,9 +640,14 @@ egress, so one bad actor can poison shared identity.
 Reviewed and intentionally kept. Record any change here so agents do not
 relitigate them.
 
-- **Stateless sessions revoke on password change and expire at absolute
-  lifetime.** `kody_session` is a signed cookie with no store, so no "log out
-  everywhere".
+- **Signed sessions revoke on sign-out and password change and expire at
+  absolute lifetime.** `kody_session` is a signed cookie; the only server state
+  is `revoked_auth_sessions`, so there is no "log out everywhere" beyond a
+  password change.
+  - Sign-out revokes that session id server-side, so a copied cookie (or a copy
+    renewed under the same id) fails like an invalid one. Derived credentials
+    minted earlier (package-app sessions, open file-collaboration sockets) keep
+    their own short lifetimes.
   - Reset confirmation and `changePassword` revoke every MCP grant, stamp
     `users.password_changed_at`, revoke again, and delete
     `pending_email_changes`; reset also clears TOTP, passkeys and

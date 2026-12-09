@@ -248,6 +248,7 @@ async function createDatabase(
 			const isVerificationsQuery = query.includes('FROM verifications')
 			const isOwnedClientQuery = query.includes('FROM user_mcp_oauth_clients')
 			const isRolesQuery = query.includes('FROM user_roles')
+			const isRevokedSessionQuery = query.includes('FROM revoked_auth_sessions')
 			const isEmailVerifiedQuery =
 				query.includes('email_verified_at') && !query.includes('stable_user_id')
 			const isOrgQuery =
@@ -266,7 +267,7 @@ async function createDatabase(
 					return statement
 				},
 				async all() {
-					if (isRolesQuery) {
+					if (isRolesQuery || isRevokedSessionQuery) {
 						return { results: [], meta: { changes: 0, last_row_id: 0 } }
 					}
 					if (isVerificationsQuery) {
@@ -288,6 +289,7 @@ async function createDatabase(
 				},
 				async first() {
 					if (isVerificationsQuery) return twoFactorRow
+					if (isRevokedSessionQuery) return null
 					if (isOwnedClientQuery) {
 						const clientId = bound.find((value) => typeof value === 'string')
 						if (

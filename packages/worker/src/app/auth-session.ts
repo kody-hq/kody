@@ -6,6 +6,7 @@ import { parsePersonId } from '@kody-internal/shared/owner-person-ids.ts'
 
 const defaultSessionMaxAgeSeconds = 60 * 60 * 24 * 7
 const rememberedSessionMaxAgeSeconds = 60 * 60 * 24 * 30
+export const rememberedSessionMaxAgeMs = rememberedSessionMaxAgeSeconds * 1000
 const rememberedSessionRenewAfterMs = 1000 * 60 * 60 * 24 * 14
 
 export type AuthSession = {
@@ -20,6 +21,8 @@ type StoredAuthSession = {
 	email: string
 	rememberMe?: boolean
 	issuedAt?: number
+	/** Random session family id; kept across remember-me renewal. */
+	sid?: string
 }
 
 export type AuthSessionResult = {
@@ -59,6 +62,27 @@ function getSessionCookie() {
 	return session.current.cookie
 }
 
+const sessionIdPattern = /^(?:[a-f0-9]{32}|legacy-[1-9][0-9]{0,15})$/
+
+function createAuthSessionId() {
+	const bytes = crypto.getRandomValues(new Uint8Array(16))
+	return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join(
+		'',
+	)
+}
+
+/**
+ * Server-side revocation key for a parsed cookie. Cookies minted before `sid`
+ * existed fall back to their signed `issuedAt`, which every copy (and every
+ * renewal, below) shares.
+ * Permanent: stored data or clients from before this change still exist.
+ */
+function getStoredAuthSessionId(session: StoredAuthSession) {
+	if (session.sid) return session.sid
+	if (typeof session.issuedAt === 'number') return `legacy-${session.issuedAt}`
+	return null
+}
+
 function isStoredAuthSession(value: unknown): value is StoredAuthSession {
 	if (!value || typeof value !== 'object') return false
 	const record = value as Record<string, unknown>
@@ -72,7 +96,9 @@ function isStoredAuthSession(value: unknown): value is StoredAuthSession {
 		(record.issuedAt === undefined ||
 			(typeof record.issuedAt === 'number' &&
 				Number.isFinite(record.issuedAt) &&
-				record.issuedAt > 0))
+				record.issuedAt > 0)) &&
+		(record.sid === undefined ||
+			(typeof record.sid === 'string' && sessionIdPattern.test(record.sid)))
 	)
 }
 
@@ -119,6 +145,7 @@ export function isAuthSessionExpired(input: {
 function createStoredAuthSession(
 	session: AuthSession,
 	now: number,
+	sessionId: string,
 ): StoredAuthSession {
 	// Always stamp issuedAt so password resets can invalidate every browser
 	// session, not only remember-me cookies.
@@ -128,6 +155,7 @@ function createStoredAuthSession(
 		email: session.email,
 		rememberMe: session.rememberMe ? true : undefined,
 		issuedAt: now,
+		sid: sessionId,
 	}
 }
 
@@ -198,13 +226,19 @@ export function isSecureRequest(request: Request) {
 	return new URL(request.url).protocol === 'https:'
 }
 
+/**
+ * `sessionId` is only for renewing an existing session: sign-out revokes the
+ * whole family, so a copied cookie that renews itself cannot escape it. Every
+ * fresh sign-in gets a new random id.
+ */
 export async function createAuthCookie(
 	session: AuthSession,
 	secure: boolean,
 	now = Date.now(),
+	sessionId: string = createAuthSessionId(),
 ) {
 	return getSessionCookie().serialize(
-		JSON.stringify(createStoredAuthSession(session, now)),
+		JSON.stringify(createStoredAuthSession(session, now, sessionId)),
 		{
 			secure,
 			maxAge: getSessionMaxAgeSeconds(session),
@@ -223,12 +257,15 @@ export async function destroyAuthCookie(secure: boolean) {
 export type ParsedAuthSession = {
 	session: AuthSession
 	issuedAt: number | undefined
+	/** Revocation key checked by `resolveRequestAuth`; null only without `issuedAt`. */
+	sessionId: string | null
 	setCookie: string | null
 }
 
 /**
  * Parse the signed session cookie and optionally renew a remember-me cookie.
  * Callers that need password-change invalidation should use `issuedAt`.
+ * Signature-only: sign-out revocation is enforced by `resolveRequestAuth`.
  */
 export async function readParsedAuthSession(
 	request: Request,
@@ -244,12 +281,20 @@ export async function readParsedAuthSession(
 		const parsed = JSON.parse(stored)
 		if (!isStoredAuthSession(parsed)) return null
 		const session = normalizeAuthSession(parsed)
-		const setCookie = shouldRenewRememberedSession(parsed, now)
-			? await createAuthCookie(session, isSecureRequest(request), now)
-			: null
+		const sessionId = getStoredAuthSessionId(parsed)
+		const setCookie =
+			sessionId && shouldRenewRememberedSession(parsed, now)
+				? await createAuthCookie(
+						session,
+						isSecureRequest(request),
+						now,
+						sessionId,
+					)
+				: null
 		return {
 			session,
 			issuedAt: parsed.issuedAt,
+			sessionId,
 			setCookie,
 		}
 	} catch (error) {

@@ -245,10 +245,10 @@ test('native account and session reads batch user/role, flag, and organization r
 		'accountConnections',
 		'accountProfile',
 	])
-	// Session batches: users+roles, then flags+overrides+experiments_opt_in
+	// Session batches: users+roles+session revocation, then flags+overrides+experiments_opt_in
 	// alongside the organization list (memberships+grants). The workspace
 	// switcher reads invites when opened.
-	expect(counts.batchSizes).toEqual([2, 3, 2])
-	expect(counts.prepare).toBe(8)
+	expect(counts.batchSizes).toEqual([3, 3, 2])
+	expect(counts.prepare).toBe(9)
 	expect(counts.batch).toBe(3)
 })
