@@ -13,6 +13,8 @@ import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts
 import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
+import { inviteLinkCreatorStillValid } from '#worker/orgs/invite-link-redeem.ts'
+import { inviteLinkCreateCapability } from './invite-links.ts'
 import { inviteCreateCapability, inviteRevokeCapability } from './invites.ts'
 import {
 	orgMemberRemoveCapability,
@@ -28,6 +30,7 @@ const people = {
 	admin2: testStableUserIdFromEmail('admin-role-admin2@example.com'),
 	member: testStableUserIdFromEmail('admin-role-member@example.com'),
 	manager: testStableUserIdFromEmail('admin-role-manager@example.com'),
+	biller: testStableUserIdFromEmail('admin-role-biller@example.com'),
 }
 type Person = keyof typeof people
 const roles: Record<Person, OrgRole> = {
@@ -37,6 +40,7 @@ const roles: Record<Person, OrgRole> = {
 	admin2: 'admin',
 	member: 'member',
 	manager: 'member',
+	biller: 'billing',
 }
 
 async function setup() {
@@ -109,7 +113,7 @@ async function setup() {
 			.first<{ role: string; deleted_at: string | null }>()
 		return row?.deleted_at ? 'removed' : row?.role
 	}
-	return { as, roleOf }
+	return { as, roleOf, db, orgId }
 }
 
 test('the Admin preset is every org permission except org:delete', () => {
@@ -263,6 +267,101 @@ test('a Member granted member:write cannot reach the Admin or Owner role', async
 	).rejects.toThrow(/Only an Owner or Admin can invite an Admin/)
 	expect(await roleOf('member')).toBe('member')
 	expect(await roleOf('admin')).toBe('admin')
+})
+
+test('a Member granted member:write cannot assign or remove the Billing role', async () => {
+	const { as, roleOf } = await setup()
+	for (const target of ['manager', 'member'] as const) {
+		await expect(
+			orgMemberUpdateCapability.handler(
+				{ user_id: people[target], role: 'billing' },
+				as('manager'),
+			),
+		).rejects.toThrow(/Only an Owner or Admin can change the Billing role/)
+	}
+	await expect(
+		orgMemberUpdateCapability.handler(
+			{ user_id: people.biller, role: 'member' },
+			as('manager'),
+		),
+	).rejects.toThrow(/Only an Owner or Admin can change the Billing role/)
+	await expect(
+		inviteCreateCapability.handler(
+			{ kind: 'membership', email: 'new-biller@example.com', role: 'billing' },
+			as('manager'),
+		),
+	).rejects.toThrow(/Only an Owner or Admin can invite a Billing member/)
+	await expect(
+		inviteLinkCreateCapability.handler(
+			{ kind: 'membership', role: 'billing' },
+			as('manager'),
+		),
+	).rejects.toThrow(/Only an Owner or Admin can invite a Billing member/)
+	expect(await roleOf('manager')).toBe('member')
+	expect(await roleOf('member')).toBe('member')
+	expect(await roleOf('biller')).toBe('billing')
+	await expect(
+		orgMemberUpdateCapability.handler(
+			{ user_id: people.member, role: 'member' },
+			as('manager'),
+		),
+	).resolves.toMatchObject({ role: 'member' })
+})
+
+test('a Member granted member:write cannot revoke a Billing invite', async () => {
+	const { as } = await setup()
+	const created = await inviteCreateCapability.handler(
+		{ kind: 'membership', email: 'new-biller@example.com', role: 'billing' },
+		as('owner'),
+	)
+	await expect(
+		inviteRevokeCapability.handler(
+			{ invite_id: created.invite.id },
+			as('manager'),
+		),
+	).rejects.toThrow(/Only an Owner or Admin can revoke a Billing invite/)
+	await expect(
+		inviteRevokeCapability.handler(
+			{ invite_id: created.invite.id },
+			as('admin'),
+		),
+	).resolves.toMatchObject({ status: 'revoked' })
+})
+
+test('a Billing invite link stops working when its creator is not an Owner or Admin', async () => {
+	const { db, orgId } = await setup()
+	const link = (createdByUserId: string, role: 'member' | 'billing') => ({
+		orgId,
+		createdByUserId,
+		target: { kind: 'membership' as const, role },
+	})
+	expect(
+		await inviteLinkCreatorStillValid(db, link(people.manager, 'billing')),
+	).toBe(false)
+	expect(
+		await inviteLinkCreatorStillValid(db, link(people.manager, 'member')),
+	).toBe(true)
+	expect(
+		await inviteLinkCreatorStillValid(db, link(people.admin, 'billing')),
+	).toBe(true)
+})
+
+test('an Owner or Admin can assign and remove the Billing role', async () => {
+	const { as, roleOf } = await setup()
+	await expect(
+		orgMemberUpdateCapability.handler(
+			{ user_id: people.member, role: 'billing' },
+			as('owner'),
+		),
+	).resolves.toMatchObject({ role: 'billing' })
+	await expect(
+		orgMemberUpdateCapability.handler(
+			{ user_id: people.biller, role: 'member' },
+			as('admin'),
+		),
+	).resolves.toMatchObject({ role: 'member' })
+	expect(await roleOf('member')).toBe('billing')
+	expect(await roleOf('biller')).toBe('member')
 })
 
 test('an Owner can make and unmake Admins', async () => {

@@ -7,6 +7,7 @@ import {
 	loadSavedPackageViewerAccess,
 	savedPackageViewerAllows,
 	savedPackageViewerMayRunApp,
+	viewerCanReadPrivatePlainRepos,
 	viewerCanReadSavedPackage,
 } from '#app/package-viewer-access.ts'
 import { resolvePackageAppLinks } from '#app/package-repo-actions.ts'
@@ -34,7 +35,6 @@ import {
 	getEntitySourceByIdForUser,
 } from '#worker/repo/entity-sources.ts'
 import { getUserRepoByName } from '#worker/repo/user-repos.ts'
-import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { viewerOrgsFollowTarget } from '#worker/follow/repo.ts'
 import type { FollowTargetKind } from '#worker/follow/types.ts'
 import type {
@@ -104,9 +104,9 @@ export type PackagePageAccess<OwnerPackage = AccountPackageDetail> =
 			 */
 			hasPackage: boolean
 			/**
-			 * Plain repos only: promote guidance for org members outside the Files
-			 * view, based on root `package.json` at HEAD or the indexed/published
-			 * commit if HEAD cannot be resolved.
+			 * Plain repos only: promote guidance for viewers who can read the repo
+			 * outside the Files view, based on root `package.json` at HEAD or the
+			 * indexed/published commit if HEAD cannot be resolved.
 			 */
 			packageShaped?: boolean
 			/** The viewer may open the private view (details, source files). */
@@ -251,21 +251,6 @@ export function loadPackagePage(
 	})
 }
 
-async function viewerIsPlainRepoOrgMember(input: {
-	env: Env
-	viewer: McpUserContext | null
-	ownerUserId: string
-}) {
-	if (!input.viewer) return false
-	const membership = await input.env.APP_DB.prepare(
-		`SELECT 1 AS ok FROM org_memberships
-		 WHERE org_id = ? AND user_id = ?${andLiveDeletedAtSql()}`,
-	)
-		.bind(input.ownerUserId, input.viewer.userId)
-		.first<{ ok: number }>()
-	return membership != null
-}
-
 function toPlainRepoOwnerPackage(input: {
 	username: string
 	repo: {
@@ -334,12 +319,14 @@ async function loadPlainRepoPage(input: {
 	if (!repo) return { kind: 'not_found' }
 
 	const viewer = input.viewer
-	const viewerIsMember = await viewerIsPlainRepoOrgMember({
+	// Plain repos have no per-repo grants: reading source (and the owner view
+	// of a public one) takes org-wide `package:read`, not membership.
+	const viewerCanRead = await viewerCanReadPrivatePlainRepos({
 		env: input.env,
 		viewer,
-		ownerUserId: identity.ownerId,
+		ownerId: identity.ownerId,
 	})
-	if (repo.isPrivate && !viewerIsMember) return { kind: 'not_found' }
+	if (repo.isPrivate && !viewerCanRead) return { kind: 'not_found' }
 
 	const source = await getEntitySourceByEntity(input.env.APP_DB, {
 		userId: identity.ownerId,
@@ -364,7 +351,7 @@ async function loadPlainRepoPage(input: {
 		}
 	}
 	let packageShaped = false
-	if (input.view !== 'files' && viewerIsMember && source?.repo_id) {
+	if (input.view !== 'files' && viewerCanRead && source?.repo_id) {
 		try {
 			packageShaped = await isPlainRepoPackageShapedAtCommit({
 				env: input.env,
@@ -396,7 +383,7 @@ async function loadPlainRepoPage(input: {
 		}),
 		hasPackage: false,
 		packageShaped,
-		viewerIsOwner: viewerIsMember,
+		viewerIsOwner: viewerCanRead,
 		// Plain repos have no package settings/publish/delete surface here.
 		viewerCanManage: false,
 		viewerCanPublish: false,

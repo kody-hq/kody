@@ -151,7 +151,7 @@ function createAccountEnv(
 
 async function getAccount(env: Env, session: AuthSession) {
 	setAuthSessionSecret(testCookieSecret)
-	const cookie = await createAuthCookie(session, false)
+	const cookie = await createAuthCookie(session, true)
 	native.env = env
 	native.request = new Request('https://example.com/account', {
 		headers: { Cookie: cookie },

@@ -126,21 +126,27 @@ and lists every run (`runList`, `runGet`, `runSummary`, `workflowList`,
 check (`canReadOrgRunHistory`): the Activity page and the Overview's run
 summary, charts, and recent runs need org-wide `job:read`, and without it they
 show a permission state that links to Grants. A job-scoped grant still reads
-that one job's runs (`runList` with `job_id`, the job's page). Nothing else
-rides along: outside packages and apps, `use`, `execute`, `write`, `delete`,
-`publish`, and `manage_access` are never grantable on the org, so triage
-(`runUpdate`), edits, and runs still need their own permission. `secret:read`
-(reveals values), `memory:read` (memories are personal, ADR 0072), and
-`execution_context:read` (machines are listed per share; an execution context
-shared with all members compiles into Use on that one context for every live
-Member instead, `loadAllMembersContextGrantRows` in `access-compile.ts`) are
-left out. Owners and Admins set org-wide presets from the Grants page or with
-`accessGrant` (`resource_type: "org"`). Per-person package, app, and credential
-grants live on **Access** (`/@<slug>/-/grants/user/<userId>`), linked from
-Members, Collaborators, and person-linked Grants rows. Team and everyone grants
-live on `/@<slug>/-/grants/team/<teamId>` and `/@<slug>/-/grants/everyone`; bulk
-removal (`revokeOrganizationGrants`) checks each grant like `accessRevoke` and
-reports per-grant results. A denial for one of the org-wide reads says so.
+that one job's runs (`runList` with `job_id`, the job's page). The website's
+Jobs pages and the Overview's upcoming jobs list only jobs the caller can
+`job:read` (like `jobList`), a job's page needs `job:read` on that job (like
+`jobGet`), the Workflows pages need org-wide `job:read` (like `workflowList`),
+the kill switch needs `job:write` on the job (like `jobUpdate`), and cancelling
+a workflow run needs org-wide `job:execute` (like `workflowRunCancel`). Nothing
+else rides along: outside packages and apps, `use`, `execute`, `write`,
+`delete`, `publish`, and `manage_access` are never grantable on the org, so
+triage (`runUpdate`), edits, and runs still need their own permission.
+`secret:read` (reveals values), `memory:read` (memories are personal, ADR 0072),
+and `execution_context:read` (machines are listed per share; an execution
+context shared with all members compiles into Use on that one context for every
+live Member instead, `loadAllMembersContextGrantRows` in `access-compile.ts`)
+are left out. Owners and Admins set org-wide presets from the Grants page or
+with `accessGrant` (`resource_type: "org"`). Per-person package, app, and
+credential grants live on **Access** (`/@<slug>/-/grants/user/<userId>`), linked
+from Members, Collaborators, and person-linked Grants rows. Team and everyone
+grants live on `/@<slug>/-/grants/team/<teamId>` and
+`/@<slug>/-/grants/everyone`; bulk removal (`revokeOrganizationGrants`) checks
+each grant like `accessRevoke` and reports per-grant results. A denial for one
+of the org-wide reads says so.
 
 **Org-wide package and app manage.** An `org` grant may also carry
 `orgWideManagePermissions` (`packages/shared/src/grant-presets.ts`): the
@@ -176,9 +182,12 @@ that resource. Email Delete and Classify/Archive (MCP `emailMessageDelete` /
 `emailMessageClassify` and the website inbox) load the message first and check
 `email:delete` / `email:write` on its own inbox (`authorizeEmailMessageChange`),
 so a Manage grant on one inbox cannot touch another; a message with no inbox
-needs the permission org-wide. Personal-org Owners hold every permission, so
-steps 2 to 4 never deny for them. Profiles and the signed-in step are the other
-denials that can fire.
+needs the permission org-wide. Org-wide email policy (sender rules via
+`emailSenderRuleSet` / `emailSenderRuleDelete` and the website Block sender, and
+resuming a paused outbound mailbox) calls `authorizeOrgWide` for `email:write`,
+so an inbox grant never reaches it. Personal-org Owners hold every permission,
+so steps 2 to 4 never deny for them. Profiles and the signed-in step are the
+other denials that can fire.
 
 **Credential resolution** goes through one door,
 `resolveCredential({ orgId, actor, packageStamp, credential })`
