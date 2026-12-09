@@ -1,3 +1,4 @@
+import { hyperframesPresenterCsp } from '#universal/hyperframes-presenter.ts'
 import {
 	officePreviewPolicy,
 	officePreviewPermissions,
@@ -91,17 +92,25 @@ export function secureNativeResponse(
 
 	// This protocol response is a trusted wrapper, not a Kody application document.
 	// Set policy constants here rather than accepting arbitrary response CSP values.
+	const previewMode = response.headers.get('X-Kody-Isolated-Preview')
 	if (
 		request.method === 'GET' &&
 		/^\/html-preview\/[a-zA-Z0-9_-]+$/.test(url.pathname) &&
 		response.status === 200 &&
-		response.headers.get('X-Kody-Isolated-Preview') === '1'
+		(previewMode === '1' ||
+			(previewMode === 'hyperframes-presenter' &&
+				url.searchParams.get('mode') === previewMode))
 	) {
 		const headers = new Headers(response.headers)
 		headers.delete('X-Frame-Options')
 		headers.delete('X-Kody-Desktop-Navigation')
 		headers.delete('X-Kody-Desktop-Authentication')
-		headers.set('Content-Security-Policy', htmlPreviewCsp)
+		headers.set(
+			'Content-Security-Policy',
+			previewMode === 'hyperframes-presenter'
+				? hyperframesPresenterCsp
+				: htmlPreviewCsp,
+		)
 		headers.set('Permissions-Policy', htmlPreviewPermissions)
 		headers.set('Cache-Control', 'private, no-store')
 		headers.set('Referrer-Policy', 'no-referrer')

@@ -11,6 +11,11 @@ import {
 	sealFileShareValue,
 	userSecretContext,
 } from '#mcp/secrets/crypto.ts'
+import {
+	workspacePageMediaType,
+	writeWorkspacePage,
+} from '#universal/workspace-page.ts'
+import { readPresentationLiveData } from './presentation-live-data.ts'
 import type { FileStore } from './store.ts'
 import { fileStoreName, fileStoreRpc } from './client.ts'
 import { fileObjectReader, storageEndpoint } from './object-storage.ts'
@@ -35,7 +40,11 @@ beforeAll(async () => {
 		(env as Env & { TEST_MIGRATIONS: Array<D1Migration> }).TEST_MIGRATIONS,
 	)
 })
-async function fixture() {
+async function fixture(initial?: {
+	content: string
+	mediaType: string
+	name: string
+}) {
 	const personId = personIdFromStored(`user_${crypto.randomUUID()}`),
 		ownerId = ownerIdFromStored(String(personId)),
 		name = `collab-${crypto.randomUUID().slice(0, 8)}`
@@ -61,12 +70,14 @@ async function fixture() {
 		fileId,
 		writeId: revisionId,
 		baseRevisionId: null,
-		content: 'Hello team',
+		content: initial?.content ?? 'Hello team',
 		actorId: personId,
 		profileId: null,
 		author: name,
 		maxBytes: 1_000_000,
-		create: { name: 'Notes.md', mediaType: 'text/markdown' },
+		create: initial
+			? { name: initial.name, mediaType: initial.mediaType }
+			: { name: 'Notes.md', mediaType: 'text/markdown' },
 	})
 	const stub = env.FILE_ROOM.get(
 		env.FILE_ROOM.idFromName(`${ownerId}:file:${fileId}:v1`),
@@ -88,6 +99,47 @@ async function fixture() {
 		store,
 	}
 }
+
+test('persists a Page reorder through the live write API', async () => {
+	const first = {
+		id: crypto.randomUUID(),
+		kind: 'paragraph' as const,
+		text: 'First',
+	}
+	const second = {
+		id: crypto.randomUUID(),
+		kind: 'paragraph' as const,
+		text: 'Second',
+	}
+	const content = writeWorkspacePage([first, second])
+	const f = await fixture({
+		content,
+		mediaType: workspacePageMediaType,
+		name: 'Page',
+	})
+	const snapshot = await f.room.snapshot(f.request, f.fileId)
+	const doc = new Y.Doc()
+	try {
+		Y.applyUpdate(doc, decodeCollaborationBytes(snapshot.state))
+		expect(doc.getMap<number>('page-block-ranks').toJSON()).toEqual({
+			[first.id]: 0,
+			[second.id]: 1,
+		})
+		expect(snapshot.revisionId).toBe(f.revisionId)
+	} finally {
+		doc.destroy()
+	}
+	const reordered = writeWorkspacePage([second, first])
+	const result = await f.room.write(
+		f.request,
+		f.fileId,
+		crypto.randomUUID(),
+		f.revisionId,
+		reordered,
+	)
+	expect(result.ok).toBe(true)
+	if (result.ok) expect(result.file.content).toBe(reordered)
+})
 test('an open human session stays present without heartbeat messages', async () => {
 	const f = await fixture()
 	const sessionId = crypto.randomUUID()
@@ -108,6 +160,60 @@ test('an open human session stays present without heartbeat messages', async () 
 		expect(
 			(await f.room.snapshot(f.request, f.fileId)).presence,
 		).toContainEqual(expect.objectContaining({ sessionId, state: 'idle' }))
+	} finally {
+		socket.close()
+	}
+})
+
+test('a revision observer receives changes without joining file presence', async () => {
+	const f = await fixture()
+	const session = { issuedAt: Date.now(), expiresAt: Date.now() + 60_000 }
+	const connection = await f.room.openSession(
+		f.request,
+		f.fileId,
+		crypto.randomUUID(),
+		session,
+		true,
+	)
+	const socket = connection.webSocket!
+	const messages: Array<unknown> = []
+	socket.addEventListener('message', (event) => {
+		messages.push(JSON.parse(event.data))
+	})
+	socket.accept()
+	try {
+		await expect
+			.poll(() => messages)
+			.toEqual([{ type: 'revision', revisionId: f.revisionId }])
+		expect((await f.room.snapshot(f.request, f.fileId)).presence).toEqual([])
+		const nextRevision = crypto.randomUUID()
+		await f.room.write(
+			f.request,
+			f.fileId,
+			nextRevision,
+			f.revisionId,
+			'Updated',
+		)
+		await expect
+			.poll(() => messages)
+			.toEqual([
+				{ type: 'revision', revisionId: f.revisionId },
+				{ type: 'revision', revisionId: nextRevision },
+			])
+		const closed = new Promise<number>((resolve) => {
+			socket.addEventListener('close', (event) => resolve(event.code), {
+				once: true,
+			})
+		})
+		await env.APP_DB.prepare(
+			'UPDATE users SET suspended_at = CURRENT_TIMESTAMP WHERE stable_user_id = ?',
+		)
+			.bind(f.personId)
+			.run()
+		await runInDurableObject(f.stub, async (instance: FileRoom) => {
+			await instance.alarm()
+		})
+		expect(await closed).toBe(4003)
 	} finally {
 		socket.close()
 	}
@@ -777,6 +883,247 @@ test('agent presence appears in the live room and clears on request', async () =
 	])
 	await f.room.setAgentPresence(agent, f.fileId, null)
 	expect((await f.room.snapshot(f.request, f.fileId)).presence).toEqual([])
+})
+
+test('live links isolate sessions and keep the presenter and audience on the starting revision', async () => {
+	const slide = {
+		id: crypto.randomUUID(),
+		title: 'Opening',
+		html: '<h1>Original</h1>',
+		fragments: [0, 1],
+		notes: 'Private cue',
+	}
+	const sources = { sales: { fileId: crypto.randomUUID() } }
+	const content = JSON.stringify({
+		version: 1,
+		dataSources: sources,
+		slides: [slide],
+	})
+	const approved = { sales: { count: 12 } }
+	const f = await fixture({
+		content,
+		mediaType: 'application/vnd.kody.presentation+json',
+		name: 'Talk',
+	})
+	const first = crypto.randomUUID()
+	const second = crypto.randomUUID()
+	await f.room.approvePresentationAudienceData(
+		f.request,
+		f.fileId,
+		f.revisionId,
+		approved,
+	)
+	const initial = await f.room.setPresentationSession(
+		f.request,
+		f.fileId,
+		first,
+		'start',
+		{ slideId: slide.id, fragment: 0 },
+	)
+	const revision = crypto.randomUUID()
+	await f.room.write(
+		f.request,
+		f.fileId,
+		revision,
+		initial.session.revisionId,
+		JSON.stringify({
+			version: 1,
+			slides: [{ ...slide, html: '<h1>Draft change</h1>' }],
+		}),
+	)
+	await f.room.setPresentationSession(f.request, f.fileId, second, 'start', {
+		slideId: slide.id,
+		fragment: 0,
+	})
+	await f.room.setPresentationSession(f.request, f.fileId, first, 'advance', {
+		slideId: slide.id,
+		fragment: 1,
+		media: [{ key: 'audio:cue', time: 1.75, paused: false, rate: 1 }],
+	})
+	const original = await f.room.publicPresentationSession(
+		f.ownerId,
+		f.fileId,
+		first,
+	)
+	const updated = await f.room.publicPresentationSession(
+		f.ownerId,
+		f.fileId,
+		second,
+	)
+	expect(original?.position).toMatchObject({
+		fragment: 1,
+		revisionId: initial.session.revisionId,
+		media: [{ key: 'audio:cue', time: 1.75, paused: false, rate: 1 }],
+	})
+	expect(original?.deck?.content).toContain('Original')
+	expect(original?.deck?.content).not.toContain('Private cue')
+	expect(JSON.parse(original!.deck!.content).audienceData).toEqual(approved)
+	expect(JSON.parse(original!.deck!.content).dataSources).toBeUndefined()
+	expect(JSON.parse(updated!.deck!.content).audienceData).toBeUndefined()
+	expect(updated?.position).toMatchObject({
+		fragment: 0,
+		revisionId: revision,
+	})
+	expect(updated?.deck?.content).toContain('Draft change')
+	expect(
+		(await f.room.setPresentationSession(f.request, f.fileId, first, 'resume'))
+			.content,
+	).toBe(content)
+	await f.room.setPresentationSession(f.request, f.fileId, first, 'end')
+	expect(
+		(await f.room.publicPresentationSession(f.ownerId, f.fileId, first))
+			?.status,
+	).toBe('ended')
+	expect(
+		(await f.room.publicPresentationSession(f.ownerId, f.fileId, second))
+			?.status,
+	).toBe('live')
+})
+
+test('a live invitation cannot expose a pinned timeline with speaker notes', async () => {
+	const fileId = crypto.randomUUID()
+	const revisionId = crypto.randomUUID()
+	const slideId = crypto.randomUUID()
+	const f = await fixture({
+		content: JSON.stringify({
+			version: 1,
+			slides: [{ id: slideId, title: 'Opening', sceneId: 'opening', html: '' }],
+			timelineFile: { fileId, revisionId },
+		}),
+		mediaType: 'application/vnd.kody.presentation+json',
+		name: 'Report',
+	})
+	await f.store.write({
+		ownerId: f.ownerId,
+		fileId,
+		writeId: revisionId,
+		baseRevisionId: null,
+		content:
+			'<div data-composition-id="opening"></div><script type="application/hyperframes-slideshow+json">{"slides":[{"sceneId":"opening","fragments":[0],"notes":"Keep private"}]}</script>',
+		actorId: f.personId,
+		profileId: null,
+		author: 'Owner',
+		maxBytes: 1_000_000,
+		create: { name: 'Timeline.html', mediaType: 'text/html' },
+	})
+	const sessionId = crypto.randomUUID()
+	await f.room.setPresentationSession(f.request, f.fileId, sessionId, 'start', {
+		slideId,
+		fragment: 0,
+	})
+	await runInDurableObject(f.stub, async (instance: FileRoom) => {
+		await expect(
+			instance.setPresentationSession(
+				f.request,
+				f.fileId,
+				sessionId,
+				'invite',
+				undefined,
+				'a'.repeat(64),
+			),
+		).rejects.toThrow('Fix the linked timeline before sharing this deck.')
+	})
+})
+
+test('viewers use an approved snapshot until granted access to the live JSON source', async () => {
+	const source = crypto.randomUUID()
+	const slide = {
+		id: crypto.randomUUID(),
+		title: 'Opening',
+		html: '<h1>Report</h1>',
+	}
+	const f = await fixture({
+		content: JSON.stringify({
+			version: 1,
+			slides: [slide],
+			dataSources: { sales: { fileId: source } },
+		}),
+		mediaType: 'application/vnd.kody.presentation+json',
+		name: 'Report',
+	})
+	await f.store.write({
+		ownerId: f.ownerId,
+		fileId: source,
+		writeId: crypto.randomUUID(),
+		baseRevisionId: null,
+		content: '{"total":91}',
+		actorId: f.personId,
+		profileId: null,
+		author: 'Owner',
+		maxBytes: 1_000_000,
+		create: { name: 'Sales.json', mediaType: 'application/json' },
+	})
+	const viewer = personIdFromStored(`user_${crypto.randomUUID()}`)
+	const username = `viewer-${crypto.randomUUID().slice(0, 8)}`
+	await env.APP_DB.prepare(
+		"INSERT INTO users (stable_user_id,username,email,password_hash,email_verified_at) VALUES (?,?,?,'test',CURRENT_TIMESTAMP)",
+	)
+		.bind(viewer, username, `${username}@example.com`)
+		.run()
+	await provisionPersonalOrg(env.APP_DB, { stableUserId: viewer, username })
+	const request = deriveRequestContext({
+		user: {
+			userId: viewer,
+			username,
+			personalOrgId: ownerIdFromStored(String(viewer)),
+		},
+		source: { kind: 'session' },
+		orgBinding: { org: f.request.org, role: null },
+	})
+	async function grant(fileId: string) {
+		const id = crypto.randomUUID()
+		await env.APP_DB.batch([
+			env.APP_DB.prepare(
+				"INSERT INTO grants (id,org_id,resource_type,resource_id,subject_type,subject_id,created_by_user_id,created_at,updated_at) VALUES (?,?,'file',?,'user',?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+			).bind(id, f.ownerId, fileId, viewer, f.personId),
+			env.APP_DB.prepare(
+				"INSERT INTO grant_permissions (grant_id,permission) VALUES (?,'file:read')",
+			).bind(id),
+			env.APP_DB.prepare(
+				'UPDATE orgs SET access_epoch = access_epoch + 1 WHERE id = ?',
+			).bind(f.ownerId),
+		])
+		return id
+	}
+	await grant(f.fileId)
+	await f.room.approvePresentationAudienceData(
+		f.request,
+		f.fileId,
+		f.revisionId,
+		{ sales: { total: 8 } },
+	)
+	const id = crypto.randomUUID()
+	await f.room.setPresentationSession(f.request, f.fileId, id, 'start', {
+		slideId: slide.id,
+		fragment: 0,
+	})
+	const listener = await f.room.publicPresentationSession(
+		f.ownerId,
+		f.fileId,
+		id,
+	)
+	expect(JSON.parse(listener!.deck!.content).audienceData).toEqual({
+		sales: { total: 8 },
+	})
+	expect(
+		await readPresentationLiveData(env, request, f.fileId, f.revisionId),
+	).toEqual({})
+	expect(
+		await readPresentationLiveData(env, f.request, f.fileId, f.revisionId),
+	).toEqual({ sales: { total: 91 } })
+	const sourceGrant = await grant(source)
+	expect(
+		await readPresentationLiveData(env, request, f.fileId, f.revisionId),
+	).toEqual({ sales: { total: 91 } })
+	await env.APP_DB.batch([
+		env.APP_DB.prepare('DELETE FROM grants WHERE id = ?').bind(sourceGrant),
+		env.APP_DB.prepare(
+			'UPDATE orgs SET access_epoch = access_epoch + 1 WHERE id = ?',
+		).bind(f.ownerId),
+	])
+	expect(
+		await readPresentationLiveData(env, request, f.fileId, f.revisionId),
+	).toEqual({})
 })
 
 type RoomInternals = {

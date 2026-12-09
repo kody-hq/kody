@@ -48,6 +48,7 @@ export async function fileCollaborationAccess(
 	request: RequestContext
 	access: CollaborationAccess
 	actor: CollaborationActor
+	enabled: boolean
 }> {
 	const { actor } = request
 	if (!actor) throw new Error('Sign in to open this file.')
@@ -92,6 +93,7 @@ export async function fileCollaborationAccess(
 	const agent = request.credential.kind !== 'session'
 	return {
 		request: fresh,
+		enabled,
 		access: {
 			read,
 			write,

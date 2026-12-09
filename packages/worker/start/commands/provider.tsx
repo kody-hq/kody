@@ -85,7 +85,9 @@ export function CommandProvider({ children }: { children: ReactNode }) {
 function CommandController({ children }: { children: ReactNode }) {
 	const { session } = useShellData()
 	const pathname = useLocation({ select: (location) => location.pathname })
-	const [open, setOpen] = useState(false)
+	const [open, setOpen] = useState<
+		true | { id: string; label: string } | false
+	>(false)
 	const [shortcuts, setShortcuts] = useState(false)
 	const [registrations, setRegistrations] = useState<
 		Record<string, Array<Command>>
@@ -118,7 +120,14 @@ function CommandController({ children }: { children: ReactNode }) {
 		)
 	}, [])
 	const context = useMemo(
-		() => ({ open: openCommands, register }),
+		() => ({
+			open: openCommands,
+			openScoped: (id: string, label: string) => {
+				setShortcuts(false)
+				setOpen({ id, label })
+			},
+			register,
+		}),
 		[openCommands, register],
 	)
 	useHotkey(appHotkeys['commands.open'], openCommands, {
@@ -187,10 +196,16 @@ function CommandController({ children }: { children: ReactNode }) {
 								key={JSON.stringify([
 									session?.username,
 									session?.organizations.map((org) => [org.slug, org.role]),
+									open === true ? null : open.id,
 								])}
 								session={session}
 								pathname={pathname}
-								pageCommands={Object.values(registrations).flat()}
+								pageCommands={
+									open === true
+										? Object.values(registrations).flat()
+										: (registrations[open.id] ?? [])
+								}
+								scopeLabel={open === true ? undefined : open.label}
 								onClose={closeCommands}
 								onShortcuts={() => {
 									setOpen(false)

@@ -1,3 +1,7 @@
+import {
+	readWorkspacePresentation,
+	workspacePresentationMediaType,
+} from '#universal/workspace-presentation.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { fileCollaborationEnabled } from './feature.ts'
 import { z } from 'zod'
@@ -84,6 +88,17 @@ export async function prepareSharedCopy(
 			for (const block of page.blocks)
 				if (block.kind === 'file' && visible.has(block.fileId))
 					queue.push(block.fileId)
+		if (file.mediaType === workspacePresentationMediaType) {
+			const timeline = readWorkspacePresentation(content).timelineFile
+			if (timeline) {
+				const asset = visible.get(timeline.fileId)
+				if (!asset || asset.revisionId !== timeline.revisionId)
+					throw new Error(
+						'The presentation timeline is unavailable in this share.',
+					)
+				queue.push(timeline.fileId)
+			}
+		}
 	}
 	const ids = new Map(documents.map((file) => [file.id, crypto.randomUUID()]))
 	const entries = documents.map((file) => ({
@@ -93,7 +108,10 @@ export async function prepareSharedCopy(
 		parentId:
 			file.id === data.itemId
 				? undefined
-				: (ids.get(file.parentId ?? '') ?? ids.get(data.itemId)),
+				: (ids.get(file.parentId ?? '') ??
+					(initial.file.mediaType === workspacePresentationMediaType
+						? undefined
+						: ids.get(data.itemId))),
 		revisionId: file.revisionId!,
 		name: file.name,
 		mediaType: file.mediaType,

@@ -563,6 +563,76 @@ test('legacy revision arrays migrate without losing older history or quota accou
 	)
 })
 
+test('Page backlinks follow saved revisions and backfill only readable sources', async () => {
+	const { ownerId, store, input } = workspace()
+	const targetId = crypto.randomUUID()
+	const path = 'https://kody.codes/@test/-/files'
+	const first = {
+		...input,
+		create: { name: 'Source', mediaType: 'application/vnd.kody.page+json' },
+		content: JSON.stringify({
+			version: 1,
+			blocks: [
+				{
+					id: crypto.randomUUID(),
+					kind: 'paragraph',
+					text: 'Target',
+					marks: [
+						{ from: 0, to: 6, style: 'link', href: path + '?file=' + targetId },
+					],
+				},
+			],
+		}),
+	}
+	expect((await store.write(first)).ok).toBe(true)
+	expect(await store.pageBacklinks(ownerId, targetId, [path], [])).toEqual({
+		sourceIds: [],
+		nextCursor: null,
+	})
+	expect(
+		await store.pageBacklinks(
+			ownerId,
+			targetId,
+			['https://elsewhere.invalid/@test/-/files'],
+			[input.fileId],
+		),
+	).toEqual({ sourceIds: [], nextCursor: null })
+	expect(
+		await store.pageBacklinks(ownerId, targetId, [path], [input.fileId]),
+	).toEqual({ sourceIds: [input.fileId], nextCursor: null })
+
+	const stub = env.FILE_STORE.get(
+		env.FILE_STORE.idFromName(fileStoreName(ownerId)),
+	)
+	await runInDurableObject(stub, async (_instance, state) => {
+		state.storage.sql.exec(
+			'DELETE FROM file_page_links WHERE source_id=?',
+			input.fileId,
+		)
+		state.storage.sql.exec(
+			'DELETE FROM file_page_link_heads WHERE id=?',
+			input.fileId,
+		)
+	})
+	expect(
+		await store.pageBacklinks(ownerId, targetId, [path], [input.fileId]),
+	).toEqual({ sourceIds: [input.fileId], nextCursor: null })
+	expect(
+		(
+			await store.write({
+				...first,
+				create: undefined,
+				baseRevisionId: first.writeId,
+				writeId: crypto.randomUUID(),
+				content: '{"version":1,"blocks":[]}',
+			})
+		).ok,
+	).toBe(true)
+	expect(
+		await store.pageBacklinks(ownerId, targetId, [path], [input.fileId]),
+	).toEqual({ sourceIds: [], nextCursor: null })
+})
+
 test('live storage quotas apply to new writes and preserve an admitted checkpoint', async () => {
 	const { store, input, ownerId } = workspace()
 	const other = workspace()

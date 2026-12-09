@@ -10,9 +10,9 @@ import type { FileMetadata } from '#universal/files.ts'
 import type { PageBlock } from '#universal/workspace-page.ts'
 import { colors, typography, spacing } from '#universal/styles/tokens.ts'
 
-type BlockKind = Exclude<PageBlock['kind'], 'file'>
+type TextKind = Extract<PageBlock, { text: string }>['kind']
 const blockTypes: Array<{
-	kind: BlockKind
+	kind: TextKind
 	label: string
 	icon: string
 	description: string
@@ -30,24 +30,42 @@ const blockTypes: Array<{
 		icon: '≡',
 		description: 'An unordered list',
 	},
-	{ kind: 'numbered', label: 'Numbered list', icon: '1.', description: '' },
-	{ kind: 'contents', label: 'Table of contents', icon: '☰', description: '' },
-	{ kind: 'link', label: 'Link preview', icon: '↗', description: '' },
-	{ kind: 'mermaid', label: 'Mermaid diagram', icon: '◇', description: '' },
+	{
+		kind: 'ordered',
+		label: 'Numbered list',
+		icon: '1.',
+		description: 'An ordered list',
+	},
 	{ kind: 'task', label: 'Checklist', icon: '☑', description: 'Track a task' },
 	{
 		kind: 'quote',
 		label: 'Quote',
 		icon: '❞',
-		description: 'A quotation',
+		description: 'Set off a quotation',
 	},
-	{ kind: 'table', label: 'Table', icon: '▦', description: '' },
-	{ kind: 'callout', label: 'Callout', icon: '!', description: '' },
+	{
+		kind: 'callout',
+		label: 'Callout',
+		icon: '!',
+		description: 'Highlight an important note',
+	},
 	{
 		kind: 'collapse',
-		label: 'Collapsible section',
+		label: 'Collapsible block',
 		icon: '▸',
-		description: '',
+		description: 'Hide or show content',
+	},
+	{
+		kind: 'link',
+		label: 'Link card',
+		icon: '↗',
+		description: 'Preview a link',
+	},
+	{
+		kind: 'mermaid',
+		label: 'Mermaid diagram',
+		icon: '◇',
+		description: 'Draw a diagram from text',
 	},
 	{
 		kind: 'code',
@@ -56,37 +74,57 @@ const blockTypes: Array<{
 		description: 'Preserve code formatting',
 	},
 ]
-export type BlockChoice = { kind: BlockKind } | { kind: 'file'; fileId: string }
+export type BlockChoice =
+	| { kind: TextKind | 'toc' | 'table' }
+	| { kind: 'file'; fileId: string }
 
 export function BlockPicker({
 	anchor,
 	initialQuery = '',
 	files,
-	includeFiles,
-	includeContents,
+	includeNonTextBlocks,
 	onSelect,
 	onClose,
 }: {
 	anchor: DOMRect
 	initialQuery?: string
 	files: Array<FileMetadata>
-	includeFiles: boolean
-	includeContents: boolean
+	includeNonTextBlocks: boolean
 	onSelect: (choice: BlockChoice) => void
 	onClose: (restoreFocus?: boolean) => void
 }) {
 	const input = useRef<HTMLInputElement>(null)
 	const choices = [
-		...blockTypes
-			.filter(({ kind }) => includeContents || kind !== 'contents')
-			.map((type) => ({
-				id: type.kind,
-				label: type.label,
-				icon: type.icon,
-				description: type.description,
-				choice: { kind: type.kind } as BlockChoice,
-			})),
-		...(includeFiles
+		...blockTypes.map((type) => ({
+			id: type.kind,
+			label: type.label,
+			icon: type.icon,
+			description: type.description,
+			choice: { kind: type.kind } as BlockChoice,
+		})),
+		...(includeNonTextBlocks
+			? [
+					{
+						id: 'toc',
+						label: 'Table of contents',
+						icon: '≡',
+						description: 'Link to headings on this page',
+						choice: { kind: 'toc' } as BlockChoice,
+					},
+				]
+			: []),
+		...(includeNonTextBlocks
+			? [
+					{
+						id: 'table',
+						label: 'Table',
+						icon: '▦',
+						description: 'Rows and columns',
+						choice: { kind: 'table' } as BlockChoice,
+					},
+				]
+			: []),
+		...(includeNonTextBlocks
 			? files.map((file) => ({
 					id: file.id,
 					label: file.name,
@@ -153,6 +191,7 @@ export function BlockPicker({
 								<Combobox.Item
 									key={entry.id}
 									value={entry}
+									aria-label={entry.label}
 									css={overlayItemCss}
 								>
 									<span

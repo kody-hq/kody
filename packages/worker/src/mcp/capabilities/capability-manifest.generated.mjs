@@ -51364,6 +51364,42 @@ export const capabilityManifest = {
 													"properties": {
 														"kind": {
 															"type": "string",
+															"const": "presentation"
+														},
+														"slideId": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"revealId": {
+															"anyOf": [
+																{
+																	"type": "string",
+																	"format": "uuid",
+																	"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																},
+																{
+																	"type": "string",
+																	"pattern": "^(?:[0-9]|[1-9][0-9])$"
+																}
+															]
+														},
+														"title": {
+															"type": "string",
+															"maxLength": 200
+														}
+													},
+													"required": [
+														"kind",
+														"slideId"
+													],
+													"additionalProperties": false
+												},
+												{
+													"type": "object",
+													"properties": {
+														"kind": {
+															"type": "string",
 															"const": "video"
 														},
 														"timeMs": {
@@ -51487,6 +51523,42 @@ export const capabilityManifest = {
 														"row",
 														"column",
 														"revisionId"
+													],
+													"additionalProperties": false
+												},
+												{
+													"type": "object",
+													"properties": {
+														"kind": {
+															"type": "string",
+															"const": "workbook-cell"
+														},
+														"sheetId": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"rowId": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"columnId": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"address": {
+															"type": "string",
+															"maxLength": 20,
+															"pattern": "^[A-Z]+[1-9]\\d*$"
+														}
+													},
+													"required": [
+														"kind",
+														"sheetId",
+														"rowId",
+														"columnId"
 													],
 													"additionalProperties": false
 												},
@@ -51671,6 +51743,28 @@ export const capabilityManifest = {
 										},
 										"outdated": {
 											"type": "boolean"
+										},
+										"suggestion": {
+											"type": "object",
+											"properties": {
+												"replacement": {
+													"type": "string",
+													"maxLength": 8000
+												},
+												"status": {
+													"type": "string",
+													"enum": [
+														"pending",
+														"accepted",
+														"rejected"
+													]
+												}
+											},
+											"required": [
+												"replacement",
+												"status"
+											],
+											"additionalProperties": false
 										}
 									},
 									"required": [
@@ -51913,6 +52007,16 @@ export const capabilityManifest = {
 										"lastSeen": {
 											"type": "number"
 										},
+										"presentingSlideId": {
+											"type": "string",
+											"format": "uuid",
+											"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+										},
+										"presentingFragment": {
+											"type": "integer",
+											"minimum": 0,
+											"maximum": 99
+										},
 										"state": {
 											"type": "string",
 											"enum": [
@@ -52044,12 +52148,12 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type FileCollaborationGetInput = {\n\tfile_id: string\n\tcursor?: string\n}",
-					"outputTypeDefinition": "type FileCollaborationGetOutput = {\n\tcommentCursors?: Record<string, string | null>\n\tnotifications: Array<{\n\tid: string\n\tthreadId: string\n\tactor: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tcreatedAt: string\n\tsequence: number\n\tread: boolean\n}>\n\tstate: string\n\trevisionId: string\n\tsequence: number\n\tthreads: Array<{\n\tid: string\n\tfileId: string\n\tanchor: {\n\tkind: \"file\"\n} | {\n\tkind: \"video\"\n\ttimeMs: number\n} | {\n\tkind: \"audio\"\n\ttimeMs: number\n\trevisionId: string\n} | {\n\tkind: \"image\"\n\tx: number\n\ty: number\n\trevisionId: string\n} | {\n\tkind: \"json\"\n\tpointer: string\n\trevisionId: string\n} | {\n\tkind: \"csv\"\n\trow: number\n\tcolumn: number\n\trevisionId: string\n} | {\n\tkind: \"block\"\n\tblockId: string\n\tquote?: string\n} | {\n\tkind: \"text\"\n\tblockId?: string\n\tstart: string\n\tend: string\n\tquote: string\n\trevisionId: string\n}\n\tanchorVersion: 1\n\trevisionId: string\n\tcreatedAt: string\n\tcreatedBy: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tresolvedAt: string | null\n\tresolvedBy: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tprofileId: string | null\n\trunId: string | null\n} | null\n\tversion: number\n\toutdated: boolean\n}>\n\tcomments: Array<{\n\tid: string\n\tthreadId: string\n\tbody: string\n\tauthor: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tcreatedAt: string\n\teditedAt: string | null\n\tdeletedAt: string | null\n\tversion: number\n}>\n\trecent: Array<{\n\tid: string\n\tactor: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tlastSeen: number\n\tactiveUntil?: number\n\tlastAction: \"viewed\" | \"edited\" | \"commented\"\n}>\n\tpresence: Array<{\n\tsessionId: string\n\tactor: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tlastSeen: number\n\tstate: \"viewing\" | \"editing\" | \"idle\" | \"working\"\n\tblockId?: string\n\tselection?: {\n\tanchor: string\n\thead: string\n}\n}>\n\tactor: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\taccess: {\n\tread: boolean\n\twrite: boolean\n\tcomment: boolean\n\tmanage: boolean\n}\n\tnextCursor: string | null\n}"
+					"outputTypeDefinition": "type FileCollaborationGetOutput = {\n\tcommentCursors?: Record<string, string | null>\n\tnotifications: Array<{\n\tid: string\n\tthreadId: string\n\tactor: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tcreatedAt: string\n\tsequence: number\n\tread: boolean\n}>\n\tstate: string\n\trevisionId: string\n\tsequence: number\n\tthreads: Array<{\n\tid: string\n\tfileId: string\n\tanchor: {\n\tkind: \"file\"\n} | {\n\tkind: \"presentation\"\n\tslideId: string\n\trevealId?: string | string\n\ttitle?: string\n} | {\n\tkind: \"video\"\n\ttimeMs: number\n} | {\n\tkind: \"audio\"\n\ttimeMs: number\n\trevisionId: string\n} | {\n\tkind: \"image\"\n\tx: number\n\ty: number\n\trevisionId: string\n} | {\n\tkind: \"json\"\n\tpointer: string\n\trevisionId: string\n} | {\n\tkind: \"csv\"\n\trow: number\n\tcolumn: number\n\trevisionId: string\n} | {\n\tkind: \"workbook-cell\"\n\tsheetId: string\n\trowId: string\n\tcolumnId: string\n\taddress?: string\n} | {\n\tkind: \"block\"\n\tblockId: string\n\tquote?: string\n} | {\n\tkind: \"text\"\n\tblockId?: string\n\tstart: string\n\tend: string\n\tquote: string\n\trevisionId: string\n}\n\tanchorVersion: 1\n\trevisionId: string\n\tcreatedAt: string\n\tcreatedBy: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tresolvedAt: string | null\n\tresolvedBy: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tprofileId: string | null\n\trunId: string | null\n} | null\n\tversion: number\n\toutdated: boolean\n\tsuggestion?: {\n\treplacement: string\n\tstatus: \"pending\" | \"accepted\" | \"rejected\"\n}\n}>\n\tcomments: Array<{\n\tid: string\n\tthreadId: string\n\tbody: string\n\tauthor: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tcreatedAt: string\n\teditedAt: string | null\n\tdeletedAt: string | null\n\tversion: number\n}>\n\trecent: Array<{\n\tid: string\n\tactor: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tlastSeen: number\n\tactiveUntil?: number\n\tlastAction: \"viewed\" | \"edited\" | \"commented\"\n}>\n\tpresence: Array<{\n\tsessionId: string\n\tactor: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tlastSeen: number\n\tpresentingSlideId?: string\n\tpresentingFragment?: number\n\tstate: \"viewing\" | \"editing\" | \"idle\" | \"working\"\n\tblockId?: string\n\tselection?: {\n\tanchor: string\n\thead: string\n}\n}>\n\tactor: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\taccess: {\n\tread: boolean\n\twrite: boolean\n\tcomment: boolean\n\tmanage: boolean\n}\n\tnextCursor: string | null\n}"
 				},
 				{
 					"name": "fileComment",
 					"domain": "files",
-					"description": "Create, reply, edit own comment, resolve/reopen, remove under moderation policy or mark read. Unique operation IDs make retries safe; use expectedVersion on changes. Audio/image/JSON/CSV anchors need the current revisionId from fileCollaborationGet. Audio/video timeMs starts at playback start; image x/y are top-left fractions; JSON Pointer \"\" means root; CSV indices are zero-based, row 0 header; text uses encoded Yjs relative positions. Auth supplies author; mentions start no agents.",
+					"description": "Create or reply to a file discussion, edit your own comment, resolve/reopen a thread, remove a comment under moderation policy, or mark a discussion read. Use unique operation IDs for safe retries and expectedVersion for changes. Video and audio anchors use timeMs from the start of playback. Audio, image, JSON and CSV anchors require the current revisionId from fileCollaborationGet. Image x and y are fractions from the top-left of the image. JSON pointer is a JSON Pointer (empty string for the root). CSV row and column are zero-based and row 0 is the header. For workbook-cell anchors, read fileGet and use the stable sheetId, rowId, and columnId. For presentation anchors, read fileGet and use the stable slideId and optional explicit revealId. Text anchors use encoded Yjs relative positions. On Pages, suggest accepts a blockId and zero-based UTF-16 from/to offsets from the current revisionId. Use decide-suggestion with expectedVersion and accept true or false. Only writers can decide. Author identity comes from authentication. Mentions do not start agents.",
 					"keywords": [
 						"files",
 						"documents",
@@ -52111,6 +52215,42 @@ export const capabilityManifest = {
 														},
 														"required": [
 															"kind"
+														],
+														"additionalProperties": false
+													},
+													{
+														"type": "object",
+														"properties": {
+															"kind": {
+																"type": "string",
+																"const": "presentation"
+															},
+															"slideId": {
+																"type": "string",
+																"format": "uuid",
+																"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+															},
+															"revealId": {
+																"anyOf": [
+																	{
+																		"type": "string",
+																		"format": "uuid",
+																		"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																	},
+																	{
+																		"type": "string",
+																		"pattern": "^(?:[0-9]|[1-9][0-9])$"
+																	}
+																]
+															},
+															"title": {
+																"type": "string",
+																"maxLength": 200
+															}
+														},
+														"required": [
+															"kind",
+															"slideId"
 														],
 														"additionalProperties": false
 													},
@@ -52250,6 +52390,42 @@ export const capabilityManifest = {
 														"properties": {
 															"kind": {
 																"type": "string",
+																"const": "workbook-cell"
+															},
+															"sheetId": {
+																"type": "string",
+																"format": "uuid",
+																"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+															},
+															"rowId": {
+																"type": "string",
+																"format": "uuid",
+																"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+															},
+															"columnId": {
+																"type": "string",
+																"format": "uuid",
+																"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+															},
+															"address": {
+																"type": "string",
+																"maxLength": 20,
+																"pattern": "^[A-Z]+[1-9]\\d*$"
+															}
+														},
+														"required": [
+															"kind",
+															"sheetId",
+															"rowId",
+															"columnId"
+														],
+														"additionalProperties": false
+													},
+													{
+														"type": "object",
+														"properties": {
+															"kind": {
+																"type": "string",
 																"const": "block"
 															},
 															"blockId": {
@@ -52323,6 +52499,160 @@ export const capabilityManifest = {
 											"commentId",
 											"anchor",
 											"body"
+										],
+										"additionalProperties": false
+									},
+									{
+										"type": "object",
+										"properties": {
+											"kind": {
+												"type": "string",
+												"const": "suggest"
+											},
+											"operationId": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"threadId": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"commentId": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"target": {
+												"anyOf": [
+													{
+														"type": "object",
+														"properties": {
+															"kind": {
+																"type": "string",
+																"const": "text"
+															},
+															"blockId": {
+																"type": "string",
+																"format": "uuid",
+																"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+															},
+															"start": {
+																"type": "string",
+																"maxLength": 2000
+															},
+															"end": {
+																"type": "string",
+																"maxLength": 2000
+															},
+															"quote": {
+																"type": "string",
+																"minLength": 1,
+																"maxLength": 2000
+															},
+															"revisionId": {
+																"type": "string",
+																"format": "uuid",
+																"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+															}
+														},
+														"required": [
+															"kind",
+															"blockId",
+															"start",
+															"end",
+															"quote",
+															"revisionId"
+														],
+														"additionalProperties": false
+													},
+													{
+														"type": "object",
+														"properties": {
+															"blockId": {
+																"type": "string",
+																"format": "uuid",
+																"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+															},
+															"from": {
+																"type": "integer",
+																"minimum": 0,
+																"maximum": 9007199254740991
+															},
+															"to": {
+																"type": "integer",
+																"minimum": 0,
+																"maximum": 9007199254740991
+															},
+															"revisionId": {
+																"type": "string",
+																"format": "uuid",
+																"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+															}
+														},
+														"required": [
+															"blockId",
+															"from",
+															"to",
+															"revisionId"
+														],
+														"additionalProperties": false
+													}
+												]
+											},
+											"replacement": {
+												"type": "string",
+												"maxLength": 8000
+											},
+											"body": {
+												"default": "",
+												"type": "string",
+												"maxLength": 8000
+											}
+										},
+										"required": [
+											"kind",
+											"operationId",
+											"threadId",
+											"commentId",
+											"target",
+											"replacement"
+										],
+										"additionalProperties": false
+									},
+									{
+										"type": "object",
+										"properties": {
+											"kind": {
+												"type": "string",
+												"const": "decide-suggestion"
+											},
+											"operationId": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"threadId": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"expectedVersion": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"accept": {
+												"type": "boolean"
+											}
+										},
+										"required": [
+											"kind",
+											"operationId",
+											"threadId",
+											"expectedVersion",
+											"accept"
 										],
 										"additionalProperties": false
 									},
@@ -52551,6 +52881,42 @@ export const capabilityManifest = {
 													"properties": {
 														"kind": {
 															"type": "string",
+															"const": "presentation"
+														},
+														"slideId": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"revealId": {
+															"anyOf": [
+																{
+																	"type": "string",
+																	"format": "uuid",
+																	"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																},
+																{
+																	"type": "string",
+																	"pattern": "^(?:[0-9]|[1-9][0-9])$"
+																}
+															]
+														},
+														"title": {
+															"type": "string",
+															"maxLength": 200
+														}
+													},
+													"required": [
+														"kind",
+														"slideId"
+													],
+													"additionalProperties": false
+												},
+												{
+													"type": "object",
+													"properties": {
+														"kind": {
+															"type": "string",
 															"const": "video"
 														},
 														"timeMs": {
@@ -52674,6 +53040,42 @@ export const capabilityManifest = {
 														"row",
 														"column",
 														"revisionId"
+													],
+													"additionalProperties": false
+												},
+												{
+													"type": "object",
+													"properties": {
+														"kind": {
+															"type": "string",
+															"const": "workbook-cell"
+														},
+														"sheetId": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"rowId": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"columnId": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"address": {
+															"type": "string",
+															"maxLength": 20,
+															"pattern": "^[A-Z]+[1-9]\\d*$"
+														}
+													},
+													"required": [
+														"kind",
+														"sheetId",
+														"rowId",
+														"columnId"
 													],
 													"additionalProperties": false
 												},
@@ -52858,6 +53260,28 @@ export const capabilityManifest = {
 										},
 										"outdated": {
 											"type": "boolean"
+										},
+										"suggestion": {
+											"type": "object",
+											"properties": {
+												"replacement": {
+													"type": "string",
+													"maxLength": 8000
+												},
+												"status": {
+													"type": "string",
+													"enum": [
+														"pending",
+														"accepted",
+														"rejected"
+													]
+												}
+											},
+											"required": [
+												"replacement",
+												"status"
+											],
+											"additionalProperties": false
 										}
 									},
 									"required": [
@@ -53000,8 +53424,8 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type FileCommentInput = {\n\tfile_id: string\n\tcommand: {\n\tkind: \"create\"\n\toperationId: string\n\tthreadId: string\n\tcommentId: string\n\tanchor: {\n\tkind: \"file\"\n} | {\n\tkind: \"video\"\n\ttimeMs: number\n} | {\n\tkind: \"audio\"\n\ttimeMs: number\n\trevisionId: string\n} | {\n\tkind: \"image\"\n\tx: number\n\ty: number\n\trevisionId: string\n} | {\n\tkind: \"json\"\n\tpointer: string\n\trevisionId: string\n} | {\n\tkind: \"csv\"\n\trow: number\n\tcolumn: number\n\trevisionId: string\n} | {\n\tkind: \"block\"\n\tblockId: string\n\tquote?: string\n} | {\n\tkind: \"text\"\n\tblockId?: string\n\tstart: string\n\tend: string\n\tquote: string\n\trevisionId: string\n}\n\tbody: string\n} | {\n\tkind: \"reply\"\n\toperationId: string\n\tthreadId: string\n\tcommentId: string\n\tbody: string\n} | {\n\tkind: \"resolve\"\n\toperationId: string\n\tthreadId: string\n\texpectedVersion: number\n\tresolved: boolean\n} | {\n\tkind: \"edit\"\n\toperationId: string\n\tcommentId: string\n\texpectedVersion: number\n\tbody: string\n} | {\n\tkind: \"remove\"\n\toperationId: string\n\tcommentId: string\n\texpectedVersion: number\n} | {\n\tkind: \"read\"\n\toperationId: string\n\tthreadId: string\n\tsequence: number\n}\n}",
-					"outputTypeDefinition": "type FileCommentOutput = {\n\tsequence: number\n\treplayed: boolean\n\tthreads: Array<{\n\tid: string\n\tfileId: string\n\tanchor: {\n\tkind: \"file\"\n} | {\n\tkind: \"video\"\n\ttimeMs: number\n} | {\n\tkind: \"audio\"\n\ttimeMs: number\n\trevisionId: string\n} | {\n\tkind: \"image\"\n\tx: number\n\ty: number\n\trevisionId: string\n} | {\n\tkind: \"json\"\n\tpointer: string\n\trevisionId: string\n} | {\n\tkind: \"csv\"\n\trow: number\n\tcolumn: number\n\trevisionId: string\n} | {\n\tkind: \"block\"\n\tblockId: string\n\tquote?: string\n} | {\n\tkind: \"text\"\n\tblockId?: string\n\tstart: string\n\tend: string\n\tquote: string\n\trevisionId: string\n}\n\tanchorVersion: 1\n\trevisionId: string\n\tcreatedAt: string\n\tcreatedBy: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tresolvedAt: string | null\n\tresolvedBy: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tprofileId: string | null\n\trunId: string | null\n} | null\n\tversion: number\n\toutdated: boolean\n}>\n\tcomments: Array<{\n\tid: string\n\tthreadId: string\n\tbody: string\n\tauthor: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tcreatedAt: string\n\teditedAt: string | null\n\tdeletedAt: string | null\n\tversion: number\n}>\n\tnextCursor: string | null\n\tcommentCursors: Record<string, string | null>\n}"
+					"inputTypeDefinition": "type FileCommentInput = {\n\tfile_id: string\n\tcommand: {\n\tkind: \"create\"\n\toperationId: string\n\tthreadId: string\n\tcommentId: string\n\tanchor: {\n\tkind: \"file\"\n} | {\n\tkind: \"presentation\"\n\tslideId: string\n\trevealId?: string | string\n\ttitle?: string\n} | {\n\tkind: \"video\"\n\ttimeMs: number\n} | {\n\tkind: \"audio\"\n\ttimeMs: number\n\trevisionId: string\n} | {\n\tkind: \"image\"\n\tx: number\n\ty: number\n\trevisionId: string\n} | {\n\tkind: \"json\"\n\tpointer: string\n\trevisionId: string\n} | {\n\tkind: \"csv\"\n\trow: number\n\tcolumn: number\n\trevisionId: string\n} | {\n\tkind: \"workbook-cell\"\n\tsheetId: string\n\trowId: string\n\tcolumnId: string\n\taddress?: string\n} | {\n\tkind: \"block\"\n\tblockId: string\n\tquote?: string\n} | {\n\tkind: \"text\"\n\tblockId?: string\n\tstart: string\n\tend: string\n\tquote: string\n\trevisionId: string\n}\n\tbody: string\n} | {\n\tkind: \"suggest\"\n\toperationId: string\n\tthreadId: string\n\tcommentId: string\n\ttarget: {\n\tkind: \"text\"\n\tblockId: string\n\tstart: string\n\tend: string\n\tquote: string\n\trevisionId: string\n} | {\n\tblockId: string\n\tfrom: number\n\tto: number\n\trevisionId: string\n}\n\treplacement: string\n\tbody?: string\n} | {\n\tkind: \"decide-suggestion\"\n\toperationId: string\n\tthreadId: string\n\texpectedVersion: number\n\taccept: boolean\n} | {\n\tkind: \"reply\"\n\toperationId: string\n\tthreadId: string\n\tcommentId: string\n\tbody: string\n} | {\n\tkind: \"resolve\"\n\toperationId: string\n\tthreadId: string\n\texpectedVersion: number\n\tresolved: boolean\n} | {\n\tkind: \"edit\"\n\toperationId: string\n\tcommentId: string\n\texpectedVersion: number\n\tbody: string\n} | {\n\tkind: \"remove\"\n\toperationId: string\n\tcommentId: string\n\texpectedVersion: number\n} | {\n\tkind: \"read\"\n\toperationId: string\n\tthreadId: string\n\tsequence: number\n}\n}",
+					"outputTypeDefinition": "type FileCommentOutput = {\n\tsequence: number\n\treplayed: boolean\n\tthreads: Array<{\n\tid: string\n\tfileId: string\n\tanchor: {\n\tkind: \"file\"\n} | {\n\tkind: \"presentation\"\n\tslideId: string\n\trevealId?: string | string\n\ttitle?: string\n} | {\n\tkind: \"video\"\n\ttimeMs: number\n} | {\n\tkind: \"audio\"\n\ttimeMs: number\n\trevisionId: string\n} | {\n\tkind: \"image\"\n\tx: number\n\ty: number\n\trevisionId: string\n} | {\n\tkind: \"json\"\n\tpointer: string\n\trevisionId: string\n} | {\n\tkind: \"csv\"\n\trow: number\n\tcolumn: number\n\trevisionId: string\n} | {\n\tkind: \"workbook-cell\"\n\tsheetId: string\n\trowId: string\n\tcolumnId: string\n\taddress?: string\n} | {\n\tkind: \"block\"\n\tblockId: string\n\tquote?: string\n} | {\n\tkind: \"text\"\n\tblockId?: string\n\tstart: string\n\tend: string\n\tquote: string\n\trevisionId: string\n}\n\tanchorVersion: 1\n\trevisionId: string\n\tcreatedAt: string\n\tcreatedBy: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tresolvedAt: string | null\n\tresolvedBy: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tprofileId: string | null\n\trunId: string | null\n} | null\n\tversion: number\n\toutdated: boolean\n\tsuggestion?: {\n\treplacement: string\n\tstatus: \"pending\" | \"accepted\" | \"rejected\"\n}\n}>\n\tcomments: Array<{\n\tid: string\n\tthreadId: string\n\tbody: string\n\tauthor: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tcreatedAt: string\n\teditedAt: string | null\n\tdeletedAt: string | null\n\tversion: number\n}>\n\tnextCursor: string | null\n\tcommentCursors: Record<string, string | null>\n}"
 				},
 				{
 					"name": "fileList",
@@ -53266,6 +53690,95 @@ export const capabilityManifest = {
 					},
 					"inputTypeDefinition": "type FileListInput = {\n\tinclude_trash?: boolean\n}",
 					"outputTypeDefinition": "type FileListOutput = {\n\tfiles: Array<{\n\tid: string\n\tname: string\n\tmediaType: string\n\tencoding?: \"utf8\" | \"base64\"\n\tparentId?: string\n\tmetadataVersion?: number\n\tcollaboration?: boolean\n\t/** Live collaboration version. Use this as base_revision_id when present. revisionId and revisions identify immutable checkpoints. */\n\theadVersion?: string\n\theadBytes?: number\n\taccessMode?: \"inherit\" | \"restricted\"\n\ttrashedAt?: string\n\trevisionId: string | null\n\tcreatedAt: string\n\tupdatedAt: string\n\trevisions: Array<{\n\tstorageId?: string\n\tcollaborationBytes?: number\n\tcollaborationSha256?: string\n\tid: string\n\tbytes: number\n\tsha256: string\n\tcreatedAt: string\n\tauthor: string\n}>\n\thistoryCursor?: string | null\n\trevisionCount?: number\n\taccess: {\n\tcomment?: boolean\n\twrite: boolean\n\tdelete: boolean\n\tmanage_access: boolean\n}\n}>\n\tcan_create: boolean\n\twrites_enabled: boolean\n\tstorage: {\n\tincludedBytes: number\n\tusedBytes: number | null\n\texternal: boolean\n}\n}"
+				},
+				{
+					"name": "filePageBacklinks",
+					"domain": "files",
+					"description": "List Pages you can read that link to or embed this workspace file. Results use saved Page revisions. If nextCursor is present, call again with that cursor to finish indexing older Pages. Each response includes all backlinks found so far.",
+					"keywords": [
+						"files",
+						"documents",
+						"markdown",
+						"csv",
+						"html",
+						"assets"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "file:read",
+					"contextRuns": "allow",
+					"requiresLivePerson": "never",
+					"featureFlag": "files-workspace",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"file_id": {
+								"type": "string",
+								"format": "uuid",
+								"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+							},
+							"cursor": {
+								"type": "string",
+								"format": "uuid",
+								"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+							}
+						},
+						"required": [
+							"file_id"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"pages": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "string",
+											"format": "uuid",
+											"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+										},
+										"name": {
+											"type": "string",
+											"minLength": 1,
+											"maxLength": 200
+										}
+									},
+									"required": [
+										"id",
+										"name"
+									],
+									"additionalProperties": false
+								}
+							},
+							"nextCursor": {
+								"anyOf": [
+									{
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									{
+										"type": "null"
+									}
+								]
+							}
+						},
+						"required": [
+							"pages",
+							"nextCursor"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type FilePageBacklinksInput = {\n\tfile_id: string\n\tcursor?: string\n}",
+					"outputTypeDefinition": "type FilePageBacklinksOutput = {\n\tpages: Array<{\n\tid: string\n\tname: string\n}>\n\tnextCursor: string | null\n}"
 				},
 				{
 					"name": "fileGet",
@@ -54150,6 +54663,7 @@ export const capabilityManifest = {
 																		"paragraph",
 																		"heading",
 																		"bullet",
+																		"ordered",
 																		"numbered",
 																		"task",
 																		"quote",
@@ -54161,8 +54675,80 @@ export const capabilityManifest = {
 																"text": {
 																	"type": "string"
 																},
+																"marks": {
+																	"type": "array",
+																	"items": {
+																		"anyOf": [
+																			{
+																				"type": "object",
+																				"properties": {
+																					"from": {
+																						"type": "integer",
+																						"minimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"to": {
+																						"type": "integer",
+																						"exclusiveMinimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"style": {
+																						"type": "string",
+																						"enum": [
+																							"bold",
+																							"italic",
+																							"strike",
+																							"underline",
+																							"code"
+																						]
+																					}
+																				},
+																				"required": [
+																					"from",
+																					"to",
+																					"style"
+																				],
+																				"additionalProperties": false
+																			},
+																			{
+																				"type": "object",
+																				"properties": {
+																					"from": {
+																						"type": "integer",
+																						"minimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"to": {
+																						"type": "integer",
+																						"exclusiveMinimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"style": {
+																						"type": "string",
+																						"const": "link"
+																					},
+																					"href": {
+																						"type": "string"
+																					}
+																				},
+																				"required": [
+																					"from",
+																					"to",
+																					"style",
+																					"href"
+																				],
+																				"additionalProperties": false
+																			}
+																		]
+																	}
+																},
 																"checked": {
 																	"type": "boolean"
+																},
+																"listDepth": {
+																	"type": "integer",
+																	"minimum": 0,
+																	"maximum": 8
 																}
 															},
 															"required": [
@@ -54175,6 +54761,21 @@ export const capabilityManifest = {
 														{
 															"type": "object",
 															"properties": {
+																"workbookRange": {
+																	"type": "string",
+																	"minLength": 184,
+																	"maxLength": 184
+																},
+																"sourceBlockId": {
+																	"type": "string",
+																	"format": "uuid",
+																	"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																},
+																"workbookFilterView": {
+																	"type": "string",
+																	"format": "uuid",
+																	"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																},
 																"id": {
 																	"type": "string",
 																	"format": "uuid",
@@ -54214,6 +54815,73 @@ export const capabilityManifest = {
 																},
 																"text": {
 																	"type": "string"
+																},
+																"marks": {
+																	"type": "array",
+																	"items": {
+																		"anyOf": [
+																			{
+																				"type": "object",
+																				"properties": {
+																					"from": {
+																						"type": "integer",
+																						"minimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"to": {
+																						"type": "integer",
+																						"exclusiveMinimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"style": {
+																						"type": "string",
+																						"enum": [
+																							"bold",
+																							"italic",
+																							"strike",
+																							"underline",
+																							"code"
+																						]
+																					}
+																				},
+																				"required": [
+																					"from",
+																					"to",
+																					"style"
+																				],
+																				"additionalProperties": false
+																			},
+																			{
+																				"type": "object",
+																				"properties": {
+																					"from": {
+																						"type": "integer",
+																						"minimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"to": {
+																						"type": "integer",
+																						"exclusiveMinimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"style": {
+																						"type": "string",
+																						"const": "link"
+																					},
+																					"href": {
+																						"type": "string"
+																					}
+																				},
+																				"required": [
+																					"from",
+																					"to",
+																					"style",
+																					"href"
+																				],
+																				"additionalProperties": false
+																			}
+																		]
+																	}
 																}
 															},
 															"required": [
@@ -54221,6 +54889,119 @@ export const capabilityManifest = {
 																"kind",
 																"title",
 																"text"
+															],
+															"additionalProperties": false
+														},
+														{
+															"type": "object",
+															"properties": {
+																"id": {
+																	"type": "string",
+																	"format": "uuid",
+																	"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																},
+																"kind": {
+																	"type": "string",
+																	"const": "link"
+																},
+																"title": {
+																	"type": "string"
+																},
+																"text": {
+																	"type": "string"
+																},
+																"marks": {
+																	"type": "array",
+																	"items": {
+																		"anyOf": [
+																			{
+																				"type": "object",
+																				"properties": {
+																					"from": {
+																						"type": "integer",
+																						"minimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"to": {
+																						"type": "integer",
+																						"exclusiveMinimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"style": {
+																						"type": "string",
+																						"enum": [
+																							"bold",
+																							"italic",
+																							"strike",
+																							"underline",
+																							"code"
+																						]
+																					}
+																				},
+																				"required": [
+																					"from",
+																					"to",
+																					"style"
+																				],
+																				"additionalProperties": false
+																			},
+																			{
+																				"type": "object",
+																				"properties": {
+																					"from": {
+																						"type": "integer",
+																						"minimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"to": {
+																						"type": "integer",
+																						"exclusiveMinimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"style": {
+																						"type": "string",
+																						"const": "link"
+																					},
+																					"href": {
+																						"type": "string"
+																					}
+																				},
+																				"required": [
+																					"from",
+																					"to",
+																					"style",
+																					"href"
+																				],
+																				"additionalProperties": false
+																			}
+																		]
+																	}
+																}
+															},
+															"required": [
+																"id",
+																"kind",
+																"title",
+																"text"
+															],
+															"additionalProperties": false
+														},
+														{
+															"type": "object",
+															"properties": {
+																"id": {
+																	"type": "string",
+																	"format": "uuid",
+																	"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																},
+																"kind": {
+																	"type": "string",
+																	"const": "toc"
+																}
+															},
+															"required": [
+																"id",
+																"kind"
 															],
 															"additionalProperties": false
 														},
@@ -54253,33 +55034,6 @@ export const capabilityManifest = {
 																},
 																"kind": {
 																	"type": "string",
-																	"const": "link"
-																},
-																"title": {
-																	"type": "string"
-																},
-																"text": {
-																	"type": "string"
-																}
-															},
-															"required": [
-																"id",
-																"kind",
-																"title",
-																"text"
-															],
-															"additionalProperties": false
-														},
-														{
-															"type": "object",
-															"properties": {
-																"id": {
-																	"type": "string",
-																	"format": "uuid",
-																	"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-																},
-																"kind": {
-																	"type": "string",
 																	"const": "table"
 																},
 																"rows": {
@@ -54289,7 +55043,116 @@ export const capabilityManifest = {
 																		"minItems": 1,
 																		"type": "array",
 																		"items": {
-																			"type": "string"
+																			"anyOf": [
+																				{
+																					"type": "object",
+																					"properties": {
+																						"paragraphs": {
+																							"minItems": 1,
+																							"type": "array",
+																							"items": {
+																								"type": "object",
+																								"properties": {
+																									"text": {
+																										"type": "string"
+																									},
+																									"marks": {
+																										"type": "array",
+																										"items": {
+																											"anyOf": [
+																												{
+																													"type": "object",
+																													"properties": {
+																														"from": {
+																															"type": "integer",
+																															"minimum": 0,
+																															"maximum": 9007199254740991
+																														},
+																														"to": {
+																															"type": "integer",
+																															"exclusiveMinimum": 0,
+																															"maximum": 9007199254740991
+																														},
+																														"style": {
+																															"type": "string",
+																															"enum": [
+																																"bold",
+																																"italic",
+																																"strike",
+																																"underline",
+																																"code"
+																															]
+																														}
+																													},
+																													"required": [
+																														"from",
+																														"to",
+																														"style"
+																													],
+																													"additionalProperties": false
+																												},
+																												{
+																													"type": "object",
+																													"properties": {
+																														"from": {
+																															"type": "integer",
+																															"minimum": 0,
+																															"maximum": 9007199254740991
+																														},
+																														"to": {
+																															"type": "integer",
+																															"exclusiveMinimum": 0,
+																															"maximum": 9007199254740991
+																														},
+																														"style": {
+																															"type": "string",
+																															"const": "link"
+																														},
+																														"href": {
+																															"type": "string"
+																														}
+																													},
+																													"required": [
+																														"from",
+																														"to",
+																														"style",
+																														"href"
+																													],
+																													"additionalProperties": false
+																												}
+																											]
+																										}
+																									}
+																								},
+																								"required": [
+																									"text"
+																								],
+																								"additionalProperties": false
+																							}
+																						},
+																						"header": {
+																							"type": "boolean"
+																						},
+																						"colspan": {
+																							"type": "integer",
+																							"minimum": 1,
+																							"maximum": 250
+																						},
+																						"rowspan": {
+																							"type": "integer",
+																							"minimum": 1,
+																							"maximum": 250
+																						}
+																					},
+																					"required": [
+																						"paragraphs"
+																					],
+																					"additionalProperties": false
+																				},
+																				{
+																					"type": "string"
+																				}
+																			]
 																		}
 																	}
 																}
@@ -54335,6 +55198,7 @@ export const capabilityManifest = {
 																		"paragraph",
 																		"heading",
 																		"bullet",
+																		"ordered",
 																		"numbered",
 																		"task",
 																		"quote",
@@ -54346,8 +55210,80 @@ export const capabilityManifest = {
 																"text": {
 																	"type": "string"
 																},
+																"marks": {
+																	"type": "array",
+																	"items": {
+																		"anyOf": [
+																			{
+																				"type": "object",
+																				"properties": {
+																					"from": {
+																						"type": "integer",
+																						"minimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"to": {
+																						"type": "integer",
+																						"exclusiveMinimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"style": {
+																						"type": "string",
+																						"enum": [
+																							"bold",
+																							"italic",
+																							"strike",
+																							"underline",
+																							"code"
+																						]
+																					}
+																				},
+																				"required": [
+																					"from",
+																					"to",
+																					"style"
+																				],
+																				"additionalProperties": false
+																			},
+																			{
+																				"type": "object",
+																				"properties": {
+																					"from": {
+																						"type": "integer",
+																						"minimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"to": {
+																						"type": "integer",
+																						"exclusiveMinimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"style": {
+																						"type": "string",
+																						"const": "link"
+																					},
+																					"href": {
+																						"type": "string"
+																					}
+																				},
+																				"required": [
+																					"from",
+																					"to",
+																					"style",
+																					"href"
+																				],
+																				"additionalProperties": false
+																			}
+																		]
+																	}
+																},
 																"checked": {
 																	"type": "boolean"
+																},
+																"listDepth": {
+																	"type": "integer",
+																	"minimum": 0,
+																	"maximum": 8
 																}
 															},
 															"required": [
@@ -54360,6 +55296,21 @@ export const capabilityManifest = {
 														{
 															"type": "object",
 															"properties": {
+																"workbookRange": {
+																	"type": "string",
+																	"minLength": 184,
+																	"maxLength": 184
+																},
+																"sourceBlockId": {
+																	"type": "string",
+																	"format": "uuid",
+																	"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																},
+																"workbookFilterView": {
+																	"type": "string",
+																	"format": "uuid",
+																	"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																},
 																"id": {
 																	"type": "string",
 																	"format": "uuid",
@@ -54399,6 +55350,73 @@ export const capabilityManifest = {
 																},
 																"text": {
 																	"type": "string"
+																},
+																"marks": {
+																	"type": "array",
+																	"items": {
+																		"anyOf": [
+																			{
+																				"type": "object",
+																				"properties": {
+																					"from": {
+																						"type": "integer",
+																						"minimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"to": {
+																						"type": "integer",
+																						"exclusiveMinimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"style": {
+																						"type": "string",
+																						"enum": [
+																							"bold",
+																							"italic",
+																							"strike",
+																							"underline",
+																							"code"
+																						]
+																					}
+																				},
+																				"required": [
+																					"from",
+																					"to",
+																					"style"
+																				],
+																				"additionalProperties": false
+																			},
+																			{
+																				"type": "object",
+																				"properties": {
+																					"from": {
+																						"type": "integer",
+																						"minimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"to": {
+																						"type": "integer",
+																						"exclusiveMinimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"style": {
+																						"type": "string",
+																						"const": "link"
+																					},
+																					"href": {
+																						"type": "string"
+																					}
+																				},
+																				"required": [
+																					"from",
+																					"to",
+																					"style",
+																					"href"
+																				],
+																				"additionalProperties": false
+																			}
+																		]
+																	}
 																}
 															},
 															"required": [
@@ -54406,6 +55424,119 @@ export const capabilityManifest = {
 																"kind",
 																"title",
 																"text"
+															],
+															"additionalProperties": false
+														},
+														{
+															"type": "object",
+															"properties": {
+																"id": {
+																	"type": "string",
+																	"format": "uuid",
+																	"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																},
+																"kind": {
+																	"type": "string",
+																	"const": "link"
+																},
+																"title": {
+																	"type": "string"
+																},
+																"text": {
+																	"type": "string"
+																},
+																"marks": {
+																	"type": "array",
+																	"items": {
+																		"anyOf": [
+																			{
+																				"type": "object",
+																				"properties": {
+																					"from": {
+																						"type": "integer",
+																						"minimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"to": {
+																						"type": "integer",
+																						"exclusiveMinimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"style": {
+																						"type": "string",
+																						"enum": [
+																							"bold",
+																							"italic",
+																							"strike",
+																							"underline",
+																							"code"
+																						]
+																					}
+																				},
+																				"required": [
+																					"from",
+																					"to",
+																					"style"
+																				],
+																				"additionalProperties": false
+																			},
+																			{
+																				"type": "object",
+																				"properties": {
+																					"from": {
+																						"type": "integer",
+																						"minimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"to": {
+																						"type": "integer",
+																						"exclusiveMinimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"style": {
+																						"type": "string",
+																						"const": "link"
+																					},
+																					"href": {
+																						"type": "string"
+																					}
+																				},
+																				"required": [
+																					"from",
+																					"to",
+																					"style",
+																					"href"
+																				],
+																				"additionalProperties": false
+																			}
+																		]
+																	}
+																}
+															},
+															"required": [
+																"id",
+																"kind",
+																"title",
+																"text"
+															],
+															"additionalProperties": false
+														},
+														{
+															"type": "object",
+															"properties": {
+																"id": {
+																	"type": "string",
+																	"format": "uuid",
+																	"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																},
+																"kind": {
+																	"type": "string",
+																	"const": "toc"
+																}
+															},
+															"required": [
+																"id",
+																"kind"
 															],
 															"additionalProperties": false
 														},
@@ -54438,33 +55569,6 @@ export const capabilityManifest = {
 																},
 																"kind": {
 																	"type": "string",
-																	"const": "link"
-																},
-																"title": {
-																	"type": "string"
-																},
-																"text": {
-																	"type": "string"
-																}
-															},
-															"required": [
-																"id",
-																"kind",
-																"title",
-																"text"
-															],
-															"additionalProperties": false
-														},
-														{
-															"type": "object",
-															"properties": {
-																"id": {
-																	"type": "string",
-																	"format": "uuid",
-																	"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-																},
-																"kind": {
-																	"type": "string",
 																	"const": "table"
 																},
 																"rows": {
@@ -54474,7 +55578,116 @@ export const capabilityManifest = {
 																		"minItems": 1,
 																		"type": "array",
 																		"items": {
-																			"type": "string"
+																			"anyOf": [
+																				{
+																					"type": "object",
+																					"properties": {
+																						"paragraphs": {
+																							"minItems": 1,
+																							"type": "array",
+																							"items": {
+																								"type": "object",
+																								"properties": {
+																									"text": {
+																										"type": "string"
+																									},
+																									"marks": {
+																										"type": "array",
+																										"items": {
+																											"anyOf": [
+																												{
+																													"type": "object",
+																													"properties": {
+																														"from": {
+																															"type": "integer",
+																															"minimum": 0,
+																															"maximum": 9007199254740991
+																														},
+																														"to": {
+																															"type": "integer",
+																															"exclusiveMinimum": 0,
+																															"maximum": 9007199254740991
+																														},
+																														"style": {
+																															"type": "string",
+																															"enum": [
+																																"bold",
+																																"italic",
+																																"strike",
+																																"underline",
+																																"code"
+																															]
+																														}
+																													},
+																													"required": [
+																														"from",
+																														"to",
+																														"style"
+																													],
+																													"additionalProperties": false
+																												},
+																												{
+																													"type": "object",
+																													"properties": {
+																														"from": {
+																															"type": "integer",
+																															"minimum": 0,
+																															"maximum": 9007199254740991
+																														},
+																														"to": {
+																															"type": "integer",
+																															"exclusiveMinimum": 0,
+																															"maximum": 9007199254740991
+																														},
+																														"style": {
+																															"type": "string",
+																															"const": "link"
+																														},
+																														"href": {
+																															"type": "string"
+																														}
+																													},
+																													"required": [
+																														"from",
+																														"to",
+																														"style",
+																														"href"
+																													],
+																													"additionalProperties": false
+																												}
+																											]
+																										}
+																									}
+																								},
+																								"required": [
+																									"text"
+																								],
+																								"additionalProperties": false
+																							}
+																						},
+																						"header": {
+																							"type": "boolean"
+																						},
+																						"colspan": {
+																							"type": "integer",
+																							"minimum": 1,
+																							"maximum": 250
+																						},
+																						"rowspan": {
+																							"type": "integer",
+																							"minimum": 1,
+																							"maximum": 250
+																						}
+																					},
+																					"required": [
+																						"paragraphs"
+																					],
+																					"additionalProperties": false
+																				},
+																				{
+																					"type": "string"
+																				}
+																			]
 																		}
 																	}
 																}
@@ -54880,8 +56093,4595 @@ export const capabilityManifest = {
 							}
 						]
 					},
-					"inputTypeDefinition": "type PagePatchInput = {\n\tfile_id: string\n\t/** New UUID per batch. Reuse it only to retry the identical request. */\n\twrite_id: string\n\t/** fileGet headVersion, or revisionId when headVersion is absent. */\n\tbase_revision_id: string\n\t/** 1 to 100 edits, applied in order as one atomic batch. */\n\toperations: Array<{\n\tkind: \"insert\"\n\t/** ID of the block to place this block after; null places it first. */\n\tafter_id: string | null\n\t/** A page block: its id, its kind, and the fields of that kind. */\n\tblock: {\n\tid: string\n\tkind: \"paragraph\" | \"heading\" | \"bullet\" | \"numbered\" | \"task\" | \"quote\" | \"callout\" | \"code\" | \"mermaid\"\n\ttext: string\n\tchecked?: boolean\n} | {\n\tid: string\n\tkind: \"file\"\n\tfileId: string\n} | {\n\tid: string\n\tkind: \"collapse\"\n\ttitle: string\n\ttext: string\n} | {\n\tid: string\n\tkind: \"contents\"\n} | {\n\tid: string\n\tkind: \"link\"\n\ttitle: string\n\ttext: string\n} | {\n\tid: string\n\tkind: \"table\"\n\trows: Array<Array<string>>\n}\n} | {\n\tkind: \"replace\"\n\t/** The whole new block. Its id names the block to replace. */\n\tblock: {\n\tid: string\n\tkind: \"paragraph\" | \"heading\" | \"bullet\" | \"numbered\" | \"task\" | \"quote\" | \"callout\" | \"code\" | \"mermaid\"\n\ttext: string\n\tchecked?: boolean\n} | {\n\tid: string\n\tkind: \"file\"\n\tfileId: string\n} | {\n\tid: string\n\tkind: \"collapse\"\n\ttitle: string\n\ttext: string\n} | {\n\tid: string\n\tkind: \"contents\"\n} | {\n\tid: string\n\tkind: \"link\"\n\ttitle: string\n\ttext: string\n} | {\n\tid: string\n\tkind: \"table\"\n\trows: Array<Array<string>>\n}\n} | {\n\tkind: \"remove\"\n\t/** ID of the block to remove. */\n\tblock_id: string\n} | {\n\tkind: \"move\"\n\t/** ID of the block to move. */\n\tblock_id: string\n\t/** ID of the block to place this block after; null places it first. */\n\tafter_id: string | null\n}>\n}",
+					"inputTypeDefinition": "type PagePatchInput = {\n\tfile_id: string\n\t/** New UUID per batch. Reuse it only to retry the identical request. */\n\twrite_id: string\n\t/** fileGet headVersion, or revisionId when headVersion is absent. */\n\tbase_revision_id: string\n\t/** 1 to 100 edits, applied in order as one atomic batch. */\n\toperations: Array<{\n\tkind: \"insert\"\n\t/** ID of the block to place this block after; null places it first. */\n\tafter_id: string | null\n\t/** A page block: its id, its kind, and the fields of that kind. */\n\tblock: {\n\tid: string\n\tkind: \"paragraph\" | \"heading\" | \"bullet\" | \"ordered\" | \"numbered\" | \"task\" | \"quote\" | \"callout\" | \"code\" | \"mermaid\"\n\ttext: string\n\tmarks?: Array<{\n\tfrom: number\n\tto: number\n\tstyle: \"bold\" | \"italic\" | \"strike\" | \"underline\" | \"code\"\n} | {\n\tfrom: number\n\tto: number\n\tstyle: \"link\"\n\thref: string\n}>\n\tchecked?: boolean\n\tlistDepth?: number\n} | {\n\tworkbookRange?: string\n\tsourceBlockId?: string\n\tworkbookFilterView?: string\n\tid: string\n\tkind: \"file\"\n\tfileId: string\n} | {\n\tid: string\n\tkind: \"collapse\"\n\ttitle: string\n\ttext: string\n\tmarks?: Array<{\n\tfrom: number\n\tto: number\n\tstyle: \"bold\" | \"italic\" | \"strike\" | \"underline\" | \"code\"\n} | {\n\tfrom: number\n\tto: number\n\tstyle: \"link\"\n\thref: string\n}>\n} | {\n\tid: string\n\tkind: \"link\"\n\ttitle: string\n\ttext: string\n\tmarks?: Array<{\n\tfrom: number\n\tto: number\n\tstyle: \"bold\" | \"italic\" | \"strike\" | \"underline\" | \"code\"\n} | {\n\tfrom: number\n\tto: number\n\tstyle: \"link\"\n\thref: string\n}>\n} | {\n\tid: string\n\tkind: \"toc\"\n} | {\n\tid: string\n\tkind: \"contents\"\n} | {\n\tid: string\n\tkind: \"table\"\n\trows: Array<Array<{\n\tparagraphs: Array<{\n\ttext: string\n\tmarks?: Array<{\n\tfrom: number\n\tto: number\n\tstyle: \"bold\" | \"italic\" | \"strike\" | \"underline\" | \"code\"\n} | {\n\tfrom: number\n\tto: number\n\tstyle: \"link\"\n\thref: string\n}>\n}>\n\theader?: boolean\n\tcolspan?: number\n\trowspan?: number\n} | string>>\n}\n} | {\n\tkind: \"replace\"\n\t/** The whole new block. Its id names the block to replace. */\n\tblock: {\n\tid: string\n\tkind: \"paragraph\" | \"heading\" | \"bullet\" | \"ordered\" | \"numbered\" | \"task\" | \"quote\" | \"callout\" | \"code\" | \"mermaid\"\n\ttext: string\n\tmarks?: Array<{\n\tfrom: number\n\tto: number\n\tstyle: \"bold\" | \"italic\" | \"strike\" | \"underline\" | \"code\"\n} | {\n\tfrom: number\n\tto: number\n\tstyle: \"link\"\n\thref: string\n}>\n\tchecked?: boolean\n\tlistDepth?: number\n} | {\n\tworkbookRange?: string\n\tsourceBlockId?: string\n\tworkbookFilterView?: string\n\tid: string\n\tkind: \"file\"\n\tfileId: string\n} | {\n\tid: string\n\tkind: \"collapse\"\n\ttitle: string\n\ttext: string\n\tmarks?: Array<{\n\tfrom: number\n\tto: number\n\tstyle: \"bold\" | \"italic\" | \"strike\" | \"underline\" | \"code\"\n} | {\n\tfrom: number\n\tto: number\n\tstyle: \"link\"\n\thref: string\n}>\n} | {\n\tid: string\n\tkind: \"link\"\n\ttitle: string\n\ttext: string\n\tmarks?: Array<{\n\tfrom: number\n\tto: number\n\tstyle: \"bold\" | \"italic\" | \"strike\" | \"underline\" | \"code\"\n} | {\n\tfrom: number\n\tto: number\n\tstyle: \"link\"\n\thref: string\n}>\n} | {\n\tid: string\n\tkind: \"toc\"\n} | {\n\tid: string\n\tkind: \"contents\"\n} | {\n\tid: string\n\tkind: \"table\"\n\trows: Array<Array<{\n\tparagraphs: Array<{\n\ttext: string\n\tmarks?: Array<{\n\tfrom: number\n\tto: number\n\tstyle: \"bold\" | \"italic\" | \"strike\" | \"underline\" | \"code\"\n} | {\n\tfrom: number\n\tto: number\n\tstyle: \"link\"\n\thref: string\n}>\n}>\n\theader?: boolean\n\tcolspan?: number\n\trowspan?: number\n} | string>>\n}\n} | {\n\tkind: \"remove\"\n\t/** ID of the block to remove. */\n\tblock_id: string\n} | {\n\tkind: \"move\"\n\t/** ID of the block to move. */\n\tblock_id: string\n\t/** ID of the block to place this block after; null places it first. */\n\tafter_id: string | null\n}>\n}",
 					"outputTypeDefinition": "type PagePatchOutput = {\n\tok: true\n\tfile: {\n\tid: string\n\tname: string\n\tmediaType: string\n\tencoding?: \"utf8\" | \"base64\"\n\tparentId?: string\n\tmetadataVersion?: number\n\tcollaboration?: boolean\n\t/** Live collaboration version. Use this as base_revision_id when present. revisionId and revisions identify immutable checkpoints. */\n\theadVersion?: string\n\theadBytes?: number\n\taccessMode?: \"inherit\" | \"restricted\"\n\ttrashedAt?: string\n\trevisionId: string | null\n\tcreatedAt: string\n\tupdatedAt: string\n\trevisions: Array<{\n\tstorageId?: string\n\tcollaborationBytes?: number\n\tcollaborationSha256?: string\n\tid: string\n\tbytes: number\n\tsha256: string\n\tcreatedAt: string\n\tauthor: string\n}>\n\thistoryCursor?: string | null\n\trevisionCount?: number\n\tcontent: string\n}\n} | {\n\tok: false\n\tcode: \"revision_conflict\"\n\tcurrent_revision_id: string | null\n\tcurrent: string\n\tproposed: string\n} | {\n\tok: false\n\tcode: \"invalid_patch\"\n\tmessage: string\n\t/** Index of the operation that failed; null for the whole batch. */\n\toperation_index: number | null\n\t/** Current head version. Use it as the next base_revision_id. */\n\tcurrent_revision_id: string | null\n\t/** Current page JSON with every block id and kind. */\n\tcurrent: string\n}"
+				},
+				{
+					"name": "presentationImportHyperFrames",
+					"domain": "files",
+					"description": "Create a Files presentation from self-contained HyperFrames HTML. Import the slideshow manifest as slides and reveal stops, and move its speaker notes to private slide metadata. Supply assets by relative path or exact URL to include scripts, stylesheets, fonts and media. Supply timeline_asset with a distinct file ID and write ID to save larger HTML as a sibling Files asset. Read importDiagnostics in the resulting file JSON for warnings and errors that block sharing. Reuse IDs to retry.",
+					"keywords": [
+						"files",
+						"documents",
+						"markdown",
+						"csv",
+						"html",
+						"assets"
+					],
+					"readOnly": false,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": [
+						"file:create",
+						"file:write"
+					],
+					"contextRuns": "allow",
+					"requiresLivePerson": "never",
+					"featureFlag": "files-workspace",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"file_id": {
+								"type": "string",
+								"format": "uuid",
+								"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+							},
+							"write_id": {
+								"type": "string",
+								"format": "uuid",
+								"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+							},
+							"name": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 200
+							},
+							"parent_id": {
+								"description": "Parent page or directory ID. Omit for the workspace root. Requires read and write access to the parent.",
+								"type": "string",
+								"format": "uuid",
+								"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+							},
+							"html": {
+								"type": "string",
+								"maxLength": 16777216
+							},
+							"assets": {
+								"type": "object",
+								"propertyNames": {
+									"type": "string",
+									"minLength": 1,
+									"maxLength": 2048
+								},
+								"additionalProperties": {
+									"oneOf": [
+										{
+											"type": "object",
+											"properties": {
+												"encoding": {
+													"type": "string",
+													"const": "utf8"
+												},
+												"content": {
+													"type": "string",
+													"maxLength": 16777216
+												}
+											},
+											"required": [
+												"encoding",
+												"content"
+											],
+											"additionalProperties": false
+										},
+										{
+											"type": "object",
+											"properties": {
+												"encoding": {
+													"type": "string",
+													"const": "base64"
+												},
+												"mediaType": {
+													"type": "string",
+													"maxLength": 127,
+													"pattern": "^[a-z0-9!#$&^_.+-]+\\/[a-z0-9!#$&^_.+-]+$"
+												},
+												"content": {
+													"type": "string",
+													"format": "base64",
+													"contentEncoding": "base64",
+													"pattern": "^$|^(?:[0-9a-zA-Z+/]{4})*(?:(?:[0-9a-zA-Z+/]{2}==)|(?:[0-9a-zA-Z+/]{3}=))?$"
+												}
+											},
+											"required": [
+												"encoding",
+												"mediaType",
+												"content"
+											],
+											"additionalProperties": false
+										}
+									]
+								}
+							},
+							"timeline_asset": {
+								"type": "object",
+								"properties": {
+									"file_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"write_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									}
+								},
+								"required": [
+									"file_id",
+									"write_id"
+								],
+								"additionalProperties": false
+							}
+						},
+						"required": [
+							"file_id",
+							"write_id",
+							"name",
+							"html"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"anyOf": [
+							{
+								"type": "object",
+								"properties": {
+									"ok": {
+										"type": "boolean",
+										"const": true
+									},
+									"file": {
+										"type": "object",
+										"properties": {
+											"id": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"name": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 200
+											},
+											"mediaType": {
+												"type": "string",
+												"maxLength": 127,
+												"pattern": "^[a-z0-9!#$&^_.+-]+\\/[a-z0-9!#$&^_.+-]+$"
+											},
+											"encoding": {
+												"type": "string",
+												"enum": [
+													"utf8",
+													"base64"
+												]
+											},
+											"parentId": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"metadataVersion": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"collaboration": {
+												"type": "boolean"
+											},
+											"headVersion": {
+												"description": "Live collaboration version. Use this as base_revision_id when present. revisionId and revisions identify immutable checkpoints.",
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"headBytes": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"accessMode": {
+												"type": "string",
+												"enum": [
+													"inherit",
+													"restricted"
+												]
+											},
+											"trashedAt": {
+												"type": "string"
+											},
+											"revisionId": {
+												"anyOf": [
+													{
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													{
+														"type": "null"
+													}
+												]
+											},
+											"createdAt": {
+												"type": "string"
+											},
+											"updatedAt": {
+												"type": "string"
+											},
+											"revisions": {
+												"type": "array",
+												"items": {
+													"type": "object",
+													"properties": {
+														"storageId": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"collaborationBytes": {
+															"type": "integer",
+															"minimum": 0,
+															"maximum": 9007199254740991
+														},
+														"collaborationSha256": {
+															"type": "string"
+														},
+														"id": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"bytes": {
+															"type": "integer",
+															"minimum": 0,
+															"maximum": 9007199254740991
+														},
+														"sha256": {
+															"type": "string"
+														},
+														"createdAt": {
+															"type": "string"
+														},
+														"author": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"id",
+														"bytes",
+														"sha256",
+														"createdAt",
+														"author"
+													],
+													"additionalProperties": false
+												}
+											},
+											"historyCursor": {
+												"anyOf": [
+													{
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													{
+														"type": "null"
+													}
+												]
+											},
+											"revisionCount": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"content": {
+												"type": "string"
+											}
+										},
+										"required": [
+											"id",
+											"name",
+											"mediaType",
+											"revisionId",
+											"createdAt",
+											"updatedAt",
+											"revisions",
+											"content"
+										],
+										"additionalProperties": false
+									}
+								},
+								"required": [
+									"ok",
+									"file"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"ok": {
+										"type": "boolean",
+										"const": false
+									},
+									"code": {
+										"type": "string",
+										"const": "revision_conflict"
+									},
+									"current_revision_id": {
+										"anyOf": [
+											{
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											{
+												"type": "null"
+											}
+										]
+									},
+									"current": {
+										"type": "string"
+									},
+									"proposed": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"ok",
+									"code",
+									"current_revision_id",
+									"current",
+									"proposed"
+								],
+								"additionalProperties": false
+							}
+						]
+					},
+					"inputTypeDefinition": "type PresentationImportHyperFramesInput = {\n\tfile_id: string\n\twrite_id: string\n\tname: string\n\t/** Parent page or directory ID. Omit for the workspace root. Requires read and write access to the parent. */\n\tparent_id?: string\n\thtml: string\n\tassets?: Record<string, {\n\tencoding: \"utf8\"\n\tcontent: string\n} | {\n\tencoding: \"base64\"\n\tmediaType: string\n\tcontent: string\n}>\n\ttimeline_asset?: {\n\tfile_id: string\n\twrite_id: string\n}\n}",
+					"outputTypeDefinition": "type PresentationImportHyperFramesOutput = {\n\tok: true\n\tfile: {\n\tid: string\n\tname: string\n\tmediaType: string\n\tencoding?: \"utf8\" | \"base64\"\n\tparentId?: string\n\tmetadataVersion?: number\n\tcollaboration?: boolean\n\t/** Live collaboration version. Use this as base_revision_id when present. revisionId and revisions identify immutable checkpoints. */\n\theadVersion?: string\n\theadBytes?: number\n\taccessMode?: \"inherit\" | \"restricted\"\n\ttrashedAt?: string\n\trevisionId: string | null\n\tcreatedAt: string\n\tupdatedAt: string\n\trevisions: Array<{\n\tstorageId?: string\n\tcollaborationBytes?: number\n\tcollaborationSha256?: string\n\tid: string\n\tbytes: number\n\tsha256: string\n\tcreatedAt: string\n\tauthor: string\n}>\n\thistoryCursor?: string | null\n\trevisionCount?: number\n\tcontent: string\n}\n} | {\n\tok: false\n\tcode: \"revision_conflict\"\n\tcurrent_revision_id: string | null\n\tcurrent: string\n\tproposed: string\n}"
+				},
+				{
+					"name": "presentationImportPowerPoint",
+					"domain": "files",
+					"description": "Import a PowerPoint file from Files as a Kody presentation. Imports slide order, basic slide content, and private speaker notes. Supply timeline_asset with separate IDs for large decks. Read importDiagnostics for fidelity warnings and reuse IDs to retry.",
+					"keywords": [
+						"files",
+						"documents",
+						"markdown",
+						"csv",
+						"html",
+						"assets"
+					],
+					"readOnly": false,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": [
+						"file:create",
+						"file:write"
+					],
+					"contextRuns": "allow",
+					"requiresLivePerson": "never",
+					"featureFlag": "files-workspace",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"file_id": {
+								"type": "string",
+								"format": "uuid",
+								"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+							},
+							"write_id": {
+								"type": "string",
+								"format": "uuid",
+								"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+							},
+							"name": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 200
+							},
+							"parent_id": {
+								"description": "Parent page or directory ID. Omit for the workspace root. Requires read and write access to the parent.",
+								"type": "string",
+								"format": "uuid",
+								"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+							},
+							"source_file_id": {
+								"type": "string",
+								"format": "uuid",
+								"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+							},
+							"source_revision_id": {
+								"type": "string",
+								"format": "uuid",
+								"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+							},
+							"timeline_asset": {
+								"type": "object",
+								"properties": {
+									"file_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"write_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									}
+								},
+								"required": [
+									"file_id",
+									"write_id"
+								],
+								"additionalProperties": false
+							}
+						},
+						"required": [
+							"file_id",
+							"write_id",
+							"name",
+							"source_file_id"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"anyOf": [
+							{
+								"type": "object",
+								"properties": {
+									"ok": {
+										"type": "boolean",
+										"const": true
+									},
+									"file": {
+										"type": "object",
+										"properties": {
+											"id": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"name": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 200
+											},
+											"mediaType": {
+												"type": "string",
+												"maxLength": 127,
+												"pattern": "^[a-z0-9!#$&^_.+-]+\\/[a-z0-9!#$&^_.+-]+$"
+											},
+											"encoding": {
+												"type": "string",
+												"enum": [
+													"utf8",
+													"base64"
+												]
+											},
+											"parentId": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"metadataVersion": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"collaboration": {
+												"type": "boolean"
+											},
+											"headVersion": {
+												"description": "Live collaboration version. Use this as base_revision_id when present. revisionId and revisions identify immutable checkpoints.",
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"headBytes": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"accessMode": {
+												"type": "string",
+												"enum": [
+													"inherit",
+													"restricted"
+												]
+											},
+											"trashedAt": {
+												"type": "string"
+											},
+											"revisionId": {
+												"anyOf": [
+													{
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													{
+														"type": "null"
+													}
+												]
+											},
+											"createdAt": {
+												"type": "string"
+											},
+											"updatedAt": {
+												"type": "string"
+											},
+											"revisions": {
+												"type": "array",
+												"items": {
+													"type": "object",
+													"properties": {
+														"storageId": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"collaborationBytes": {
+															"type": "integer",
+															"minimum": 0,
+															"maximum": 9007199254740991
+														},
+														"collaborationSha256": {
+															"type": "string"
+														},
+														"id": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"bytes": {
+															"type": "integer",
+															"minimum": 0,
+															"maximum": 9007199254740991
+														},
+														"sha256": {
+															"type": "string"
+														},
+														"createdAt": {
+															"type": "string"
+														},
+														"author": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"id",
+														"bytes",
+														"sha256",
+														"createdAt",
+														"author"
+													],
+													"additionalProperties": false
+												}
+											},
+											"historyCursor": {
+												"anyOf": [
+													{
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													{
+														"type": "null"
+													}
+												]
+											},
+											"revisionCount": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"content": {
+												"type": "string"
+											}
+										},
+										"required": [
+											"id",
+											"name",
+											"mediaType",
+											"revisionId",
+											"createdAt",
+											"updatedAt",
+											"revisions",
+											"content"
+										],
+										"additionalProperties": false
+									}
+								},
+								"required": [
+									"ok",
+									"file"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"ok": {
+										"type": "boolean",
+										"const": false
+									},
+									"code": {
+										"type": "string",
+										"const": "revision_conflict"
+									},
+									"current_revision_id": {
+										"anyOf": [
+											{
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											{
+												"type": "null"
+											}
+										]
+									},
+									"current": {
+										"type": "string"
+									},
+									"proposed": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"ok",
+									"code",
+									"current_revision_id",
+									"current",
+									"proposed"
+								],
+								"additionalProperties": false
+							}
+						]
+					},
+					"inputTypeDefinition": "type PresentationImportPowerPointInput = {\n\tfile_id: string\n\twrite_id: string\n\tname: string\n\t/** Parent page or directory ID. Omit for the workspace root. Requires read and write access to the parent. */\n\tparent_id?: string\n\tsource_file_id: string\n\tsource_revision_id?: string\n\ttimeline_asset?: {\n\tfile_id: string\n\twrite_id: string\n}\n}",
+					"outputTypeDefinition": "type PresentationImportPowerPointOutput = {\n\tok: true\n\tfile: {\n\tid: string\n\tname: string\n\tmediaType: string\n\tencoding?: \"utf8\" | \"base64\"\n\tparentId?: string\n\tmetadataVersion?: number\n\tcollaboration?: boolean\n\t/** Live collaboration version. Use this as base_revision_id when present. revisionId and revisions identify immutable checkpoints. */\n\theadVersion?: string\n\theadBytes?: number\n\taccessMode?: \"inherit\" | \"restricted\"\n\ttrashedAt?: string\n\trevisionId: string | null\n\tcreatedAt: string\n\tupdatedAt: string\n\trevisions: Array<{\n\tstorageId?: string\n\tcollaborationBytes?: number\n\tcollaborationSha256?: string\n\tid: string\n\tbytes: number\n\tsha256: string\n\tcreatedAt: string\n\tauthor: string\n}>\n\thistoryCursor?: string | null\n\trevisionCount?: number\n\tcontent: string\n}\n} | {\n\tok: false\n\tcode: \"revision_conflict\"\n\tcurrent_revision_id: string | null\n\tcurrent: string\n\tproposed: string\n}"
+				},
+				{
+					"name": "presentationPatch",
+					"domain": "files",
+					"description": "Insert, update, move, or remove slides by stable ID in one atomic write. A slide can hold custom HTML and JavaScript and optional speaker notes. Replace a shared timeline with timeline_html or a pinned HTML revision in timeline_file. Kody rechecks the timeline and updates importDiagnostics. Declare named workspace JSON data sources in data_sources. A file manager can explicitly approve public snapshot values in approve_audience_data. Read fileGet first and supply headVersion or revisionId as base_revision_id. A null after_id inserts at the beginning. Reuse write_id when retrying.",
+					"keywords": [
+						"files",
+						"documents",
+						"markdown",
+						"csv",
+						"html",
+						"assets"
+					],
+					"readOnly": false,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "file:write",
+					"contextRuns": "allow",
+					"requiresLivePerson": "never",
+					"featureFlag": "files-workspace",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"file_id": {
+								"type": "string",
+								"format": "uuid",
+								"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+							},
+							"write_id": {
+								"type": "string",
+								"format": "uuid",
+								"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+							},
+							"base_revision_id": {
+								"type": "string",
+								"format": "uuid",
+								"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+							},
+							"data_sources": {
+								"type": "object",
+								"propertyNames": {
+									"type": "string",
+									"pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
+								},
+								"additionalProperties": {
+									"type": "object",
+									"properties": {
+										"fileId": {
+											"type": "string",
+											"format": "uuid",
+											"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+										}
+									},
+									"required": [
+										"fileId"
+									],
+									"additionalProperties": false
+								}
+							},
+							"approve_audience_data": {
+								"type": "object",
+								"propertyNames": {
+									"type": "string",
+									"pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
+								},
+								"additionalProperties": {
+									"$ref": "#/$defs/__schema0"
+								}
+							},
+							"timeline_html": {
+								"type": [
+									"string",
+									"null"
+								]
+							},
+							"timeline_file": {
+								"type": "object",
+								"properties": {
+									"fileId": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"revisionId": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									}
+								},
+								"required": [
+									"fileId",
+									"revisionId"
+								],
+								"additionalProperties": false
+							},
+							"operations": {
+								"default": [],
+								"maxItems": 100,
+								"type": "array",
+								"items": {
+									"oneOf": [
+										{
+											"type": "object",
+											"properties": {
+												"kind": {
+													"type": "string",
+													"const": "insert"
+												},
+												"slide": {
+													"type": "object",
+													"properties": {
+														"id": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"title": {
+															"type": "string",
+															"minLength": 1,
+															"maxLength": 200
+														},
+														"sceneId": {
+															"type": "string",
+															"minLength": 1,
+															"maxLength": 200
+														},
+														"html": {
+															"type": "string"
+														},
+														"time": {
+															"type": "number",
+															"minimum": 0
+														},
+														"fragments": {
+															"minItems": 1,
+															"maxItems": 100,
+															"type": "array",
+															"items": {
+																"type": "number",
+																"minimum": 0
+															}
+														},
+														"revealIds": {
+															"minItems": 1,
+															"maxItems": 100,
+															"type": "array",
+															"items": {
+																"anyOf": [
+																	{
+																		"type": "string",
+																		"format": "uuid",
+																		"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																	},
+																	{
+																		"type": "string",
+																		"pattern": "^(?:[0-9]|[1-9][0-9])$"
+																	}
+																]
+															}
+														},
+														"notes": {
+															"type": "string",
+															"maxLength": 65536
+														}
+													},
+													"required": [
+														"id",
+														"title",
+														"html"
+													],
+													"additionalProperties": false
+												},
+												"after_id": {
+													"anyOf": [
+														{
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														{
+															"type": "null"
+														}
+													]
+												}
+											},
+											"required": [
+												"kind",
+												"slide",
+												"after_id"
+											],
+											"additionalProperties": false
+										},
+										{
+											"type": "object",
+											"properties": {
+												"kind": {
+													"type": "string",
+													"const": "update"
+												},
+												"id": {
+													"type": "string",
+													"format": "uuid",
+													"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+												},
+												"changes": {
+													"type": "object",
+													"properties": {
+														"title": {
+															"type": "string",
+															"minLength": 1,
+															"maxLength": 200
+														},
+														"sceneId": {
+															"type": "string",
+															"minLength": 1,
+															"maxLength": 200
+														},
+														"html": {
+															"type": "string"
+														},
+														"time": {
+															"type": "number",
+															"minimum": 0
+														},
+														"fragments": {
+															"minItems": 1,
+															"maxItems": 100,
+															"type": "array",
+															"items": {
+																"type": "number",
+																"minimum": 0
+															}
+														},
+														"revealIds": {
+															"minItems": 1,
+															"maxItems": 100,
+															"type": "array",
+															"items": {
+																"anyOf": [
+																	{
+																		"type": "string",
+																		"format": "uuid",
+																		"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																	},
+																	{
+																		"type": "string",
+																		"pattern": "^(?:[0-9]|[1-9][0-9])$"
+																	}
+																]
+															}
+														},
+														"notes": {
+															"type": "string",
+															"maxLength": 65536
+														}
+													},
+													"additionalProperties": false
+												}
+											},
+											"required": [
+												"kind",
+												"id",
+												"changes"
+											],
+											"additionalProperties": false
+										},
+										{
+											"type": "object",
+											"properties": {
+												"kind": {
+													"type": "string",
+													"const": "remove"
+												},
+												"id": {
+													"type": "string",
+													"format": "uuid",
+													"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+												}
+											},
+											"required": [
+												"kind",
+												"id"
+											],
+											"additionalProperties": false
+										},
+										{
+											"type": "object",
+											"properties": {
+												"kind": {
+													"type": "string",
+													"const": "set-native-background"
+												},
+												"background": {
+													"type": "string",
+													"pattern": "^#[a-f0-9]{6}$"
+												}
+											},
+											"required": [
+												"kind",
+												"background"
+											],
+											"additionalProperties": false
+										},
+										{
+											"type": "object",
+											"properties": {
+												"kind": {
+													"type": "string",
+													"const": "move"
+												},
+												"id": {
+													"type": "string",
+													"format": "uuid",
+													"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+												},
+												"after_id": {
+													"anyOf": [
+														{
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														{
+															"type": "null"
+														}
+													]
+												}
+											},
+											"required": [
+												"kind",
+												"id",
+												"after_id"
+											],
+											"additionalProperties": false
+										}
+									]
+								}
+							}
+						},
+						"required": [
+							"file_id",
+							"write_id",
+							"base_revision_id"
+						],
+						"additionalProperties": false,
+						"$defs": {
+							"__schema0": {
+								"anyOf": [
+									{
+										"type": "string"
+									},
+									{
+										"type": "number"
+									},
+									{
+										"type": "boolean"
+									},
+									{
+										"type": "null"
+									},
+									{
+										"type": "array",
+										"items": {
+											"$ref": "#/$defs/__schema0"
+										}
+									},
+									{
+										"type": "object",
+										"propertyNames": {
+											"type": "string"
+										},
+										"additionalProperties": {
+											"$ref": "#/$defs/__schema0"
+										}
+									}
+								]
+							}
+						}
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"anyOf": [
+							{
+								"type": "object",
+								"properties": {
+									"ok": {
+										"type": "boolean",
+										"const": true
+									},
+									"file": {
+										"type": "object",
+										"properties": {
+											"id": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"name": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 200
+											},
+											"mediaType": {
+												"type": "string",
+												"maxLength": 127,
+												"pattern": "^[a-z0-9!#$&^_.+-]+\\/[a-z0-9!#$&^_.+-]+$"
+											},
+											"encoding": {
+												"type": "string",
+												"enum": [
+													"utf8",
+													"base64"
+												]
+											},
+											"parentId": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"metadataVersion": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"collaboration": {
+												"type": "boolean"
+											},
+											"headVersion": {
+												"description": "Live collaboration version. Use this as base_revision_id when present. revisionId and revisions identify immutable checkpoints.",
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"headBytes": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"accessMode": {
+												"type": "string",
+												"enum": [
+													"inherit",
+													"restricted"
+												]
+											},
+											"trashedAt": {
+												"type": "string"
+											},
+											"revisionId": {
+												"anyOf": [
+													{
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													{
+														"type": "null"
+													}
+												]
+											},
+											"createdAt": {
+												"type": "string"
+											},
+											"updatedAt": {
+												"type": "string"
+											},
+											"revisions": {
+												"type": "array",
+												"items": {
+													"type": "object",
+													"properties": {
+														"storageId": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"collaborationBytes": {
+															"type": "integer",
+															"minimum": 0,
+															"maximum": 9007199254740991
+														},
+														"collaborationSha256": {
+															"type": "string"
+														},
+														"id": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"bytes": {
+															"type": "integer",
+															"minimum": 0,
+															"maximum": 9007199254740991
+														},
+														"sha256": {
+															"type": "string"
+														},
+														"createdAt": {
+															"type": "string"
+														},
+														"author": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"id",
+														"bytes",
+														"sha256",
+														"createdAt",
+														"author"
+													],
+													"additionalProperties": false
+												}
+											},
+											"historyCursor": {
+												"anyOf": [
+													{
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													{
+														"type": "null"
+													}
+												]
+											},
+											"revisionCount": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"content": {
+												"type": "string"
+											}
+										},
+										"required": [
+											"id",
+											"name",
+											"mediaType",
+											"revisionId",
+											"createdAt",
+											"updatedAt",
+											"revisions",
+											"content"
+										],
+										"additionalProperties": false
+									}
+								},
+								"required": [
+									"ok",
+									"file"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"ok": {
+										"type": "boolean",
+										"const": false
+									},
+									"code": {
+										"type": "string",
+										"const": "revision_conflict"
+									},
+									"current_revision_id": {
+										"anyOf": [
+											{
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											{
+												"type": "null"
+											}
+										]
+									},
+									"current": {
+										"type": "string"
+									},
+									"proposed": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"ok",
+									"code",
+									"current_revision_id",
+									"current",
+									"proposed"
+								],
+								"additionalProperties": false
+							}
+						]
+					},
+					"inputTypeDefinition": "type PresentationPatchInput = {\n\tfile_id: string\n\twrite_id: string\n\tbase_revision_id: string\n\tdata_sources?: Record<string, {\n\tfileId: string\n}>\n\tapprove_audience_data?: Record<string, unknown>\n\ttimeline_html?: string | null\n\ttimeline_file?: {\n\tfileId: string\n\trevisionId: string\n}\n\toperations?: Array<{\n\tkind: \"insert\"\n\tslide: {\n\tid: string\n\ttitle: string\n\tsceneId?: string\n\thtml: string\n\ttime?: number\n\tfragments?: Array<number>\n\trevealIds?: Array<string | string>\n\tnotes?: string\n}\n\tafter_id: string | null\n} | {\n\tkind: \"update\"\n\tid: string\n\tchanges: {\n\ttitle?: string\n\tsceneId?: string\n\thtml?: string\n\ttime?: number\n\tfragments?: Array<number>\n\trevealIds?: Array<string | string>\n\tnotes?: string\n}\n} | {\n\tkind: \"remove\"\n\tid: string\n} | {\n\tkind: \"set-native-background\"\n\tbackground: string\n} | {\n\tkind: \"move\"\n\tid: string\n\tafter_id: string | null\n}>\n}",
+					"outputTypeDefinition": "type PresentationPatchOutput = {\n\tok: true\n\tfile: {\n\tid: string\n\tname: string\n\tmediaType: string\n\tencoding?: \"utf8\" | \"base64\"\n\tparentId?: string\n\tmetadataVersion?: number\n\tcollaboration?: boolean\n\t/** Live collaboration version. Use this as base_revision_id when present. revisionId and revisions identify immutable checkpoints. */\n\theadVersion?: string\n\theadBytes?: number\n\taccessMode?: \"inherit\" | \"restricted\"\n\ttrashedAt?: string\n\trevisionId: string | null\n\tcreatedAt: string\n\tupdatedAt: string\n\trevisions: Array<{\n\tstorageId?: string\n\tcollaborationBytes?: number\n\tcollaborationSha256?: string\n\tid: string\n\tbytes: number\n\tsha256: string\n\tcreatedAt: string\n\tauthor: string\n}>\n\thistoryCursor?: string | null\n\trevisionCount?: number\n\tcontent: string\n}\n} | {\n\tok: false\n\tcode: \"revision_conflict\"\n\tcurrent_revision_id: string | null\n\tcurrent: string\n\tproposed: string\n}"
+				},
+				{
+					"name": "workbookPatch",
+					"domain": "files",
+					"description": "Update workbook cell inputs, formulas, number formats, horizontal and vertical alignment, font size and family, text wrapping and overflow, text rotation, text and fill colors, borders, notes, links, bold, italic, underline, strikethrough, or checkboxes in one atomic batch. Set numberFormatCode on a cell for an Excel-style format such as 0000. Set it to null to clear the custom code. Use format for a standard format. Set rotation to an angle from -90 to 90 degrees, stacked for vertical text, or null to clear it. Pass rename_sheet with the sheet ID and new name to rename a tab and update direct formula references. Use delete_sheet with a sheet ID to remove a tab. The workbook must keep a visible sheet. Use add_sheet to create a blank tab. Optionally supply a name and after_sheet_id to insert after an existing tab. Otherwise the tab goes at the end. Use duplicate_sheet with a sheet ID and optional name to copy a tab immediately after its source. Use copy_sheet_from with the source file_id, revision_id, and sheet_id to append a copy of a tab from a readable workbook. Keep the source revision_id fixed on retry. Formulas that reference other tabs may need new references. Use move_sheet to move a tab before or after another tab by ID. Use randomize_range with the sheet ID and stable first and last row and column IDs to shuffle selected rows as a unit. Use replace_text with query and replacement to replace every match. Supply range endpoints, set scope to sheet with a sheet ID, or set scope to workbook to search all visible sheets. Optional flags are regex, match_case, match_entire_cell, and include_formulas. Formulas are skipped by default. Use clear_formatting with range endpoints to reset styles and number formats while keeping inputs, notes, links, and checkboxes. Use trim_whitespace with the same range endpoints to remove extra spaces from text while preserving formulas and nonbreaking spaces. Use remove_duplicates with the range endpoints and matching column IDs to keep the first row with each set of values. Set header to true to keep the first row out of the comparison. Use sort_range with the range endpoints and ordered rules containing a column ID and direction (ascending or descending). Set header to true to leave the first row in place. Use split_text with range endpoints to split text from the leftmost selected column into columns to its right. Omit separator to detect it or supply one character. Occupied destination cells are protected. Use fill_range with range endpoints and a direction (down, up, right, or left) to copy from the opposite edge of the range. Fill replaces destination cells, carries formatting, and adjusts relative formula references. Reuse write_id on retry. Use append_lines with a sheet ID, axis (rows or columns), and new UUIDs to add lines at the end. You may also edit the new cells in the same patch. Keep the same UUIDs on retry. Use insert_lines with a sheet ID, axis, before_id, and new UUIDs to insert lines before an existing row or column and update direct formula references. You can edit the inserted cells in the same patch. Use delete_lines with a sheet ID, axis, and stable line IDs to remove rows or columns and update surviving ranges and formulas. Use import_data with delimited text and a placement. Set new-sheet and sheet_name to create an imported tab. For cell, append, and replace placements supply a sheet ID. Cell writes at a row and column ID, append writes below existing data, and replace clears old values and writes from A1. The grid grows as needed within workbook limits. Set delimiter or custom_separator to choose a separator, and plain_text to keep values as text. Use sheet_visibility to hide or show a sheet without changing its contents. Use sheet_gridlines to show or hide the gridlines on a sheet. Use sheet_tab_color with the sheet ID and a hex color, or null to clear it. Use resize_column or resize_row with a stable sheet and line ID and a size in pixels, or null for the default. Use freeze with a sheet ID, axis, and count of leading rows or columns to pin. Pass zero to unfreeze. Use named_range with a name and stable range endpoints to add or retarget a name, or null as range to remove it. Use chart with a sheet ID, chart ID, and chart definition to add or update a chart, or null as chart to remove it. Use pivot with a sheet ID, pivot ID, and pivot definition to add or update a pivot table, or null as pivot to remove it. Use pivot_snapshot with a sheet ID, saved pivot ID, and optional name to copy current pivot results into a new tab. Formatted percentages remain numeric. Use pivot_details with the same IDs and optional row_labels and column_labels to put matching source rows in a new tab. Supply labels in grouping order, use a leading subset for subtotals, or omit labels for the grand total. Use conditional_format or dropdown with a sheet ID, rule ID, and rule definition, or null as rule to remove it. Use filter_view with a sheet ID, view ID, and named filter view to save scoped filters, or null as view to remove it. Use line_visibility with a sheet ID, axis, and stable line IDs to hide or show rows or columns. Use line_group with a sheet ID, group ID, and group endpoints to create or expand a group, set collapsed to true to collapse it, or pass null as group to remove it. Use merge_cells with stable range IDs to merge empty cells around the first cell or remove a merge with null. Omit fields to preserve them, use null to clear the number format, alignment, color, borders, note, or link, and use false to remove a text style, wrapping, or checkbox. Read fileGet for the workbook JSON and stable sheet, row, and column IDs. Supply headVersion or revisionId as base_revision_id and reuse write_id when retrying. A stale base cannot overwrite newer edits.",
+					"keywords": [
+						"files",
+						"documents",
+						"markdown",
+						"csv",
+						"html",
+						"assets"
+					],
+					"readOnly": false,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "file:write",
+					"contextRuns": "allow",
+					"requiresLivePerson": "never",
+					"featureFlag": "files-workspace",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"file_id": {
+								"type": "string",
+								"format": "uuid",
+								"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+							},
+							"write_id": {
+								"type": "string",
+								"format": "uuid",
+								"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+							},
+							"base_revision_id": {
+								"type": "string",
+								"format": "uuid",
+								"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+							},
+							"cells": {
+								"minItems": 1,
+								"maxItems": 256,
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"sheet_id": {
+											"type": "string",
+											"format": "uuid",
+											"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+										},
+										"row_id": {
+											"type": "string",
+											"format": "uuid",
+											"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+										},
+										"column_id": {
+											"type": "string",
+											"format": "uuid",
+											"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+										},
+										"input": {
+											"type": "string",
+											"maxLength": 65536
+										},
+										"format": {
+											"anyOf": [
+												{
+													"type": "string",
+													"enum": [
+														"number",
+														"currency",
+														"percent",
+														"scientific",
+														"text",
+														"date",
+														"time",
+														"datetime",
+														"duration"
+													]
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"numberFormatCode": {
+											"anyOf": [
+												{
+													"type": "string",
+													"minLength": 1,
+													"maxLength": 255
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"alignment": {
+											"anyOf": [
+												{
+													"type": "string",
+													"enum": [
+														"left",
+														"center",
+														"right"
+													]
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"verticalAlignment": {
+											"anyOf": [
+												{
+													"type": "string",
+													"enum": [
+														"top",
+														"center",
+														"bottom"
+													]
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"fontSize": {
+											"anyOf": [
+												{
+													"type": "number",
+													"minimum": 1,
+													"maximum": 409
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"fontFamily": {
+											"anyOf": [
+												{
+													"type": "string",
+													"minLength": 1,
+													"maxLength": 100,
+													"pattern": "^[\\p{L}\\p{M}\\p{N} ._-]+$"
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"wrap": {
+											"type": "boolean"
+										},
+										"overflow": {
+											"type": "boolean"
+										},
+										"rotation": {
+											"anyOf": [
+												{
+													"anyOf": [
+														{
+															"type": "integer",
+															"minimum": -90,
+															"maximum": 90
+														},
+														{
+															"type": "string",
+															"const": "stacked"
+														}
+													]
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"textColor": {
+											"anyOf": [
+												{
+													"type": "string",
+													"pattern": "^#[0-9a-f]{6}$"
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"fillColor": {
+											"anyOf": [
+												{
+													"type": "string",
+													"pattern": "^#[0-9a-f]{6}$"
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"borders": {
+											"anyOf": [
+												{
+													"maxItems": 4,
+													"type": "array",
+													"items": {
+														"type": "string",
+														"enum": [
+															"top",
+															"right",
+															"bottom",
+															"left"
+														]
+													}
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"note": {
+											"anyOf": [
+												{
+													"type": "string",
+													"maxLength": 10000
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"link": {
+											"anyOf": [
+												{
+													"type": "string",
+													"maxLength": 2048
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"bold": {
+											"type": "boolean"
+										},
+										"italic": {
+											"type": "boolean"
+										},
+										"underline": {
+											"type": "boolean"
+										},
+										"strikethrough": {
+											"type": "boolean"
+										},
+										"checkbox": {
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"sheet_id",
+										"row_id",
+										"column_id"
+									],
+									"additionalProperties": false
+								}
+							},
+							"randomize_range": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"first_row_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"last_row_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"first_column_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"last_column_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									}
+								},
+								"required": [
+									"sheet_id",
+									"first_row_id",
+									"last_row_id",
+									"first_column_id",
+									"last_column_id"
+								],
+								"additionalProperties": false
+							},
+							"replace_text": {
+								"anyOf": [
+									{
+										"type": "object",
+										"properties": {
+											"sheet_id": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"first_row_id": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"last_row_id": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"first_column_id": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"last_column_id": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"query": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 4096
+											},
+											"replacement": {
+												"type": "string",
+												"maxLength": 65536
+											},
+											"regex": {
+												"default": false,
+												"type": "boolean"
+											},
+											"match_case": {
+												"default": false,
+												"type": "boolean"
+											},
+											"match_entire_cell": {
+												"default": false,
+												"type": "boolean"
+											},
+											"include_formulas": {
+												"default": false,
+												"type": "boolean"
+											},
+											"scope": {
+												"type": "string",
+												"const": "range"
+											}
+										},
+										"required": [
+											"sheet_id",
+											"first_row_id",
+											"last_row_id",
+											"first_column_id",
+											"last_column_id",
+											"query",
+											"replacement"
+										],
+										"additionalProperties": false
+									},
+									{
+										"type": "object",
+										"properties": {
+											"query": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 4096
+											},
+											"replacement": {
+												"type": "string",
+												"maxLength": 65536
+											},
+											"regex": {
+												"default": false,
+												"type": "boolean"
+											},
+											"match_case": {
+												"default": false,
+												"type": "boolean"
+											},
+											"match_entire_cell": {
+												"default": false,
+												"type": "boolean"
+											},
+											"include_formulas": {
+												"default": false,
+												"type": "boolean"
+											},
+											"scope": {
+												"type": "string",
+												"const": "sheet"
+											},
+											"sheet_id": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											}
+										},
+										"required": [
+											"query",
+											"replacement",
+											"scope",
+											"sheet_id"
+										],
+										"additionalProperties": false
+									},
+									{
+										"type": "object",
+										"properties": {
+											"query": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 4096
+											},
+											"replacement": {
+												"type": "string",
+												"maxLength": 65536
+											},
+											"regex": {
+												"default": false,
+												"type": "boolean"
+											},
+											"match_case": {
+												"default": false,
+												"type": "boolean"
+											},
+											"match_entire_cell": {
+												"default": false,
+												"type": "boolean"
+											},
+											"include_formulas": {
+												"default": false,
+												"type": "boolean"
+											},
+											"scope": {
+												"type": "string",
+												"const": "workbook"
+											}
+										},
+										"required": [
+											"query",
+											"replacement",
+											"scope"
+										],
+										"additionalProperties": false
+									}
+								]
+							},
+							"trim_whitespace": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"first_row_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"last_row_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"first_column_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"last_column_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									}
+								},
+								"required": [
+									"sheet_id",
+									"first_row_id",
+									"last_row_id",
+									"first_column_id",
+									"last_column_id"
+								],
+								"additionalProperties": false
+							},
+							"clear_formatting": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"first_row_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"last_row_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"first_column_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"last_column_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									}
+								},
+								"required": [
+									"sheet_id",
+									"first_row_id",
+									"last_row_id",
+									"first_column_id",
+									"last_column_id"
+								],
+								"additionalProperties": false
+							},
+							"remove_duplicates": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"first_row_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"last_row_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"first_column_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"last_column_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"columns": {
+										"minItems": 1,
+										"maxItems": 256,
+										"type": "array",
+										"items": {
+											"type": "string",
+											"format": "uuid",
+											"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+										}
+									},
+									"header": {
+										"default": false,
+										"type": "boolean"
+									}
+								},
+								"required": [
+									"sheet_id",
+									"first_row_id",
+									"last_row_id",
+									"first_column_id",
+									"last_column_id",
+									"columns"
+								],
+								"additionalProperties": false
+							},
+							"sort_range": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"first_row_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"last_row_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"first_column_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"last_column_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"rules": {
+										"minItems": 1,
+										"maxItems": 100,
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"column": {
+													"type": "string",
+													"format": "uuid",
+													"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+												},
+												"direction": {
+													"type": "string",
+													"enum": [
+														"ascending",
+														"descending"
+													]
+												}
+											},
+											"required": [
+												"column",
+												"direction"
+											],
+											"additionalProperties": false
+										}
+									},
+									"header": {
+										"default": false,
+										"type": "boolean"
+									}
+								},
+								"required": [
+									"sheet_id",
+									"first_row_id",
+									"last_row_id",
+									"first_column_id",
+									"last_column_id",
+									"rules"
+								],
+								"additionalProperties": false
+							},
+							"split_text": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"first_row_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"last_row_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"first_column_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"last_column_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"separator": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"sheet_id",
+									"first_row_id",
+									"last_row_id",
+									"first_column_id",
+									"last_column_id"
+								],
+								"additionalProperties": false
+							},
+							"fill_range": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"first_row_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"last_row_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"first_column_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"last_column_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"direction": {
+										"type": "string",
+										"enum": [
+											"down",
+											"right",
+											"up",
+											"left"
+										]
+									}
+								},
+								"required": [
+									"sheet_id",
+									"first_row_id",
+									"last_row_id",
+									"first_column_id",
+									"last_column_id",
+									"direction"
+								],
+								"additionalProperties": false
+							},
+							"add_sheet": {
+								"type": "object",
+								"properties": {
+									"name": {
+										"type": "string",
+										"minLength": 1,
+										"maxLength": 100
+									},
+									"after_sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									}
+								},
+								"additionalProperties": false
+							},
+							"pivot_snapshot": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"pivot_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"name": {
+										"type": "string",
+										"minLength": 1,
+										"maxLength": 100
+									}
+								},
+								"required": [
+									"sheet_id",
+									"pivot_id"
+								],
+								"additionalProperties": false
+							},
+							"pivot_details": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"pivot_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"name": {
+										"type": "string",
+										"minLength": 1,
+										"maxLength": 100
+									},
+									"row_labels": {
+										"maxItems": 100,
+										"type": "array",
+										"items": {
+											"type": "string",
+											"maxLength": 65536
+										}
+									},
+									"column_labels": {
+										"maxItems": 100,
+										"type": "array",
+										"items": {
+											"type": "string",
+											"maxLength": 65536
+										}
+									}
+								},
+								"required": [
+									"sheet_id",
+									"pivot_id"
+								],
+								"additionalProperties": false
+							},
+							"duplicate_sheet": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"name": {
+										"type": "string",
+										"minLength": 1,
+										"maxLength": 100
+									}
+								},
+								"required": [
+									"sheet_id"
+								],
+								"additionalProperties": false
+							},
+							"copy_sheet_from": {
+								"type": "object",
+								"properties": {
+									"file_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"revision_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									}
+								},
+								"required": [
+									"file_id",
+									"revision_id",
+									"sheet_id"
+								],
+								"additionalProperties": false
+							},
+							"move_sheet": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"anchor_sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"position": {
+										"type": "string",
+										"enum": [
+											"before",
+											"after"
+										]
+									}
+								},
+								"required": [
+									"sheet_id",
+									"anchor_sheet_id",
+									"position"
+								],
+								"additionalProperties": false
+							},
+							"append_lines": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"axis": {
+										"type": "string",
+										"enum": [
+											"rows",
+											"columns"
+										]
+									},
+									"ids": {
+										"minItems": 1,
+										"maxItems": 1000,
+										"type": "array",
+										"items": {
+											"type": "string",
+											"format": "uuid",
+											"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+										}
+									}
+								},
+								"required": [
+									"sheet_id",
+									"axis",
+									"ids"
+								],
+								"additionalProperties": false
+							},
+							"insert_lines": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"axis": {
+										"type": "string",
+										"enum": [
+											"rows",
+											"columns"
+										]
+									},
+									"ids": {
+										"minItems": 1,
+										"maxItems": 1000,
+										"type": "array",
+										"items": {
+											"type": "string",
+											"format": "uuid",
+											"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+										}
+									},
+									"before_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									}
+								},
+								"required": [
+									"sheet_id",
+									"axis",
+									"ids",
+									"before_id"
+								],
+								"additionalProperties": false
+							},
+							"delete_lines": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"axis": {
+										"type": "string",
+										"enum": [
+											"rows",
+											"columns"
+										]
+									},
+									"ids": {
+										"minItems": 1,
+										"maxItems": 1000,
+										"type": "array",
+										"items": {
+											"type": "string",
+											"format": "uuid",
+											"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+										}
+									}
+								},
+								"required": [
+									"sheet_id",
+									"axis",
+									"ids"
+								],
+								"additionalProperties": false
+							},
+							"import_data": {
+								"oneOf": [
+									{
+										"type": "object",
+										"properties": {
+											"text": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 65536
+											},
+											"delimiter": {
+												"type": "string",
+												"enum": [
+													"auto",
+													"comma",
+													"tab",
+													"semicolon"
+												]
+											},
+											"custom_separator": {
+												"type": "string"
+											},
+											"plain_text": {
+												"type": "boolean"
+											},
+											"placement": {
+												"type": "string",
+												"const": "new-sheet"
+											},
+											"sheet_name": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 100
+											}
+										},
+										"required": [
+											"text",
+											"placement",
+											"sheet_name"
+										],
+										"additionalProperties": false
+									},
+									{
+										"type": "object",
+										"properties": {
+											"text": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 65536
+											},
+											"delimiter": {
+												"type": "string",
+												"enum": [
+													"auto",
+													"comma",
+													"tab",
+													"semicolon"
+												]
+											},
+											"custom_separator": {
+												"type": "string"
+											},
+											"plain_text": {
+												"type": "boolean"
+											},
+											"placement": {
+												"type": "string",
+												"enum": [
+													"cell",
+													"append",
+													"replace"
+												]
+											},
+											"sheet_id": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"row_id": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"column_id": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											}
+										},
+										"required": [
+											"text",
+											"placement",
+											"sheet_id"
+										],
+										"additionalProperties": false
+									}
+								]
+							},
+							"resize_column": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"column_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"width": {
+										"anyOf": [
+											{
+												"type": "integer",
+												"minimum": 56,
+												"maximum": 720
+											},
+											{
+												"type": "null"
+											}
+										]
+									}
+								},
+								"required": [
+									"sheet_id",
+									"column_id",
+									"width"
+								],
+								"additionalProperties": false
+							},
+							"resize_row": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"row_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"height": {
+										"anyOf": [
+											{
+												"type": "integer",
+												"minimum": 28,
+												"maximum": 360
+											},
+											{
+												"type": "null"
+											}
+										]
+									}
+								},
+								"required": [
+									"sheet_id",
+									"row_id",
+									"height"
+								],
+								"additionalProperties": false
+							},
+							"freeze": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"axis": {
+										"type": "string",
+										"enum": [
+											"row",
+											"column"
+										]
+									},
+									"count": {
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 1000
+									}
+								},
+								"required": [
+									"sheet_id",
+									"axis",
+									"count"
+								],
+								"additionalProperties": false
+							},
+							"filter_view": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"view_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"view": {
+										"anyOf": [
+											{
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"name": {
+														"type": "string",
+														"minLength": 1,
+														"maxLength": 100
+													},
+													"firstRow": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"lastRow": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"firstColumn": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"lastColumn": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"header": {
+														"type": "boolean"
+													},
+													"conditions": {
+														"type": "object",
+														"propertyNames": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"additionalProperties": {
+															"type": "object",
+															"properties": {
+																"mode": {
+																	"type": "string",
+																	"enum": [
+																		"contains",
+																		"notContains",
+																		"exact",
+																		"notExact",
+																		"startsWith",
+																		"endsWith",
+																		"blank",
+																		"nonblank",
+																		"numberEquals",
+																		"numberNotEquals",
+																		"greater",
+																		"greaterOrEqual",
+																		"less",
+																		"lessOrEqual",
+																		"between",
+																		"notBetween",
+																		"dateIs",
+																		"dateBefore",
+																		"dateAfter",
+																		"dateOnOrBefore",
+																		"dateOnOrAfter",
+																		"dateBetween",
+																		"dateNotBetween",
+																		"datePeriod",
+																		"fillColor",
+																		"textColor",
+																		"customFormula"
+																	]
+																},
+																"query": {
+																	"type": "string",
+																	"maxLength": 65536
+																},
+																"upperQuery": {
+																	"type": "string",
+																	"maxLength": 65536
+																},
+																"excludedValues": {
+																	"maxItems": 1000,
+																	"type": "array",
+																	"items": {
+																		"type": "string",
+																		"maxLength": 65536
+																	}
+																}
+															},
+															"required": [
+																"mode",
+																"query"
+															],
+															"additionalProperties": false
+														}
+													}
+												},
+												"required": [
+													"id",
+													"name",
+													"firstRow",
+													"lastRow",
+													"firstColumn",
+													"lastColumn",
+													"header",
+													"conditions"
+												],
+												"additionalProperties": false
+											},
+											{
+												"type": "null"
+											}
+										]
+									}
+								},
+								"required": [
+									"sheet_id",
+									"view_id",
+									"view"
+								],
+								"additionalProperties": false
+							},
+							"named_range": {
+								"type": "object",
+								"properties": {
+									"name": {
+										"type": "string",
+										"minLength": 1,
+										"maxLength": 250,
+										"pattern": "^[a-z_][a-z_0-9]*$"
+									},
+									"range": {
+										"anyOf": [
+											{
+												"type": "object",
+												"properties": {
+													"sheetId": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"firstRow": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"lastRow": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"firstColumn": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"lastColumn": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													}
+												},
+												"required": [
+													"sheetId",
+													"firstRow",
+													"lastRow",
+													"firstColumn",
+													"lastColumn"
+												],
+												"additionalProperties": false
+											},
+											{
+												"type": "null"
+											}
+										]
+									}
+								},
+								"required": [
+									"name",
+									"range"
+								],
+								"additionalProperties": false
+							},
+							"chart": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"chart_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"chart": {
+										"anyOf": [
+											{
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"kind": {
+														"type": "string",
+														"enum": [
+															"column",
+															"grouped-column",
+															"bar",
+															"stacked-bar",
+															"percent-bar",
+															"percent-column",
+															"area",
+															"stacked-area",
+															"percent-area",
+															"line",
+															"combo",
+															"doughnut",
+															"pie",
+															"scatter",
+															"bubble",
+															"waterfall",
+															"annotated-timeline",
+															"stock",
+															"box-whisker",
+															"gauge",
+															"radar",
+															"treemap",
+															"org",
+															"table",
+															"histogram",
+															"scorecard"
+														]
+													},
+													"title": {
+														"type": "string",
+														"minLength": 1,
+														"maxLength": 120
+													},
+													"xAxisTitle": {
+														"type": "string",
+														"minLength": 1,
+														"maxLength": 120
+													},
+													"yAxisTitle": {
+														"type": "string",
+														"minLength": 1,
+														"maxLength": 120
+													},
+													"firstRow": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"lastRow": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"firstColumn": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"lastColumn": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"header": {
+														"type": "boolean"
+													},
+													"transpose": {
+														"type": "boolean",
+														"const": true
+													},
+													"firstFieldAsLabels": {
+														"type": "boolean"
+													},
+													"aggregation": {
+														"type": "string",
+														"enum": [
+															"sum",
+															"average",
+															"count",
+															"minimum",
+															"maximum"
+														]
+													},
+													"lineSeries": {
+														"maxItems": 1000,
+														"type": "array",
+														"items": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														}
+													},
+													"markColors": {
+														"type": "object",
+														"propertyNames": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"additionalProperties": {
+															"type": "string",
+															"pattern": "^#[0-9a-f]{6}$"
+														}
+													},
+													"hideLegend": {
+														"type": "boolean",
+														"const": true
+													},
+													"legendPosition": {
+														"type": "string",
+														"enum": [
+															"top",
+															"bottom",
+															"left",
+															"right"
+														]
+													},
+													"showTrendline": {
+														"type": "boolean",
+														"const": true
+													},
+													"trendlineModel": {
+														"type": "string",
+														"enum": [
+															"exponential",
+															"logarithmic",
+															"power",
+															"polynomial"
+														]
+													},
+													"polynomialDegree": {
+														"type": "integer",
+														"minimum": 2,
+														"maximum": 6
+													},
+													"movingAveragePeriod": {
+														"type": "integer",
+														"minimum": 2,
+														"maximum": 1000
+													},
+													"connectMissingValues": {
+														"type": "boolean",
+														"const": true
+													},
+													"smoothLines": {
+														"type": "boolean",
+														"const": true
+													},
+													"pointRadius": {
+														"anyOf": [
+															{
+																"type": "number",
+																"const": 0
+															},
+															{
+																"type": "number",
+																"const": 2
+															},
+															{
+																"type": "number",
+																"const": 4
+															},
+															{
+																"type": "number",
+																"const": 6
+															}
+														]
+													},
+													"showDataLabels": {
+														"type": "boolean",
+														"const": true
+													},
+													"hideWaterfallTotal": {
+														"type": "boolean",
+														"const": true
+													},
+													"gaugeThresholds": {
+														"type": "array",
+														"prefixItems": [
+															{
+																"type": "number"
+															},
+															{
+																"type": "number"
+															}
+														],
+														"items": false,
+														"minItems": 2,
+														"maxItems": 2
+													},
+													"tablePageSize": {
+														"anyOf": [
+															{
+																"type": "number",
+																"const": 10
+															},
+															{
+																"type": "number",
+																"const": 25
+															},
+															{
+																"type": "number",
+																"const": 50
+															},
+															{
+																"type": "number",
+																"const": 100
+															}
+														]
+													},
+													"waterfallSubtotals": {
+														"maxItems": 100,
+														"type": "array",
+														"items": {
+															"type": "object",
+															"properties": {
+																"row": {
+																	"type": "string",
+																	"format": "uuid",
+																	"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																},
+																"column": {
+																	"type": "string",
+																	"format": "uuid",
+																	"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																},
+																"label": {
+																	"type": "string",
+																	"minLength": 1,
+																	"maxLength": 120
+																},
+																"useCellValue": {
+																	"type": "boolean",
+																	"const": true
+																}
+															},
+															"required": [
+																"row",
+																"column"
+															],
+															"additionalProperties": false
+														}
+													},
+													"sliceLabel": {
+														"type": "string",
+														"enum": [
+															"value",
+															"percentage"
+														]
+													},
+													"hideGridlines": {
+														"type": "boolean",
+														"const": true
+													},
+													"reverseDomain": {
+														"type": "boolean",
+														"const": true
+													},
+													"valueAxisRange": {
+														"type": "array",
+														"prefixItems": [
+															{
+																"type": "number"
+															},
+															{
+																"type": "number"
+															}
+														],
+														"items": false,
+														"minItems": 2,
+														"maxItems": 2
+													},
+													"xAxisRange": {
+														"type": "array",
+														"prefixItems": [
+															{
+																"type": "number"
+															},
+															{
+																"type": "number"
+															}
+														],
+														"items": false,
+														"minItems": 2,
+														"maxItems": 2
+													},
+													"logScatterX": {
+														"type": "boolean",
+														"const": true
+													},
+													"logScatterY": {
+														"type": "boolean",
+														"const": true
+													},
+													"scatterStyle": {
+														"type": "string",
+														"enum": [
+															"straight",
+															"straight-with-markers",
+															"smooth",
+															"smooth-with-markers"
+														]
+													},
+													"bucketSize": {
+														"type": "number",
+														"exclusiveMinimum": 0
+													},
+													"scorecardBaseline": {
+														"type": "object",
+														"properties": {
+															"row": {
+																"type": "string",
+																"format": "uuid",
+																"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+															},
+															"column": {
+																"type": "string",
+																"format": "uuid",
+																"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+															},
+															"lastRow": {
+																"type": "string",
+																"format": "uuid",
+																"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+															},
+															"lastColumn": {
+																"type": "string",
+																"format": "uuid",
+																"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+															}
+														},
+														"required": [
+															"row",
+															"column"
+														],
+														"additionalProperties": false
+													},
+													"scorecardPercent": {
+														"type": "boolean",
+														"const": true
+													},
+													"placement": {
+														"type": "object",
+														"properties": {
+															"row": {
+																"type": "string",
+																"format": "uuid",
+																"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+															},
+															"column": {
+																"type": "string",
+																"format": "uuid",
+																"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+															},
+															"width": {
+																"type": "integer",
+																"minimum": 260,
+																"maximum": 960
+															},
+															"height": {
+																"type": "integer",
+																"minimum": 180,
+																"maximum": 680
+															}
+														},
+														"required": [
+															"row",
+															"column"
+														],
+														"additionalProperties": false
+													}
+												},
+												"required": [
+													"id",
+													"kind",
+													"firstRow",
+													"lastRow",
+													"firstColumn",
+													"lastColumn",
+													"header"
+												],
+												"additionalProperties": false
+											},
+											{
+												"type": "null"
+											}
+										]
+									}
+								},
+								"required": [
+									"sheet_id",
+									"chart_id",
+									"chart"
+								],
+								"additionalProperties": false
+							},
+							"pivot": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"pivot_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"pivot": {
+										"anyOf": [
+											{
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"firstRow": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"lastRow": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"firstColumn": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"lastColumn": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"groupColumn": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"additionalGroupColumns": {
+														"minItems": 1,
+														"maxItems": 99,
+														"type": "array",
+														"items": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														}
+													},
+													"rowDateGroups": {
+														"type": "object",
+														"propertyNames": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"additionalProperties": {
+															"type": "string",
+															"enum": [
+																"day",
+																"month",
+																"quarter",
+																"year",
+																"weekday",
+																"dayOfMonth",
+																"dayOfYear",
+																"monthDay",
+																"monthOfYear",
+																"quarterOfYear",
+																"hour",
+																"minute",
+																"second",
+																"hourMinute",
+																"hourMinuteAmPm"
+															]
+														},
+														"description": "Group dates for a pivot row field by calendar periods or recurring date parts. Keys are stable column IDs."
+													},
+													"columnDateGroups": {
+														"type": "object",
+														"propertyNames": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"additionalProperties": {
+															"type": "string",
+															"enum": [
+																"day",
+																"month",
+																"quarter",
+																"year",
+																"weekday",
+																"dayOfMonth",
+																"dayOfYear",
+																"monthDay",
+																"monthOfYear",
+																"quarterOfYear",
+																"hour",
+																"minute",
+																"second",
+																"hourMinute",
+																"hourMinuteAmPm"
+															]
+														},
+														"description": "Group dates for a pivot column field by calendar periods or recurring date parts. Keys are stable column IDs."
+													},
+													"rowHeadings": {
+														"type": "object",
+														"propertyNames": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"additionalProperties": {
+															"type": "string",
+															"minLength": 1,
+															"maxLength": 100
+														}
+													},
+													"rowNumberGroups": {
+														"type": "object",
+														"propertyNames": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"additionalProperties": {
+															"type": "object",
+															"properties": {
+																"interval": {
+																	"type": "number",
+																	"exclusiveMinimum": 0
+																},
+																"start": {
+																	"type": "number"
+																},
+																"end": {
+																	"type": "number"
+																}
+															},
+															"required": [
+																"interval"
+															],
+															"additionalProperties": false
+														}
+													},
+													"columnNumberGroups": {
+														"type": "object",
+														"propertyNames": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"additionalProperties": {
+															"type": "object",
+															"properties": {
+																"interval": {
+																	"type": "number",
+																	"exclusiveMinimum": 0
+																},
+																"start": {
+																	"type": "number"
+																},
+																"end": {
+																	"type": "number"
+																}
+															},
+															"required": [
+																"interval"
+															],
+															"additionalProperties": false
+														}
+													},
+													"columnGroupColumns": {
+														"minItems": 1,
+														"maxItems": 100,
+														"type": "array",
+														"items": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														}
+													},
+													"showSubtotals": {
+														"type": "boolean",
+														"const": true
+													},
+													"compactRows": {
+														"type": "boolean",
+														"const": true
+													},
+													"hideRepeatedRowLabels": {
+														"type": "boolean",
+														"const": true
+													},
+													"hideTotalsRow": {
+														"type": "boolean",
+														"const": true
+													},
+													"hideTotalsColumn": {
+														"type": "boolean",
+														"const": true
+													},
+													"rowOrder": {
+														"type": "string",
+														"enum": [
+															"label-asc",
+															"label-desc",
+															"value-asc",
+															"value-desc"
+														]
+													},
+													"columnOrder": {
+														"type": "string",
+														"enum": [
+															"label-asc",
+															"label-desc",
+															"value-asc",
+															"value-desc"
+														]
+													},
+													"rowLimit": {
+														"type": "integer",
+														"minimum": 1,
+														"maximum": 1000
+													},
+													"columnLimit": {
+														"type": "integer",
+														"minimum": 1,
+														"maximum": 1000
+													},
+													"rowSortValue": {
+														"type": "integer",
+														"minimum": 0,
+														"maximum": 99
+													},
+													"columnSortValue": {
+														"type": "integer",
+														"minimum": 0,
+														"maximum": 99
+													},
+													"valueColumn": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"operation": {
+														"type": "string",
+														"enum": [
+															"sum",
+															"average",
+															"count",
+															"countNumbers",
+															"minimum",
+															"maximum",
+															"countUnique",
+															"median",
+															"product",
+															"variance",
+															"variancePopulation",
+															"standardDeviation",
+															"standardDeviationPopulation"
+														]
+													},
+													"valueHeading": {
+														"type": "string",
+														"minLength": 1,
+														"maxLength": 100
+													},
+													"showAs": {
+														"type": "string",
+														"enum": [
+															"grand",
+															"row",
+															"column"
+														]
+													},
+													"additionalValues": {
+														"minItems": 1,
+														"maxItems": 99,
+														"type": "array",
+														"items": {
+															"type": "object",
+															"properties": {
+																"valueColumn": {
+																	"type": "string",
+																	"format": "uuid",
+																	"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																},
+																"operation": {
+																	"type": "string",
+																	"enum": [
+																		"sum",
+																		"average",
+																		"count",
+																		"countNumbers",
+																		"minimum",
+																		"maximum",
+																		"countUnique",
+																		"median",
+																		"product",
+																		"variance",
+																		"variancePopulation",
+																		"standardDeviation",
+																		"standardDeviationPopulation"
+																	]
+																},
+																"valueHeading": {
+																	"type": "string",
+																	"minLength": 1,
+																	"maxLength": 100
+																},
+																"showAs": {
+																	"type": "string",
+																	"enum": [
+																		"grand",
+																		"row",
+																		"column"
+																	]
+																}
+															},
+															"required": [
+																"valueColumn",
+																"operation"
+															],
+															"additionalProperties": false
+														}
+													},
+													"filters": {
+														"minItems": 1,
+														"maxItems": 100,
+														"type": "array",
+														"items": {
+															"type": "object",
+															"properties": {
+																"column": {
+																	"type": "string",
+																	"format": "uuid",
+																	"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																},
+																"condition": {
+																	"type": "object",
+																	"properties": {
+																		"mode": {
+																			"type": "string",
+																			"enum": [
+																				"contains",
+																				"notContains",
+																				"exact",
+																				"notExact",
+																				"startsWith",
+																				"endsWith",
+																				"blank",
+																				"nonblank",
+																				"numberEquals",
+																				"numberNotEquals",
+																				"greater",
+																				"greaterOrEqual",
+																				"less",
+																				"lessOrEqual",
+																				"between",
+																				"notBetween",
+																				"dateIs",
+																				"dateBefore",
+																				"dateAfter",
+																				"dateOnOrBefore",
+																				"dateOnOrAfter",
+																				"dateBetween",
+																				"dateNotBetween",
+																				"datePeriod"
+																			]
+																		},
+																		"query": {
+																			"type": "string",
+																			"maxLength": 65536
+																		},
+																		"upperQuery": {
+																			"type": "string",
+																			"maxLength": 65536
+																		},
+																		"queryCell": {
+																			"type": "object",
+																			"properties": {
+																				"row": {
+																					"type": "string",
+																					"format": "uuid",
+																					"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																				},
+																				"column": {
+																					"type": "string",
+																					"format": "uuid",
+																					"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																				}
+																			},
+																			"required": [
+																				"row",
+																				"column"
+																			],
+																			"additionalProperties": false
+																		},
+																		"upperQueryCell": {
+																			"type": "object",
+																			"properties": {
+																				"row": {
+																					"type": "string",
+																					"format": "uuid",
+																					"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																				},
+																				"column": {
+																					"type": "string",
+																					"format": "uuid",
+																					"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																				}
+																			},
+																			"required": [
+																				"row",
+																				"column"
+																			],
+																			"additionalProperties": false
+																		},
+																		"queryColumn": {
+																			"type": "string",
+																			"format": "uuid",
+																			"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																		},
+																		"upperQueryColumn": {
+																			"type": "string",
+																			"format": "uuid",
+																			"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																		}
+																	},
+																	"required": [
+																		"mode",
+																		"query"
+																	],
+																	"additionalProperties": false
+																},
+																"values": {
+																	"maxItems": 1000,
+																	"type": "array",
+																	"items": {
+																		"type": "string",
+																		"maxLength": 65536
+																	}
+																}
+															},
+															"required": [
+																"column"
+															],
+															"additionalProperties": false
+														}
+													}
+												},
+												"required": [
+													"id",
+													"firstRow",
+													"lastRow",
+													"firstColumn",
+													"lastColumn",
+													"groupColumn",
+													"valueColumn",
+													"operation"
+												],
+												"additionalProperties": false
+											},
+											{
+												"type": "null"
+											}
+										]
+									}
+								},
+								"required": [
+									"sheet_id",
+									"pivot_id",
+									"pivot"
+								],
+								"additionalProperties": false
+							},
+							"conditional_format": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"rule_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"rule": {
+										"anyOf": [
+											{
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"firstRow": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"lastRow": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"firstColumn": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"lastColumn": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"kind": {
+														"type": "string",
+														"enum": [
+															"bandedRows",
+															"scale",
+															"formula",
+															"blank",
+															"notBlank",
+															"contains",
+															"notContains",
+															"startsWith",
+															"endsWith",
+															"textEquals",
+															"dateIs",
+															"datePeriod",
+															"dateBefore",
+															"dateAfter",
+															"dateOnOrBefore",
+															"dateOnOrAfter",
+															"greater",
+															"greaterOrEqual",
+															"less",
+															"lessOrEqual",
+															"equal",
+															"notEqual",
+															"between",
+															"notBetween"
+														]
+													},
+													"value": {
+														"type": "string",
+														"maxLength": 250
+													},
+													"upper": {
+														"type": "string",
+														"maxLength": 250
+													},
+													"wildcards": {
+														"type": "boolean",
+														"const": true
+													},
+													"color": {
+														"anyOf": [
+															{
+																"type": "string",
+																"enum": [
+																	"green",
+																	"amber",
+																	"red"
+																]
+															},
+															{
+																"type": "string",
+																"pattern": "^#[0-9a-f]{6}$"
+															}
+														]
+													},
+													"hideFill": {
+														"type": "boolean",
+														"const": true
+													},
+													"textColor": {
+														"type": "string",
+														"pattern": "^#[0-9a-f]{6}$"
+													},
+													"bandColors": {
+														"type": "object",
+														"properties": {
+															"first": {
+																"type": "string",
+																"pattern": "^#[0-9a-f]{6}$"
+															},
+															"second": {
+																"type": "string",
+																"pattern": "^#[0-9a-f]{6}$"
+															},
+															"header": {
+																"type": "string",
+																"pattern": "^#[0-9a-f]{6}$"
+															},
+															"footer": {
+																"type": "string",
+																"pattern": "^#[0-9a-f]{6}$"
+															}
+														},
+														"required": [
+															"first",
+															"second"
+														],
+														"additionalProperties": false
+													},
+													"priority": {
+														"type": "integer",
+														"minimum": -9007199254740991,
+														"maximum": 9007199254740991
+													},
+													"bold": {
+														"type": "boolean",
+														"const": true
+													},
+													"italic": {
+														"type": "boolean",
+														"const": true
+													},
+													"underline": {
+														"type": "boolean",
+														"const": true
+													},
+													"strikethrough": {
+														"type": "boolean",
+														"const": true
+													},
+													"upperColor": {
+														"anyOf": [
+															{
+																"type": "string",
+																"enum": [
+																	"green",
+																	"amber",
+																	"red"
+																]
+															},
+															{
+																"type": "string",
+																"pattern": "^#[0-9a-f]{6}$"
+															}
+														]
+													},
+													"midpoint": {
+														"type": "string",
+														"maxLength": 250
+													},
+													"midpointColor": {
+														"anyOf": [
+															{
+																"type": "string",
+																"enum": [
+																	"green",
+																	"amber",
+																	"red"
+																]
+															},
+															{
+																"type": "string",
+																"pattern": "^#[0-9a-f]{6}$"
+															}
+														]
+													},
+													"scaleTypes": {
+														"type": "object",
+														"properties": {
+															"minimum": {
+																"type": "string",
+																"enum": [
+																	"percent",
+																	"percentile"
+																]
+															},
+															"midpoint": {
+																"type": "string",
+																"enum": [
+																	"percent",
+																	"percentile"
+																]
+															},
+															"maximum": {
+																"type": "string",
+																"enum": [
+																	"percent",
+																	"percentile"
+																]
+															}
+														},
+														"additionalProperties": false
+													},
+													"createdAt": {
+														"type": "string",
+														"format": "date-time",
+														"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+													}
+												},
+												"required": [
+													"id",
+													"firstRow",
+													"lastRow",
+													"firstColumn",
+													"lastColumn",
+													"kind",
+													"value",
+													"color",
+													"createdAt"
+												],
+												"additionalProperties": false
+											},
+											{
+												"type": "null"
+											}
+										]
+									},
+									"placement": {
+										"type": "string",
+										"enum": [
+											"current",
+											"top",
+											"bottom",
+											"up",
+											"down"
+										]
+									}
+								},
+								"required": [
+									"sheet_id",
+									"rule_id",
+									"rule"
+								],
+								"additionalProperties": false
+							},
+							"dropdown": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"rule_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"rule": {
+										"anyOf": [
+											{
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"source": {
+														"type": "object",
+														"properties": {
+															"sheetId": {
+																"type": "string",
+																"format": "uuid",
+																"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+															},
+															"firstRow": {
+																"type": "string",
+																"format": "uuid",
+																"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+															},
+															"lastRow": {
+																"type": "string",
+																"format": "uuid",
+																"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+															},
+															"firstColumn": {
+																"type": "string",
+																"format": "uuid",
+																"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+															},
+															"lastColumn": {
+																"type": "string",
+																"format": "uuid",
+																"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+															}
+														},
+														"required": [
+															"sheetId",
+															"firstRow",
+															"lastRow",
+															"firstColumn",
+															"lastColumn"
+														],
+														"additionalProperties": false
+													},
+													"allowInvalid": {
+														"type": "boolean",
+														"const": true
+													},
+													"validation": {
+														"anyOf": [
+															{
+																"type": "object",
+																"properties": {
+																	"kind": {
+																		"type": "string",
+																		"const": "validDate"
+																	}
+																},
+																"required": [
+																	"kind"
+																],
+																"additionalProperties": false
+															},
+															{
+																"type": "object",
+																"properties": {
+																	"kind": {
+																		"type": "string",
+																		"enum": [
+																			"number",
+																			"date",
+																			"textLength"
+																		]
+																	},
+																	"operator": {
+																		"type": "string",
+																		"enum": [
+																			"between",
+																			"notBetween",
+																			"greater",
+																			"greaterOrEqual",
+																			"less",
+																			"lessOrEqual",
+																			"equal",
+																			"notEqual"
+																		]
+																	},
+																	"wholeNumbers": {
+																		"type": "boolean",
+																		"const": true
+																	},
+																	"minimum": {
+																		"type": "number"
+																	},
+																	"maximum": {
+																		"type": "number"
+																	}
+																},
+																"required": [
+																	"kind",
+																	"minimum"
+																],
+																"additionalProperties": false
+															},
+															{
+																"type": "object",
+																"properties": {
+																	"kind": {
+																		"type": "string",
+																		"const": "text"
+																	},
+																	"operator": {
+																		"type": "string",
+																		"enum": [
+																			"contains",
+																			"notContains",
+																			"equal",
+																			"email",
+																			"url"
+																		]
+																	},
+																	"value": {
+																		"type": "string",
+																		"minLength": 1,
+																		"maxLength": 250
+																	}
+																},
+																"required": [
+																	"kind",
+																	"operator"
+																],
+																"additionalProperties": false
+															}
+														]
+													},
+													"displayStyle": {
+														"type": "string",
+														"enum": [
+															"arrow",
+															"chip",
+															"plain"
+														]
+													},
+													"optionColors": {
+														"maxItems": 100,
+														"type": "array",
+														"items": {
+															"type": "object",
+															"properties": {
+																"option": {
+																	"type": "string",
+																	"minLength": 1,
+																	"maxLength": 100
+																},
+																"color": {
+																	"type": "string",
+																	"pattern": "^#[0-9a-f]{6}$"
+																}
+															},
+															"required": [
+																"option",
+																"color"
+															],
+															"additionalProperties": false
+														}
+													},
+													"firstRow": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"lastRow": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"firstColumn": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"lastColumn": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"options": {
+														"maxItems": 30,
+														"type": "array",
+														"items": {
+															"type": "string",
+															"minLength": 1,
+															"maxLength": 100
+														}
+													},
+													"createdAt": {
+														"type": "string",
+														"format": "date-time",
+														"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+													}
+												},
+												"required": [
+													"id",
+													"firstRow",
+													"lastRow",
+													"firstColumn",
+													"lastColumn",
+													"options",
+													"createdAt"
+												],
+												"additionalProperties": false
+											},
+											{
+												"type": "null"
+											}
+										]
+									}
+								},
+								"required": [
+									"sheet_id",
+									"rule_id",
+									"rule"
+								],
+								"additionalProperties": false
+							},
+							"line_visibility": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"axis": {
+										"type": "string",
+										"enum": [
+											"row",
+											"column"
+										]
+									},
+									"ids": {
+										"minItems": 1,
+										"maxItems": 1000,
+										"type": "array",
+										"items": {
+											"type": "string",
+											"format": "uuid",
+											"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+										}
+									},
+									"hidden": {
+										"type": "boolean"
+									}
+								},
+								"required": [
+									"sheet_id",
+									"axis",
+									"ids",
+									"hidden"
+								],
+								"additionalProperties": false
+							},
+							"line_group": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"group_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"group": {
+										"anyOf": [
+											{
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"axis": {
+														"type": "string",
+														"enum": [
+															"row",
+															"column"
+														]
+													},
+													"first": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"last": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"collapsed": {
+														"type": "boolean",
+														"const": true
+													}
+												},
+												"required": [
+													"id",
+													"axis",
+													"first",
+													"last"
+												],
+												"additionalProperties": false
+											},
+											{
+												"type": "null"
+											}
+										]
+									}
+								},
+								"required": [
+									"sheet_id",
+									"group_id",
+									"group"
+								],
+								"additionalProperties": false
+							},
+							"merge_cells": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"changes": {
+										"minItems": 1,
+										"maxItems": 1000,
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"id": {
+													"type": "string",
+													"format": "uuid",
+													"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+												},
+												"merge": {
+													"anyOf": [
+														{
+															"type": "object",
+															"properties": {
+																"id": {
+																	"type": "string",
+																	"format": "uuid",
+																	"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																},
+																"firstRow": {
+																	"type": "string",
+																	"format": "uuid",
+																	"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																},
+																"lastRow": {
+																	"type": "string",
+																	"format": "uuid",
+																	"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																},
+																"firstColumn": {
+																	"type": "string",
+																	"format": "uuid",
+																	"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																},
+																"lastColumn": {
+																	"type": "string",
+																	"format": "uuid",
+																	"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																}
+															},
+															"required": [
+																"id",
+																"firstRow",
+																"lastRow",
+																"firstColumn",
+																"lastColumn"
+															],
+															"additionalProperties": false
+														},
+														{
+															"type": "null"
+														}
+													]
+												}
+											},
+											"required": [
+												"id",
+												"merge"
+											],
+											"additionalProperties": false
+										}
+									}
+								},
+								"required": [
+									"sheet_id",
+									"changes"
+								],
+								"additionalProperties": false
+							},
+							"sheet_tab_color": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"color": {
+										"anyOf": [
+											{
+												"type": "string",
+												"pattern": "^#[0-9a-f]{6}$"
+											},
+											{
+												"type": "null"
+											}
+										]
+									}
+								},
+								"required": [
+									"sheet_id",
+									"color"
+								],
+								"additionalProperties": false
+							},
+							"sheet_visibility": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"hidden": {
+										"type": "boolean"
+									}
+								},
+								"required": [
+									"sheet_id",
+									"hidden"
+								],
+								"additionalProperties": false
+							},
+							"sheet_gridlines": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"visible": {
+										"type": "boolean"
+									}
+								},
+								"required": [
+									"sheet_id",
+									"visible"
+								],
+								"additionalProperties": false
+							},
+							"delete_sheet": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									}
+								},
+								"required": [
+									"sheet_id"
+								],
+								"additionalProperties": false
+							},
+							"rename_sheet": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"name": {
+										"type": "string",
+										"minLength": 1,
+										"maxLength": 100
+									}
+								},
+								"required": [
+									"sheet_id",
+									"name"
+								],
+								"additionalProperties": false
+							}
+						},
+						"required": [
+							"file_id",
+							"write_id",
+							"base_revision_id"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"anyOf": [
+							{
+								"type": "object",
+								"properties": {
+									"ok": {
+										"type": "boolean",
+										"const": true
+									},
+									"file": {
+										"type": "object",
+										"properties": {
+											"id": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"name": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 200
+											},
+											"mediaType": {
+												"type": "string",
+												"maxLength": 127,
+												"pattern": "^[a-z0-9!#$&^_.+-]+\\/[a-z0-9!#$&^_.+-]+$"
+											},
+											"encoding": {
+												"type": "string",
+												"enum": [
+													"utf8",
+													"base64"
+												]
+											},
+											"parentId": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"metadataVersion": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"collaboration": {
+												"type": "boolean"
+											},
+											"headVersion": {
+												"description": "Live collaboration version. Use this as base_revision_id when present. revisionId and revisions identify immutable checkpoints.",
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"headBytes": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"accessMode": {
+												"type": "string",
+												"enum": [
+													"inherit",
+													"restricted"
+												]
+											},
+											"trashedAt": {
+												"type": "string"
+											},
+											"revisionId": {
+												"anyOf": [
+													{
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													{
+														"type": "null"
+													}
+												]
+											},
+											"createdAt": {
+												"type": "string"
+											},
+											"updatedAt": {
+												"type": "string"
+											},
+											"revisions": {
+												"type": "array",
+												"items": {
+													"type": "object",
+													"properties": {
+														"storageId": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"collaborationBytes": {
+															"type": "integer",
+															"minimum": 0,
+															"maximum": 9007199254740991
+														},
+														"collaborationSha256": {
+															"type": "string"
+														},
+														"id": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"bytes": {
+															"type": "integer",
+															"minimum": 0,
+															"maximum": 9007199254740991
+														},
+														"sha256": {
+															"type": "string"
+														},
+														"createdAt": {
+															"type": "string"
+														},
+														"author": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"id",
+														"bytes",
+														"sha256",
+														"createdAt",
+														"author"
+													],
+													"additionalProperties": false
+												}
+											},
+											"historyCursor": {
+												"anyOf": [
+													{
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													{
+														"type": "null"
+													}
+												]
+											},
+											"revisionCount": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"content": {
+												"type": "string"
+											}
+										},
+										"required": [
+											"id",
+											"name",
+											"mediaType",
+											"revisionId",
+											"createdAt",
+											"updatedAt",
+											"revisions",
+											"content"
+										],
+										"additionalProperties": false
+									}
+								},
+								"required": [
+									"ok",
+									"file"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"ok": {
+										"type": "boolean",
+										"const": false
+									},
+									"code": {
+										"type": "string",
+										"const": "revision_conflict"
+									},
+									"current_revision_id": {
+										"anyOf": [
+											{
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											{
+												"type": "null"
+											}
+										]
+									},
+									"current": {
+										"type": "string"
+									},
+									"proposed": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"ok",
+									"code",
+									"current_revision_id",
+									"current",
+									"proposed"
+								],
+								"additionalProperties": false
+							}
+						]
+					},
+					"inputTypeDefinition": "type WorkbookPatchInput = {\n\tfile_id: string\n\twrite_id: string\n\tbase_revision_id: string\n\tcells?: Array<{\n\tsheet_id: string\n\trow_id: string\n\tcolumn_id: string\n\tinput?: string\n\tformat?: \"number\" | \"currency\" | \"percent\" | \"scientific\" | \"text\" | \"date\" | \"time\" | \"datetime\" | \"duration\" | null\n\tnumberFormatCode?: string | null\n\talignment?: \"left\" | \"center\" | \"right\" | null\n\tverticalAlignment?: \"top\" | \"center\" | \"bottom\" | null\n\tfontSize?: number | null\n\tfontFamily?: string | null\n\twrap?: boolean\n\toverflow?: boolean\n\trotation?: number | \"stacked\" | null\n\ttextColor?: string | null\n\tfillColor?: string | null\n\tborders?: Array<\"top\" | \"right\" | \"bottom\" | \"left\"> | null\n\tnote?: string | null\n\tlink?: string | null\n\tbold?: boolean\n\titalic?: boolean\n\tunderline?: boolean\n\tstrikethrough?: boolean\n\tcheckbox?: boolean\n}>\n\trandomize_range?: {\n\tsheet_id: string\n\tfirst_row_id: string\n\tlast_row_id: string\n\tfirst_column_id: string\n\tlast_column_id: string\n}\n\treplace_text?: {\n\tsheet_id: string\n\tfirst_row_id: string\n\tlast_row_id: string\n\tfirst_column_id: string\n\tlast_column_id: string\n\tquery: string\n\treplacement: string\n\tregex?: boolean\n\tmatch_case?: boolean\n\tmatch_entire_cell?: boolean\n\tinclude_formulas?: boolean\n\tscope?: \"range\"\n} | {\n\tquery: string\n\treplacement: string\n\tregex?: boolean\n\tmatch_case?: boolean\n\tmatch_entire_cell?: boolean\n\tinclude_formulas?: boolean\n\tscope: \"sheet\"\n\tsheet_id: string\n} | {\n\tquery: string\n\treplacement: string\n\tregex?: boolean\n\tmatch_case?: boolean\n\tmatch_entire_cell?: boolean\n\tinclude_formulas?: boolean\n\tscope: \"workbook\"\n}\n\ttrim_whitespace?: {\n\tsheet_id: string\n\tfirst_row_id: string\n\tlast_row_id: string\n\tfirst_column_id: string\n\tlast_column_id: string\n}\n\tclear_formatting?: {\n\tsheet_id: string\n\tfirst_row_id: string\n\tlast_row_id: string\n\tfirst_column_id: string\n\tlast_column_id: string\n}\n\tremove_duplicates?: {\n\tsheet_id: string\n\tfirst_row_id: string\n\tlast_row_id: string\n\tfirst_column_id: string\n\tlast_column_id: string\n\tcolumns: Array<string>\n\theader?: boolean\n}\n\tsort_range?: {\n\tsheet_id: string\n\tfirst_row_id: string\n\tlast_row_id: string\n\tfirst_column_id: string\n\tlast_column_id: string\n\trules: Array<{\n\tcolumn: string\n\tdirection: \"ascending\" | \"descending\"\n}>\n\theader?: boolean\n}\n\tsplit_text?: {\n\tsheet_id: string\n\tfirst_row_id: string\n\tlast_row_id: string\n\tfirst_column_id: string\n\tlast_column_id: string\n\tseparator?: string\n}\n\tfill_range?: {\n\tsheet_id: string\n\tfirst_row_id: string\n\tlast_row_id: string\n\tfirst_column_id: string\n\tlast_column_id: string\n\tdirection: \"down\" | \"right\" | \"up\" | \"left\"\n}\n\tadd_sheet?: {\n\tname?: string\n\tafter_sheet_id?: string\n}\n\tpivot_snapshot?: {\n\tsheet_id: string\n\tpivot_id: string\n\tname?: string\n}\n\tpivot_details?: {\n\tsheet_id: string\n\tpivot_id: string\n\tname?: string\n\trow_labels?: Array<string>\n\tcolumn_labels?: Array<string>\n}\n\tduplicate_sheet?: {\n\tsheet_id: string\n\tname?: string\n}\n\tcopy_sheet_from?: {\n\tfile_id: string\n\trevision_id: string\n\tsheet_id: string\n}\n\tmove_sheet?: {\n\tsheet_id: string\n\tanchor_sheet_id: string\n\tposition: \"before\" | \"after\"\n}\n\tappend_lines?: {\n\tsheet_id: string\n\taxis: \"rows\" | \"columns\"\n\tids: Array<string>\n}\n\tinsert_lines?: {\n\tsheet_id: string\n\taxis: \"rows\" | \"columns\"\n\tids: Array<string>\n\tbefore_id: string\n}\n\tdelete_lines?: {\n\tsheet_id: string\n\taxis: \"rows\" | \"columns\"\n\tids: Array<string>\n}\n\timport_data?: {\n\ttext: string\n\tdelimiter?: \"auto\" | \"comma\" | \"tab\" | \"semicolon\"\n\tcustom_separator?: string\n\tplain_text?: boolean\n\tplacement: \"new-sheet\"\n\tsheet_name: string\n} | {\n\ttext: string\n\tdelimiter?: \"auto\" | \"comma\" | \"tab\" | \"semicolon\"\n\tcustom_separator?: string\n\tplain_text?: boolean\n\tplacement: \"cell\" | \"append\" | \"replace\"\n\tsheet_id: string\n\trow_id?: string\n\tcolumn_id?: string\n}\n\tresize_column?: {\n\tsheet_id: string\n\tcolumn_id: string\n\twidth: number | null\n}\n\tresize_row?: {\n\tsheet_id: string\n\trow_id: string\n\theight: number | null\n}\n\tfreeze?: {\n\tsheet_id: string\n\taxis: \"row\" | \"column\"\n\tcount: number\n}\n\tfilter_view?: {\n\tsheet_id: string\n\tview_id: string\n\tview: {\n\tid: string\n\tname: string\n\tfirstRow: string\n\tlastRow: string\n\tfirstColumn: string\n\tlastColumn: string\n\theader: boolean\n\tconditions: Record<string, {\n\tmode: \"contains\" | \"notContains\" | \"exact\" | \"notExact\" | \"startsWith\" | \"endsWith\" | \"blank\" | \"nonblank\" | \"numberEquals\" | \"numberNotEquals\" | \"greater\" | \"greaterOrEqual\" | \"less\" | \"lessOrEqual\" | \"between\" | \"notBetween\" | \"dateIs\" | \"dateBefore\" | \"dateAfter\" | \"dateOnOrBefore\" | \"dateOnOrAfter\" | \"dateBetween\" | \"dateNotBetween\" | \"datePeriod\" | \"fillColor\" | \"textColor\" | \"customFormula\"\n\tquery: string\n\tupperQuery?: string\n\texcludedValues?: Array<string>\n}>\n} | null\n}\n\tnamed_range?: {\n\tname: string\n\trange: {\n\tsheetId: string\n\tfirstRow: string\n\tlastRow: string\n\tfirstColumn: string\n\tlastColumn: string\n} | null\n}\n\tchart?: {\n\tsheet_id: string\n\tchart_id: string\n\tchart: {\n\tid: string\n\tkind: \"column\" | \"grouped-column\" | \"bar\" | \"stacked-bar\" | \"percent-bar\" | \"percent-column\" | \"area\" | \"stacked-area\" | \"percent-area\" | \"line\" | \"combo\" | \"doughnut\" | \"pie\" | \"scatter\" | \"bubble\" | \"waterfall\" | \"annotated-timeline\" | \"stock\" | \"box-whisker\" | \"gauge\" | \"radar\" | \"treemap\" | \"org\" | \"table\" | \"histogram\" | \"scorecard\"\n\ttitle?: string\n\txAxisTitle?: string\n\tyAxisTitle?: string\n\tfirstRow: string\n\tlastRow: string\n\tfirstColumn: string\n\tlastColumn: string\n\theader: boolean\n\ttranspose?: true\n\tfirstFieldAsLabels?: boolean\n\taggregation?: \"sum\" | \"average\" | \"count\" | \"minimum\" | \"maximum\"\n\tlineSeries?: Array<string>\n\tmarkColors?: Record<string, string>\n\thideLegend?: true\n\tlegendPosition?: \"top\" | \"bottom\" | \"left\" | \"right\"\n\tshowTrendline?: true\n\ttrendlineModel?: \"exponential\" | \"logarithmic\" | \"power\" | \"polynomial\"\n\tpolynomialDegree?: number\n\tmovingAveragePeriod?: number\n\tconnectMissingValues?: true\n\tsmoothLines?: true\n\tpointRadius?: 0 | 2 | 4 | 6\n\tshowDataLabels?: true\n\thideWaterfallTotal?: true\n\tgaugeThresholds?: Array<never>\n\ttablePageSize?: 10 | 25 | 50 | 100\n\twaterfallSubtotals?: Array<{\n\trow: string\n\tcolumn: string\n\tlabel?: string\n\tuseCellValue?: true\n}>\n\tsliceLabel?: \"value\" | \"percentage\"\n\thideGridlines?: true\n\treverseDomain?: true\n\tvalueAxisRange?: Array<never>\n\txAxisRange?: Array<never>\n\tlogScatterX?: true\n\tlogScatterY?: true\n\tscatterStyle?: \"straight\" | \"straight-with-markers\" | \"smooth\" | \"smooth-with-markers\"\n\tbucketSize?: number\n\tscorecardBaseline?: {\n\trow: string\n\tcolumn: string\n\tlastRow?: string\n\tlastColumn?: string\n}\n\tscorecardPercent?: true\n\tplacement?: {\n\trow: string\n\tcolumn: string\n\twidth?: number\n\theight?: number\n}\n} | null\n}\n\tpivot?: {\n\tsheet_id: string\n\tpivot_id: string\n\tpivot: {\n\tid: string\n\tfirstRow: string\n\tlastRow: string\n\tfirstColumn: string\n\tlastColumn: string\n\tgroupColumn: string\n\tadditionalGroupColumns?: Array<string>\n\t/** Group dates for a pivot row field by calendar periods or recurring date parts. Keys are stable column IDs. */\n\trowDateGroups?: Record<string, \"day\" | \"month\" | \"quarter\" | \"year\" | \"weekday\" | \"dayOfMonth\" | \"dayOfYear\" | \"monthDay\" | \"monthOfYear\" | \"quarterOfYear\" | \"hour\" | \"minute\" | \"second\" | \"hourMinute\" | \"hourMinuteAmPm\">\n\t/** Group dates for a pivot column field by calendar periods or recurring date parts. Keys are stable column IDs. */\n\tcolumnDateGroups?: Record<string, \"day\" | \"month\" | \"quarter\" | \"year\" | \"weekday\" | \"dayOfMonth\" | \"dayOfYear\" | \"monthDay\" | \"monthOfYear\" | \"quarterOfYear\" | \"hour\" | \"minute\" | \"second\" | \"hourMinute\" | \"hourMinuteAmPm\">\n\trowHeadings?: Record<string, string>\n\trowNumberGroups?: Record<string, {\n\tinterval: number\n\tstart?: number\n\tend?: number\n}>\n\tcolumnNumberGroups?: Record<string, {\n\tinterval: number\n\tstart?: number\n\tend?: number\n}>\n\tcolumnGroupColumns?: Array<string>\n\tshowSubtotals?: true\n\tcompactRows?: true\n\thideRepeatedRowLabels?: true\n\thideTotalsRow?: true\n\thideTotalsColumn?: true\n\trowOrder?: \"label-asc\" | \"label-desc\" | \"value-asc\" | \"value-desc\"\n\tcolumnOrder?: \"label-asc\" | \"label-desc\" | \"value-asc\" | \"value-desc\"\n\trowLimit?: number\n\tcolumnLimit?: number\n\trowSortValue?: number\n\tcolumnSortValue?: number\n\tvalueColumn: string\n\toperation: \"sum\" | \"average\" | \"count\" | \"countNumbers\" | \"minimum\" | \"maximum\" | \"countUnique\" | \"median\" | \"product\" | \"variance\" | \"variancePopulation\" | \"standardDeviation\" | \"standardDeviationPopulation\"\n\tvalueHeading?: string\n\tshowAs?: \"grand\" | \"row\" | \"column\"\n\tadditionalValues?: Array<{\n\tvalueColumn: string\n\toperation: \"sum\" | \"average\" | \"count\" | \"countNumbers\" | \"minimum\" | \"maximum\" | \"countUnique\" | \"median\" | \"product\" | \"variance\" | \"variancePopulation\" | \"standardDeviation\" | \"standardDeviationPopulation\"\n\tvalueHeading?: string\n\tshowAs?: \"grand\" | \"row\" | \"column\"\n}>\n\tfilters?: Array<{\n\tcolumn: string\n\tcondition?: {\n\tmode: \"contains\" | \"notContains\" | \"exact\" | \"notExact\" | \"startsWith\" | \"endsWith\" | \"blank\" | \"nonblank\" | \"numberEquals\" | \"numberNotEquals\" | \"greater\" | \"greaterOrEqual\" | \"less\" | \"lessOrEqual\" | \"between\" | \"notBetween\" | \"dateIs\" | \"dateBefore\" | \"dateAfter\" | \"dateOnOrBefore\" | \"dateOnOrAfter\" | \"dateBetween\" | \"dateNotBetween\" | \"datePeriod\"\n\tquery: string\n\tupperQuery?: string\n\tqueryCell?: {\n\trow: string\n\tcolumn: string\n}\n\tupperQueryCell?: {\n\trow: string\n\tcolumn: string\n}\n\tqueryColumn?: string\n\tupperQueryColumn?: string\n}\n\tvalues?: Array<string>\n}>\n} | null\n}\n\tconditional_format?: {\n\tsheet_id: string\n\trule_id: string\n\trule: {\n\tid: string\n\tfirstRow: string\n\tlastRow: string\n\tfirstColumn: string\n\tlastColumn: string\n\tkind: \"bandedRows\" | \"scale\" | \"formula\" | \"blank\" | \"notBlank\" | \"contains\" | \"notContains\" | \"startsWith\" | \"endsWith\" | \"textEquals\" | \"dateIs\" | \"datePeriod\" | \"dateBefore\" | \"dateAfter\" | \"dateOnOrBefore\" | \"dateOnOrAfter\" | \"greater\" | \"greaterOrEqual\" | \"less\" | \"lessOrEqual\" | \"equal\" | \"notEqual\" | \"between\" | \"notBetween\"\n\tvalue: string\n\tupper?: string\n\twildcards?: true\n\tcolor: \"green\" | \"amber\" | \"red\" | string\n\thideFill?: true\n\ttextColor?: string\n\tbandColors?: {\n\tfirst: string\n\tsecond: string\n\theader?: string\n\tfooter?: string\n}\n\tpriority?: number\n\tbold?: true\n\titalic?: true\n\tunderline?: true\n\tstrikethrough?: true\n\tupperColor?: \"green\" | \"amber\" | \"red\" | string\n\tmidpoint?: string\n\tmidpointColor?: \"green\" | \"amber\" | \"red\" | string\n\tscaleTypes?: {\n\tminimum?: \"percent\" | \"percentile\"\n\tmidpoint?: \"percent\" | \"percentile\"\n\tmaximum?: \"percent\" | \"percentile\"\n}\n\tcreatedAt: string\n} | null\n\tplacement?: \"current\" | \"top\" | \"bottom\" | \"up\" | \"down\"\n}\n\tdropdown?: {\n\tsheet_id: string\n\trule_id: string\n\trule: {\n\tid: string\n\tsource?: {\n\tsheetId: string\n\tfirstRow: string\n\tlastRow: string\n\tfirstColumn: string\n\tlastColumn: string\n}\n\tallowInvalid?: true\n\tvalidation?: {\n\tkind: \"validDate\"\n} | {\n\tkind: \"number\" | \"date\" | \"textLength\"\n\toperator?: \"between\" | \"notBetween\" | \"greater\" | \"greaterOrEqual\" | \"less\" | \"lessOrEqual\" | \"equal\" | \"notEqual\"\n\twholeNumbers?: true\n\tminimum: number\n\tmaximum?: number\n} | {\n\tkind: \"text\"\n\toperator: \"contains\" | \"notContains\" | \"equal\" | \"email\" | \"url\"\n\tvalue?: string\n}\n\tdisplayStyle?: \"arrow\" | \"chip\" | \"plain\"\n\toptionColors?: Array<{\n\toption: string\n\tcolor: string\n}>\n\tfirstRow: string\n\tlastRow: string\n\tfirstColumn: string\n\tlastColumn: string\n\toptions: Array<string>\n\tcreatedAt: string\n} | null\n}\n\tline_visibility?: {\n\tsheet_id: string\n\taxis: \"row\" | \"column\"\n\tids: Array<string>\n\thidden: boolean\n}\n\tline_group?: {\n\tsheet_id: string\n\tgroup_id: string\n\tgroup: {\n\tid: string\n\taxis: \"row\" | \"column\"\n\tfirst: string\n\tlast: string\n\tcollapsed?: true\n} | null\n}\n\tmerge_cells?: {\n\tsheet_id: string\n\tchanges: Array<{\n\tid: string\n\tmerge: {\n\tid: string\n\tfirstRow: string\n\tlastRow: string\n\tfirstColumn: string\n\tlastColumn: string\n} | null\n}>\n}\n\tsheet_tab_color?: {\n\tsheet_id: string\n\tcolor: string | null\n}\n\tsheet_visibility?: {\n\tsheet_id: string\n\thidden: boolean\n}\n\tsheet_gridlines?: {\n\tsheet_id: string\n\tvisible: boolean\n}\n\tdelete_sheet?: {\n\tsheet_id: string\n}\n\trename_sheet?: {\n\tsheet_id: string\n\tname: string\n}\n}",
+					"outputTypeDefinition": "type WorkbookPatchOutput = {\n\tok: true\n\tfile: {\n\tid: string\n\tname: string\n\tmediaType: string\n\tencoding?: \"utf8\" | \"base64\"\n\tparentId?: string\n\tmetadataVersion?: number\n\tcollaboration?: boolean\n\t/** Live collaboration version. Use this as base_revision_id when present. revisionId and revisions identify immutable checkpoints. */\n\theadVersion?: string\n\theadBytes?: number\n\taccessMode?: \"inherit\" | \"restricted\"\n\ttrashedAt?: string\n\trevisionId: string | null\n\tcreatedAt: string\n\tupdatedAt: string\n\trevisions: Array<{\n\tstorageId?: string\n\tcollaborationBytes?: number\n\tcollaborationSha256?: string\n\tid: string\n\tbytes: number\n\tsha256: string\n\tcreatedAt: string\n\tauthor: string\n}>\n\thistoryCursor?: string | null\n\trevisionCount?: number\n\tcontent: string\n}\n} | {\n\tok: false\n\tcode: \"revision_conflict\"\n\tcurrent_revision_id: string | null\n\tcurrent: string\n\tproposed: string\n}"
 				},
 				{
 					"name": "fileManage",
