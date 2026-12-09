@@ -9,9 +9,18 @@ import { getErrorCauseChain } from '@kody-internal/shared/error-message.ts'
  * and trip triage automation.
  */
 export class McpCallerError extends Error {
-	constructor(message: string, options?: ErrorOptions) {
+	/**
+	 * Set when the refusal is a retryable conflict (another request holds the
+	 * same work), so the Open API answers 409 with `Retry-After` instead of 400.
+	 */
+	readonly retryAfterSeconds: number | undefined
+	constructor(
+		message: string,
+		options?: ErrorOptions & { retryAfterSeconds?: number },
+	) {
 		super(message, options)
 		this.name = mcpCallerErrorName
+		this.retryAfterSeconds = options?.retryAfterSeconds
 	}
 }
 
