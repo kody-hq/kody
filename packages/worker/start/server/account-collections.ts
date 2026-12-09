@@ -167,6 +167,27 @@ async function jobsScope(orgSlug: string, returnTo: string) {
 	return { env: bindings, user }
 }
 
+type JobsScope = Awaited<ReturnType<typeof jobsScope>>
+
+async function authorizeJobRead(scope: JobsScope, jobId: string) {
+	const { authorize, orgResource } =
+		await import('#worker/authorization/authorize.ts')
+	const request = scope.user.request
+	await authorize(
+		{ env: scope.env, request },
+		'job:read',
+		orgResource(request, 'job', jobId),
+	)
+}
+
+async function scopedJobsFor(orgSlug: string, jobId: string) {
+	const pathname =
+		routes.orgJobs.href({ orgSlug }) + `/${encodeURIComponent(jobId)}`
+	const scope = await jobsScope(orgSlug, pathname)
+	await authorizeJobRead(scope, jobId)
+	return scope
+}
+
 export const loadJobsPage = createServerFn({ method: 'GET' })
 	.validator(
 		jobsOrgInput.extend({
@@ -176,23 +197,36 @@ export const loadJobsPage = createServerFn({ method: 'GET' })
 	)
 	.handler(async ({ data }) => {
 		const pathname = routes.orgJobs.href({ orgSlug: data.orgSlug })
-		const [scope, { loadAccountJobList }, { loadDocumentHead }] =
-			await Promise.all([
-				jobsScope(
-					data.orgSlug,
-					data.jobId
-						? pathname + `/${encodeURIComponent(data.jobId)}`
-						: pathname,
-				),
-				import('../../src/app/account-jobs-data.ts'),
-				import('./document-head.ts'),
-			])
+		const [
+			scope,
+			{ loadAccountJobList },
+			{ loadDocumentHead },
+			{ loadResourceListScope },
+		] = await Promise.all([
+			jobsScope(
+				data.orgSlug,
+				data.jobId ? pathname + `/${encodeURIComponent(data.jobId)}` : pathname,
+			),
+			import('../../src/app/account-jobs-data.ts'),
+			import('./document-head.ts'),
+			import('#worker/authorization/authorize.ts'),
+		])
+		const [listScope] = await Promise.all([
+			loadResourceListScope(
+				{ env: scope.env, request: scope.user.request },
+				'job:read',
+				'job',
+			),
+			data.jobId ? authorizeJobRead(scope, data.jobId) : null,
+		])
+		const payload = await loadAccountJobList({
+			...scope,
+			page: data.page,
+			jobId: data.jobId,
+			...(listScope.kind === 'granted' ? { visibleJobIds: listScope.ids } : {}),
+		})
 		return {
-			payload: await loadAccountJobList({
-				...scope,
-				page: data.page,
-				jobId: data.jobId,
-			}),
+			payload,
 			head: loadDocumentHead('orgJobs', pathname),
 		}
 	})
@@ -200,11 +234,8 @@ export const loadJobsPage = createServerFn({ method: 'GET' })
 export const loadJobDetail = createServerFn({ method: 'GET' })
 	.validator(jobsOrgInput.extend({ jobId: z.string().trim().min(1) }))
 	.handler(async ({ data }) => {
-		const pathname =
-			routes.orgJobs.href({ orgSlug: data.orgSlug }) +
-			`/${encodeURIComponent(data.jobId)}`
 		const [scope, { loadAccountJobDetail }] = await Promise.all([
-			jobsScope(data.orgSlug, pathname),
+			scopedJobsFor(data.orgSlug, data.jobId),
 			import('../../src/app/account-jobs-data.ts'),
 		])
 		return loadAccountJobDetail({ ...scope, jobId: data.jobId })
@@ -213,11 +244,8 @@ export const loadJobDetail = createServerFn({ method: 'GET' })
 export const loadJobRecentRuns = createServerFn({ method: 'GET' })
 	.validator(jobsOrgInput.extend({ jobId: z.string().trim().min(1) }))
 	.handler(async ({ data }) => {
-		const pathname =
-			routes.orgJobs.href({ orgSlug: data.orgSlug }) +
-			`/${encodeURIComponent(data.jobId)}`
 		const [scope, { loadAccountJobRecentRuns }] = await Promise.all([
-			jobsScope(data.orgSlug, pathname),
+			scopedJobsFor(data.orgSlug, data.jobId),
 			import('../../src/app/account-jobs-data.ts'),
 		])
 		return loadAccountJobRecentRuns({ ...scope, jobId: data.jobId })
@@ -226,11 +254,8 @@ export const loadJobRecentRuns = createServerFn({ method: 'GET' })
 export const loadJobParams = createServerFn({ method: 'GET' })
 	.validator(jobsOrgInput.extend({ jobId: z.string().trim().min(1) }))
 	.handler(async ({ data }) => {
-		const pathname =
-			routes.orgJobs.href({ orgSlug: data.orgSlug }) +
-			`/${encodeURIComponent(data.jobId)}`
 		const [scope, { loadAccountJobParams }] = await Promise.all([
-			jobsScope(data.orgSlug, pathname),
+			scopedJobsFor(data.orgSlug, data.jobId),
 			import('../../src/app/account-jobs-data.ts'),
 		])
 		const result = await loadAccountJobParams({ ...scope, jobId: data.jobId })
@@ -248,6 +273,9 @@ async function workflowsScope(orgSlug: string, returnTo: string) {
 		section: 'workflows',
 		returnTo,
 	})
+	const { authorizeOrgWide } =
+		await import('#worker/authorization/authorize.ts')
+	await authorizeOrgWide({ env: bindings, request: user.request }, 'job:read')
 	return { env: bindings, user }
 }
 
