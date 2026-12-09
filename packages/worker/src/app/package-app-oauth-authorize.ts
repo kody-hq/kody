@@ -194,11 +194,34 @@ function isOwnerHost(input: { env: Env; url: URL; username: string }) {
 async function renderPackageAppSignInError(input: {
 	env: Env
 	request: Request
+	app?: { redirectUri: string; orgUsername: string; kodyId: string }
+	destroySession: boolean
+	setCookie?: string
+}) {
+	const href = input.app
+		? packageAppSignInRetryHref({ ...input, ...input.app })
+		: null
+	const headers = new Headers({
+		'Cache-Control': 'no-store',
+		'Content-Type': 'text/html; charset=utf-8',
+		'Referrer-Policy': 'no-referrer',
+	})
+	const setCookie = input.destroySession
+		? await destroyAuthCookie(isSecureRequest(input.request))
+		: input.setCookie
+	if (setCookie) headers.append('Set-Cookie', setCookie)
+	return new Response(
+		`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign-in did not finish</title></head><body><main><h1>Sign-in did not finish</h1><p>Kody could not confirm your session for this app. Sign in again from the app to continue.</p>${href ? `<p><a href="${escapeHtml(href)}">Try signing in again</a></p>` : ''}</main></body></html>`,
+		{ status: 400, headers },
+	)
+}
+
+function packageAppSignInRetryHref(input: {
+	env: Env
+	request: Request
 	redirectUri: string
 	orgUsername: string
 	kodyId: string
-	destroySession: boolean
-	setCookie?: string
 }) {
 	const retry = new URL(packageAppOauthPaths.login, input.redirectUri)
 	retry.searchParams.set('org', input.orgUsername)
@@ -228,20 +251,7 @@ async function renderPackageAppSignInError(input: {
 			buildPackageAppSubdomainPath({ kodyId: input.kodyId }),
 		)
 	}
-	const href = escapeHtml(retry.toString())
-	const headers = new Headers({
-		'Cache-Control': 'no-store',
-		'Content-Type': 'text/html; charset=utf-8',
-		'Referrer-Policy': 'no-referrer',
-	})
-	const setCookie = input.destroySession
-		? await destroyAuthCookie(isSecureRequest(input.request))
-		: input.setCookie
-	if (setCookie) headers.append('Set-Cookie', setCookie)
-	return new Response(
-		`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign-in did not finish</title></head><body><main><h1>Sign-in did not finish</h1><p>Kody could not confirm your session for this app. Sign in again from the app to continue.</p><p><a href="${href}">Try signing in again</a></p></main></body></html>`,
-		{ status: 400, headers },
-	)
+	return retry.toString()
 }
 
 async function issueCodeAndRedirect(input: {
@@ -268,9 +278,7 @@ async function issueCodeAndRedirect(input: {
 		return await renderPackageAppSignInError({
 			env: input.env,
 			request: input.request,
-			redirectUri: input.redirectUri,
-			orgUsername: input.orgUsername,
-			kodyId: input.kodyId,
+			app: input,
 			destroySession: true,
 		})
 	}
@@ -851,14 +859,6 @@ export async function handlePackageAppOauthAuthorizeRequest(
 			}
 		: { ...baseQuery, decision: '' }
 
-	const validated = await parseAndValidateAuthorizeRequest({
-		env,
-		query,
-		requestUrl: request.url,
-		request,
-	})
-	if (!validated.ok) return validated.response
-
 	const user = await readAuthenticatedAppUser(request, env)
 	if (!user) {
 		// A limited browser that pressed "Sign in on another device" on a Kody
@@ -869,13 +869,21 @@ export async function handlePackageAppOauthAuthorizeRequest(
 			const { createPackageAppDeviceSignIn, readPackageAppDeviceIntent } =
 				await import('#app/package-app-device-sign-in.ts')
 			const intent = await readPackageAppDeviceIntent(request, env)
-			if (intent && intent === validated.client.clientId.toLowerCase()) {
-				return await createPackageAppDeviceSignIn({
-					request,
+			if (intent && intent === query.clientIdRaw?.toLowerCase()) {
+				const validated = await parseAndValidateAuthorizeRequest({
 					env,
-					validated,
-					clearIntent: true,
+					query,
+					requestUrl: request.url,
+					request,
 				})
+				if (validated.ok) {
+					return await createPackageAppDeviceSignIn({
+						request,
+						env,
+						validated,
+						clearIntent: true,
+					})
+				}
 			}
 		}
 		const resolved = await loadResolvedRequestAuth(request, env)
@@ -885,9 +893,6 @@ export async function handlePackageAppOauthAuthorizeRequest(
 			return await renderPackageAppSignInError({
 				env,
 				request,
-				redirectUri: validated.redirectUri,
-				orgUsername: validated.client.username,
-				kodyId: validated.client.kodyId,
 				destroySession: true,
 			})
 		}
@@ -895,9 +900,6 @@ export async function handlePackageAppOauthAuthorizeRequest(
 			return await renderPackageAppSignInError({
 				env,
 				request,
-				redirectUri: validated.redirectUri,
-				orgUsername: validated.client.username,
-				kodyId: validated.client.kodyId,
 				destroySession: false,
 				setCookie: resolved.setCookie,
 			})
@@ -916,6 +918,13 @@ export async function handlePackageAppOauthAuthorizeRequest(
 			headers: { 'Cache-Control': 'no-store' },
 		})
 	}
+	const validated = await parseAndValidateAuthorizeRequest({
+		env,
+		query,
+		requestUrl: request.url,
+		request,
+	})
+	if (!validated.ok) return validated.response
 	if (
 		(request.method === 'GET' ||
 			request.method === 'HEAD' ||

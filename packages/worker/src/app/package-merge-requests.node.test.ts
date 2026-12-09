@@ -1040,6 +1040,29 @@ test('listing merge requests answers the same 404 for a missing package and one 
 	}
 })
 
+test('merging checks package access before looking up the request', async () => {
+	for (const requestId of ['mr-1', 'mr-missing']) {
+		mockModule.authorize.mockRejectedValueOnce(denied())
+		await expect(
+			mergePackageMergeRequest({
+				env: testEnv(),
+				ownerUserId: 'owner-1',
+				packageId: 'package-1',
+				mergerUserId: 'outsider-1',
+				requestId,
+				via: 'website',
+				expectedHeadCommit: 'head',
+				expectedBaseCommit: 'base',
+			}).catch((error: unknown) => toApiError(error)),
+		).resolves.toMatchObject({
+			status: 404,
+			code: 'not_found',
+			message: 'Package not found.',
+		})
+	}
+	expect(mockModule.getPackageMergeRequestForOwner).not.toHaveBeenCalled()
+})
+
 test('editing an unknown merge request id is the same 404 as reading it', async () => {
 	mockModule.getPackageMergeRequest.mockResolvedValueOnce(null as never)
 	const missing = await updatePackageMergeRequest({

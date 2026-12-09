@@ -206,7 +206,7 @@ export const credentialOrgRevokeCapability = defineDomainCapability(
 		}),
 		outputSchema: z.object({
 			credential_id: z.string(),
-			org: orgOutput,
+			org: z.object({ slug: z.string() }),
 			revoked: z
 				.boolean()
 				.describe('False when the credential was not granted to the org.'),
@@ -214,15 +214,39 @@ export const credentialOrgRevokeCapability = defineDomainCapability(
 		async handler(parsed, ctx: CapabilityContext) {
 			const { request, personId } = requireOwner(ctx, 'change')
 			await authorizeGrantChange(ctx, request, parsed.credential_id)
-			const org = await resolveTargetOrg(ctx, request, parsed.org)
+			const db = ctx.env.APP_DB
+			const slug = parsed.org?.trim().toLowerCase()
+			const org =
+				slug === undefined
+					? await resolveTargetOrg(ctx, request, undefined)
+					: await db
+							.prepare(
+								`SELECT o.id, o.slug FROM orgs o
+								JOIN credential_org_grants g ON g.org_id = o.id
+								WHERE o.slug = ? AND o.deleted_at IS NULL
+								AND g.user_id = ? AND g.credential_id = ?`,
+							)
+							.bind(slug, personId, parsed.credential_id)
+							.first<{ id: string; slug: string }>()
+			if (!org) {
+				return {
+					credential_id: parsed.credential_id,
+					org: { slug: slug! },
+					revoked: false,
+				}
+			}
 			const revoked = await revokePersonalCredentialOrgGrant({
-				db: ctx.env.APP_DB,
+				db,
 				ownerPersonId: personId,
 				credentialId: parsed.credential_id,
-				orgId: org.id,
+				orgId: ownerIdFromStored(org.id),
 				audit: orgAuditWriterFromRequest(ctx.env, request),
 			})
-			return { credential_id: parsed.credential_id, org, revoked }
+			return {
+				credential_id: parsed.credential_id,
+				org: { slug: org.slug },
+				revoked,
+			}
 		},
 	},
 )

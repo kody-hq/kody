@@ -88030,15 +88030,11 @@ export const capabilityManifest = {
 							"org": {
 								"type": "object",
 								"properties": {
-									"id": {
-										"type": "string"
-									},
 									"slug": {
 										"type": "string"
 									}
 								},
 								"required": [
-									"id",
 									"slug"
 								],
 								"additionalProperties": false
@@ -88056,7 +88052,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type CredentialOrgRevokeInput = {\n\t/** Credential id of a secret, OAuth connection, or MCP server in your personal org (secretList or credentialList there). */\n\tcredential_id: string\n\t/** Slug of the org. Defaults to the org this request is bound to when that is not your personal org. */\n\torg?: string\n}",
-					"outputTypeDefinition": "type CredentialOrgRevokeOutput = {\n\tcredential_id: string\n\torg: {\n\tid: string\n\tslug: string\n}\n\t/** False when the credential was not granted to the org. */\n\trevoked: boolean\n}"
+					"outputTypeDefinition": "type CredentialOrgRevokeOutput = {\n\tcredential_id: string\n\torg: {\n\tslug: string\n}\n\t/** False when the credential was not granted to the org. */\n\trevoked: boolean\n}"
 				},
 				{
 					"name": "credentialOrgGrantList",
