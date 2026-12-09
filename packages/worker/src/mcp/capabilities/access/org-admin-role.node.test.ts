@@ -173,6 +173,40 @@ test('an Admin cannot promote anyone, including themselves, to Owner', async () 
 	expect(await roleOf('member')).toBe('member')
 })
 
+test('only an Owner revokes an Owner invite, and only an Owner or Admin revokes an Admin invite', async () => {
+	const { as } = await setup()
+	async function createInvite(role: OrgRole) {
+		const { invite } = await inviteCreateCapability.handler(
+			{ kind: 'membership', email: `pending-${role}@example.com`, role },
+			as('owner'),
+		)
+		return invite.id
+	}
+	const ownerInvite = await createInvite('owner')
+	await expect(
+		inviteRevokeCapability.handler({ invite_id: ownerInvite }, as('admin')),
+	).rejects.toThrow(/Only an Owner can revoke an Owner invite/)
+	await expect(
+		inviteRevokeCapability.handler({ invite_id: ownerInvite }, as('manager')),
+	).rejects.toThrow(/Only an Owner can revoke an Owner invite/)
+	await expect(
+		inviteRevokeCapability.handler({ invite_id: ownerInvite }, as('owner2')),
+	).resolves.toMatchObject({ status: 'revoked' })
+
+	const adminInvite = await createInvite('admin')
+	await expect(
+		inviteRevokeCapability.handler({ invite_id: adminInvite }, as('manager')),
+	).rejects.toThrow(/Only an Owner or Admin can revoke an Admin invite/)
+	await expect(
+		inviteRevokeCapability.handler({ invite_id: adminInvite }, as('admin')),
+	).resolves.toMatchObject({ status: 'revoked' })
+
+	const memberInvite = await createInvite('member')
+	await expect(
+		inviteRevokeCapability.handler({ invite_id: memberInvite }, as('manager')),
+	).resolves.toMatchObject({ status: 'revoked' })
+})
+
 test('an Admin cannot remove an Owner', async () => {
 	const { as, roleOf } = await setup()
 	await expect(
@@ -285,7 +319,7 @@ test('a Member granted member:write cannot revoke a Billing invite', async () =>
 			{ invite_id: created.invite.id },
 			as('manager'),
 		),
-	).rejects.toThrow(/Only an Owner or Admin can invite a Billing member/)
+	).rejects.toThrow(/Only an Owner or Admin can revoke a Billing invite/)
 	await expect(
 		inviteRevokeCapability.handler(
 			{ invite_id: created.invite.id },
