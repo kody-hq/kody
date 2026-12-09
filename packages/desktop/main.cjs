@@ -29,13 +29,15 @@ const {
 	createSwapRecord,
 	nativeDownloadUrl,
 } = require('./architecture.cjs')
-const { browserLogin } = require('./browser-login.cjs')
+const {
+	browserLogin,
+	readDesktopSessionCookie,
+} = require('./browser-login.cjs')
 const {
 	approvalNavigation,
 	approvalTarget,
 	canApproveInApp,
 } = require('./in-app-approval.cjs')
-const { parseString } = require('set-cookie-parser')
 const { supportsIntegratedTitlebar } = require('./site-capabilities.cjs')
 const { attachWindowNavigation } = require('./window-navigation.cjs')
 const {
@@ -348,20 +350,10 @@ ipcMain.handle('kody:authentication', async (event, mode) => {
 				signal: AbortSignal.any([data.signal, AbortSignal.timeout(20_000)]),
 			})
 			if (response.status !== 204) throw new Error('Sign-in failed.')
-			const cookies = response.headers
-				.getSetCookie()
-				.map((value) => parseString(value, { decodeValues: false }))
-			const secure = new URL(appOrigin).protocol === 'https:'
-			const cookieName = secure ? '__Host-kody_session' : 'kody_session'
-			const cookie = cookies.find((cookie) => cookie.name === cookieName)
-			if (
-				!cookie ||
-				!cookie.httpOnly ||
-				cookie.domain ||
-				cookie.path !== '/' ||
-				(secure && !cookie.secure)
+			const cookie = readDesktopSessionCookie(
+				response.headers.getSetCookie(),
+				appOrigin,
 			)
-				throw new Error('Invalid sign-in session.')
 			data.signal.throwIfAborted()
 			await targetSession.cookies.set({
 				url: appOrigin,

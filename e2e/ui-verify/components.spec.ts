@@ -76,6 +76,22 @@ test.describe('shared form controls', () => {
 	})
 })
 
+test('gallery account menus open the sample picker', async ({ page }) => {
+	await page.goto('/dev/ui#account-switcher')
+	await waitForClientHydration(page)
+	const phone = page.getByTestId('site-menu-account')
+	await phone.getByTestId('switch-account').click()
+	await expect(
+		phone.getByRole('button', { name: /Sign in again/ }),
+	).toBeVisible()
+	await page.getByTestId('account-menu').click()
+	const avatar = page.getByTestId('account-menu-panel')
+	await avatar.getByTestId('switch-account').click()
+	await expect(
+		avatar.getByRole('menuitem', { name: /Sign in again/ }),
+	).toBeVisible()
+})
+
 test.describe('Dialog', () => {
 	test.beforeEach(async ({ page }) => {
 		await page.emulateMedia({ reducedMotion: 'reduce' })

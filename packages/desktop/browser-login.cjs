@@ -1,7 +1,25 @@
 const http = require('node:http')
 const { randomBytes, createHash, timingSafeEqual } = require('node:crypto')
 const { renderCallbackPage } = require('./callback-page.cjs')
+const { parseString } = require('set-cookie-parser')
 const secret = () => randomBytes(32).toString('base64url')
+
+function readDesktopSessionCookie(setCookies, origin) {
+	const secure = new URL(origin).protocol === 'https:'
+	const cookieName = secure ? '__Host-kody_session' : 'kody_session'
+	const cookie = setCookies
+		.map((value) => parseString(value, { decodeValues: false }))
+		.find((cookie) => cookie.name === cookieName)
+	if (
+		!cookie ||
+		!cookie.httpOnly ||
+		cookie.domain ||
+		cookie.path !== '/' ||
+		(secure && !cookie.secure)
+	)
+		throw new Error('Invalid sign-in session.')
+	return cookie
+}
 
 function sendPage(response, kind, done) {
 	const page = renderCallbackPage(kind)
@@ -125,4 +143,4 @@ function browserLogin({ origin, mode, openExternal, exchange }) {
 		cancel: () => finish(new Error('Browser sign-in canceled.')),
 	}
 }
-module.exports = { browserLogin }
+module.exports = { browserLogin, readDesktopSessionCookie }

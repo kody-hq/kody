@@ -364,10 +364,9 @@ async function collectTransitiveKodyDependencies(input: {
 }
 
 /**
- * Bundle dependency metadata for one entry point: every saved package the
- * entry statically imports, plus packages those dependencies statically
- * import (marked `transitive`). Grants for `packageStorage()`, stamp-aligned
- * secret authority, and static-call metering derive from this list.
+ * Bundle dependency metadata for one entry point. Walks its reachable workspace
+ * files for direct imports and, when loaded package sources are provided, the
+ * reachable files of each imported export for transitive dependencies.
  */
 export async function resolveKodyDependenciesForEntryPoint(input: {
 	env: Env

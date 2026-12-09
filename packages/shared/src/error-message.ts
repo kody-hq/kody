@@ -84,6 +84,91 @@ export function errorCauseChainIncludes(
 	)
 }
 
+/** The entry's own message; unlike {@link getErrorMessage}, never its cause's. */
+function readOwnErrorMessage(error: unknown) {
+	if (typeof error === 'string') return escapeNulCharacters(error)
+	const message =
+		error && typeof error === 'object'
+			? (error as { message?: unknown }).message
+			: undefined
+	return typeof message === 'string' ? escapeNulCharacters(message) : ''
+}
+
+function getAggregateErrors(error: unknown): Array<unknown> {
+	if (!error || typeof error !== 'object') return []
+	const errors = (error as { errors?: unknown }).errors
+	return Array.isArray(errors) ? errors : []
+}
+
+/**
+ * First non-null `classify(message)` along the cause chain. An
+ * AggregateError-style entry (non-empty `errors`) is judged only by its
+ * errors: it yields the first error's result when every one of them matches
+ * (each unwrapped the same way, so nested aggregates and cause chains work),
+ * and nothing otherwise, so one non-matching error keeps the whole aggregate
+ * unmatched even when its own message or cause would match.
+ */
+export function findErrorTreeMatch<T>(
+	error: unknown,
+	classify: (message: string) => T | null,
+	seen: Set<unknown> = new Set(),
+): T | null {
+	for (const entry of getErrorCauseChain(error)) {
+		if (seen.has(entry)) return null
+		seen.add(entry)
+		const children = getAggregateErrors(entry)
+		if (children.length === 0) {
+			const direct = classify(readOwnErrorMessage(entry))
+			if (direct !== null) return direct
+			continue
+		}
+		let first: T | null = null
+		for (const child of children) {
+			const match = findErrorTreeMatch(child, classify, new Set(seen))
+			if (match === null) return null
+			first ??= match
+		}
+		return first
+	}
+	return null
+}
+
+/** {@link errorCauseChainIncludes} that also unwraps all-matching aggregates. */
+export function errorTreeMatches(
+	error: unknown,
+	matches: (message: string) => boolean,
+) {
+	return (
+		findErrorTreeMatch(error, (message) => (matches(message) ? true : null)) !==
+		null
+	)
+}
+
+/**
+ * True when `error` is an AggregateError-style value whose errors all match
+ * `matches` on their own message (nested aggregates are judged only by their
+ * own errors, the same way). Unlike
+ * {@link errorTreeMatches}, causes are not followed, so a wrapper that only
+ * nests a matching cause does not count.
+ */
+export function isAggregateOfMatchingErrors(
+	error: unknown,
+	matches: (message: string) => boolean,
+	seen: Set<unknown> = new Set(),
+): boolean {
+	if (seen.has(error)) return false
+	seen.add(error)
+	const children = getAggregateErrors(error)
+	return (
+		children.length > 0 &&
+		children.every((child) =>
+			getAggregateErrors(child).length > 0
+				? isAggregateOfMatchingErrors(child, matches, new Set(seen))
+				: matches(readOwnErrorMessage(child)),
+		)
+	)
+}
+
 export function formatErrorCauseChain(error: unknown) {
 	return getErrorCauseChain(error)
 		.map(getErrorMessage)

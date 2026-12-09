@@ -8,6 +8,7 @@ import {
 	isAuthSessionInvalidatedByPasswordChange,
 	isSecureRequest,
 	readParsedAuthSession,
+	restoreAuthCookie,
 	setAuthSessionSecret,
 } from '#app/auth-session.ts'
 import { parsePasswordChangedAtMs } from '#app/request-auth-cache.ts'
@@ -94,6 +95,31 @@ test('HTTPS sessions use a host-only __Host- cookie and ignore a planted kody_se
 			.email,
 	).toBe('victim@example.com')
 	await expect(read('http://localhost/', victimPair)).resolves.toBeNull()
+})
+
+test('restoring an HTTPS session preserves its issue time and uses the host cookie', async () => {
+	setAuthSessionSecret(testCookieSecret)
+	const issuedAt = 1_700_000_000_000
+	const now = issuedAt + 60_000
+	const cookie = await restoreAuthCookie(
+		{
+			stableUserId: ownerIdFromStored('1').repeat(64),
+			email: 'user@example.com',
+			rememberMe: false,
+			issuedAt,
+			sessionId: 'c'.repeat(32),
+		},
+		true,
+		now,
+	)
+	expect(cookie).toMatch(/^__Host-kody_session=/)
+	const request = new Request('https://example.com/', {
+		headers: { Cookie: cookie.split(';')[0]! },
+	})
+	await expect(readParsedAuthSession(request, now)).resolves.toMatchObject({
+		issuedAt,
+		sessionId: 'c'.repeat(32),
+	})
 })
 
 test('absolute session lifetime rejects expired and legacy cookies', () => {

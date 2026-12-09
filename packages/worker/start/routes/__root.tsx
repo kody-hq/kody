@@ -65,6 +65,7 @@ import { readDocumentFailure } from '#start/server/document-failure'
 import { documentForbiddenMessage } from '../document-failure.ts'
 import { SiteLink } from '../components/site-link.tsx'
 import { verifySession } from '#start/server/shell'
+import { listenForAccountChanges } from '../account-change.ts'
 import { shellQuery, ensureShellQuery } from '../shell-query.ts'
 import { NOT_FOUND_DOCUMENT_TITLE } from '#universal/document-head.ts'
 import { SiteHeader } from '../components/site-header.tsx'
@@ -252,6 +253,7 @@ function Root() {
 }
 
 function LoadedAppLayout() {
+	useResourceLifetime(listenForAccountChanges, [])
 	const { shellLocation, appShell } = Route.useLoaderData()
 	const pathname = shellLocation.pathname
 	const { session, youtubeWatch } = useShellData()

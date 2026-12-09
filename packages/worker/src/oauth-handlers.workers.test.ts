@@ -593,7 +593,12 @@ test('authorize info, denial, approval, and default scopes follow the OAuth work
 	expect(successResponse.status).toBe(200)
 	await expect(successResponse.json()).resolves.toEqual({
 		ok: true,
-		client: { id: baseClient.clientId, name: baseClient.clientName },
+		client: {
+			id: baseClient.clientId,
+			name: baseClient.clientName,
+			verification: 'unverified',
+			host: null,
+		},
 		scopes: baseAuthRequest.scope,
 		emailVerified: null,
 		requireCredentials: true,
@@ -1731,6 +1736,48 @@ test('authorize tells a missing DCR registration apart from a metadata failure',
 	).toEqual([{ kind: 'dcr', surface: 'decision' }])
 })
 
+test('dynamic registration refuses Kody names and consent never labels a dynamic client as Kody CLI', async () => {
+	const rejected = await workerFetch(
+		new Request('https://heykody.dev/oauth/register', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({
+				client_name: '@kodycodes/cli',
+				redirect_uris: ['https://heykody.dev/oauth/callback'],
+				token_endpoint_auth_method: 'none',
+			}),
+		}),
+	)
+	expect(rejected.status).toBe(400)
+	await expect(rejected.json()).resolves.toMatchObject({
+		error: 'invalid_client_metadata',
+	})
+
+	const clientId = `legacy-cli-name-${crypto.randomUUID()}`
+	await env.OAUTH_KV.put(
+		`client:${clientId}`,
+		JSON.stringify({
+			clientId,
+			clientName: '@kodycodes/cli',
+			redirectUris: [claudeAuthRequest.redirectUri],
+			tokenEndpointAuthMethod: 'none',
+		}),
+	)
+	const infoUrl = new URL(claudeAuthorizeUrl)
+	infoUrl.pathname = '/oauth/authorize-info'
+	infoUrl.searchParams.set('client_id', clientId)
+	infoUrl.searchParams.set(
+		'code_challenge',
+		await createS256CodeChallenge('legacy-cli-verifier-0123456789'),
+	)
+	const info = await workerFetch(new Request(infoUrl))
+	expect(info.status).toBe(200)
+	await expect(info.json()).resolves.toMatchObject({
+		ok: true,
+		client: { name: 'Unverified app', verification: 'unverified' },
+	})
+})
+
 test('token endpoint errors carry the form-body client id', async () => {
 	const clientId = await registerClient({
 		client_name: 'Token Error Client',
@@ -2142,9 +2189,24 @@ test("reset client revokes only this user's matching grants and deletes only own
 				response_type: 'code',
 				...mismatchParams,
 			}),
+			{ headers: { Cookie: getCookiePair(cookie) } },
 		),
 		createEnv(clientMismatch.helpers, sharedClientDb),
 	)
+	const resetInfo = await authorizeInfoResponse.json()
+	if (
+		resetInfo === null ||
+		typeof resetInfo !== 'object' ||
+		!('expectedActor' in resetInfo) ||
+		typeof resetInfo.expectedActor !== 'string'
+	) {
+		throw new Error('Missing OAuth reset actor')
+	}
+	expect(resetInfo).toMatchObject({
+		ok: false,
+		allowClientReset: true,
+		expectedActor: userId,
+	})
 	const resetVerificationCookie =
 		authorizeInfoResponse.headers.get('Set-Cookie') ?? ''
 	expect(
@@ -2167,7 +2229,10 @@ test("reset client revokes only this user's matching grants and deletes only own
 		authorizeUrl: new URL(exampleOAuthUrl('authorize', mismatchParams)),
 		formData: await new Request('https://example.com', {
 			method: 'POST',
-			body: new URLSearchParams({ decision: 'reset-client' }),
+			body: new URLSearchParams({
+				decision: 'reset-client',
+				expectedActor: resetInfo.expectedActor,
+			}),
 		}).formData(),
 	})
 	expect(rpcReset.status).toBe(200)
@@ -2587,6 +2652,30 @@ test('authorize recovers when a pre-hydration submit clobbers the OAuth query', 
 		ok: false,
 		error: oauthAuthorizeClobberedResubmitMessage,
 	})
+})
+
+test('consent rejects a submission rendered for a different browser account', async () => {
+	const completion = completingWith('https://example.com/callback?code=test')
+	const bindings = createEnv(
+		createHelpers({ completeAuthorization: completion }),
+		await createDatabase('password123'),
+	)
+	const response = await handleAuthorizeRequest(
+		formRequest(
+			{
+				decision: 'approve',
+				expectedActor: testStableUserIdFromEmail('other@example.com'),
+			},
+			{ ...jsonAccept, Cookie: getCookiePair(await sessionCookie()) },
+		),
+		bindings,
+	)
+	expect(response.status).toBe(409)
+	await expect(response.json()).resolves.toMatchObject({
+		ok: false,
+		error: 'Your browser account changed. Reload and review access again.',
+	})
+	expect(completion).not.toHaveBeenCalled()
 })
 
 test('website authorization uses explicit protocol parameters with the original RPC session and cookies', async () => {

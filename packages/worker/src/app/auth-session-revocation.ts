@@ -22,20 +22,27 @@ export function prepareRevokedAuthSessionLookup(
 		.bind(input.personId, input.sessionId)
 }
 
-async function revokeAuthSession(
+export async function revokeAuthSessions(
 	db: D1Database,
-	input: { personId: string; sessionId: string; now?: number },
+	sessions: ReadonlyArray<{ personId: string; sessionId: string }>,
+	now = Date.now(),
 ) {
-	const now = input.now ?? Date.now()
+	if (!sessions.length) return
 	await db.batch([
 		db
 			.prepare('DELETE FROM revoked_auth_sessions WHERE expires_at < ?')
 			.bind(now),
-		db
-			.prepare(
-				'INSERT OR REPLACE INTO revoked_auth_sessions (person_id, session_id, expires_at) VALUES (?, ?, ?)',
-			)
-			.bind(input.personId, input.sessionId, now + rememberedSessionMaxAgeMs),
+		...sessions.map((session) =>
+			db
+				.prepare(
+					'INSERT OR REPLACE INTO revoked_auth_sessions (person_id, session_id, expires_at) VALUES (?, ?, ?)',
+				)
+				.bind(
+					session.personId,
+					session.sessionId,
+					now + rememberedSessionMaxAgeMs,
+				),
+		),
 	])
 }
 
@@ -43,8 +50,7 @@ async function revokeAuthSession(
 export async function revokeRequestAuthSession(request: Request, env: Env) {
 	const parsed = await readParsedAuthSession(request)
 	if (!parsed?.sessionId) return
-	await revokeAuthSession(env.APP_DB, {
-		personId: parsed.session.stableUserId,
-		sessionId: parsed.sessionId,
-	})
+	await revokeAuthSessions(env.APP_DB, [
+		{ personId: parsed.session.stableUserId, sessionId: parsed.sessionId },
+	])
 }

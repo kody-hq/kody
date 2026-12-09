@@ -4,6 +4,7 @@ import {
 } from '#worker/guest/guest-accounts.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { jsonResponse } from '#worker/json-response.ts'
+import { describeOAuthClientForConsent } from '#worker/oauth-client-identity.ts'
 import { scheduleUserCreatedEvent } from '#worker/identity/schedule-user-lifecycle-event.ts'
 import {
 	type AuthRequest,
@@ -24,6 +25,7 @@ import {
 	setAuthSessionSecret,
 } from '#app/auth-session.ts'
 import { readLiveAuthSession } from '#app/request-auth-cache.ts'
+import { browserAccountSwitchingEnabled } from '#app/browser-account-switch.ts'
 import {
 	createVerifySessionCookie,
 	setVerifySessionSecret,
@@ -1087,11 +1089,15 @@ export async function loadOAuthAuthorizeData(
 				resolution.error ?? 'Unable to parse OAuth request.',
 				authorizeUrl,
 			)
+		const expectedActor = allowClientReset
+			? (await resolveAuthorizeSession(request, env)).stableUserId
+			: null
 		return {
 			data: {
 				ok: false,
 				error: resolution.error ?? 'Unable to parse OAuth request.',
 				allowClientReset,
+				...(expectedActor ? { expectedActor } : {}),
 				...(resolution.clientFailure
 					? { clientFailure: resolution.clientFailure }
 					: {}),
@@ -1206,7 +1212,11 @@ export async function loadOAuthAuthorizeData(
 			ok: true,
 			client: {
 				id: client.clientId,
-				name: client.clientName ?? client.clientId,
+				...describeOAuthClientForConsent({
+					clientId: client.clientId,
+					clientName: client.clientName,
+					origin: authorizeUrl.origin,
+				}),
 			},
 			scopes: resolvedScopes,
 			emailVerified,
@@ -1214,6 +1224,7 @@ export async function loadOAuthAuthorizeData(
 			orgs,
 			selectedOrgSlug,
 			requiredOrgSlug,
+			expectedActor: authorizeSession.stableUserId ?? '',
 		},
 		setCookies: [...clearResetVerificationCookie, sessionSetCookie],
 	}
@@ -1230,6 +1241,9 @@ export async function handleAuthorizeInfo(
 				ok: false,
 				error: data.error,
 				allowClientReset: data.allowClientReset,
+				...(data.expectedActor !== undefined
+					? { expectedActor: data.expectedActor }
+					: {}),
 				...(data.clientFailure ? { clientFailure: data.clientFailure } : {}),
 			},
 			{
@@ -1815,6 +1829,21 @@ export async function decideOAuthAuthorization({
 	}
 
 	if (!formData) return decisionError('Invalid form data')
+	const authorizeSession = await resolveAuthorizeSession(request, env)
+	const expectedActor = formData.get('expectedActor')
+	if (
+		(expectedActor !== null ||
+			(/(?:^|;\s*)(?:__Host-)?kody_accounts=/.test(
+				request.headers.get('Cookie') ?? '',
+			) &&
+				(await browserAccountSwitchingEnabled(env)))) &&
+		expectedActor !== (authorizeSession.stableUserId ?? '')
+	) {
+		return decisionError(
+			'Your browser account changed. Reload and review access again.',
+			409,
+		)
+	}
 
 	if (
 		isOAuthAuthorizeClobberedResubmit({
@@ -1894,7 +1923,6 @@ export async function decideOAuthAuthorization({
 	const email = String(formData.get('email') ?? '').trim()
 	const password = String(formData.get('password') ?? '')
 	const normalizedEmail = email.toLowerCase()
-	const authorizeSession = await resolveAuthorizeSession(request, env)
 	let setCookie = authorizeSession.setCookie
 	const sessionEmail = oidcGate.treatAsSignedOut ? null : authorizeSession.email
 	const session = oidcGate.treatAsSignedOut ? null : authorizeSession.session

@@ -40,6 +40,10 @@ export type AuthSessionResult = {
 const secureAuthSessionCookieName = '__Host-kody_session'
 const insecureAuthSessionCookieName = 'kody_session'
 
+export function getAuthSessionCookieName(secure: boolean) {
+	return secure ? secureAuthSessionCookieName : insecureAuthSessionCookieName
+}
+
 const session = isolateState(() => ({
 	secureCookie: null as ReturnType<typeof createCookie> | null,
 	insecureCookie: null as ReturnType<typeof createCookie> | null,
@@ -99,13 +103,15 @@ function createAuthSessionId() {
  * renewal, below) shares.
  * Permanent: stored data or clients from before this change still exist.
  */
-function getStoredAuthSessionId(session: StoredAuthSession) {
+export function getStoredAuthSessionId(session: StoredAuthSession) {
 	if (session.sid) return session.sid
 	if (typeof session.issuedAt === 'number') return `legacy-${session.issuedAt}`
 	return null
 }
 
-function isStoredAuthSession(value: unknown): value is StoredAuthSession {
+export function isStoredAuthSession(
+	value: unknown,
+): value is StoredAuthSession {
 	if (!value || typeof value !== 'object') return false
 	const record = value as Record<string, unknown>
 	return (
@@ -265,6 +271,21 @@ export async function destroyAuthCookie(secure: boolean) {
 	})
 }
 
+export async function restoreAuthCookie(
+	session: AuthSession & { issuedAt: number; sessionId: string },
+	secure: boolean,
+	now = Date.now(),
+) {
+	const maxAge = Math.floor((getAuthSessionExpiresAtMs(session) - now) / 1000)
+	if (maxAge <= 0) return destroyAuthCookie(secure)
+	return getSessionCookie(secure).serialize(
+		JSON.stringify(
+			createStoredAuthSession(session, session.issuedAt, session.sessionId),
+		),
+		{ secure, maxAge },
+	)
+}
+
 export type ParsedAuthSession = {
 	session: AuthSession
 	issuedAt: number | undefined
@@ -296,7 +317,9 @@ export async function readParsedAuthSession(
 		const session = normalizeAuthSession(parsed)
 		const sessionId = getStoredAuthSessionId(parsed)
 		const setCookie =
-			sessionId && shouldRenewRememberedSession(parsed, now)
+			sessionId &&
+			!/(?:^|;\s*)(?:__Host-)?kody_add_account=/.test(cookieHeader) &&
+			shouldRenewRememberedSession(parsed, now)
 				? await createAuthCookie(
 						session,
 						isSecureRequest(request),
