@@ -778,14 +778,39 @@ test('the context clone token goes in git config env, never argv or the URL', ()
 	assert.equal(env.GIT_TERMINAL_PROMPT, '0')
 })
 
-test('dev check with offline and local build uses the frozen builder without fetching', async (t) => {
+test('dev check with offline and local build typechecks ESM callables with the frozen builder without fetching', async (t) => {
 	const { dir } = repo({
 		'package.json': JSON.stringify({
 			name: '@test/offline',
+			type: 'module',
 			exports: { '.': './index.ts' },
-			kody: { id: 'offline', description: 'Offline check fixture' },
+			kody: {
+				id: 'offline',
+				description: 'Offline check fixture',
+				jobs: {
+					tick: {
+						entry: './job.ts',
+						schedule: { type: 'interval', every: '1h' },
+					},
+				},
+				subscriptions: {
+					'email.message.received': { handler: './handler.ts' },
+				},
+			},
+		}),
+		'tsconfig.json': JSON.stringify({
+			compilerOptions: {
+				module: 'nodenext',
+				moduleResolution: 'nodenext',
+				allowImportingTsExtensions: true,
+				noEmit: true,
+				strict: true,
+			},
 		}),
 		'index.ts': 'export default function run() { return 1 }',
+		'job.ts': "import run from './index.ts'\nexport default async () => run()",
+		'handler.ts':
+			"import run from './index.ts'\nexport default async () => run()",
 		'README.md': '# Offline check fixture',
 		'AGENTS.md': '# Offline check fixture',
 	})
@@ -822,7 +847,7 @@ test('dev check with offline and local build uses the frozen builder without fet
 		localBuild: { apiUrl: 'https://kody.test' },
 	})
 	assert.equal(code, 0, stdout)
-	assert.match(stdout, /local publish build.*2 targets/)
+	assert.match(stdout, /local publish build.*4 targets/)
 	assert.match(
 		String(notice.mock.calls[0]?.arguments[0]),
 		/Using the embedded v3 publish builder/,
