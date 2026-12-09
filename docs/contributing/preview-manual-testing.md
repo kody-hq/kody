@@ -100,10 +100,11 @@ A requested preview gets `kody-pr-<n>` plus `kody-pr-<n>-platform`, `-runtime`,
 login; the workflow comments the URL. Resource names and cleanup:
 [preview deploys](./setup/preview-deploys.md).
 
-`/health` `commitSha` is the run's `github.sha`, which on `pull_request` is the
-merge commit, not `headRefOid`. With no per-PR GitHub Environment, the script is
-ready when `commitSha` equals the PR head (or `--sha`) **or** is a merge commit
-with the head as a parent.
+`/health` `commitSha` is the deployed commit. For a `pull_request` run, it is
+the PR merge commit (`github.sha`). For a manual dispatch targeting a PR, it is
+the PR head, even if the workflow was dispatched from `main`. With no per-PR
+GitHub Environment, the script accepts the PR head (or `--sha`) or a merge
+commit with that head as a parent.
 
 ## DR backup control plane
 
@@ -230,12 +231,12 @@ Never send real provider credentials.
 ## Authorization checks
 
 Preview is advised for owner and member permission fixes (no production test
-accounts or post-deploy check). For that test, request a preview with
-`preview-seed:team-org`, sign in as the seed (Owner of `preview-team`), create
-the resource there, grant the member Use and confirm the write is refused, then
-grant Write and confirm it succeeds. Record commands and results on the PR.
-Fixes touching migrations or existing grant data also get a read-only production
-data check after deploy.
+accounts or post-deploy check). For that test, add `preview-seed:team-org` and
+request the preview separately with the `preview` label or a manual dispatch.
+Sign in as the seed (Owner of `preview-team`), create the resource there, grant
+the member Use and confirm the write is refused, then grant Write and confirm it
+succeeds. Record commands and results on the PR. Fixes touching migrations or
+existing grant data also get a read-only production data check after deploy.
 
 ## Logged-in data and UI pass
 
