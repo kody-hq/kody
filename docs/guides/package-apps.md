@@ -538,8 +538,11 @@ accepted on mock).
 
 **`package.json#kody.dev`** (ignored by publish): `prebuild` runs from the
 package root before each serve rebuild with `KODY_DEV=1`, never for
-`kody dev check` or publish, so commit generated files exports import. `ignore`
-lists path prefixes the watcher skips.
+`kody dev check` or publish, so commit generated files exports import. Hosted
+builds for a declared build step are planned
+([ADR 0098](../contributing/decisions/0098-kody-hosted-build-boxes.md)) and not
+available yet, so commit generated files for now. `ignore` lists path prefixes
+the watcher skips.
 
 ```json
 {
