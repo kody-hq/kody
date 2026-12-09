@@ -1,7 +1,9 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
-import type { McpUserContext } from '@kody-internal/shared/chat.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
-import { viewerCanReadSavedPackage } from '#app/package-viewer-access.ts'
+import {
+	viewerCanReadPrivatePlainRepos,
+	viewerCanReadSavedPackage,
+} from '#app/package-viewer-access.ts'
 import {
 	identityIconNotFound,
 	ownerIdentityIconCacheControl,
@@ -19,27 +21,9 @@ import {
 } from '#worker/repo/entity-sources.ts'
 import { identityIconCommitForSource } from '#worker/repo/identity-icon.ts'
 import { getUserRepoByName } from '#worker/repo/user-repos.ts'
-import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
 function isGuestVisiblePackage(pkg: { hidden: boolean; isPrivate: boolean }) {
 	return !pkg.hidden && !pkg.isPrivate
-}
-
-async function viewerCanAccessPlainRepo(input: {
-	env: Env
-	viewer: McpUserContext | null
-	ownerUserId: string
-	isPrivate: boolean
-}) {
-	if (!input.isPrivate) return true
-	if (!input.viewer) return false
-	const membership = await input.env.APP_DB.prepare(
-		`SELECT 1 AS ok FROM org_memberships
-		 WHERE org_id = ? AND user_id = ?${andLiveDeletedAtSql()}`,
-	)
-		.bind(input.ownerUserId, input.viewer.userId)
-		.first<{ ok: number }>()
-	return membership != null
 }
 
 export function createCommunityPackageIconHandler(env: Env) {
@@ -166,7 +150,8 @@ async function servePackageIdentityIcon(input: {
 
 /**
  * Same URL shape as packages (`/@owner/leaf/icon/:commit`). Access mirrors
- * loadPlainRepoPage: public repos for anyone, private for org members.
+ * loadPlainRepoPage: public repos for anyone, private ones need org-wide
+ * `package:read` in the owning org.
  */
 async function servePlainRepoIdentityIcon(input: {
 	env: Env
@@ -192,13 +177,16 @@ async function servePlainRepoIdentityIcon(input: {
 	if (!repo) return identityIconNotFound()
 
 	const viewer = input.user?.mcpUser ?? null
-	const canAccess = await viewerCanAccessPlainRepo({
-		env: input.env,
-		viewer,
-		ownerUserId: identity.ownerId,
-		isPrivate: repo.isPrivate,
-	})
-	if (!canAccess) return identityIconNotFound()
+	if (
+		repo.isPrivate &&
+		!(await viewerCanReadPrivatePlainRepos({
+			env: input.env,
+			viewer,
+			ownerId: identity.ownerId,
+		}))
+	) {
+		return identityIconNotFound()
+	}
 
 	const source = await getEntitySourceByEntity(input.env.APP_DB, {
 		userId: identity.ownerId,
