@@ -1,7 +1,9 @@
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
 import { setupServedPackageApp } from '#worker/test-support/served-package-app.ts'
 import { packageAppDispatchTimingHeader } from './package-app-diagnostics.ts'
+import { endPackageAppVisit } from './package-app-visit-ticket.ts'
 
 /**
  * `kody.appRateLimit`, `kody.appSpendGet` and `kody.appPublisherGet` are
@@ -21,6 +23,37 @@ export default {
 		return Response.json(out)
 	},
 }`
+
+test('imported waitUntil keeps a completed response visit live until its work settles', async () => {
+	const t = await setupServedPackageApp({
+		appSource: `import { waitUntil } from 'cloudflare:workers'
+			export default {
+				fetch() {
+					waitUntil(new Promise(resolve => setTimeout(resolve, 2000)))
+					return new Response(null, { status: 204 })
+				},
+			}`,
+	})
+	let nonce: string | null = null
+	const response = await t.fetchApp({
+		visitor: null,
+		onVisit: (value) => {
+			nonce = value
+		},
+	})
+	expect(response.status).toBe(204)
+	expect(nonce).not.toBeNull()
+	await endPackageAppVisit(env.APP_DB, nonce)
+	await new Promise((resolve) => setTimeout(resolve, 500))
+	const findVisit = () =>
+		env.APP_DB.prepare(
+			'SELECT work_pending, response_done FROM package_app_visits WHERE nonce = ?',
+		)
+			.bind(nonce)
+			.first()
+	expect(await findVisit()).toEqual({ work_pending: 1, response_done: 1 })
+	await expect.poll(findVisit, { timeout: 5000 }).toBeNull()
+})
 
 test('a served app cannot invoke an unknown capability even if it declares the name', async () => {
 	const t = await setupServedPackageApp({
