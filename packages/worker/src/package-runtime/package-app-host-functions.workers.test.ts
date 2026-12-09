@@ -27,9 +27,14 @@ export default {
 test('imported waitUntil keeps a completed response visit live until its work settles', async () => {
 	const t = await setupServedPackageApp({
 		appSource: `import { waitUntil } from 'cloudflare:workers'
+			const work = Promise.withResolvers()
 			export default {
-				fetch() {
-					waitUntil(new Promise(resolve => setTimeout(resolve, 2000)))
+				fetch(request) {
+					if (request.headers.has('x-test-release-work')) {
+						work.resolve()
+					} else {
+						waitUntil(work.promise)
+					}
 					return new Response(null, { status: 204 })
 				},
 			}`,
@@ -44,14 +49,20 @@ test('imported waitUntil keeps a completed response visit live until its work se
 	expect(response.status).toBe(204)
 	expect(nonce).not.toBeNull()
 	await endPackageAppVisit(env.APP_DB, nonce)
-	await new Promise((resolve) => setTimeout(resolve, 500))
 	const findVisit = () =>
 		env.APP_DB.prepare(
 			'SELECT work_pending, response_done FROM package_app_visits WHERE nonce = ?',
 		)
 			.bind(nonce)
 			.first()
-	expect(await findVisit()).toEqual({ work_pending: 1, response_done: 1 })
+	try {
+		await expect.poll(findVisit).toEqual({ work_pending: 1, response_done: 1 })
+	} finally {
+		await t.fetchApp({
+			visitor: null,
+			inboundHeaders: { 'x-test-release-work': '1' },
+		})
+	}
 	await expect.poll(findVisit, { timeout: 5000 }).toBeNull()
 })
 
