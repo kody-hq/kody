@@ -1,3 +1,4 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { compareRequestedAndGrantedScopes } from '#worker/integrations/granted-scopes.ts'
 import { recordRecapEvent } from '#worker/usage/record-recap-event.ts'
 import { base64ToBytes } from '@kody-internal/shared/base64.ts'
@@ -1029,7 +1030,7 @@ export async function rotateOauthAppClientCredentials(input: {
 		slug,
 	})
 	if (!existing) {
-		throw new Error(`OAuth app "${slug}" was not found for this user.`)
+		throw new McpCallerError(`OAuth app "${slug}" was not found for this user.`)
 	}
 
 	const conflicting = await findOauthAppByClientCredentials({
@@ -1061,6 +1062,7 @@ export async function rotateOauthAppClientCredentials(input: {
 		slug,
 	})
 	if (!app) {
+		// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- reads back a row this request just wrote, so a miss is a server failure
 		throw new Error(`OAuth app "${slug}" was not found after rotation.`)
 	}
 	return app
@@ -1748,14 +1750,14 @@ export async function lockIntegrationToPackage(input: {
 		name,
 	})
 	if (!existing || !isLocallyManagedIntegration(existing)) {
-		throw new Error(`Integration "${input.name}" was not found.`)
+		throw new McpCallerError(`Integration "${input.name}" was not found.`)
 	}
 	const savedPackage = await getSavedPackageById(input.env.APP_DB, {
 		userId: input.userId,
 		packageId,
 	})
 	if (!savedPackage) {
-		throw new Error('Saved package not found for this user.')
+		throw new McpCallerError('Saved package not found for this user.')
 	}
 	const plan = planPackageLock({
 		usageMode: existing.connection.usageMode,

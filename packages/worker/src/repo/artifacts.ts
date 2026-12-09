@@ -273,6 +273,7 @@ async function getNativeRepoOrThrow(native: Artifacts, name: string) {
 	} catch (error) {
 		const code = artifactsBindingErrorCode(error)
 		if (code === 'NOT_FOUND') {
+			// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the id comes from a stored row, not from the caller
 			throw new Error(`Artifacts repo "${name}" was not found.`, {
 				cause: error,
 			})

@@ -1,3 +1,4 @@
+import { isMcpCallerError } from '#mcp/caller-error.ts'
 import {
 	env,
 	applyD1Migrations,
@@ -178,6 +179,17 @@ test('comment commands persist independently from content revisions and an inval
 			}),
 		).rejects.toThrow('changed')
 	})
+	const unknownThread = await f.room
+		.comment(f.request, f.fileId, {
+			kind: 'resolve',
+			operationId: crypto.randomUUID(),
+			threadId: crypto.randomUUID(),
+			expectedVersion: 1,
+			resolved: true,
+		})
+		.catch((error: unknown) => error)
+	expect(isMcpCallerError(unknownThread)).toBe(true)
+	expect((unknownThread as Error).message).toBe('Discussion not found.')
 	expect((await f.room.read(f.request, f.fileId)).content).toBe('Hello team')
 })
 test('room bindings cannot be reused for another file or org', async () => {

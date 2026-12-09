@@ -1,3 +1,4 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
 import { cancelWorkflowRunForUser } from '#worker/package-runtime/package-workflows.ts'
@@ -29,7 +30,7 @@ export async function cancelAccountWorkflowRun(input: {
 
 	switch (result.outcome) {
 		case 'not_found':
-			throw new Error(
+			throw new McpCallerError(
 				`Workflow run "${id}" was not found for the current user.`,
 			)
 		case 'already_terminal':

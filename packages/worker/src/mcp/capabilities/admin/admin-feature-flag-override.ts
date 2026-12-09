@@ -129,6 +129,7 @@ export const adminFeatureFlagOverrideCapability = defineDomainCapability(
 					const flags = await listFeatureFlagsForAdmin(ctx.env.APP_DB)
 					const flag = flags.find((entry) => entry.key === key)
 					if (!flag) {
+						// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- reads back a row this request just wrote, so a miss is a server failure
 						throw new Error(`Feature flag "${key}" was not found after update.`)
 					}
 					return { flag, cleared: clear }

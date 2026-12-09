@@ -4,7 +4,9 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import type * as MemoryService from '#mcp/memory/service.ts'
 import { expect, test, vi } from 'vitest'
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { toApiError } from '#worker/open-api/errors.ts'
 const mockModule = vi.hoisted(() => ({
 	deleteMemory: vi.fn(),
 	getMemory: vi.fn(),
@@ -218,4 +220,24 @@ test('memory capabilities support a verify-first mutation workflow', async () =>
 			status: 'deleted',
 		},
 	})
+})
+
+test('metaMemoryDelete with an unknown memory id is a caller not-found', async () => {
+	mockModule.getMemory.mockResolvedValueOnce(null)
+	mockModule.deleteMemory.mockClear()
+	const missing = await metaMemoryDeleteCapability
+		.handler(
+			{ memory_id: 'missing-memory', verified_by_agent: true },
+			createSignedInCapabilityContext(),
+		)
+		.catch((error: unknown) => error)
+	expect(missing).toBeInstanceOf(McpCallerError)
+	expect(toApiError(missing)).toMatchObject({
+		status: 404,
+		code: 'not_found',
+		message: expect.stringContaining(
+			'Memory "missing-memory" was not found in mutable memory storage for this signed-in user.',
+		),
+	})
+	expect(mockModule.deleteMemory).not.toHaveBeenCalled()
 })

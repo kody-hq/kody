@@ -1,3 +1,4 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type {
@@ -347,7 +348,7 @@ export async function createCapabilityProxyPackageHostTools(input: {
 				packageId: authorized.packageId,
 			})
 			if (!savedPackage) {
-				throw new Error(
+				throw new McpCallerError(
 					`events.dispatch cannot emit as package "${authorized.packageId}": the package was not found.`,
 				)
 			}

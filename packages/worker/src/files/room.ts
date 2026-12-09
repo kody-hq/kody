@@ -1,3 +1,4 @@
+import { isMcpCallerError, McpCallerError } from '#mcp/caller-error.ts'
 import { reportConsumerWarning } from '#worker/outbound/consumer-errors.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { allStorageRows } from './storage-pages.ts'
@@ -104,11 +105,16 @@ export class FileRoom extends DurableObject<Env> {
 					ok: false as const,
 					message:
 						error instanceof Error ? error.message : 'File operation failed.',
+					caller: isMcpCallerError(error),
 				}
 			}
 		})
 		return result.then((result) => {
-			if (!result.ok) throw new Error(result.message)
+			if (!result.ok) {
+				throw result.caller
+					? new McpCallerError(result.message)
+					: new Error(result.message)
+			}
 			return result.value
 		})
 	}
@@ -120,7 +126,8 @@ export class FileRoom extends DurableObject<Env> {
 				{ label: 'store.metadata', timeoutMs: outboundTimeoutMs.durableObject },
 				() => store.metadata(request.org.id, fileId),
 			)
-		if (!file?.revisionId || file.trashedAt) throw new Error('File not found.')
+		if (!file?.revisionId || file.trashedAt)
+			throw new McpCallerError('File not found.')
 		let state = await this.ctx.storage.get<RoomState>('room')
 		if (state && (state.ownerId !== request.org.id || state.fileId !== fileId))
 			throw new Error('File room scope mismatch.')
@@ -959,7 +966,7 @@ export class FileRoom extends DurableObject<Env> {
 				},
 				() => fileStoreRpc(this.env, ownerId).metadata(ownerId, fileId),
 			)
-			if (!file || file.trashedAt) throw new Error('File not found.')
+			if (!file || file.trashedAt) throw new McpCallerError('File not found.')
 			return { ...this.metadata(file, state), content: this.content(state) }
 		})
 	}
@@ -1053,7 +1060,7 @@ export class FileRoom extends DurableObject<Env> {
 					: message.type === 'comment'
 						? message.command.operationId
 						: undefined
-			if (!state) throw new Error('File not found.')
+			if (!state) throw new McpCallerError('File not found.')
 			const pass = createAccessPass()
 			const { access } = await this.sessionAccess(
 				attachment,

@@ -353,6 +353,7 @@ async function checkSource(input: {
 					commit: head.commit,
 				})
 			: null
+	// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- internal maintenance path with no caller to blame
 	if (!savedPackage) throw new Error('Reconcile package was not found.')
 	const outcome = await dispatchReconciledPushPublish({
 		env,

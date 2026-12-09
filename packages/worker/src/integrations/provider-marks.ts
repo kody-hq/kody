@@ -1,3 +1,4 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { toHex } from '@kody-internal/shared/hex.ts'
 import { canonicalIntegrationName } from '#mcp/capabilities/integrations/integration-shared.ts'
 import { routes } from '#universal/routes.ts'
@@ -428,7 +429,7 @@ export async function setPlatformProviderMarkLogo(input: {
 		slug: input.slug,
 	})
 	if (!mark) {
-		throw new Error(`Provider mark "${input.slug}" was not found.`)
+		throw new McpCallerError(`Provider mark "${input.slug}" was not found.`)
 	}
 	const previousKey = mark.logoKey
 	let nextKey: string | null = null

@@ -1,3 +1,4 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
 import {
 	IllegalStateTransitionError,
 	sqlSourcesOf,
@@ -264,7 +265,7 @@ export async function addTeamMember(input: {
 		)
 		.bind(input.teamId, input.orgId)
 		.first<{ id: string }>()
-	if (!team) throw new Error('Team was not found in this org.')
+	if (!team) throw new McpCallerError('Team was not found in this org.')
 	const alreadyLive = await input.db
 		.prepare(
 			`SELECT 1 AS ok FROM team_members
@@ -318,7 +319,7 @@ export async function removeTeamMember(input: {
 		)
 		.bind(input.teamId, input.orgId)
 		.first<{ id: string }>()
-	if (!team) throw new Error('Team was not found in this org.')
+	if (!team) throw new McpCallerError('Team was not found in this org.')
 	const liveMember = await input.db
 		.prepare(
 			`SELECT 1 AS ok FROM team_members
@@ -369,7 +370,7 @@ export async function deleteTeam(input: {
 		)
 		.bind(input.teamId, input.orgId)
 		.first<{ id: string; slug: string }>()
-	if (!team) throw new Error('Team was not found in this org.')
+	if (!team) throw new McpCallerError('Team was not found in this org.')
 	const seats = await input.db
 		.prepare(
 			`SELECT user_id FROM team_members
@@ -615,7 +616,7 @@ export async function softDeleteGrant(input: {
 			subject_type: string
 			subject_id: string
 		}>()
-	if (!existing) throw new Error('Grant was not found in this org.')
+	if (!existing) throw new McpCallerError('Grant was not found in this org.')
 	await runAccessBatchWithAudit({
 		db: input.db,
 		audit: input.audit,

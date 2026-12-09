@@ -4407,6 +4407,7 @@ async function resolvePersistablePackageSource(input: {
 	}
 	const source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
 	if (!source || source.user_id !== input.userId) {
+		// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the id comes from a stored row, not from the caller
 		throw new Error(`Saved package source "${input.sourceId}" was not found.`)
 	}
 	return toServingSourceView(source)

@@ -71,6 +71,7 @@ export async function loadManifestsForSavedPackages(input: {
 	return await mapSettledInChunks(input.savedPackages, async (savedPackage) => {
 		const source = sourcesById.get(savedPackage.sourceId)
 		if (!source) {
+			// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the id comes from a stored row, not from the caller
 			throw new Error(
 				`Saved package source "${savedPackage.sourceId}" was not found.`,
 			)

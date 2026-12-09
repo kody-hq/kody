@@ -264,6 +264,7 @@ export const repoPublishSessionCapability = defineDomainCapability(
 					packageId: result.packageId,
 				})
 				if (!savedPackage) {
+					// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- reads back a row this request just wrote, so a miss is a server failure
 					throw new Error('Protected package was not found.')
 				}
 				const request = await openPackageMergeRequest({
