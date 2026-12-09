@@ -32,6 +32,7 @@ import {
 	createFileBackend,
 	fileStorePath,
 	saveCredentials,
+	saveInteractiveLogin,
 	type StoredCredentials,
 } from '../src/store.js'
 
@@ -86,6 +87,33 @@ function sampleLoginCredentials(
 		...overrides,
 	}
 }
+
+test('account use changes the default while --account only selects one command', async () => {
+	await withTempKodyHome(async () => {
+		const apiUrl = 'https://api.kody.codes'
+		const first = { id: 'a'.repeat(64), username: 'first' }
+		const second = { id: 'b'.repeat(64), username: 'second' }
+		for (const identity of [first, second]) {
+			saveInteractiveLogin(sampleLoginCredentials({ org: identity.username }), {
+				apiUrl,
+				identity,
+			})
+		}
+		const run = async (...args: Array<string>) => {
+			let output = ''
+			assert.equal(
+				await runCli(args, { stdout: (value) => (output += value) }),
+				0,
+			)
+			return output
+		}
+		assert.match(await run('account', 'list'), /\* second/)
+		await run('account', 'use', 'first')
+		assert.match(await run('org', 'list', '--account', 'second'), /second/)
+		assert.match(await run('org', 'list'), /first/)
+		assert.match(await run('account', 'list'), /\* first/)
+	})
+})
 
 test('resolveCommand maps subcommands and flags', () => {
 	assert.equal(resolveCommand(['search', 'what can you do']).command, 'search')

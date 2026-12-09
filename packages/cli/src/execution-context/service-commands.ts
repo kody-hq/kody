@@ -173,6 +173,7 @@ export function forgetGoneContextsNamed(
 	input: {
 		name: string
 		orgSlug: string | null
+		credentialAccount?: string
 		keep: string
 		live: ReadonlyMap<string, string> | null
 	},
@@ -182,7 +183,10 @@ export function forgetGoneContextsNamed(
 		if (ecid === input.keep) continue
 		const stored = readStoredContext(env.apiUrl, ecid)
 		const marked = isContextGoneForGood(env.apiUrl, ecid)
-		const sameOrg = stored?.orgSlug === input.orgSlug
+		const sameOrg =
+			stored?.orgSlug === input.orgSlug &&
+			(stored.credentialAccount ?? 'legacy') ===
+				(input.credentialAccount ?? 'legacy')
 		const liveName = sameOrg ? input.live?.get(ecid) : undefined
 		if (stored && liveName !== undefined && !marked) {
 			renameStoredContext(env.apiUrl, ecid, liveName)

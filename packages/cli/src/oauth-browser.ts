@@ -53,6 +53,7 @@ export async function buildCliAuthorizationUrl(input: {
 	codeChallenge: string
 	org?: string
 	scope?: string
+	forceLogin?: boolean
 }): Promise<URL> {
 	if (!input.authorizationServer.authorization_endpoint) {
 		throw new Error('OAuth authorization server has no authorization_endpoint.')
@@ -69,6 +70,7 @@ export async function buildCliAuthorizationUrl(input: {
 	url.searchParams.set('code_challenge_method', 'S256')
 	url.searchParams.set('state', input.state)
 	url.searchParams.set('resource', input.mcpUrl)
+	if (input.forceLogin) url.searchParams.set('prompt', 'login')
 	if (input.org !== undefined) {
 		url.searchParams.set('org', orgSlugFromFlag(input.org))
 	}

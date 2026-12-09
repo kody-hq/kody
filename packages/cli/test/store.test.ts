@@ -17,6 +17,10 @@ import {
 	parseCredentials,
 	saveCredentials,
 	loadCredentials,
+	listStoredAccounts,
+	legacyCredentialAccount,
+	saveInteractiveLogin,
+	withCredentialAccount,
 	deleteCredentials,
 	resolveBackend,
 	secretServiceKeyringOptions,
@@ -36,6 +40,51 @@ const sample: StoredCredentials = {
 	expiresAt: Date.now() + 60_000,
 	scope: 'profile email',
 }
+
+test('migrates v1 and v2 logins without overwriting colliding orgs or the old runner slot', () => {
+	const alice = { id: 'a'.repeat(64), username: 'first' }
+	const bob = { id: 'b'.repeat(64), username: 'second' }
+	const input = { apiUrl: 'https://api.kody.codes' }
+	for (const version of [1, 2]) {
+		const old = { ...sample, org: 'shared' }
+		const backend = memoryKeyring(version === 1 ? JSON.stringify(old) : null)
+		if (version === 2) saveCredentials(old, backend)
+		saveInteractiveLogin(
+			{ ...old, accessToken: 'access-2' },
+			{
+				...input,
+				backend,
+				identity: bob,
+				legacyIdentity: alice,
+				requireNewAccount: true,
+			},
+		)
+		const rows = listStoredAccounts(sample.mcpUrl, backend)
+		assert.equal(rows.length, 2)
+		assert.equal(rows.find(({ active }) => active)?.key, bob.id)
+		const local = () =>
+			loadCredentials(sample.mcpUrl, backend, undefined, { org: 'shared' })
+		assert.equal(local()?.accessToken, 'access-2')
+		assert.equal(
+			withCredentialAccount(legacyCredentialAccount, local)?.accessToken,
+			'access-1',
+		)
+		assert.throws(
+			() =>
+				withCredentialAccount(bob.id, () =>
+					saveInteractiveLogin(old, {
+						...input,
+						backend,
+						identity: alice,
+						legacyIdentity: alice,
+					}),
+				),
+			/different account/,
+		)
+		assert.equal(deleteCredentials(sample.mcpUrl, backend).deleted, true)
+		assert.equal(local()?.accessToken, 'access-1')
+	}
+})
 
 function memoryKeyring(initial: string | null = null): SecretBackend & {
 	value: string | null

@@ -102,6 +102,7 @@ import {
 	loadContext,
 	fileWrappingKey,
 	readStoredContext,
+	type StoredContext,
 	resolveWrappingKey,
 	saveContext,
 	wrappingKeyForStoredContext,
@@ -168,6 +169,8 @@ export type ExecutionContextCommandInput = {
 	apiUrl: string
 	org?: string
 	token: () => Promise<string>
+	registrationAccount?: () => string
+	runnerToken?: (context: StoredContext) => Promise<string>
 	clientVersion: string
 	write: (text: string) => void
 	fetchFn?: typeof fetch
@@ -382,6 +385,7 @@ async function runCommand(
 		const { publicKeyJwk, privateKeyJwk } = await generateContextKey()
 		const privateKey = await importContextKey(privateKeyJwk)
 		const thumbprint = await ed25519JwkThumbprint(publicKeyJwk)
+		const credentialAccount = input.registrationAccount?.()
 		const registered = await registerContext({
 			...base,
 			token: await input.token(),
@@ -400,6 +404,7 @@ async function runCommand(
 					name: registered.name,
 					apiUrl: input.apiUrl,
 					orgSlug: registered.owner.orgSlug,
+					...(credentialAccount ? { credentialAccount } : {}),
 					publicKeyJwk,
 				},
 				privateJwk: privateKeyJwk,
@@ -438,6 +443,7 @@ async function runCommand(
 		for (const gone of forgetGoneContextsNamed(serviceEnv, {
 			name: registered.name,
 			orgSlug: registered.owner.orgSlug,
+			credentialAccount,
 			keep: registered.ecid,
 			live,
 		})) {
@@ -972,7 +978,7 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 					apiUrl: input.apiUrl,
 					ecid: context.ecid,
 					privateKey,
-					token: await input.token(),
+					token: await (input.runnerToken?.(context) ?? input.token()),
 					org: context.orgSlug,
 					...(input.fetchFn ? { fetchFn: input.fetchFn } : {}),
 				})
