@@ -1,5 +1,4 @@
 export const previewUrlMarker = '<!-- kody-preview-url -->'
-export const previewAdviceMarker = '<!-- kody-preview-advice -->'
 export const previewIdleMs = 7 * 24 * 60 * 60 * 1000
 
 type Comment = {
