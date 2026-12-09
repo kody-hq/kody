@@ -109,17 +109,17 @@ async function signedInLanding(
 function pagePath(
 	path: '/login' | '/verify',
 	redirectTo: string | null,
-	error: AuthFormError,
+	error?: AuthFormError,
 	adding = false,
 	reauthIndex?: string | null,
 ) {
 	const params = new URLSearchParams()
 	if (redirectTo) params.set('redirectTo', redirectTo)
-	params.set('formError', error)
+	if (error) params.set('formError', error)
 	if (adding) params.set('intent', 'add-account')
 	if (adding && reauthIndex && /^\d+$/.test(reauthIndex))
 		params.set('index', reauthIndex)
-	return `${path}?${params.toString()}`
+	return params.size ? `${path}?${params}` : path
 }
 
 function errorForStatus(status: number, error: unknown): AuthFormError {
@@ -170,6 +170,7 @@ export async function loginDocumentPost({ request }: { request: Request }) {
 	}
 	const env = getStartRequestEnv()
 	const adding = url.searchParams.get('intent') === 'add-account'
+	const reauthIndex = url.searchParams.get('index')
 	setAuthSessionSecret(env.COOKIE_SECRET)
 	const result = await authenticateWebsite({
 		env,
@@ -193,6 +194,7 @@ export async function loginDocumentPost({ request }: { request: Request }) {
 				redirectTo,
 				errorForStatus(result.status, data.error),
 				adding,
+				reauthIndex,
 			),
 			cookies,
 		)
@@ -208,7 +210,7 @@ export async function loginDocumentPost({ request }: { request: Request }) {
 	if (data.requiresTwoFactor === true) {
 		return seeOther(
 			adding
-				? `/verify?intent=add-account${redirectTo ? `&redirectTo=${encodeURIComponent(redirectTo)}` : ''}`
+				? pagePath('/verify', redirectTo, undefined, true, reauthIndex)
 				: redirectTo
 					? `/verify?redirectTo=${encodeURIComponent(redirectTo)}`
 					: '/verify',
