@@ -1,5 +1,5 @@
 import { applyD1Migrations, type D1Migration } from 'cloudflare:test'
-import { ensurePackageAppLastOpenedTestSchema } from '#worker/test-support/package-app-last-opened-test-schema.ts'
+import { ensurePackageAppVisitTestSchema } from '#worker/test-support/package-app-visit-test-schema.ts'
 import { env } from 'cloudflare:workers'
 import { createPackageAppSessionCookie } from '#app/package-app-session.ts'
 import { ensureOpenLinkTestSchema } from '#worker/app-visit/open-link-test-schema.ts'
@@ -67,7 +67,7 @@ export async function seedPackageAppAccessFixture() {
 			name.endsWith('-package-app-run-consents.sql'),
 		),
 	)
-	await ensurePackageAppLastOpenedTestSchema()
+	await ensurePackageAppVisitTestSchema()
 	try {
 		await env.APP_DB.prepare(
 			`ALTER TABLE users ADD COLUMN password_changed_at TEXT`,
