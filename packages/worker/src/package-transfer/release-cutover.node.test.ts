@@ -47,7 +47,7 @@ import { collectEventDispatchEdits } from './rewrite-event-dispatch.ts'
 import type { PackageTransferDetails } from './review.ts'
 import { packageTransferScope, runPackageTransfer } from './run.ts'
 import { createPackageTransferTimings } from './timings.ts'
-import { packageTransferPlanningWindows } from './planning-windows.ts'
+import { expectWindowedDryRunToMatch } from './planning-windows.test-support.ts'
 
 const git = vi.hoisted(() => ({
 	verify: vi.fn(),
@@ -290,53 +290,7 @@ test('profiles a seven-package dry run without exceeding two concurrent build ch
 		)
 		expect(result.timings?.every(({ completed }) => completed)).toBe(true)
 		expect(peak).toBe(2)
-		const singleWindow = await runPackageTransfer({
-			...input,
-			background: {
-				deadline: Date.now() + 600_000,
-				checkpoint: async (_name, work) => await work(),
-			},
-		})
-		vi.useFakeTimers({ shouldAdvanceTime: true })
-		try {
-			const startedAt = Date.now()
-			const windows = packageTransferPlanningWindows(startedAt, 900_000)
-			let checkpointCount = 0
-			const windowed = await runPackageTransfer({
-				...input,
-				background: {
-					...windows,
-					checkpoint: async (_name, work) => {
-						checkpointCount += 1
-						if (checkpointCount === 1)
-							await vi.advanceTimersByTimeAsync(599_000)
-						if (checkpointCount === 2) await vi.advanceTimersByTimeAsync(2_000)
-						const completed = await work()
-						windows.checkpointCompleted()
-						return completed
-					},
-				},
-			})
-			expect(Date.now() - startedAt).toBeGreaterThan(600_000)
-			const stableSummary = ({ summary }: typeof windowed) => ({
-				...summary,
-				package_releases: summary.package_releases?.map((release) => {
-					if ('failure' in release.staging) return release
-					const {
-						ref: _ref,
-						expires_at: _expiresAt,
-						...staging
-					} = release.staging
-					return { ...release, staging }
-				}),
-			})
-			expect(stableSummary(windowed)).toEqual(stableSummary(singleWindow))
-			expect(windowed.fingerprint).toBe(singleWindow.fingerprint)
-			expect(windowed.refusals).toEqual(singleWindow.refusals)
-			expect(windowed.applied).toBe(false)
-		} finally {
-			vi.useRealTimers()
-		}
+		await expectWindowedDryRunToMatch(input)
 		const factory = selections[2]!
 		const checkpoints = new Map<string, unknown>()
 		const checkpoint = async <T>(name: string, work: () => Promise<T>) => {
