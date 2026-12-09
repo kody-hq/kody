@@ -13,7 +13,11 @@ import {
 	inviteLinkUrl,
 	readInviteLinkOptions,
 } from '#worker/app/invite-link-options.ts'
-import { authorize } from '#worker/authorization/authorize.ts'
+import {
+	authorize,
+	computeEffectivePermissions,
+} from '#worker/authorization/authorize.ts'
+import { inviteRoleDenial } from '#worker/orgs/admin-role-rules.ts'
 import { isAccountEmailVerified } from '#worker/identity/email-verification-state.ts'
 import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
 import { redeemOrgInviteLink } from '#worker/orgs/invite-link-redeem.ts'
@@ -150,7 +154,7 @@ export const inviteLinkCreateCapability = defineDomainCapability(
 		orgPermission: 'none',
 		requiresLivePerson: true,
 		description:
-			'Create a shareable invite link for the organization this request is bound to. kind membership (default) needs member:write and never grants Owner. kind team needs team:write and member:write. kind resource needs Manage on that package. The token and URL are returned once, with a prompt that tells recipients to open /join/{token} or call inviteLinkAccept. Kody stores only a hash.',
+			'Create a shareable invite link for the organization this request is bound to. kind membership (default) needs member:write, never grants Owner or Admin, and only an Owner or Admin can make a Billing link. kind team needs team:write and member:write. kind resource needs Manage on that package. The token and URL are returned once, with a prompt that tells recipients to open /join/{token} or call inviteLinkAccept. Kody stores only a hash.',
 		keywords: ['invite', 'link', 'share', 'join', 'member'],
 		readOnly: false,
 		idempotent: false,
@@ -222,6 +226,14 @@ export const inviteLinkCreateCapability = defineDomainCapability(
 								'Invite links cannot grant the Owner or Admin role.',
 							)
 						}
+						const inviteDenial = inviteRoleDenial({
+							actor: await computeEffectivePermissions({
+								env: ctx.env,
+								request,
+							}),
+							role,
+						})
+						if (inviteDenial) throw new McpCallerError(inviteDenial)
 						teamIds = args.team_ids ?? []
 						target = { kind: 'membership', role }
 						break

@@ -536,6 +536,13 @@ export async function createOrganizationInviteLink({
 		return operationResult({ ok: false, error: 'Choose a valid role.' }, 400)
 	}
 	const role = isInviteLinkRole(fields.role) ? fields.role : 'member'
+	const linkDenial = inviteRoleDenial({
+		actor: await computeEffectivePermissions({ env, request: user.request }),
+		role,
+	})
+	if (linkDenial) {
+		return operationResult({ ok: false, error: linkDenial }, 403)
+	}
 	const label =
 		typeof fields.label === 'string'
 			? fields.label
@@ -711,7 +718,9 @@ export async function revokeOrganizationMemberInvite({
 				error:
 					invite.role === 'owner'
 						? 'Only an Owner can revoke an Owner invite.'
-						: 'Only an Owner or Admin can revoke an Admin invite.',
+						: invite.role === 'admin'
+							? 'Only an Owner or Admin can revoke an Admin invite.'
+							: 'Only an Owner or Admin can revoke a Billing invite.',
 			},
 			403,
 		)
