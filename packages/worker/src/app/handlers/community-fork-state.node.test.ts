@@ -12,6 +12,10 @@ const mocks = vi.hoisted(() => ({
 	findExistingCommunityFork: vi.fn(),
 	getSavedPackageById: vi.fn(),
 	getPackageScopeByUserId: vi.fn(async () => 'viewer'),
+	viewerCanReadSavedPackage: vi.fn(async () => true),
+}))
+vi.mock('#app/package-viewer-access.ts', () => ({
+	viewerCanReadSavedPackage: mocks.viewerCanReadSavedPackage,
 }))
 vi.mock('#worker/community/service.ts', () => ({
 	findExistingCommunityFork: mocks.findExistingCommunityFork,
@@ -143,4 +147,34 @@ test('fork state reads the picked org, so a personal fork does not mark another 
 		(await loadWebsiteCommunityForkState({ env, user, listingId: 'listing-1' }))
 			.state,
 	).toBe('installed')
+})
+
+test('fork state hides a picked-org fork the viewer cannot read', async () => {
+	const sqlite = new DatabaseSync(':memory:')
+	applyAllMigrations(sqlite, new URL('../../../migrations/', import.meta.url))
+	const env = { APP_DB: createD1FromSqlite(sqlite) } as Env
+	const teamOwnerId = ownerIdFromStored('c'.repeat(64))
+	mocks.findExistingCommunityFork.mockResolvedValue(fork)
+	mocks.getSavedPackageById.mockResolvedValue({
+		id: 'package-1',
+		name: '@team/demo',
+		sourceId: 'source-1',
+	})
+	mocks.viewerCanReadSavedPackage.mockResolvedValueOnce(false)
+	const read = () =>
+		loadWebsiteCommunityForkState({
+			env,
+			user,
+			listingId: 'listing-1',
+			ownerId: teamOwnerId,
+		})
+	expect(await read()).toEqual({ state: 'none' })
+	expect(mocks.viewerCanReadSavedPackage).toHaveBeenLastCalledWith(
+		expect.objectContaining({ ownerId: teamOwnerId, packageId: 'package-1' }),
+	)
+	expect(await read()).toEqual({
+		state: 'installed',
+		targetName: '@team/demo',
+		href: '/@team/demo',
+	})
 })
