@@ -1186,6 +1186,7 @@ jobs:
         uses: actions/checkout@v6.0.2
         with:
           path: .preview-workflow
+          repository: ${{ github.repository }}
           ref: ${{ github.workflow_sha }}
           sparse-checkout: |
             tools/ci/preview-request.ts
