@@ -12,7 +12,7 @@ const flowCompletionCookieName = 'kody_flow_done'
 const flowCompletionSecretPurpose = 'kody-flow-completion:v1'
 const flowCompletionMaxAgeSeconds = 60 * 5
 
-export type GuestClaimCompletionCounts = {
+type GuestClaimCompletionCounts = {
 	packages?: number
 	memories?: number
 	jobs?: number
