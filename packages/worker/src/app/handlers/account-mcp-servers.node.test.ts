@@ -604,6 +604,26 @@ test('MCP servers OAuth callback ignores HEAD and redirects with the auth outcom
 		'https://example.com/oauth/client-metadata.json',
 	)
 
+	mockModule.handleOAuthCallback.mockResolvedValueOnce({
+		serverId: 'server-1',
+		authSuccess: false,
+		authError:
+			'access_token=FAKE_AT_123 refresh_token=FAKE_RT_456 client_secret=FAKE_CS_789 Bearer FAKE_BEARER_000',
+		serverName: 'linear',
+		authorizationNeeded: false,
+		lastError: discoveryFailure('attempt-secret').lastError,
+	})
+	const secretFailure = await callback('error=access_denied')
+	const secretReason = secretFailure.location.searchParams.get('reason') ?? ''
+	expect(secretFailure.location.searchParams.get('auth')).toBe('error')
+	expect(secretReason).toContain('client_secret=[redacted]')
+	expect(secretFailure.location.href).not.toMatch(/FAKE_(AT|RT|CS|BEARER)/)
+	expect(mockModule.setMcpServerLastError).toHaveBeenLastCalledWith(
+		expect.objectContaining({
+			lastError: expect.objectContaining({ message: secretReason }),
+		}),
+	)
+
 	const authorizationNeeded =
 		'Authorization needed. Reconnect the MCP server and approve access once more.'
 	mockModule.handleOAuthCallback.mockResolvedValueOnce({
