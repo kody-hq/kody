@@ -27,6 +27,7 @@ const serverFnProxy = Object.assign(() => undefined, {
 	functionId: '0'.repeat(64),
 })
 const withThen = (value: unknown, rest: Record<string, unknown> = {}) =>
+	// oxlint-disable-next-line unicorn/no-thenable -- builds the attack payload under test
 	Object.fromEntries([...Object.entries(rest), ['then', value]])
 
 test('json record input rejects callable, promise and non-plain values at any depth', () => {
@@ -42,6 +43,20 @@ test('json record input rejects callable, promise and non-plain values at any de
 	]) {
 		expect(serverFnJsonRecord.safeParse(value).success).toBe(false)
 	}
+})
+
+test('json record input rejects shared and cyclic references in linear time', () => {
+	let shared: Record<string, unknown> = { leaf: 'x' }
+	for (let depth = 0; depth < 64; depth += 1) {
+		shared = { left: shared, right: shared }
+	}
+	const cyclic: Record<string, unknown> = {}
+	cyclic.self = cyclic
+	const started = performance.now()
+	expect(serverFnJsonRecord.safeParse(shared).success).toBe(false)
+	expect(serverFnJsonRecord.safeParse(cyclic).success).toBe(false)
+	expect(serverFnJsonRecord.safeParse({ list: [[], []] }).success).toBe(true)
+	expect(performance.now() - started).toBeLessThan(1000)
 })
 
 test('json record input keeps plain form and WebAuthn payloads', () => {
