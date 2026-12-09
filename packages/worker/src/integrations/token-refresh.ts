@@ -725,6 +725,13 @@ async function exchangeRefreshTokenWithLease({
 	}
 	if (response.status >= 300 && response.status < 400) {
 		await response.body?.cancel()
+		await persistProviderUnavailableSnapshot({
+			env: input.env,
+			userId: input.userId,
+			joined,
+			providerError: 'redirect',
+			httpStatus: response.status,
+		})
 		throw new Error(
 			`Token refresh for integration "${connection.name}" got HTTP ${response.status} redirect from the token endpoint; credential-bearing requests do not follow redirects.`,
 		)

@@ -370,6 +370,11 @@ test('a token endpoint redirect fails the refresh without following it', async (
 		).rejects.toThrow('do not follow redirects')
 		expect(fetchMock).toHaveBeenCalledTimes(1)
 		expect(fetchMock.mock.calls[0]?.[1]?.redirect).toBe('manual')
+		expect(await readAuthFailure(env, userId, 'google')).toMatchObject({
+			auth_failed_reason: 'provider_unavailable',
+			auth_failed_reconnectable: 0,
+			auth_failed_http_status: 308,
+		})
 	} finally {
 		vi.unstubAllGlobals()
 	}
