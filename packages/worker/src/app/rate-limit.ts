@@ -44,6 +44,16 @@ export const twoFactorVerifyRateLimitConfig: RateLimitConfig = {
 }
 
 /**
+ * Each passkey registration attempt mints a challenge and then validates one
+ * response, so a signed-in account gets a small per-account budget for each
+ * step instead of unbounded challenge generation and validation work.
+ */
+export const passkeyRegistrationRateLimitConfig: RateLimitConfig = {
+	maxRequests: 10,
+	windowSeconds: 60 * 15,
+}
+
+/**
  * A browser tab with session replay enabled posts an envelope every few
  * seconds, so the ceiling has to clear steady replay traffic while still
  * capping a scripted flood from a single address.

@@ -141,7 +141,7 @@ test('successful email change notifies the previous address with masked new emai
 						email: oldEmail,
 						rememberMe: false,
 					},
-					false,
+					true,
 					Date.now(),
 					sessionId,
 				),

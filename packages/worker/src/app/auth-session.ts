@@ -1,6 +1,6 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { isolateState } from '@kody-internal/shared/isolate-state.ts'
-import { createCookie } from 'remix/cookie'
+import { createCookie, type CookieOptions } from 'remix/cookie'
 import { isIssuedAtInvalidatedByPasswordChange } from '#worker/password-change-lockout.ts'
 import { parsePersonId } from '@kody-internal/shared/owner-person-ids.ts'
 
@@ -30,8 +30,19 @@ export type AuthSessionResult = {
 	setCookie: string | null
 }
 
+/**
+ * On HTTPS the session cookie is `__Host-kody_session`: browsers only accept
+ * that name host-only (Secure, `Path=/`, no `Domain`), so a sibling subdomain
+ * cannot plant a `Domain=` session cookie that shadows the real one (session
+ * fixation). Plain HTTP (local dev) cannot set `__Host-`, so it keeps the
+ * unprefixed name. HTTPS reads never accept the unprefixed name.
+ */
+const secureAuthSessionCookieName = '__Host-kody_session'
+const insecureAuthSessionCookieName = 'kody_session'
+
 const session = isolateState(() => ({
-	cookie: null as ReturnType<typeof createCookie> | null,
+	secureCookie: null as ReturnType<typeof createCookie> | null,
+	insecureCookie: null as ReturnType<typeof createCookie> | null,
 	secret: null as string | null,
 }))
 
@@ -40,26 +51,37 @@ export function setAuthSessionSecret(secret: string) {
 		throw new Error('Missing COOKIE_SECRET for session signing.')
 	}
 
-	if (session.current.cookie && session.current.secret === secret) {
+	if (session.current.secureCookie && session.current.secret === secret) {
 		return
 	}
 
-	session.current.secret = secret
-	session.current.cookie = createCookie('kody_session', {
+	const options: CookieOptions = {
 		httpOnly: true,
 		sameSite: 'Lax',
 		path: '/',
 		maxAge: defaultSessionMaxAgeSeconds,
 		secrets: [secret],
+	}
+	session.current.secret = secret
+	session.current.secureCookie = createCookie(secureAuthSessionCookieName, {
+		...options,
+		secure: true,
 	})
+	session.current.insecureCookie = createCookie(
+		insecureAuthSessionCookieName,
+		options,
+	)
 }
 
-function getSessionCookie() {
-	if (!session.current.cookie) {
+function getSessionCookie(secure: boolean) {
+	const cookie = secure
+		? session.current.secureCookie
+		: session.current.insecureCookie
+	if (!cookie) {
 		throw new Error('Session cookie not configured. Call setAuthSessionSecret.')
 	}
 
-	return session.current.cookie
+	return cookie
 }
 
 const sessionIdPattern = /^(?:[a-f0-9]{32}|legacy-[1-9][0-9]{0,15})$/
@@ -109,7 +131,7 @@ function getSessionMaxAgeSeconds(session: Pick<AuthSession, 'rememberMe'>) {
 }
 
 /**
- * Absolute expiry of a `kody_session`. There is no schema-introduction
+ * Absolute expiry of a session cookie. There is no schema-introduction
  * timestamp to grant a bounded grace window, so a missing `issuedAt`
  * (legacy v2 cookies from before the field was stamped on every write)
  * is treated as already expired.
@@ -191,38 +213,11 @@ function shouldRenewRememberedSession(session: StoredAuthSession, now: number) {
 	return now - session.issuedAt >= rememberedSessionRenewAfterMs
 }
 
-function normalizeProto(value: string) {
-	return value.trim().replace(/^"|"$/g, '').toLowerCase()
-}
-
-function getForwardedProto(request: Request) {
-	const forwarded = request.headers.get('forwarded')
-	if (forwarded) {
-		for (const entry of forwarded.split(',')) {
-			for (const pair of entry.split(';')) {
-				const [key, rawValue] = pair.split('=')
-				if (!key || !rawValue) continue
-				if (key.trim().toLowerCase() === 'proto') {
-					return normalizeProto(rawValue)
-				}
-			}
-		}
-	}
-
-	const xForwardedProto = request.headers.get('x-forwarded-proto')
-	if (xForwardedProto) {
-		return normalizeProto(xForwardedProto.split(',')[0] ?? '')
-	}
-
-	return null
-}
-
+/**
+ * Cookie `Secure` follows the request URL, never client-supplied `Forwarded` /
+ * `X-Forwarded-Proto` (Workers and the `kody dev` proxy set the real scheme).
+ */
 export function isSecureRequest(request: Request) {
-	const forwardedProto = getForwardedProto(request)
-	if (forwardedProto) {
-		return forwardedProto === 'https'
-	}
-
 	return new URL(request.url).protocol === 'https:'
 }
 
@@ -253,7 +248,7 @@ export async function createAuthCookie(
 	now = Date.now(),
 	sessionId: string = createAuthSessionId(),
 ) {
-	return getSessionCookie().serialize(
+	return getSessionCookie(secure).serialize(
 		JSON.stringify(createStoredAuthSession(session, now, sessionId)),
 		{
 			secure,
@@ -263,7 +258,7 @@ export async function createAuthCookie(
 }
 
 export async function destroyAuthCookie(secure: boolean) {
-	return getSessionCookie().serialize('', {
+	return getSessionCookie(secure).serialize('', {
 		secure,
 		maxAge: 0,
 		expires: new Date(0),
@@ -290,7 +285,9 @@ export async function readParsedAuthSession(
 	const cookieHeader = request.headers.get('Cookie')
 	if (!cookieHeader) return null
 
-	const stored = await getSessionCookie().parse(cookieHeader)
+	const stored = await getSessionCookie(isSecureRequest(request)).parse(
+		cookieHeader,
+	)
 	if (!stored || typeof stored !== 'string') return null
 
 	try {

@@ -49,22 +49,22 @@ async function isSignedIn(setCookie: string) {
 }
 
 test('sign-out revokes copies of the cookie but not other sessions', async () => {
-	const copied = await createAuthCookie(session, false)
-	const otherDevice = await createAuthCookie(session, false)
+	const copied = await createAuthCookie(session, true)
+	const otherDevice = await createAuthCookie(session, true)
 	expect(await isSignedIn(copied)).toBe(true)
 
 	await revokeRequestAuthSession(requestWith(copied), env)
 
 	expect(await isSignedIn(copied)).toBe(false)
 	expect(await isSignedIn(otherDevice)).toBe(true)
-	expect(await isSignedIn(await createAuthCookie(session, false))).toBe(true)
+	expect(await isSignedIn(await createAuthCookie(session, true))).toBe(true)
 })
 
 test('remember-me renewal keeps the session id, so sign-out revokes renewed copies', async () => {
 	const now = Date.now()
 	const original = await createAuthCookie(
 		{ ...session, rememberMe: true },
-		false,
+		true,
 		now - 15 * dayMs,
 	)
 	const parsed = await readParsedAuthSession(requestWith(original), now)
@@ -81,8 +81,9 @@ test('remember-me renewal keeps the session id, so sign-out revokes renewed copi
 })
 
 test('cookies minted before session ids are revoked by their signed issuedAt', async () => {
-	const legacyCookie = createCookie('kody_session', {
+	const legacyCookie = createCookie('__Host-kody_session', {
 		httpOnly: true,
+		secure: true,
 		sameSite: 'Lax',
 		path: '/',
 		secrets: [testCookieSecret],

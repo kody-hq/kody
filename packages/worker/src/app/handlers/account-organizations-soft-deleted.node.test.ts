@@ -72,7 +72,7 @@ test('the native organizations page gate signs out a tombstoned session and redi
 			email,
 			rememberMe: false,
 		} satisfies AuthSession,
-		false,
+		true,
 	)
 	const response = await requireAuthenticatedPageUser(
 		new Request('https://example.com/account/organizations', {

@@ -176,9 +176,12 @@ that resource. Email Delete and Classify/Archive (MCP `emailMessageDelete` /
 `emailMessageClassify` and the website inbox) load the message first and check
 `email:delete` / `email:write` on its own inbox (`authorizeEmailMessageChange`),
 so a Manage grant on one inbox cannot touch another; a message with no inbox
-needs the permission org-wide. Personal-org Owners hold every permission, so
-steps 2 to 4 never deny for them. Profiles and the signed-in step are the other
-denials that can fire.
+needs the permission org-wide. Org-wide email policy (sender rules via
+`emailSenderRuleSet` / `emailSenderRuleDelete` and the website Block sender, and
+resuming a paused outbound mailbox) calls `authorizeOrgWide` for `email:write`,
+so an inbox grant never reaches it. Personal-org Owners hold every permission,
+so steps 2 to 4 never deny for them. Profiles and the signed-in step are the
+other denials that can fire.
 
 **Credential resolution** goes through one door,
 `resolveCredential({ orgId, actor, packageStamp, credential })`
