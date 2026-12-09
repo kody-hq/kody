@@ -156,20 +156,24 @@ documents render via `start/server.ts`
 
 ## Anonymous marketing HTML cache
 
-Anonymous `/`, `/pricing`, `/blog`, `/community`, `/onboarding`, `/docs` and
-`/docs/:slug` get
+Eligible anonymous pages such as `/`, `/pricing`, `/blog`, `/community`,
+`/login`, `/signup`, `/onboarding`, `/docs` and `/docs/:slug` get
 `Cache-Control: public, max-age=60, stale-while-revalidate=300` and
 `Vary: Cookie`.
 
-- Origin stores cookie-less `GET`/`HEAD` responses in `caches.default`, keyed by
-  canonical origin + pathname + search + `__accept=html`. `prefersMarkdown`
-  requests skip it. Requests without `kody_session` and `Authorization` are
-  served from it (`X-Kody-Cache: HIT`) without the handler.
-- Misses store via `ctx.waitUntil` only for `200` `text/html`, no `Set-Cookie`,
-  that Cache-Control, and a body that reached `</html>`
-  (`isCompleteHtmlDocument`), so truncated streams are never shared.
-- Stored copies drop `Vary: Cookie` (the Cache API ignores `Vary`; lookup
-  already excludes cookies); hits restore browser `Vary` (`Cookie`, plus
+- Eligible `GET` and `HEAD` requests look up `caches.default`; hits return
+  `X-Kody-Cache: HIT` without running the handler. The
+  [cache key](../../../packages/worker/src/app/anonymous-html-edge-cache.ts)
+  uses the canonical origin, an internal path prefix with the Worker version and
+  HTML representation, then the request path and unmodified URL search string.
+  The lookup skips requests with a session cookie or Authorization header, and
+  requests that prefer Markdown.
+- On a `GET` miss, the
+  [store](../../../packages/worker/src/app/anonymous-html-edge-cache.ts) uses
+  `ctx.waitUntil` for `200` responses with a supported shared Cache-Control and
+  no `Set-Cookie`. HTML bodies need a closing `</html>`; plain-text indexes
+  (`/llms.txt`, `/docs/llms.txt`) need a nonempty body.
+- Stored copies drop `Vary: Cookie`; hits restore browser `Vary` (`Cookie`, plus
   `Accept` on negotiated routes).
 - Request `Cache-Control: no-cache` skips lookup (e2e). `WRANGLER_IS_LOCAL_DEV`
   bypasses the store, because workerd honors SWR and persists `caches.default`
@@ -181,10 +185,11 @@ Public profile and package surfaces (`/@:username`, `/@:username/:kodyId`,
 `/community/:id`, `/community/:id/files/*`, `/community/:id/raw/*`) use
 `public, max-age=60` without SWR (`anonymousDocumentCache: 'visibility'`):
 unpublish or private has no purge, so staleness is bounded to one minute. Only
-`200`s are shared (`401` / `404` stay `no-store`). The store is HTML-only;
-landing-hero video metadata is KV-cached with SWR. Responses stay `no-store`
-with a `kody_session` cookie, a resolved session or a response cookie; auth,
-OAuth, account and other HTML is `no-store`.
+`200`s are shared (`401` / `404` stay `no-store`), as enforced by the
+[response policy](../../../packages/worker/src/app/anonymous-html-cache.ts).
+That policy also returns `no-store` for a session cookie, a resolved session, a
+response cookie, or a page without a cache policy. Landing-hero video metadata
+is KV-cached with SWR.
 
 ## Request context
 
@@ -284,9 +289,14 @@ invalidate through their Query lifecycle even after unmount. Routes:
   example a fork already in progress); `kody-custom/no-bare-not-found-error`
   rejects a plain `Error` that says something was not found in deployed server
   code. Every Worker keeps `enhanced_error_serialization` on so the error name
-  survives RPC. Auth denials are **not** `McpCallerError`: `/mcp` rejects
-  anonymous callers first, so a handler-level denial is a defect; attack
-  visibility is the audit log ([security](../security.md)).
+  survives RPC. For example,
+  [RepoSession restore](../../../packages/worker/src/repo/repo-session-do.ts)
+  throws `McpCallerError` for a path missing at the restore commit;
+  [MCP observability](../../../packages/worker/src/mcp/observability.ts)
+  classifies it by error name rather than matching the restore message. Auth
+  denials are **not** `McpCallerError`: `/mcp` rejects anonymous callers first,
+  so a handler-level denial is a defect; attack visibility is the audit log
+  ([security](../security.md)).
 - **Search timing:** exclusive tiles (`rateLimitMs`, `usernameLookupMs`,
   `identityResolutionMs`, `loadAndRankMs`, `formattingMs`) plus `exclusiveMs` /
   `unaccountedMs` reconcile with `timing.durationMs`; overlapping detail (memory

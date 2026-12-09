@@ -39,7 +39,7 @@ import type { DependencyRewrite } from './dependency-rewrites.ts'
 
 const inlineCheckpointMaxBytes = 384 * 1024
 
-/** Ids only: the workflow never holds a credential value. */
+/** Transfer selection and review metadata; credentials are referenced by ID. */
 export type OrgTransferApplyPayload = {
 	actor: { userId: string; username: string | null }
 	baseUrl: string
