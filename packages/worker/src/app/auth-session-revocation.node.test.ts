@@ -150,3 +150,38 @@ test('a replica that has not seen the sign-out does not accept a copied cookie',
 	expect(resolved.user).toBeNull()
 	expect(resolved.setCookie ?? '').toContain('Max-Age=0')
 })
+
+test('a failed primary revocation read fails the request closed', async () => {
+	const cookie = await createAuthCookie(session, true)
+	const replica = createD1FromSqlite(createDatabase())
+	const prepare = env.APP_DB.prepare.bind(env.APP_DB)
+	let failures = 1
+	Object.assign(env.APP_DB, {
+		withSession: () => replica,
+		prepare(sql: string) {
+			const statement = prepare(sql)
+			if (!sql.includes('revoked_auth_sessions')) return statement
+			return {
+				...statement,
+				bind: (...params: Array<unknown>) => ({
+					...statement.bind(...params),
+					async first() {
+						if (failures-- > 0) throw new Error('primary unavailable')
+						return statement.bind(...params).first()
+					},
+				}),
+			}
+		},
+	})
+	installD1ReplicaReads(env)
+	await refreshD1ReplicaReadRollout(env)
+	const request = requestWith(cookie)
+
+	await expect(
+		runWithRequestContext(request, () => {
+			beginD1ReplicaReads(request, env)
+			allowReplicaReads(request)
+			return loadResolvedRequestAuth(request, env)
+		}),
+	).rejects.toThrow('primary unavailable')
+})

@@ -22,9 +22,12 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
  *   grant (RFC 6749 section 4.1.2); if stale KV lets it mint again, those tokens
  *   are revoked with the grant and never returned.
  * - The provider commits a redemption by writing the grant. The holder's
- *   exchange writes it through a fenced `OAUTH_KV` that first renews the lease,
- *   so a holder whose lease expired never commits; a request that took over
- *   redeems the code alone.
+ *   exchange writes it through a fenced `OAUTH_KV` that renews the lease before
+ *   the write starts, so a holder whose lease already expired never commits; a
+ *   request that took over redeems the code alone. KV has no conditional
+ *   write: a grant write that stalls past the renewed lease can still land
+ *   after a takeover. That costs the replacement its refresh token, never a
+ *   second redemption.
  * - A holder that loses its lease after committing does not return its
  *   tokens and deletes only its own access token. Grant-wide revocation would
  *   also revoke the replacement's tokens, and its refresh token was never

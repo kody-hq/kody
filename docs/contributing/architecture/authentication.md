@@ -922,11 +922,15 @@ claim get `invalid_grant`. A provider 4xx releases the claim; success, 5xx or a
 throw marks it consumed for 1 hour. A replay of a consumed code goes to the
 provider, which authenticates the client and revokes the grant; tokens a stale
 KV read lets it mint are revoked, not returned. A pending claim expires after 60
-seconds. The holder's grant write goes through a fenced `OAUTH_KV` that first
-renews the lease, so a holder whose lease expired never commits and a request
-that took over redeems the code alone. A holder that loses its lease after
-committing does not return its tokens and deletes only its own access token,
-leaving the replacement's tokens working.
+seconds. The holder's grant write goes through a fenced `OAUTH_KV` that renews
+the lease before the write starts, so a holder whose lease already expired never
+commits and a request that took over redeems the code alone. A holder that loses
+its lease after committing does not return its tokens and deletes only its own
+access token, leaving the replacement's tokens working. KV has no conditional
+write, so one window remains: a grant write that stalls past the renewed
+60-second lease can still land after a takeover and replace the replacement's
+grant. The replacement's refresh token can then stop working; no code is
+redeemed twice and no stale token is returned.
 
 **Refresh families** (`oauth-refresh-family.ts` intercepts refresh grants):
 

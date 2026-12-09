@@ -119,23 +119,29 @@ async function loadUserAndRoles(
 	})
 	// A sign-out writes the primary; a lagging replica would still accept a
 	// copied cookie, so on replica reads the revocation check reads the primary.
-	const revocationOnPrimary = readsD1Replica()
+	// It is awaited outside the batch's fallback: a failed read fails closed
+	// instead of discarding the user and role rows.
+	const primaryRevocation = readsD1Replica()
+		? runOnD1Primary(() => revocationLookup.first())
+		: null
+	// Awaited below; this only stops an early rejection from going unhandled.
+	primaryRevocation?.catch(() => {})
+	let loaded: {
+		userRecord: AuthUserRow | null
+		roles: Array<RoleName>
+		permissions: Array<PermissionString>
+		revokedOnReplica: boolean
+	}
 	try {
-		const [[userResult, rolesResult, revokedResult], revokedOnPrimary] =
-			await Promise.all([
-				env.APP_DB.batch([
-					env.APP_DB.prepare(authUserLookupSql).bind(stableUserId),
-					env.APP_DB.prepare(authRolesLookupSql).bind(stableUserId),
-					...(revocationOnPrimary ? [] : [revocationLookup]),
-				]),
-				revocationOnPrimary
-					? runOnD1Primary(() => revocationLookup.first())
-					: null,
-			])
+		const [userResult, rolesResult, revokedResult] = await env.APP_DB.batch([
+			env.APP_DB.prepare(authUserLookupSql).bind(stableUserId),
+			env.APP_DB.prepare(authRolesLookupSql).bind(stableUserId),
+			...(primaryRevocation ? [] : [revocationLookup]),
+		])
 		const userRecord =
 			d1ResultRows<AuthUserRow>(userResult as D1Result<AuthUserRow>)[0] ?? null
-		const sessionRevoked = revocationOnPrimary
-			? revokedOnPrimary != null
+		const revokedOnReplica = primaryRevocation
+			? false
 			: d1ResultRows(revokedResult).length > 0
 		let roles: Array<RoleName> = []
 		let permissions: Array<PermissionString> = []
@@ -146,7 +152,7 @@ async function loadUserAndRoles(
 		} catch (error) {
 			console.error('Failed to load roles for authenticated user:', error)
 		}
-		return { userRecord, roles, permissions, sessionRevoked }
+		loaded = { userRecord, roles, permissions, revokedOnReplica }
 	} catch (error) {
 		console.error('Failed to load roles for authenticated user:', error)
 		const db = createDb(env.APP_DB)
@@ -164,7 +170,8 @@ async function loadUserAndRoles(
 			}
 		}
 		// Fail closed: if the revocation read throws, the request errors.
-		const revoked = await runOnD1Primary(() => revocationLookup.first())
+		const revoked = await (primaryRevocation ??
+			runOnD1Primary(() => revocationLookup.first()))
 		return {
 			userRecord,
 			roles: [],
@@ -172,6 +179,11 @@ async function loadUserAndRoles(
 			sessionRevoked: revoked != null,
 		}
 	}
+	const { revokedOnReplica, ...rest } = loaded
+	const sessionRevoked = primaryRevocation
+		? (await primaryRevocation) != null
+		: revokedOnReplica
+	return { ...rest, sessionRevoked }
 }
 
 async function resolveRequestAuth(
