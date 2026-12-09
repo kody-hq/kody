@@ -216,7 +216,7 @@ calls go: default `mock` for `kody dev`, `prod` for `execute` and `search`.
 | ------------- | ---------------------------------------------------------------------------------------- |
 | Exports       | `kody execute --target mock --invoke ./export --params '…'`, then `--target prod`        |
 | Apps          | `kody dev`, `kody dev fetch /path` (`--json` for agents)                                 |
-| Schedules     | `kody dev job <name>`: runs the entry once with no args; never schedules locally         |
+| Schedules     | `kody dev job <name>`: runs the entry once without params; never schedules locally       |
 | Webhooks      | `kody dev webhook <name> --body fixture.json`: delivers the webhook envelope             |
 | Subscriptions | `kody dev emit <event> --body event.json`: `synthetic: true`; any declared event on mock |
 | Check         | `kody dev check`: local bundles, then the publish checks (`packageCheck`); `--offline`   |
@@ -269,30 +269,33 @@ export const handlers = [
 
 ## Test the scheduled wrapper before enabling its schedule
 
-A schedule should not be its first real execution. Job entries get no params, so
+A schedule should not be its first real execution. A job entry's default export
+receives the job's `params` (set with `jobUpdate`) as its first argument, so
 structure the package as:
 
 - a shared implementation that takes explicit input
 - an optional export that passes representative input
-- a no-argument scheduled wrapper in `package.json.exports` that loads its own
-  config; point the job at it with `"enabled": false`
+- a scheduled wrapper in `package.json.exports` that reads settings, such as a
+  time budget, from `params` so the owner can change them with `jobUpdate`
+  without a publish; point the job at it with `"enabled": false`
 
 Then:
 
-1. Unpublished with CLI: `kody dev job <name>`. Otherwise publish (lane gate
-   above).
-2. Call the wrapper from `execute` with a static import and no arguments (see
-   example below).
+1. Unpublished with CLI: `kody dev job <name>` (it passes no params, so give
+   settings defaults). Otherwise publish (lane gate above).
+2. Call the wrapper from `execute` with a static import and the job's `params`
+   (see example below), so the test matches a scheduled run.
 3. Optionally call the underlying export with realistic input. Never put
    plaintext credentials in params.
 4. Check results and effects; exercise an expected failure when risky.
-5. `jobUpdate` with `enabled: true`, then confirm the job detail.
+5. `jobUpdate` with `enabled: true` (and the `params` you tested), then confirm
+   the job detail.
 
 ```ts
 import scheduledReport from 'kody:@scope/daily-report/scheduled-report'
 
 export default async function main() {
-	return await scheduledReport()
+	return await scheduledReport({ budgetMinutes: 3 })
 }
 ```
 
