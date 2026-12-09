@@ -27,7 +27,11 @@ delete process.env.KODY_ORG
 process.on('exit', () => {
 	try {
 		rmSync(isolatedConfigDir, { recursive: true, force: true })
-	} catch {
-		// Best-effort cleanup of temp test config dir.
+	} catch (error) {
+		console.warn('cli_test_isolate_config_cleanup_failed', {
+			dir: isolatedConfigDir,
+			impact: 'temp CLI test config dir left behind',
+			error,
+		})
 	}
 })
