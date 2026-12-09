@@ -125,6 +125,8 @@ export function ConnectSecretsRoute({
 	}
 
 	const approval = data?.approval ?? null
+	const hasStorageBoundary =
+		approval?.scope === 'user' || Boolean(approval?.storageBoundary)
 	const rejectedHosts = approval ? approvalRejectedHosts(approval) : []
 	const alreadyAllowed =
 		approval != null &&
@@ -218,6 +220,34 @@ export function ConnectSecretsRoute({
 			{approval && (hosts.length > 0 || rejectedHosts.length > 0) ? (
 				<section css={cardCss} data-testid="connect-secrets-card">
 					<div css={{ display: 'grid', gap: spacing.sm }}>
+						<div data-testid="connect-secrets-storage-scope">
+							{approval.scope === 'user' ? (
+								<>
+									User-scoped secret in{' '}
+									<strong>
+										{data.approvalOrg?.slug
+											? `@${data.approvalOrg.slug}`
+											: 'the selected organization'}
+									</strong>
+									.
+								</>
+							) : approval.storageBoundary ? (
+								approval.scope === 'package' ? (
+									<>
+										Package-scoped secret for{' '}
+										<strong>{approval.storageBoundary.title}</strong> (
+										<code>{approval.storageBoundary.id}</code>).
+									</>
+								) : (
+									<>
+										Session-scoped secret, only for session{' '}
+										<code>{approval.storageBoundary.id}</code>.
+									</>
+								)
+							) : (
+								<>The owning package or session could not be resolved.</>
+							)}
+						</div>
 						<div css={{ display: 'grid', gap: spacing.xs }}>
 							<span css={{ color: colors.textMuted }}>
 								{names.length === 1 ? 'Secret' : 'Secrets'}
@@ -304,7 +334,9 @@ export function ConnectSecretsRoute({
 								flexWrap: 'wrap',
 							}}
 						>
-							{hosts.length > 0 && completed !== 'approve' ? (
+							{hasStorageBoundary &&
+							hosts.length > 0 &&
+							completed !== 'approve' ? (
 								<Button
 									type="button"
 									disabled={submittingAction != null}

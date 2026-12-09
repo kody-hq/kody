@@ -72,6 +72,7 @@ type SecretApprovalView = {
 	name: string
 	names: Array<string>
 	scope: SecretScope
+	storageBoundary?: { id: string; title: string | null }
 	requestedHost: string
 	requestedHosts: Array<string>
 	rejectedHosts: Array<RejectedApprovalHost>
@@ -184,7 +185,9 @@ export async function loadAccountSecretsSelection(input: {
 							requestedSecretNames,
 							requestedHostScope,
 							requestedHostStorageContext,
-							savedPackageIds: new Set(packages.map((entry) => entry.id)),
+							savedPackageTitles: new Map(
+								packages.map((entry) => [entry.id, entry.name]),
+							),
 						}),
 					)
 					.then((approval) => ({ approval, approvalError: null }))
@@ -399,7 +402,7 @@ async function resolveSecretApprovalView(input: {
 	requestedSecretNames: Array<string>
 	requestedHostScope: SecretScope
 	requestedHostStorageContext: StorageContext | null
-	savedPackageIds: Set<string>
+	savedPackageTitles: Map<string, string>
 }) {
 	const approval = resolveApprovalRequest({
 		secretId: input.secretId,
@@ -410,8 +413,23 @@ async function resolveSecretApprovalView(input: {
 		requestedHostScope: input.requestedHostScope,
 		requestedHostStorageContext: input.requestedHostStorageContext,
 	})
+	let storageBoundary: SecretApprovalView['storageBoundary']
+	if (approval.kind === 'host' || approval.kind === 'host_bulk') {
+		if (approval.scope === 'package') {
+			const id = approval.storageContext?.packageId
+			const title = id && input.savedPackageTitles.get(id)
+			if (!id || !title)
+				throw new McpCallerError('Owning package not found for approval.')
+			storageBoundary = { id, title }
+		} else if (approval.scope === 'session') {
+			const id = approval.storageContext?.sessionId
+			if (!id)
+				throw new McpCallerError('Owning session not found for approval.')
+			storageBoundary = { id, title: null }
+		}
+	}
 	if (approval.kind === 'package_bulk') {
-		if (!input.savedPackageIds.has(approval.packageId)) {
+		if (!input.savedPackageTitles.has(approval.packageId)) {
 			throw new McpCallerError('Package not found for approval.')
 		}
 		const secrets = await listSecrets({
@@ -488,6 +506,7 @@ async function resolveSecretApprovalView(input: {
 			name: foundNames[0] ?? '',
 			names: foundNames,
 			scope: approval.scope,
+			...(storageBoundary && { storageBoundary }),
 			requestedHost: approval.hosts[0] ?? '',
 			requestedHosts: approval.hosts,
 			rejectedHosts: approval.rejectedHosts,
@@ -510,7 +529,7 @@ async function resolveSecretApprovalView(input: {
 	}
 	if (
 		approval.kind === 'package' &&
-		!input.savedPackageIds.has(approval.packageId)
+		!input.savedPackageTitles.has(approval.packageId)
 	) {
 		throw new McpCallerError('Package not found for approval.')
 	}
@@ -518,6 +537,7 @@ async function resolveSecretApprovalView(input: {
 		name: approval.name,
 		names: [approval.name],
 		scope: approval.scope,
+		...(storageBoundary && { storageBoundary }),
 		requestedHost: approval.kind === 'host' ? approval.requestedHost : '',
 		requestedHosts: approval.kind === 'host' ? [approval.requestedHost] : [],
 		rejectedHosts: approval.kind === 'host' ? approval.rejectedHosts : [],

@@ -56,6 +56,7 @@ import {
 	prepareUpsertCredentialSecretEntryStatement,
 	renameSecretEntry,
 	updateApprovedUserSecretEntriesForPackageAtomically,
+	updateSecretHostLists,
 	upsertSecretBucket,
 	upsertSecretEntry,
 	upsertSecretEntriesAtomically,
@@ -582,6 +583,7 @@ export async function saveSecret(
 		await upsertSecretEntry({
 			db: input.env.APP_DB,
 			row,
+			preserveAllowedHosts: true,
 			...('placementOnInsert' in input || placementOnInsert !== undefined
 				? {
 						placementOnInsert: placementOnInsert ?? null,
@@ -1317,6 +1319,7 @@ async function saveSecretsAtomically(input: {
 	await upsertSecretEntriesAtomically({
 		db: input.env.APP_DB,
 		alsoRun: placementRepairs,
+		preserveAllowedHosts: true,
 		rows: prepared.map((entry) => ({
 			bucket_id: bucket.id,
 			name: entry.name,
@@ -2045,6 +2048,7 @@ export async function updateSecret(
 		(previousPlaintext === null || previousPlaintext !== nextValue)
 	await upsertSecretEntry({
 		db: input.env.APP_DB,
+		preserveAllowedHosts: true,
 		row: {
 			bucket_id: bucket.id,
 			name,
@@ -2332,20 +2336,24 @@ export async function setSecretsAllowedHosts(input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: OwnerId
 	scope: SecretScope
-	updates: Array<{ name: string; allowedHosts: Array<string> }>
+	updates: Array<{
+		name: string
+		allowedHosts: Array<string>
+		removedHosts?: Array<string>
+	}>
 	storageContext?: StorageContext | null
 	audit: OrgAuditWriter | null
 }): Promise<Array<SecretMetadata>> {
 	if (input.updates.length === 0) return []
 
-	const namedUpdates: Array<{ name: string; allowedHosts: Array<string> }> = []
+	const namedUpdates: typeof input.updates = []
 	for (const update of input.updates) {
 		const name = update.name.trim()
 		if (!name) {
 			throw new McpCallerError('Secret name is required.')
 		}
 		assertSecretNameAllowed(name)
-		namedUpdates.push({ name, allowedHosts: update.allowedHosts })
+		namedUpdates.push({ ...update, name })
 	}
 
 	const bucket = await getExistingBucketForScope({
@@ -2361,40 +2369,43 @@ export async function setSecretsAllowedHosts(input: {
 		})
 	}
 
-	const entries = await Promise.all(
-		namedUpdates.map((update) =>
-			getSecretEntry({
-				db: input.env.APP_DB,
-				bucketId: bucket.id,
-				name: update.name,
+	const now = new Date().toISOString()
+	const entries = await updateSecretHostLists({
+		db: input.env.APP_DB,
+		bucketId: bucket.id,
+		updatedAt: now,
+		updates: namedUpdates.map((update) => ({
+			name: update.name,
+			hostsJson: stringifyAllowedHosts(update.allowedHosts),
+			...(update.removedHosts && {
+				removedHostsJson: stringifyAllowedHosts(update.removedHosts),
 			}),
-		),
-	)
+		})),
+	})
+	const missingIndex = entries.findIndex((entry) => !entry.before)
+	if (missingIndex !== -1) {
+		throw secretNotFoundError({
+			name: namedUpdates[missingIndex]!.name,
+			scope: input.scope,
+		})
+	}
 	const prepared = namedUpdates.map((update, index) => {
-		const existingEntry = entries[index]
-		if (!existingEntry) {
+		const entry = entries[index]
+		if (!entry?.before || !entry.after) {
 			throw secretNotFoundError({ name: update.name, scope: input.scope })
 		}
-		return { ...update, existingEntry }
-	})
-
-	const now = new Date().toISOString()
-	await upsertSecretEntriesAtomically({
-		db: input.env.APP_DB,
-		rows: prepared.map((entry) => ({
-			...entry.existingEntry,
-			allowed_hosts: stringifyAllowedHosts(entry.allowedHosts),
-			updated_at: now,
-		})),
+		return {
+			name: update.name,
+			existingEntry: entry.before,
+			updatedEntry: entry.after,
+		}
 	})
 
 	const auditChanges: Array<CredentialAuditChange> = []
 	if (input.scope === 'user') {
 		for (const entry of prepared) {
 			const hostsBefore = parseAllowedHosts(entry.existingEntry.allowed_hosts)
-			const hostsAfter = parseAllowedHosts(
-				stringifyAllowedHosts(entry.allowedHosts),
-			)
+			const hostsAfter = parseAllowedHosts(entry.updatedEntry.allowed_hosts)
 			if (sameStringSet(hostsBefore, hostsAfter)) continue
 			auditChanges.push({
 				orgId: input.userId,
@@ -2421,7 +2432,7 @@ export async function setSecretsAllowedHosts(input: {
 			scope: input.scope,
 			description: entry.existingEntry.description,
 			packageId: input.scope === 'package' ? bucket.binding_key : null,
-			allowedHosts: entry.allowedHosts,
+			allowedHosts: parseAllowedHosts(entry.updatedEntry.allowed_hosts),
 			allowedPackages: parseAllowedPackages(
 				entry.existingEntry.allowed_packages,
 			),
@@ -2445,6 +2456,7 @@ export async function setSecretAllowedHosts(input: {
 	name: string
 	scope: SecretScope
 	allowedHosts: Array<string>
+	removedHosts?: Array<string>
 	storageContext?: StorageContext | null
 	audit: OrgAuditWriter | null
 }) {
@@ -2452,7 +2464,13 @@ export async function setSecretAllowedHosts(input: {
 		env: input.env,
 		userId: input.userId,
 		scope: input.scope,
-		updates: [{ name: input.name, allowedHosts: input.allowedHosts }],
+		updates: [
+			{
+				name: input.name,
+				allowedHosts: input.allowedHosts,
+				removedHosts: input.removedHosts,
+			},
+		],
 		storageContext: input.storageContext,
 		audit: input.audit,
 	})
@@ -2531,6 +2549,7 @@ export async function setSecretsAllowedPackages(input: {
 	const now = new Date().toISOString()
 	await upsertSecretEntriesAtomically({
 		db: input.env.APP_DB,
+		preserveAllowedHosts: true,
 		rows: prepared.map((entry) => ({
 			...entry.existingEntry,
 			allowed_packages: stringifyAllowedPackages(entry.allowedPackages),
