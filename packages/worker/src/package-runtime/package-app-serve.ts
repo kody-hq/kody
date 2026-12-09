@@ -1939,6 +1939,7 @@ async function servePackageAppRequestWithId(input: {
 		endPackageAppVisitWithResponse(
 			response,
 			visitNonce ? async () => endVisit() : null,
+			request.method,
 		)
 	const findUnpublishedChanges = () =>
 		resolveUnpublishedChanges({

@@ -498,6 +498,7 @@ export async function setPackageAppVisitWork(
 export async function endPackageAppVisitWithResponse(
 	response: Response,
 	endVisit: (() => Promise<void>) | null | undefined,
+	requestMethod?: string,
 ) {
 	if (!endVisit) return response
 	const cleanup = async () => {
@@ -508,7 +509,12 @@ export async function endPackageAppVisitWithResponse(
 		}
 	}
 	const webSocket = 'webSocket' in response ? response.webSocket : null
-	if (webSocket || response.status === 101 || !response.body) {
+	if (
+		requestMethod === 'HEAD' ||
+		webSocket ||
+		response.status === 101 ||
+		!response.body
+	) {
 		await cleanup()
 		return response
 	}

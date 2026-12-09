@@ -480,6 +480,24 @@ test('endPackageAppVisitWithResponse keeps the ticket live until the body ends',
 	})
 })
 
+test('a HEAD response completes the visit without waiting for its unread body', async () => {
+	resetIsolateState()
+	const minted = await mintFor(visitorA)
+	const { readable } = new TransformStream()
+	await endPackageAppVisitWithResponse(
+		new Response(readable),
+		() => endPackageAppVisit(secretEnv.APP_DB, minted.nonce),
+		'HEAD',
+	)
+	await expect(
+		verifyPackageAppVisitTicket({
+			env: secretEnv,
+			ticket: minted.ticket,
+			audience,
+		}),
+	).rejects.toBeInstanceOf(PackageAppVisitTicketError)
+})
+
 test('endPackageAppVisitWithResponse burns the nonce when the client cancels', async () => {
 	resetIsolateState()
 	const minted = await mintFor(visitorA)
