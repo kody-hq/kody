@@ -483,6 +483,12 @@ test('jobs API kill switch and run now are user-scoped', async () => {
 		}),
 	)
 
+	expect(mockModule.authorize).toHaveBeenCalledWith(
+		expect.objectContaining({ env }),
+		'job:write',
+		expect.objectContaining({ type: 'job', id: packageJob.id }),
+	)
+
 	const runNowResponse = await post({ action: 'run_now', id: packageJob.id })
 	expect(runNowResponse.status).toBe(200)
 	expect(mockModule.authorize).toHaveBeenCalledWith(
@@ -515,6 +521,25 @@ test('run now refuses a caller without job:execute', async () => {
 		error: 'Missing job:execute. An org Owner can grant it.',
 	})
 	expect(mockModule.runJobNowViaManager).not.toHaveBeenCalled()
+})
+
+test('kill switch refuses a caller without job:write', async () => {
+	const { post } = createJobsClient()
+	mockModule.updateJob.mockClear()
+	mockModule.authorize.mockRejectedValueOnce(
+		new Error('Missing job:write. An org Owner can grant it.'),
+	)
+	const response = await post({
+		action: 'set_kill_switch',
+		id: packageJob.id,
+		killSwitchEnabled: true,
+	})
+	expect(response.status).toBe(400)
+	expect(response.data).toEqual({
+		ok: false,
+		error: 'Missing job:write. An org Owner can grant it.',
+	})
+	expect(mockModule.updateJob).not.toHaveBeenCalled()
 })
 
 test('accepted job changes do not depend on a jobs page read', async () => {

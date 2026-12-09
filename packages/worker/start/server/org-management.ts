@@ -560,14 +560,26 @@ export const loadOrgOverviewRepositories = createServerFn({ method: 'GET' })
 export const loadOrgOverviewUpcomingJobs = createServerFn({ method: 'GET' })
 	.validator(slugInput)
 	.handler(async ({ data }) => {
-		const [input, { loadOverviewUpcomingJobs }] = await Promise.all([
+		const [
+			input,
+			{ loadOverviewUpcomingJobs },
+			{ listScopeIncludes, loadResourceListScope },
+		] = await Promise.all([
 			overviewContext(data.slug),
 			import('../../src/app/workspace-overview-data.ts'),
+			import('#worker/authorization/authorize.ts'),
 		])
-		return loadOverviewUpcomingJobs({
+		const scope = await loadResourceListScope(
+			{ env: input.env, request: input.user.request },
+			'job:read',
+			'job',
+		)
+		if (scope.kind === 'granted' && scope.ids.size === 0) return []
+		const jobs = await loadOverviewUpcomingJobs({
 			env: input.env,
 			userId: input.user.request.org.id,
 		})
+		return jobs.filter((job) => listScopeIncludes(scope, job.id))
 	})
 
 export const loadOrgOverviewRecentRuns = createServerFn({ method: 'GET' })
