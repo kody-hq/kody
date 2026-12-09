@@ -2290,6 +2290,36 @@ test('worker entrypoint rejects unsupported implicit response_type on authorize-
 	})
 })
 
+test('silent authorize HTML errors escape reflected request parameters', async () => {
+	const payload = '<h1 style="color:red">INJECTED</h1>'
+	const helpers = createHelpers({
+		parseAuthRequest: async (request) => {
+			const responseType = new URL(request.url).searchParams.get(
+				'response_type',
+			)
+			throw new Error(`Unsupported response_type: ${responseType}`)
+		},
+	})
+	const response = await tryHandleSilentOidcAuthorize(
+		new Request(
+			exampleOAuthUrl('authorize', {
+				...baseAuthorizeParams,
+				response_type: `x${payload}`,
+				scope: 'openid',
+				prompt: 'none',
+			}),
+		),
+		createEnv(helpers),
+	)
+	expect(response?.status).toBe(400)
+	expect(response?.headers.get('Content-Type')).toMatch(/text\/html/)
+	const html = (await response?.text()) ?? ''
+	expect(html).not.toContain(payload)
+	expect(html).toContain(
+		'&lt;h1 style=&quot;color:red&quot;&gt;INJECTED&lt;/h1&gt;',
+	)
+})
+
 test('worker entrypoint returns id_token when openid scope is granted and serves userinfo for the bearer token', async () => {
 	const email = `oidc-oauth-${crypto.randomUUID()}@example.com`
 	await seedWorkerUser(email)
