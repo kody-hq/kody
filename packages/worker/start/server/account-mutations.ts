@@ -1388,8 +1388,14 @@ export const revokeConnectedAgentToken = createServerFn({ method: 'POST' })
 			import('../../src/app/handlers/account-connected-agents.ts'),
 			import('../../src/app/operation-result.ts'),
 		])
+		// Grant-only collaborators can approve auth.md agents for an org, so they
+		// must be able to revoke them; the handler scopes to the caller's own token.
 		return withWebsiteMutation(
-			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
+			{
+				scope: data.orgSlug
+					? { orgSlug: data.orgSlug, requireMembership: false }
+					: undefined,
+			},
 			async (context) =>
 				requireOperationResult(
 					await revokeAccountAgentApiToken({
