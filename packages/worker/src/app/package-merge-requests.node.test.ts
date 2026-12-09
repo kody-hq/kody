@@ -10,6 +10,9 @@ import { runWithRequestContext } from '#worker/request-context.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import { fakeReplicatedD1 } from '#worker/test-support/replicated-d1.ts'
 import type { PackageMergeRequestResult } from '#worker/repo/package-merge-result.ts'
+import { isMcpCallerError } from '#mcp/caller-error.ts'
+import type * as Authorize from '#worker/authorization/authorize.ts'
+import { toApiError } from '#worker/open-api/errors.ts'
 
 const mockModule = vi.hoisted(() => {
 	const noticePromises: Array<Promise<unknown>> = []
@@ -153,7 +156,8 @@ vi.mock('#worker/mcp-auth-user-context.ts', () => ({
 	buildMcpUserContextFromGrantProps: (...args: Array<unknown>) =>
 		callMock(mockModule.buildMcpUserContextFromGrantProps, args),
 }))
-vi.mock('#worker/authorization/authorize.ts', () => ({
+vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof Authorize>()),
 	authorize: (...args: Array<unknown>) => callMock(mockModule.authorize, args),
 	packageResource: (...args: Array<unknown>) =>
 		callMock(mockModule.packageResource, args),
@@ -239,6 +243,7 @@ vi.mock('#worker/orgs/owner-emails.ts', () => ({
 }))
 
 const {
+	isPackageMergeRequestNotFound,
 	getPackageMergeRequestForPackage,
 	listPackageMergeRequestsForPackage,
 	mergePackageMergeRequest,
@@ -979,4 +984,47 @@ test('owner notice failures are captured and never fail opening a request', asyn
 		'package-merge-request-owner-email-failed',
 		expect.objectContaining({ requestId: 'mr-1' }),
 	)
+})
+
+test('an unknown merge request id is a 404 caller error', async () => {
+	mockModule.getPackageMergeRequest.mockResolvedValueOnce(null as never)
+	const missing = await getPackageMergeRequestForPackage({
+		env: testEnv(),
+		ownerUserId: 'owner-1',
+		packageId: 'package-1',
+		actorUserId: 'owner-1',
+		requestId: 'mr-missing',
+	}).catch((error: unknown) => error)
+	expect(isMcpCallerError(missing)).toBe(true)
+	expect(isPackageMergeRequestNotFound(missing)).toBe(true)
+	expect(toApiError(missing)).toMatchObject({
+		status: 404,
+		code: 'not_found',
+		message: 'Merge request not found.',
+	})
+})
+
+test('listing merge requests answers the same 404 for a missing package and one the caller cannot read', async () => {
+	const list = () =>
+		listPackageMergeRequestsForPackage({
+			env: testEnv(),
+			ownerUserId: 'owner-1',
+			packageId: 'package-1',
+			actorUserId: 'outsider-1',
+		}).catch((error: unknown) => error)
+	mockModule.getSavedPackageById.mockResolvedValueOnce(null as never)
+	const missing = await list()
+	mockModule.loadOrgBindingForOrg.mockResolvedValueOnce(null as never)
+	const notMember = await list()
+	mockModule.authorize.mockRejectedValueOnce(new Error('denied'))
+	const denied = await list()
+	for (const error of [missing, notMember, denied]) {
+		expect(isPackageMergeRequestNotFound(error)).toBe(true)
+		expect(toApiError(error)).toEqual(toApiError(missing))
+		expect(toApiError(error)).toMatchObject({
+			status: 404,
+			code: 'not_found',
+			message: 'Package not found.',
+		})
+	}
 })

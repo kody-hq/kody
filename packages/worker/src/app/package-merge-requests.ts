@@ -10,6 +10,7 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 import { waitUntil } from 'cloudflare:workers'
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { writeD1OnViewIfChanged } from '#worker/d1-replica-reads.ts'
@@ -69,7 +70,7 @@ import {
 	loadOrgUsernameFallback,
 } from '#worker/orgs/owner-emails.ts'
 
-class PackageMergeRequestError extends Error {
+class PackageMergeRequestError extends McpCallerError {
 	readonly code:
 		| 'not_found'
 		| 'permission_denied'
@@ -91,6 +92,17 @@ class PackageMergeRequestError extends Error {
 		super(message)
 		this.code = code
 	}
+}
+
+/**
+ * A read that should render as a missing page. A package the viewer cannot
+ * read says "Package not found." too, so the page does not reveal it exists.
+ */
+export function isPackageMergeRequestNotFound(error: unknown) {
+	return (
+		error instanceof PackageMergeRequestError &&
+		(error.code === 'not_found' || error.code === 'permission_denied')
+	)
 }
 
 export async function runProtectedMainMigrationForPackage(input: {
