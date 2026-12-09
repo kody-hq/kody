@@ -262,10 +262,13 @@ async function assertInviterStillValid(
 		}
 		return
 	}
-	if (invite.kind === 'membership' && invite.role === 'admin') {
+	if (
+		invite.kind === 'membership' &&
+		(invite.role === 'admin' || invite.role === 'billing')
+	) {
 		if (!inviter || (inviter.role !== 'owner' && inviter.role !== 'admin')) {
 			throw new McpCallerError(
-				'This admin invite is no longer valid because the inviter is not an Owner or Admin.',
+				`This ${invite.role} invite is no longer valid because the inviter is not an Owner or Admin.`,
 			)
 		}
 		return
@@ -898,9 +901,20 @@ export const inviteRevokeCapability = defineDomainCapability(
 				}
 				const kind = invite.kind
 				switch (kind) {
-					case 'membership':
+					case 'membership': {
 						await authorize({ env: ctx.env, request }, 'member:write')
+						const revokeDenial = invite.role
+							? inviteRoleDenial({
+									actor: await computeEffectivePermissions({
+										env: ctx.env,
+										request,
+									}),
+									role: invite.role,
+								})
+							: null
+						if (revokeDenial) throw new McpCallerError(revokeDenial)
 						break
+					}
 					case 'grant': {
 						if (!invite.resourceType || !invite.resourceId) {
 							throw new McpCallerError(
