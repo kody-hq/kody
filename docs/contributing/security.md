@@ -671,7 +671,8 @@ relitigate them.
 - **OAuth client reset is grant-scoped.** Users reset a mismatched DCR client
   for their grants only; `deleteClient` runs only when `user_mcp_oauth_clients`
   shows they own it. Shared host clients (Cursor, Claude, Gemini) stay.
-- **Account secret reveal is owner-scoped, not password-reauthenticated**
+- **Account secret reveal is limited to org Owners and Admins, not
+  password-reauthenticated**
   ([authentication](./architecture/authentication.md), "Account secret reveal").
 - **Signup reveals registration only via the cookie.** `POST /auth`
   `mode: signup` for an existing email returns the same `200`

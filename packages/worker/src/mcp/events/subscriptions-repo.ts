@@ -22,12 +22,9 @@ import {
 } from './constants.ts'
 
 /**
- * Subscription identity: draft (principal, delivery.url, name, arguments)
- * plus the profile (ADR 0092) that granted subscribe. Kody's principal is
- * the stable user id plus the OAuth client the grant was issued to. Profile
- * is part of the id so a refresh from a different (or unrestricted) grant
- * cannot overwrite another grant's stored limits. Team org scope keeps
- * subscriptions for different organizations separate.
+ * Subscription identity: person, OAuth client, event name, arguments, and
+ * callback URL, scoped to the team org and subscribing profile (ADR 0092)
+ * when either is present.
  */
 export type McpEventSubscriptionKey = {
 	userId: OwnerId

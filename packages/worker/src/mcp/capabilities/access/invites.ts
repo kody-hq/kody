@@ -262,10 +262,13 @@ async function assertInviterStillValid(
 		}
 		return
 	}
-	if (invite.kind === 'membership' && invite.role === 'admin') {
+	if (
+		invite.kind === 'membership' &&
+		(invite.role === 'admin' || invite.role === 'billing')
+	) {
 		if (!inviter || (inviter.role !== 'owner' && inviter.role !== 'admin')) {
 			throw new McpCallerError(
-				'This admin invite is no longer valid because the inviter is not an Owner or Admin.',
+				`This ${invite.role} invite is no longer valid because the inviter is not an Owner or Admin.`,
 			)
 		}
 		return
@@ -913,7 +916,9 @@ export const inviteRevokeCapability = defineDomainCapability(
 							throw new McpCallerError(
 								invite.role === 'owner'
 									? 'Only an Owner can revoke an Owner invite.'
-									: 'Only an Owner or Admin can revoke an Admin invite.',
+									: invite.role === 'admin'
+										? 'Only an Owner or Admin can revoke an Admin invite.'
+										: 'Only an Owner or Admin can revoke a Billing invite.',
 							)
 						}
 						break

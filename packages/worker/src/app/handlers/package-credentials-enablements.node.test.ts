@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
 	apply: vi.fn(),
 	arm: vi.fn(),
 	narrow: vi.fn(),
+	reenableRefusal: vi.fn(),
 }))
 vi.mock('#worker/enablements/repo.ts', () => ({
 	getEnablementById: state.row,
@@ -24,6 +25,7 @@ vi.mock('#worker/enablements/service.ts', () => ({
 	narrowEmailCatchAllForCaller: state.narrow,
 	planTriggerEnablementForCaller: state.plan,
 	runNewEnablementPlans: state.apply,
+	webhookReenableRefusalForCaller: state.reenableRefusal,
 }))
 vi.mock('#worker/credentials/package-credential-mapping-changes.ts', () => ({
 	resolveMappingChanges: state.resolve,
@@ -34,6 +36,7 @@ vi.mock('#worker/credentials/package-credential-mappings.ts', () => ({
 	loadPackageMappingScope: async (input: unknown) => input,
 	buildPackageCredentialsView: async () => ({ ok: true }),
 }))
+import { TriggerEnablementError } from '#worker/enablements/trigger-enablement-error.ts'
 import { mutatePackageCredentialMappings } from './package-credentials.ts'
 const scope = {
 	env: { APP_DB: {} },
@@ -61,6 +64,7 @@ beforeEach(() => {
 	vi.clearAllMocks()
 	state.resolve.mockResolvedValue([])
 	state.hasApprovedOff.mockResolvedValue(false)
+	state.reenableRefusal.mockResolvedValue(null)
 	state.row.mockResolvedValue({
 		packageId: 'package-a',
 		enablerUserId: 'actor-a',
@@ -242,6 +246,86 @@ test('invalid turn-on actions cannot commit a valid mapping change first', async
 		expect(state.plan).not.toHaveBeenCalled()
 		expect(state.apply).not.toHaveBeenCalled()
 	}
+})
+
+test('a stale webhook approval refuses a mixed batch before any write', async () => {
+	state.hasApprovedOff.mockResolvedValue(true)
+	state.resolve.mockResolvedValue([
+		{
+			target: { type: 'default', layer: 'mine' },
+			needKey: 'github',
+			credentialIds: [],
+			beforeCredentialIds: ['key-a'],
+			error: null,
+		},
+		{
+			target: { type: 'default', layer: 'org' },
+			needKey: 'unchanged',
+			credentialIds: ['key-b'],
+			beforeCredentialIds: ['key-b'],
+			error: null,
+		},
+	])
+	state.reenableRefusal.mockImplementation(
+		async (input: { changingNeedKeys: Array<string> }) =>
+			input.changingNeedKeys.length > 0
+				? new TriggerEnablementError(
+						'webhook_approval_required',
+						'Webhook "notify" needs a new approval.',
+					)
+				: null,
+	)
+	const result = await mutatePackageCredentialMappings({
+		scope,
+		body: {
+			changes: [
+				{
+					target: { type: 'default', layer: 'mine' },
+					needKey: 'github',
+					credentials: [],
+				},
+			],
+			enablements: [
+				{ trigger: { kind: 'cron', name: 'daily' }, state: 'on' },
+				{ trigger: { kind: 'webhook', name: 'notify' }, state: 'on' },
+			],
+		},
+	})
+	expect(result.status).toBe(400)
+	expect(result.data).toMatchObject({
+		ok: false,
+		error: 'Webhook "notify" needs a new approval.',
+	})
+	expect(state.reenableRefusal).toHaveBeenCalledWith(
+		expect.objectContaining({
+			name: 'notify',
+			endpointId: 'webhook-a',
+			changingNeedKeys: ['github'],
+		}),
+	)
+	expect(state.write).not.toHaveBeenCalled()
+	expect(state.enable).not.toHaveBeenCalled()
+})
+
+test('a stale webhook approval refuses an enablement-only batch before any turn-on', async () => {
+	state.hasApprovedOff.mockResolvedValue(true)
+	state.reenableRefusal.mockResolvedValue(
+		new TriggerEnablementError(
+			'webhook_approval_required',
+			'Webhook "notify" needs a new approval.',
+		),
+	)
+	const result = await mutatePackageCredentialMappings({
+		scope,
+		body: {
+			enablements: [
+				{ trigger: { kind: 'cron', name: 'daily' }, state: 'on' },
+				{ trigger: { kind: 'webhook', name: 'notify' }, state: 'on' },
+			],
+		},
+	})
+	expect(result.status).toBe(400)
+	expect(state.enable).not.toHaveBeenCalled()
 })
 
 test('a named webhook enablement is validated against its endpoint sibling, not the first same-name URL', async () => {

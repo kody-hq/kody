@@ -3430,14 +3430,28 @@ export type OAuthAuthorizeConsentOrg = {
 	role: string | null
 }
 
+/**
+ * `kody`: Kody's own CLI. `domain`: a Client ID Metadata Document client whose
+ * host served its metadata. `unverified`: dynamically registered, so its name
+ * is self-asserted.
+ */
+export type OAuthAuthorizeClientVerification = 'kody' | 'domain' | 'unverified'
+
 export type OAuthAuthorizeLoaderData =
 	| {
 			ok: true
-			client: { id: string; name: string }
+			client: {
+				id: string
+				name: string
+				verification: OAuthAuthorizeClientVerification
+				/** Host that served the client's metadata document, when it has one. */
+				host: string | null
+			}
 			scopes: Array<string>
 			emailVerified: boolean | null
 			/** When true, authorize UI must collect credentials (prompt=login / max_age). */
 			requireCredentials: boolean
+			expectedActor?: string
 			orgs: Array<OAuthAuthorizeConsentOrg>
 			/** From `?org=`, the sole accessible org, or null when multi and unspecified. */
 			selectedOrgSlug: string | null
@@ -3451,6 +3465,7 @@ export type OAuthAuthorizeLoaderData =
 			ok: false
 			error: string
 			allowClientReset: boolean
+			expectedActor?: string
 			code?: 'email_verification_required' | 'rate_limited'
 			/** Set with `code: 'rate_limited'`. */
 			retryAfterSeconds?: number

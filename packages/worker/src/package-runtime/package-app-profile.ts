@@ -385,12 +385,7 @@ async function setAuthorityProfile(
 }
 
 /**
- * Replace the profile's grants with `grants`. Returns what was added (a
- * permission on a resource the profile did not hold), for the audit.
- */
-/**
- * The grants the app's profile needs for `commit`, kept for its capability
- * fingerprint and for an owner approval to apply.
+ * Record the grant and site-role needs for `commit` and clear its prior review.
  */
 export async function recordPackageAppProfileGrantNeeds(input: {
 	db: D1Database
@@ -470,10 +465,8 @@ export async function setPackageAppProfileSiteRole(input: {
 }
 
 /**
- * Record that the app profile's grants were just set, settling earlier denials
- * and the review that waited on `commit`. With `grantsJson`, the review settles
- * only while those exact needs are still recorded, so needs a newer publish
- * recorded meanwhile (even for the same commit) keep waiting.
+ * Record the apply time and clear the matching commit's review unless
+ * `keepReview` is set. If provided, `grantsJson` must also match to clear it.
  */
 export async function markPackageAppProfileGrantsApplied(input: {
 	db: D1Database
@@ -513,8 +506,8 @@ export type PackageAppProfileReviewStatus =
 	(typeof packageAppProfileReviewStatuses)[number]
 
 /**
- * A private app's recorded grants that wait for an owner (ADR 0104): its
- * publish scan was uncertain and it asks for access its profile lacks.
+ * The status and reasons for reviewing a private app version's new access
+ * after an uncertain publish scan (ADR 0104).
  */
 export type PackageAppProfileReview = {
 	packageId: string
@@ -525,7 +518,7 @@ export type PackageAppProfileReview = {
 	reasons: Array<string>
 }
 
-/** Ask an owner to approve the grants recorded for the current commit. */
+/** Mark the stored grant needs as pending review. */
 export async function requestPackageAppProfileReview(input: {
 	db: D1Database
 	orgId: string
@@ -543,9 +536,8 @@ export async function requestPackageAppProfileReview(input: {
 }
 
 /**
- * An owner declined the pending grants: the profile keeps what it holds, and
- * a call they would have covered is denied with a clear error. False when
- * nothing was pending for the reviewed `commit`.
+ * Mark a pending review for `commit` as denied without changing profile grants.
+ * Returns false if there was no matching pending review.
  */
 export async function denyPackageAppProfileReview(input: {
 	db: D1Database
@@ -626,7 +618,7 @@ export async function listPackageAppProfileReviews(input: {
 	return reviews
 }
 
-/** The review for one app, or null when none waits or was denied. */
+/** The pending or denied review for one app, or null if neither exists. */
 export async function loadPackageAppProfileReview(input: {
 	db: D1Database
 	orgId: string
@@ -746,6 +738,7 @@ export async function loadPackageAppProfileSiteRole(input: {
 	return row?.site_role ?? null
 }
 
+/** Replace the profile's grants and return the permissions added for audit. */
 export async function replacePackageAppProfileGrants(input: {
 	db: D1Database
 	orgId: string

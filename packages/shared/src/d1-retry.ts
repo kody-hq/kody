@@ -1,7 +1,8 @@
 import {
-	errorCauseChainIncludes,
+	errorTreeMatches,
+	findErrorTreeMatch,
 	getErrorCauseChain,
-	getErrorMessage,
+	isAggregateOfMatchingErrors,
 } from './error-message.ts'
 
 export const d1LockRetryMaxAttempts = 6
@@ -209,6 +210,15 @@ function sentryEventMessages(event: RetryableD1LockSentryEventLike) {
  * jobs-worker `beforeSend` use this for event-message drops; remapped Open
  * API / website messages still need `hint.originalException` on the Worker.
  */
+/**
+ * True when `error` is an AggregateError whose causes are all bare D1 platform
+ * blips (or nested aggregates of them). Wrappers that only nest a D1 cause do
+ * not count, matching {@link isBareRetryableD1LockSentryEvent}.
+ */
+export function isBareRetryableD1LockAggregateError(error: unknown) {
+	return isAggregateOfMatchingErrors(error, isBareRetryableD1LockMessage)
+}
+
 export function isBareRetryableD1LockSentryEvent(
 	event: RetryableD1LockSentryEventLike,
 ) {
@@ -269,15 +279,17 @@ export function isRetryableD1LockMessage(message: string) {
 	)
 }
 
+/**
+ * True when the cause chain holds a retryable D1 blip, including an
+ * AggregateError (for example per-table retention failures) whose causes are
+ * all retryable D1 blips. One non-D1 cause keeps the aggregate a real failure.
+ */
 export function isRetryableD1LockError(error: unknown) {
-	return errorCauseChainIncludes(error, isRetryableD1LockMessage)
+	return errorTreeMatches(error, isRetryableD1LockMessage)
 }
 
 export function isRetryableD1StorageUnavailabilityError(error: unknown) {
-	return errorCauseChainIncludes(
-		error,
-		isRetryableD1StorageUnavailabilityMessage,
-	)
+	return errorTreeMatches(error, isRetryableD1StorageUnavailabilityMessage)
 }
 
 export type RetryableD1ErrorKind =
@@ -301,15 +313,14 @@ function classifyRetryableD1Message(
 	return null
 }
 
-/** First retryable D1 kind in the cause chain, or null. */
+/**
+ * First retryable D1 kind in the cause chain (or the first cause's kind of an
+ * all-retryable aggregate), or null.
+ */
 export function classifyRetryableD1Error(
 	error: unknown,
 ): RetryableD1ErrorKind | null {
-	for (const entry of getErrorCauseChain(error)) {
-		const kind = classifyRetryableD1Message(getErrorMessage(entry))
-		if (kind) return kind
-	}
-	return null
+	return findErrorTreeMatch(error, classifyRetryableD1Message)
 }
 
 const d1RetryAttemptsByError = new WeakMap<object, number>()

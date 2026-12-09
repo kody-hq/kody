@@ -72,10 +72,10 @@ export function isAnonymousHtmlCacheRequest(
 }
 
 /**
- * The router renders from the raw query, so the key keeps it byte for byte:
- * reserializing `searchParams` would fold `%7E` into `~` or let a caller's
- * `__worker_version` collide with ours. Version and representation live in
- * path segments the request cannot reach.
+ * Keep the URL search string without reserializing `searchParams`, since the
+ * router can distinguish encodings such as `%7E` and `~`. Prefix the request
+ * path with the Worker version and representation rather than adding query
+ * parameters that could replace caller-supplied values.
  */
 export function buildAnonymousHtmlCacheKey(
 	request: Request,

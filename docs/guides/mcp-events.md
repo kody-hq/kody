@@ -113,12 +113,12 @@ Dispatch stays asynchronous: validate → enqueue on
 eligible MCP subscriptions. There is no second dispatch path.
 
 In a personal org, events go to the owner's matching subscriptions. In a team
-org, connect the MCP client to that org and subscribe there. The event goes only
-to subscriptions in that org, and only while the subscriber is still a member,
-the experiment is enabled for them in that org, and their connection can read
-the emitting package. Private packages are not sent to members without read
-access. Existing subscriptions without a team org are not used for team
-delivery; subscribe again in the team org.
+org, connect the MCP client to that org and subscribe there.
+[Team delivery](../../packages/worker/src/mcp/events/fan-out.node.test.ts)
+checks that the subscription is scoped to the emitting org, the subscriber is
+still a member, the experiment is enabled for them there, and their connection
+can read the emitting package. Subscribe again in the team org if your
+subscription has no team scope.
 
 A team event considers up to 50 active, verified subscriptions for its topic,
 including those that fail the flag or read check. It checks and delivers up to
@@ -154,9 +154,21 @@ X-MCP-Subscription-Id: sub_…
 }
 ```
 
-Revoking OAuth or changing the password deletes subscriptions. Expired TTL stops
-delivery; a later `events/subscribe` prunes stale rows for that principal.
-Events never cross accounts.
+Unsubscribe with the same topic and callback URL on the subscribing connection.
+The
+[subscription key](../../packages/worker/src/mcp/events/subscriptions-repo.ts)
+also includes the person, OAuth client, profile (when present), and team org
+(when present). The `X-MCP-Subscription-Id` header identifies deliveries; it is
+not an [unsubscribe input](../../packages/worker/src/mcp/events/unsubscribe.ts).
+
+[Disconnecting an agent from a team org](../../packages/worker/src/app/handlers/account-connected-agents.ts)
+removes its subscriptions for your account in that org.
+[Resetting an OAuth client](../../packages/worker/src/oauth-handlers.ts) or
+[changing the password](../../packages/worker/src/app/apply-password-change.ts)
+also cleans up the affected subscriptions. The
+[subscription store](../../packages/worker/src/mcp/events/subscriptions-repo.ts)
+filters expired subscriptions from delivery and prunes the person's expired rows
+on a later `events/subscribe`.
 
 ## Try it
 

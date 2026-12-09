@@ -1,5 +1,12 @@
 import { afterEach, beforeAll, expect, test, vi } from 'vitest'
-import { setAuthSessionSecret } from '#app/auth-session.ts'
+import { createAuthCookie, setAuthSessionSecret } from '#app/auth-session.ts'
+import { writeAddAccountIntent } from '#app/account-switch-cookies.ts'
+import {
+	createAppEnv,
+	createMigratedDb,
+	getCookiePair,
+	seedUser,
+} from '#worker/test-support/auth-provider-harness.ts'
 import type * as signupWelcomeCredits from '#worker/billing/signup-welcome-credits.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 
@@ -443,6 +450,7 @@ test('auth handler login and signup workflow', async () => {
 
 	const invalidRequests: Array<[unknown, number, string]> = [
 		['{', 400, 'Invalid JSON payload.'],
+		[null, 400, 'Invalid request body.'],
 		[{ email: 'a@b.com' }, 400, 'Invalid request body.'],
 		[
 			{ email: 'someone@example.com', password: 'secret', mode: 'login' },
@@ -642,6 +650,73 @@ test.each([true, false, undefined, 'true'])(
 		)
 	},
 )
+
+test('a completed signup directs the user to sign in if its add intent expires', async () => {
+	const { sqlite, db } = createMigratedDb()
+	const env = createAppEnv(db, { COOKIE_SECRET: testCookieSecret })
+	const activeEmail = 'active-signup@example.test'
+	const stableUserId = testStableUserIdFromEmail(activeEmail)
+	await seedUser(sqlite, {
+		id: 1,
+		email: activeEmail,
+		username: 'active-signup',
+		emailVerified: true,
+	})
+	sqlite.exec(
+		"INSERT INTO feature_flags (key, enabled) VALUES ('browser-account-switching', 1)",
+	)
+	const url = 'http://example.com/auth'
+	const active = getCookiePair(
+		await createAuthCookie(
+			{ email: activeEmail, stableUserId, rememberMe: false },
+			false,
+		),
+	)
+	const intent = getCookiePair(
+		await writeAddAccountIntent(
+			new Request(url, { headers: { Cookie: active } }),
+			testCookieSecret,
+			stableUserId,
+		),
+	)
+	const now = Date.now()
+	const clock = vi.spyOn(Date, 'now')
+	lifecycleMocks.scheduleUserCreatedEvent.mockImplementationOnce(() => {
+		clock.mockReturnValue(now + 11 * 60_000)
+	})
+	try {
+		const email = 'new-signup@example.com'
+		const response = await createAuthHandler(env)({
+			request: new Request(url, {
+				method: 'POST',
+				headers: { Cookie: `${active}; ${intent}` },
+				body: JSON.stringify({
+					email,
+					password: 'password123',
+					username: 'violet-garden',
+					mode: 'signup',
+					addAccount: true,
+				}),
+			}),
+		})
+		expect([response.status, await response.json()]).toEqual([
+			409,
+			expect.objectContaining({ code: 'account_created_sign_in' }),
+		])
+		const cookies = response.headers.getSetCookie()
+		expect(cookies).toContainEqual(
+			expect.stringMatching(/^kody_add_account=.*Max-Age=0/),
+		)
+		expect(cookies.some((cookie) => cookie.startsWith('kody_session='))).toBe(
+			false,
+		)
+		expect(
+			sqlite.prepare('SELECT email FROM users WHERE email = ?').get(email),
+		).toMatchObject({ email })
+	} finally {
+		clock.mockRestore()
+	}
+})
 
 test('password signup reads first-touch attribution from the kody_first_touch cookie and persists UTMs once', async () => {
 	const context = createAuthTestContext()
@@ -869,6 +944,22 @@ test('login still accepts an existing account whose email has no @', async () =>
 	})
 	expect(response.status).toBe(200)
 	expect(await response.json()).toEqual({ ok: true, mode: 'login' })
+})
+
+test('ordinary login succeeds and clears an abandoned add intent', async () => {
+	const context = createAuthTestContext()
+	const email = 'returning@example.test'
+	await context.testDb.addUser(email, 'secret', 'returning')
+	const response = await context.request(
+		{ email, password: 'secret', mode: 'login' },
+		'http://example.com/auth',
+		'kody_add_account=stale',
+	)
+	expect(response.status).toBe(200)
+	expect(response.headers.getSetCookie()).toEqual([
+		expect.stringMatching(/^kody_session=.+/),
+		expect.stringMatching(/^kody_add_account=.*Max-Age=0/),
+	])
 })
 
 test('signup refuses hard-bounced recipients and over-cap addresses before creating a user', async () => {

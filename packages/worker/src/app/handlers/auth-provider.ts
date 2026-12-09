@@ -1,12 +1,17 @@
 import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { applyPasswordChange } from '#app/apply-password-change.ts'
 import { normalizeRedirectTo } from '#app/auth-redirect.ts'
-import {
-	createAuthCookie,
-	destroyAuthCookie,
-	isSecureRequest,
-} from '#app/auth-session.ts'
+import { destroyAuthCookie, isSecureRequest } from '#app/auth-session.ts'
 import { readLiveAuthSession } from '#app/request-auth-cache.ts'
+import {
+	BrowserAccountAddError,
+	browserAccountAddState,
+	issueBrowserSession,
+} from '#app/browser-account-switch.ts'
+import {
+	clearAddAccountIntent,
+	hasAddAccountIntent,
+} from '#app/account-switch-cookies.ts'
 import { clearedFactorsAuditReason } from '#app/clear-account-factors.ts'
 import {
 	destroyOauthLoginStateCookie,
@@ -124,13 +129,21 @@ function redirectToLoginWithError(
 	code: OauthLoginErrorCode,
 	cookies: Array<string> = [],
 	redirectTo: string | null = null,
+	adding = false,
+	reauthIndex?: number,
 ) {
 	// Keep the deep-link target alive across failures so retrying from the
 	// login page still lands the user where they were headed.
 	const redirectToSuffix = redirectTo
 		? `&redirectTo=${encodeURIComponent(redirectTo)}`
 		: ''
-	return redirect(`/login?oauthError=${code}${redirectToSuffix}`, cookies)
+	const addSuffix = adding ? '&intent=add-account' : ''
+	const reauthSuffix =
+		adding && reauthIndex !== undefined ? `&index=${reauthIndex}` : ''
+	return redirect(
+		`/login?oauthError=${code}${redirectToSuffix}${addSuffix}${reauthSuffix}`,
+		cookies,
+	)
 }
 
 function oauthResultLocation(
@@ -233,7 +246,16 @@ export function createAuthProviderCallbackHandler(env: Env) {
 		const redirectTo = normalizeRedirectTo(loginState?.redirectTo ?? null)
 		// Signed in means a live session: an expired or password-revoked cookie
 		// must not link a provider to the account it names.
-		const session = (await readLiveAuthSession(request, env)).parsed?.session
+		const active = (await readLiveAuthSession(request, env)).parsed?.session
+		const addState = await browserAccountAddState(request, env)
+		const adding = loginState?.addAccount === true
+		const session = adding ? undefined : active
+		const failureCookies = [clearStateCookie]
+		if (adding || hasAddAccountIntent(request)) {
+			failureCookies.push(
+				await clearAddAccountIntent(request, env.COOKIE_SECRET),
+			)
+		}
 
 		function fail(code: OauthLoginErrorCode, reason: string) {
 			deferAuditEvent({
@@ -251,10 +273,16 @@ export function createAuthProviderCallbackHandler(env: Env) {
 			if (session) {
 				return redirect(
 					signedInOauthReturnLocation(redirectTo, 'oauthError', code),
-					[clearStateCookie],
+					failureCookies,
 				)
 			}
-			return redirectToLoginWithError(code, [clearStateCookie], redirectTo)
+			return redirectToLoginWithError(
+				code,
+				failureCookies,
+				redirectTo,
+				adding,
+				loginState?.reauthIndex,
+			)
 		}
 
 		const providerParam = params.provider
@@ -281,6 +309,12 @@ export function createAuthProviderCallbackHandler(env: Env) {
 		) {
 			return fail('state-mismatch', 'state_mismatch')
 		}
+		if (
+			(adding ? addState !== 'valid' : addState !== 'absent') ||
+			(loginState.linkPersonId !== undefined &&
+				loginState.linkPersonId !== (active?.stableUserId ?? null))
+		)
+			return fail('state-mismatch', 'account_changed')
 
 		let profile: OauthProfile
 		let accessToken: string | null = null
@@ -344,7 +378,12 @@ export function createAuthProviderCallbackHandler(env: Env) {
 			if (await isTwoFactorEnabled(env.APP_DB, user.id)) {
 				setVerifySessionSecret(env.COOKIE_SECRET)
 				const verifyCookie = await createVerifySessionCookie(
-					{ stableUserId, email: user.email, rememberMe: false },
+					{
+						stableUserId,
+						email: user.email,
+						rememberMe: false,
+						...(adding ? { addAccount: true } : {}),
+					},
 					secure,
 				)
 				deferAuditEvent({
@@ -357,12 +396,16 @@ export function createAuthProviderCallbackHandler(env: Env) {
 					path: url.pathname,
 					reason: `provider=${provider}`,
 				})
-				const verifyPath = redirectTo
-					? `/verify?redirectTo=${encodeURIComponent(redirectTo)}`
+				const verifyParams = new URLSearchParams()
+				if (redirectTo) verifyParams.set('redirectTo', redirectTo)
+				if (adding && loginState?.reauthIndex !== undefined)
+					verifyParams.set('index', String(loginState.reauthIndex))
+				const verifyPath = verifyParams.size
+					? `/verify?${verifyParams}`
 					: '/verify'
 				const cookies = [
 					verifyCookie,
-					await destroyAuthCookie(secure),
+					...(adding ? [] : [await destroyAuthCookie(secure)]),
 					clearStateCookie,
 				]
 				if (options.clearReferralCookie) {
@@ -371,11 +414,19 @@ export function createAuthProviderCallbackHandler(env: Env) {
 				return redirect(verifyPath, cookies)
 			}
 
-			const sessionCookie = await createAuthCookie(
-				{ stableUserId, email: user.email, rememberMe: false },
-				secure,
-				options.issuedAt ?? Date.now(),
-			)
+			let sessionCookies: Array<string>
+			try {
+				sessionCookies = await issueBrowserSession(
+					request,
+					env,
+					{ stableUserId, email: user.email, rememberMe: false },
+					options.issuedAt ?? Date.now(),
+				)
+			} catch (error) {
+				if (error instanceof BrowserAccountAddError)
+					return fail('state-mismatch', 'add_account_invalid')
+				throw error
+			}
 			await touchLastActiveAt(env.APP_DB, { stableUserId })
 			await reconcileSignupWelcomeCreditsIfPending({
 				db: env.APP_DB,
@@ -395,7 +446,7 @@ export function createAuthProviderCallbackHandler(env: Env) {
 				reason: `provider=${provider}`,
 			})
 			const cookies = [
-				sessionCookie,
+				...sessionCookies,
 				clearStateCookie,
 				...(options.extraCookies ?? []),
 			]
@@ -529,6 +580,7 @@ export function createAuthProviderCallbackHandler(env: Env) {
 						)
 					: null
 			if (restorable && (supersededAccount || restorable.emailVerified)) {
+				if (adding) return fail('account-deleted', 'account_deleted')
 				return redirect(routes.restoreAccount.href(), [
 					...(await startAccountRecovery({
 						env,
@@ -805,6 +857,7 @@ export function createAuthProviderCallbackHandler(env: Env) {
 				csrf: generateOauthRandomValue(),
 				accessToken,
 				issuedAt: Date.now(),
+				...(adding ? { addAccount: true } : {}),
 			},
 			secure,
 		)

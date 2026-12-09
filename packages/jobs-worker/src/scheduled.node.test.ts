@@ -159,12 +159,28 @@ test('cron dispatch enqueues cadence lanes, or runs them directly when the queue
 test('retryable D1 lock contention is distinguished from ordinary failures', async () => {
 	consoleWarn.mockImplementation(() => {})
 	consoleError.mockImplementation(() => {})
+	const overloaded =
+		'D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window.'
 	for (const [error, outcome] of [
-		['D1_ERROR: database is locked', 'd1_lock_contention'],
-		['boom', 'failed'],
+		[new Error('D1_ERROR: database is locked'), 'd1_lock_contention'],
+		[new Error('boom'), 'failed'],
+		[
+			new AggregateError(
+				[new Error(overloaded), new Error(overloaded)],
+				'retention prune tables failed',
+			),
+			'd1_lock_contention',
+		],
+		[
+			new AggregateError(
+				[new Error(overloaded), new Error('boom')],
+				'retention prune tables failed',
+			),
+			'failed',
+		],
 	] as const) {
 		const env = createEnv({
-			HOST: { runScheduledLane: vi.fn().mockRejectedValue(new Error(error)) },
+			HOST: { runScheduledLane: vi.fn().mockRejectedValue(error) },
 		})
 		await expect(
 			runScheduledLaneWithFailureIsolation({

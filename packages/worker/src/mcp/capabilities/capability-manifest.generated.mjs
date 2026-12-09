@@ -1594,7 +1594,7 @@ export const capabilityManifest = {
 				{
 					"name": "inviteLinkCreate",
 					"domain": "access",
-					"description": "Create a shareable invite link for the organization this request is bound to. kind membership (default) needs member:write and never grants Owner. kind team needs team:write and member:write. kind resource needs Manage on that package. The token and URL are returned once, with a prompt that tells recipients to open /join/{token} or call inviteLinkAccept. Kody stores only a hash.",
+					"description": "Create a shareable invite link for the organization this request is bound to. kind membership (default) needs member:write, never grants Owner or Admin, and only an Owner or Admin can make a Billing link. kind team needs team:write and member:write. kind resource needs Manage on that package. The token and URL are returned once, with a prompt that tells recipients to open /join/{token} or call inviteLinkAccept. Kody stores only a hash.",
 					"keywords": [
 						"invite",
 						"link",
@@ -2230,7 +2230,7 @@ export const capabilityManifest = {
 				{
 					"name": "orgMemberUpdate",
 					"domain": "access",
-					"description": "Change the role of a live member of the organization this request is bound to. Only an Owner can grant or change the Owner role. Only an Owner or Admin can grant or change the Admin role. The last Owner cannot be demoted.",
+					"description": "Change the role of a live member of the organization this request is bound to. Only an Owner can grant or change the Owner role. Only an Owner or Admin can grant or change the Admin or Billing role. The last Owner cannot be demoted.",
 					"keywords": [
 						"member",
 						"role",
