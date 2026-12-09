@@ -139,6 +139,7 @@ test('held publishes do not supply current skill content or get indexed', async 
 	const catalog = await loadCallerSkillsCatalog({ env, callerContext })
 	expect(catalog[0]?.index.publishedCommit).toBe('commit-1')
 	expect(catalog[0]?.heldCommit).toBe('commit-2')
+	expect(catalog[0]?.publishPendingApproval).toBe(true)
 	expect(mocks.loadSource).toHaveBeenCalledWith(
 		expect.objectContaining({ expectedCommit: 'commit-1' }),
 	)
@@ -157,6 +158,23 @@ test('held publishes do not supply current skill content or get indexed', async 
 			index: expect.objectContaining({ publishedCommit: 'commit-1' }),
 		}),
 	)
+})
+
+test('a superseded held commit is excluded from history without blocking restore', async () => {
+	mocks.listOwn.mockResolvedValue([savedPackage()])
+	mocks.listEntitySourcesByIds.mockImplementation(
+		async (_db: unknown, ids: Array<string>) =>
+			ids.map((id) => ({
+				id,
+				published_commit: 'commit-3',
+				held_commit: 'commit-2',
+				serving_commit: 'commit-3',
+			})),
+	)
+	const catalog = await loadCallerSkillsCatalog({ env, callerContext })
+	expect(catalog[0]?.index.publishedCommit).toBe('commit-3')
+	expect(catalog[0]?.heldCommit).toBe('commit-2')
+	expect(catalog[0]?.publishPendingApproval).toBe(false)
 })
 
 test('anonymous callers get an empty catalog without touching storage', async () => {

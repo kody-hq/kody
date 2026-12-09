@@ -20,6 +20,7 @@ import {
 	type PackageSkillResourceIndexEntry,
 	type PackageSkillsIndex,
 } from '#worker/package-registry/package-skills.ts'
+import { heldForApprovalFromSource } from '#worker/package-capabilities/held-for-approval.ts'
 import { listSavedPackagesWithCommunityProvenanceByUserId } from '#worker/package-registry/repo.ts'
 import {
 	readPackageSkillsIndex,
@@ -40,6 +41,7 @@ export type CallerSkillsCatalogPackage = {
 	packageId: string
 	index: PackageSkillsIndex
 	heldCommit?: string
+	publishPendingApproval: boolean
 }
 
 export type CallerSkillsCatalog = ReadonlyArray<CallerSkillsCatalogPackage>
@@ -181,6 +183,7 @@ export async function loadCallerSkillsCatalog(input: {
 					sourceId: record.sourceId,
 					packageId: record.id,
 					...(heldCommit ? { heldCommit } : {}),
+					publishPendingApproval: heldForApprovalFromSource(source) !== null,
 					index,
 				} satisfies CallerSkillsCatalogPackage
 			} catch (error) {

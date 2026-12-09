@@ -240,7 +240,7 @@ export const loadSkillHistory = createServerFn({ method: 'GET' })
 			binary: !!binary,
 			changes,
 			diffUnavailable: diff === undefined,
-			publishPendingApproval: Boolean(current.package.heldCommit),
+			publishPendingApproval: current.package.publishPendingApproval,
 			canRestore: checkPermission(
 				access,
 				'package:write',
