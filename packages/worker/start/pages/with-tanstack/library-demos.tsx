@@ -555,6 +555,15 @@ export function StoreDemo() {
 
 /* ---------- Pacer (illustration) ---------- */
 
+/** Cut at grapheme boundaries so an emoji or accent is never split. */
+function shortenForStatus(text: string, max: number) {
+	const graphemes = Array.from(
+		new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text),
+		(part) => part.segment,
+	)
+	return graphemes.length > max ? `${graphemes.slice(0, max).join('')}…` : text
+}
+
 const pacerWait = 400
 const pacerSlots = 18
 type PacerEvent = { id: number; kind: 'key' | 'run' }
@@ -624,7 +633,7 @@ export function PacerDemo() {
 			</div>
 			<p className="ts-demo-note" aria-live="polite">
 				{query
-					? `Searched for “${query.length > 24 ? `${query.slice(0, 24)}…` : query}”`
+					? `Searched for “${shortenForStatus(query, 24)}”`
 					: `Waits ${pacerWait} ms after the last key.`}
 			</p>
 		</DemoWindow>
