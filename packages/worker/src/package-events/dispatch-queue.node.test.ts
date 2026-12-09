@@ -4,6 +4,7 @@ import {
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import { InvocationReclaimDeferred } from '#worker/package-invocations/queue-deferral.ts'
 import { consoleError } from '#worker/test-support/console-spies.ts'
 import { sessionRequestLineage } from '#worker/test-support/request-context.ts'
 import { parsePackageEventsDispatchQueueMessage } from './dispatch-queue-producer.ts'
@@ -85,6 +86,24 @@ function createBatch(messages: Array<ReturnType<typeof createQueueMessage>>) {
 	} as unknown as MessageBatch<unknown>
 }
 
+test('package events defer a busy subscription without logging a failure', async () => {
+	const message = createQueueMessage('queue-busy', createMessageBody())
+	mocks.deliverPackageEvent.mockRejectedValueOnce(
+		new InvocationReclaimDeferred(Date.now() + 90_500),
+	)
+	await handlePackageEventsDispatchQueue(
+		createBatch([message]),
+		{} as Env,
+		{ waitUntil: vi.fn() } as unknown as ExecutionContext,
+	)
+	expect(message.retry).toHaveBeenCalledExactlyOnceWith({ delaySeconds: 91 })
+	expect(message.ack).not.toHaveBeenCalled()
+	expect(consoleError).not.toHaveBeenCalled()
+	expect(mocks.releasePackageEventSlot).toHaveBeenCalledWith(
+		expect.objectContaining({ id: message.id }),
+	)
+})
+
 test('package events queue delivers valid messages and acks invalid ones', async () => {
 	consoleError.mockImplementation(() => {})
 	const valid = createQueueMessage('queue-valid', createMessageBody())
@@ -117,6 +136,7 @@ test('package events queue delivers valid messages and acks invalid ones', async
 		env: expect.anything(),
 		baseUrl: 'https://kody.dev',
 		message: createMessageBody(),
+		deferInProgressInvocations: true,
 		waitUntil: expect.any(Function),
 	})
 	for (const message of [valid, invalid, handlerFailure]) {

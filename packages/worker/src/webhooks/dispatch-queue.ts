@@ -7,6 +7,10 @@ import {
 	isRetryablePackageInvocationInfrastructureCode,
 	readPreExecutionPackageInvocationInfrastructureCode,
 } from '#worker/package-invocations/infrastructure-codes.ts'
+import {
+	type InvocationReclaimDeferred,
+	readInvocationReclaimDeferral,
+} from '#worker/package-invocations/queue-deferral.ts'
 import { describeDeadLetterBody } from '#worker/dead-letter/metadata.ts'
 import { parkDeadLetterMessage } from '#worker/dead-letter/store.ts'
 import { getRunRecord } from '#worker/run-records/service.ts'
@@ -56,6 +60,7 @@ import {
 import { stripUntrustedWebhookSyntheticFields } from './synthetic.ts'
 
 const webhookDispatchRetryDelaySeconds = 30
+const webhookInvocationDeferred = 'invocation_reclaim_deferred'
 /** Matches `kody-webhook-dispatch` consumer `max_retries` in wrangler.jsonc. */
 export const webhookDispatchMaxRetries = 10
 
@@ -115,7 +120,7 @@ export async function processWebhookDispatch(
 	message: WebhookDispatchQueueMessage,
 	env: Env,
 	options?: { attempts?: number },
-): Promise<'terminal' | 'retry' | 'park'> {
+): Promise<'terminal' | 'retry' | 'park' | InvocationReclaimDeferred> {
 	const dispatchStartedAt = new Date().toISOString()
 	const attempts = options?.attempts ?? 0
 	const resolved = resolveWebhookDispatchInvocation(message)
@@ -161,10 +166,26 @@ export async function processWebhookDispatch(
 			startedAt: dispatchStartedAt,
 		})
 	}
-	const retryableCode = readPreExecutionPackageInvocationInfrastructureCode({
+	const invocationResponse = {
 		status: response.status,
 		body: asInvocationResponseBody(response.body),
-	})
+	}
+	const deferral = readInvocationReclaimDeferral(invocationResponse)
+	if (deferral) {
+		await withDeadline(runLogDeadline('mark deferred invocation'), () =>
+			markAckWebhookDelivery({
+				env,
+				delivery: ackDeliveryFromMessage(message),
+				state: 'queued',
+				holdMs: webhookAckQueuedHoldMs + deferral.delaySeconds * 1000,
+				attempts,
+				lastError: webhookInvocationDeferred,
+			}),
+		)
+		return deferral
+	}
+	const retryableCode =
+		readPreExecutionPackageInvocationInfrastructureCode(invocationResponse)
 	if (retryableCode) {
 		if (attempts >= webhookDispatchMaxRetries) {
 			const invocationError = readWebhookInvocationError(response.body)
@@ -374,6 +395,7 @@ type DispatchAttempt = {
 type DispatchDecision =
 	| Extract<QueueDisposition, { kind: 'ack' }>
 	| { kind: 'retry'; reason: string }
+	| { kind: 'defer'; delaySeconds: number }
 	| { kind: 'park' }
 
 const retryDispatch: QueueDisposition = {
@@ -428,6 +450,9 @@ async function decideWebhookDispatch(
 	}
 	if (decision.kind === 'ack') return decision
 	if (decision.kind === 'park') return parkDelivery(attempt, env)
+	if (decision.kind === 'defer') {
+		return { kind: 'retry', delaySeconds: decision.delaySeconds }
+	}
 	if (attempt.attempts < webhookDispatchMaxRetries) return retryDispatch
 	return recordExhausted(attempt, env, decision.reason)
 }
@@ -436,6 +461,13 @@ async function runAttempt(
 	attempt: DispatchAttempt,
 	env: Env,
 ): Promise<DispatchDecision> {
+	if (attempt.attempts > webhookDispatchMaxRetries) {
+		if (attempt.queueMessage.attempts > 1) {
+			const pending = await parkPending(attempt, env)
+			if (pending) return pending
+		}
+		return pastBudget(attempt, env)
+	}
 	const started = await withDeadline(runLogDeadline('start attempt'), () =>
 		startAckWebhookDeliveryAttempt({
 			env,
@@ -448,21 +480,18 @@ async function runAttempt(
 		const pending = await parkPending(attempt, env)
 		if (pending) return pending
 	}
-	if (attempt.attempts > webhookDispatchMaxRetries) {
-		return pastBudget(attempt, env)
-	}
 	return dispatchAttempt(attempt, env)
 }
 
 /**
- * Only a failed park or exhausted-row write retries past the budget, so this
- * attempt never runs the export. A finished row keeps its outcome; an
- * unfinished one is recorded as exhausted before parking.
+ * The final Queue delivery can follow a lease deferral or a failed park.
+ * Only a deferred delivery may return to the invocation ledger.
  */
 async function pastBudget(
-	{ queueMessage, message }: DispatchAttempt,
+	attempt: DispatchAttempt,
 	env: Env,
 ): Promise<DispatchDecision> {
+	const { queueMessage, message } = attempt
 	let existing: Awaited<ReturnType<typeof getRunRecord>>
 	try {
 		existing = await withDeadline(runLogDeadline('read run record'), () =>
@@ -483,6 +512,12 @@ async function pastBudget(
 	const status = existing?.run.status
 	if (status === 'success') return { kind: 'ack' }
 	if (status != null && status !== 'running') return { kind: 'park' }
+	if (
+		attempt.attempts === webhookDispatchMaxRetries + 1 &&
+		existing?.run.metadata?.['lastError'] === webhookInvocationDeferred
+	) {
+		return dispatchAttempt(attempt, env)
+	}
 	return { kind: 'retry', reason: 'retry_budget_exhausted' }
 }
 
@@ -586,6 +621,9 @@ async function dispatchAttempt(
 	)
 	if (outcome === 'retry') return { kind: 'retry', reason: 'invocation_retry' }
 	if (outcome === 'park') return { kind: 'park' }
+	if (typeof outcome !== 'string') {
+		return { kind: 'defer', delaySeconds: outcome.delaySeconds }
+	}
 	const payloadKvKey = message.payloadKvKey
 	if (!payloadKvKey) return { kind: 'ack' }
 	return {

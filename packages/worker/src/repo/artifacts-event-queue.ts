@@ -1,3 +1,4 @@
+import { deferPackageInvocationQueueMessage } from '#worker/package-invocations/queue-deferral.ts'
 import { processCloudflareArtifactsRepoEvent } from './package-subscriptions.ts'
 import { artifactsRepoEventsQueueName } from './artifacts-event-queue-names.ts'
 
@@ -49,6 +50,7 @@ export async function handleArtifactsRepoEventsQueue(
 				}
 			}
 		} catch (error) {
+			if (deferPackageInvocationQueueMessage(queueMessage, error)) continue
 			console.error('artifacts-repo-event-processing-failed', {
 				queueMessageId: queueMessage.id,
 				attempts: queueMessage.attempts,

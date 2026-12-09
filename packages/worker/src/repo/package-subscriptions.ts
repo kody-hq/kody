@@ -6,6 +6,11 @@ import {
 	readPreExecutionPackageInvocationInfrastructureCode,
 } from '#worker/package-invocations/admin-package-subscriptions.ts'
 import { invokePackageSubscription } from '#worker/package-invocations/service.ts'
+import {
+	InvocationReclaimDeferred,
+	latestInvocationReclaimDeferral,
+	readInvocationReclaimDeferral,
+} from '#worker/package-invocations/queue-deferral.ts'
 import { recordFollowDefaultBranchPush } from '#worker/follow/push-ingress.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import {
@@ -300,8 +305,11 @@ export async function dispatchRepoSubscriptionEvents(input: {
 						}),
 						source: 'repo',
 						request: { kind: 'platform-event', sourceId: 'repo' },
+						deferInProgressInvocations: true,
 						waitUntil: input.waitUntil,
 					})
+					const deferral = readInvocationReclaimDeferral(response)
+					if (deferral) throw deferral
 					const retryableCode =
 						readPreExecutionPackageInvocationInfrastructureCode(response)
 					if (retryableCode) {
@@ -314,8 +322,13 @@ export async function dispatchRepoSubscriptionEvents(input: {
 			),
 	)
 
+	const reclaimDeferrals: Array<InvocationReclaimDeferred> = []
 	for (const result of settled) {
 		if (result.status === 'rejected') {
+			if (result.reason instanceof InvocationReclaimDeferred) {
+				reclaimDeferrals.push(result.reason)
+				continue
+			}
 			console.error('repo-subscription-invoke-failed', {
 				topic,
 				repoId: input.source.repo_id,
@@ -323,6 +336,8 @@ export async function dispatchRepoSubscriptionEvents(input: {
 			})
 		}
 	}
+	const reclaimDeferral = latestInvocationReclaimDeferral(reclaimDeferrals)
+	if (reclaimDeferral) throw reclaimDeferral
 	if (discoveryErrors.length > 0) {
 		throw new Error('Repo package subscription discovery was incomplete.', {
 			cause: discoveryErrors[0],

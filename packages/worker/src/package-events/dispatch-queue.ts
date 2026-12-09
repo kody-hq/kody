@@ -1,6 +1,7 @@
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { backgroundExecutorTimeoutMs } from '#mcp/executor-budgets.ts'
 import { deliverPackageEvent } from '#worker/package-invocations/service.ts'
+import { deferPackageInvocationQueueMessage } from '#worker/package-invocations/queue-deferral.ts'
 import { processInboundDeliveryEffects } from '#worker/email/inbound-effects.ts'
 import {
 	isInboundDeliveryEffectsQueueBody,
@@ -256,6 +257,7 @@ async function handlePackageEventsQueueMessages(
 				env,
 				baseUrl,
 				message,
+				deferInProgressInvocations: true,
 				waitUntil: (promise) => ctx.waitUntil(promise),
 			})
 			// Terminal handler failures are final for this delivery: the
@@ -273,6 +275,7 @@ async function handlePackageEventsQueueMessages(
 			}
 			queueMessage.ack()
 		} catch (error) {
+			if (deferPackageInvocationQueueMessage(queueMessage, error)) continue
 			console.error('package-events-dispatch-queue-processing-failed', {
 				queueMessageId: queueMessage.id,
 				topic: message.topic,

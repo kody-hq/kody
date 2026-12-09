@@ -1,4 +1,5 @@
 import * as Sentry from '@sentry/cloudflare'
+import { deferPackageInvocationQueueMessage } from '#worker/package-invocations/queue-deferral.ts'
 import { sendPlatformFeedbackAcknowledgementEmail } from './acknowledgement-email.ts'
 import type { PlatformFeedbackDispatchQueueMessage } from './dispatch-queue-producer.ts'
 import { PlatformFeedbackDispatchCancelledError } from './errors.ts'
@@ -82,6 +83,7 @@ export async function handlePlatformFeedbackDispatchQueue(
 			})
 			queueMessage.ack()
 		} catch (error) {
+			if (deferPackageInvocationQueueMessage(queueMessage, error)) continue
 			if (error instanceof PlatformFeedbackDispatchCancelledError) {
 				queueMessage.ack()
 				continue

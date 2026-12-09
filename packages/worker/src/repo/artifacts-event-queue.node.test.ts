@@ -1,4 +1,5 @@
 import { expect, test, vi } from 'vitest'
+import { InvocationReclaimDeferred } from '#worker/package-invocations/queue-deferral.ts'
 import {
 	consoleError,
 	consoleWarn,
@@ -106,4 +107,24 @@ test('artifacts repo events queue acks terminal outcomes and retries unmatched c
 	expect(unmatchedPush.retry).toHaveBeenCalledWith({ delaySeconds: 30 })
 	expect(unmatchedDeleted.ack).toHaveBeenCalledTimes(1)
 	expect(failed.retry).toHaveBeenCalledWith({ delaySeconds: 30 })
+})
+
+test('a busy subscription defers the queue delivery and later acks its replay', async () => {
+	const message = createQueueMessage('q-busy', {})
+	const batch = { messages: [message] } as unknown as MessageBatch<unknown>
+	const ctx = { waitUntil: vi.fn() } as unknown as ExecutionContext
+	mocks.processCloudflareArtifactsRepoEvent
+		.mockRejectedValueOnce(
+			new InvocationReclaimDeferred(Date.now() + 14 * 60_000 + 500),
+		)
+		.mockResolvedValueOnce({ outcome: 'dispatched' })
+
+	await handleArtifactsRepoEventsQueue(batch, {} as Env, ctx)
+	expect(message.retry).toHaveBeenCalledExactlyOnceWith({ delaySeconds: 841 })
+	expect(message.ack).not.toHaveBeenCalled()
+	expect(consoleError).not.toHaveBeenCalled()
+
+	await handleArtifactsRepoEventsQueue(batch, {} as Env, ctx)
+	expect(message.ack).toHaveBeenCalledTimes(1)
+	expect(message.retry).toHaveBeenCalledTimes(1)
 })
