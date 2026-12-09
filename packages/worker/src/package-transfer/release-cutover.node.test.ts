@@ -47,6 +47,7 @@ import { collectEventDispatchEdits } from './rewrite-event-dispatch.ts'
 import type { PackageTransferDetails } from './review.ts'
 import { packageTransferScope, runPackageTransfer } from './run.ts'
 import { createPackageTransferTimings } from './timings.ts'
+import { expectWindowedDryRunToMatch } from './planning-windows.test-support.ts'
 
 const git = vi.hoisted(() => ({
 	verify: vi.fn(),
@@ -289,6 +290,7 @@ test('profiles a seven-package dry run without exceeding two concurrent build ch
 		)
 		expect(result.timings?.every(({ completed }) => completed)).toBe(true)
 		expect(peak).toBe(2)
+		await expectWindowedDryRunToMatch(input)
 		const factory = selections[2]!
 		const checkpoints = new Map<string, unknown>()
 		const checkpoint = async <T>(name: string, work: () => Promise<T>) => {
@@ -428,6 +430,7 @@ test('profiles a seven-package dry run without exceeding two concurrent build ch
 					step: 1,
 					status: 'failed',
 					last_error_category: 'd1_overload',
+					last_error_message: expect.stringContaining('D1 DB is overloaded'),
 					elapsed_ms: expect.any(Number),
 				},
 			],

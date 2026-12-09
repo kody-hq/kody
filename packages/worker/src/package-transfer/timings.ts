@@ -1,4 +1,5 @@
 import { classifyRetryableD1Error } from '#worker/d1-retry.ts'
+import { summarizeInvocationError } from '#worker/package-invocations/invocation-error-summary.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { isDeadlineExceededError } from '@kody-internal/shared/with-deadline.ts'
 
@@ -22,6 +23,7 @@ type BuildStep = {
 	end?: number
 	completed?: boolean
 	last_error_category?: BuildErrorCategory
+	last_error_message?: string
 }
 
 export function createPackageTransferTimings() {
@@ -62,6 +64,8 @@ export function createPackageTransferTimings() {
 					return {
 						recordError(error: unknown) {
 							entry.last_error_category = buildErrorCategory(error)
+							const message = summarizeInvocationError(error)
+							if (message) entry.last_error_message = message
 						},
 						finish(completed: boolean) {
 							entry.completed = completed

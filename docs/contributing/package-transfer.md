@@ -36,13 +36,19 @@ the job is complete. To apply a successful plan, call `adminPackageTransfer`
 with `mode: 'apply'`, the same selection and options, the instance ID as
 `dryRunJobId`, and `result.plan.fingerprint` as `expectedFingerprint`.
 
+The planner can continue beyond the initial ten-minute window if it finished a
+staging checkpoint in the final two minutes of that window. The continuation
+ends no later than thirteen minutes after the job started, leaving two minutes
+of headroom before the earliest possible staged artifact expiry. It does not
+restart planning or change checkpoint retries or apply validation.
+
 The `builds` phase in `result.plan.timings` reports each package's build
 progress: the current step (if any), completed and total steps, and the time,
-status, and last observed error category for each started step. Step durations
-measure time spent waiting on the checkpoint, including retries or replay. If
-the job refuses before returning a plan, check `result.timings`. A
-planning-budget refusal also includes those diagnostics in its reason. Timing
-and progress are not part of the fingerprint.
+status, and last observed error category and sanitized message for each started
+step. Step durations measure time spent waiting on the checkpoint, including
+retries or replay. If the job refuses before returning a plan, check
+`result.timings`. A planning-budget refusal also includes those diagnostics in
+its reason. Timing and progress are not part of the fingerprint.
 
 For the shared transfer engine, see
 [org resource transfer](./org-resource-transfer.md).
