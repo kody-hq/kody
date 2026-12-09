@@ -7,7 +7,7 @@ import { usePrimitiveWidgetMotion } from '../../components/primitive-widget-moti
  * adds `data-motion` once the scene is on screen (never under reduced
  * motion); without it the scene is the finished still.
  */
-export function MotionScene(props: {
+function MotionScene(props: {
 	className: string
 	label?: string
 	children: ReactNode

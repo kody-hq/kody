@@ -1122,9 +1122,10 @@
 .feature-detail .tanstack kbd {
 	padding: 0 5px;
 	border: 1px solid var(--border);
-	border-bottom-width: 2px;
 	border-radius: 5px;
 	background: var(--surface);
+	/* Keycap depth without a thick border edge on a rounded corner. */
+	box-shadow: 0 1px 0 var(--border);
 	font-size: 11px;
 	line-height: 1.5;
 }

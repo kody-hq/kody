@@ -26,7 +26,7 @@ import { tanstackLibraries, type TanStackLibrary } from './libraries.ts'
  * reserved space, so nothing moves the page.
  */
 
-export function DemoWindow(props: {
+function DemoWindow(props: {
 	url: string
 	live?: string
 	children: ReactNode
