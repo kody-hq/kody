@@ -91,7 +91,6 @@ async function listVisibleSkillPackageRecords(input: {
 	return records.filter(
 		(record) =>
 			!record.hidden &&
-			(record.hasSkills || record.hasApp) &&
 			checkPermission(access, 'package:read', packageResource(record)).allowed,
 	)
 }

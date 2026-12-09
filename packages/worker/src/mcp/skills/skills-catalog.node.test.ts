@@ -162,7 +162,7 @@ test('held publishes do not supply current skill content or get indexed', async 
 
 test('serving skills stay visible when the held publish removes all skills', async () => {
 	mocks.listOwn.mockResolvedValue([
-		savedPackage({ hasApp: true, hasSkills: false }),
+		savedPackage({ hasApp: false, hasSkills: false }),
 	])
 	mocks.listEntitySourcesByIds.mockResolvedValue([
 		{
@@ -271,6 +271,7 @@ test('lists the caller org skills from KV indexes, skipping hidden and skill-les
 	expect(catalog.map((entry) => entry.packageId)).toEqual(['pkg-1', 'pkg-2'])
 	expect(mocks.listEntitySourcesByIds).toHaveBeenCalledWith(env.APP_DB, [
 		'source-1',
+		'source-none',
 		'source-2',
 	])
 	expect(mocks.readIndex).toHaveBeenCalledWith({
