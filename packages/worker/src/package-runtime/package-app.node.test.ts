@@ -292,6 +292,7 @@ function createPackageAppTestEnv() {
 	const all = async () => ({ results: [] })
 	const appDb = {
 		prepare: () => ({ bind: () => ({ first: async () => null, all }) }),
+		batch: async () => [],
 	}
 	const bundleArtifactsKv = { get: async () => null }
 	return {
