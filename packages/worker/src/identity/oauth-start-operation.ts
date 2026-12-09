@@ -4,6 +4,10 @@ import { normalizeRedirectTo } from '#universal/safe-redirect.ts'
 import { isSecureRequest, setAuthSessionSecret } from '#app/auth-session.ts'
 import { readLiveAuthSession } from '#app/request-auth-cache.ts'
 import {
+	clearAddAccountIntent,
+	hasAddAccountIntent,
+} from '#app/account-switch-cookies.ts'
+import {
 	browserAccountSwitchingEnabled,
 	withBrowserAccountAdd,
 } from '#app/browser-account-switch.ts'
@@ -23,7 +27,7 @@ import {
 	createOauthLoginStateCookie,
 } from '#app/oauth-login-state.ts'
 
-export function startWebsiteOAuth(input: {
+export async function startWebsiteOAuth(input: {
 	env: Env
 	request: Request
 	url: URL
@@ -31,11 +35,18 @@ export function startWebsiteOAuth(input: {
 	provider: string
 	guestClaim?: { code: string; username: string | null } | null
 }) {
-	return withBrowserAccountAdd(
-		input.request,
-		input.env,
-		input.body.addAccount === true,
-		(adding) => beginWebsiteOAuth({ ...input, adding }),
+	if (input.body.addAccount !== true) {
+		const result = await beginWebsiteOAuth({ ...input, adding: false })
+		if (hasAddAccountIntent(input.request)) {
+			result.headers.append(
+				'Set-Cookie',
+				await clearAddAccountIntent(input.request, input.env.COOKIE_SECRET),
+			)
+		}
+		return result
+	}
+	return withBrowserAccountAdd(input.request, input.env, true, (adding) =>
+		beginWebsiteOAuth({ ...input, adding }),
 	)
 }
 

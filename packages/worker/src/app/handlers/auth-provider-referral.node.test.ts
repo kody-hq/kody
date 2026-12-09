@@ -46,9 +46,10 @@ afterAll(() => {
 	msw.close()
 })
 
-test.each([false, true])(
+test.each([false, true, 'abandoned intent'] as const)(
 	'OAuth links without add intent and switches with add intent (%s)',
-	async (adding) => {
+	async (scenario) => {
+		const adding = scenario === true
 		const { sqlite, db } = createMigratedDb()
 		const env = createEnv(db)
 		const active = await seedPerson(sqlite, 1, 'existing-account', true)
@@ -66,7 +67,7 @@ test.each([false, true])(
 			headers: { Cookie: activeCookie },
 		})
 		const requestCookies = [activeCookie]
-		if (adding) {
+		if (scenario !== false) {
 			requestCookies.push(
 				(
 					await writeAddAccountIntent(
@@ -99,6 +100,15 @@ test.each([false, true])(
 			body: adding ? { addAccount: true } : {},
 		})
 		expect(start.status).toBe(200)
+		const startCookies = start.headers.getSetCookie()
+		if (scenario === 'abandoned intent') {
+			expect(startCookies).toEqual(
+				expect.arrayContaining([
+					expect.stringMatching(/^kody_add_account=.*Max-Age=0/),
+				]),
+			)
+			requestCookies.pop()
+		}
 		if (!('authorizeUrl' in start.data))
 			throw new Error('Expected OAuth authorization URL')
 		const state = new URL(String(start.data.authorizeUrl)).searchParams.get(
@@ -112,8 +122,8 @@ test.each([false, true])(
 					headers: {
 						Cookie: [
 							...requestCookies,
-							...start.headers
-								.getSetCookie()
+							...startCookies
+								.filter((cookie) => !cookie.includes('Max-Age=0'))
 								.map((cookie) => cookie.split(';')[0]),
 						].join('; '),
 					},

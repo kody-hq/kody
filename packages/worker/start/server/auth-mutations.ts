@@ -259,6 +259,7 @@ export const startWebsiteOAuth = createServerFn({ method: 'POST' })
 			provider: z.string(),
 			search: z.string(),
 			body: z.object({
+				addAccount: z.boolean().optional(),
 				kody_hp: z.string().optional(),
 				turnstileToken: z.string().optional(),
 			}),
