@@ -272,6 +272,16 @@ export function runOnD1Primary<Result>(work: () => Result): Result {
 	return primaryScope.run(true, work)
 }
 
+/**
+ * Whether a read issued now goes to the request's replica session. Reads
+ * that must see the latest write (a sign-out revocation) check this and run
+ * on the primary with {@link runOnD1Primary}.
+ */
+export function readsD1Replica() {
+	const state = getRequestContext()?.d1ReplicaReads
+	return Boolean(state?.allowed && state.start && !primaryScope.getStore())
+}
+
 class D1ReplicaReadWriteError extends Error {
 	constructor() {
 		super('A request reading a D1 replica wrote; retrying it on the primary.')

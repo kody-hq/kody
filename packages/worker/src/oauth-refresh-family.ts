@@ -354,7 +354,7 @@ function withRefreshFamilyGrantLock<T>(
 export async function handleMcpOAuthTokenRequest(input: {
 	request: Request
 	env: Env
-	fetchProvider: (request: Request) => Promise<Response>
+	fetchProvider: (request: Request, env?: Env) => Promise<Response>
 }) {
 	const formData = await input.request
 		.clone()
@@ -375,7 +375,7 @@ async function routeMcpOAuthTokenRequest(
 	input: {
 		request: Request
 		env: Env
-		fetchProvider: (request: Request) => Promise<Response>
+		fetchProvider: (request: Request, env?: Env) => Promise<Response>
 	},
 	formData: FormData | null,
 ) {
@@ -409,7 +409,8 @@ async function routeMcpOAuthTokenRequest(
 					runSingleUseAuthorizationCodeExchange({
 						env: input.env,
 						code,
-						exchange: () => input.fetchProvider(providerRequest),
+						exchange: (providerEnv) =>
+							input.fetchProvider(providerRequest, providerEnv),
 						decorateRejection: (response) =>
 							addOAuthTokenCorsHeaders(response, input.request),
 					}),
@@ -425,7 +426,7 @@ async function completeMcpOAuthTokenRequest(
 	input: {
 		request: Request
 		env: Env
-		fetchProvider: (request: Request) => Promise<Response>
+		fetchProvider: (request: Request, env?: Env) => Promise<Response>
 	},
 	formData: FormData | null,
 	grantType: string | null,
