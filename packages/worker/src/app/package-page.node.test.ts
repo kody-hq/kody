@@ -4,7 +4,10 @@ import {
 	d1LockRetryMaxAttempts,
 	transientDatabaseUnavailableMessage,
 } from '@kody-internal/shared/d1-retry.ts'
-import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	ownerIdFromStored,
+	personIdFromStored,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -267,8 +270,13 @@ test('an org-bound or profile-bound source credential cannot inherit the owner s
 		request: new Request('https://example.com/@owner/notes'),
 		username: 'owner',
 		kodyId: 'notes',
-		viewer: ownerUser.mcpUser,
-	} as Parameters<typeof loadPackagePage>[0]
+		viewer: {
+			userId: personIdFromStored('owner-1'),
+			username: 'owner',
+			email: 'owner@example.com',
+			displayName: 'Owner',
+		},
+	}
 	const token = {
 		kind: 'api-token' as const,
 		id: 'token-1',
