@@ -50,6 +50,7 @@ import type { RuntimePackageAppVisitor } from '@kody-internal/shared/runtime-wor
 import { newRunCredentialClientBinding } from '#worker/credentials/credential-client-handle.ts'
 import { isolateMemoByKey } from '#worker/isolate-memo.ts'
 import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export const packageAppVisitTicketHeaderName = 'X-Kody-Visit-Ticket'
 export const packageAppVisitTicketTtlMs = 60_000
@@ -455,18 +456,25 @@ export async function endPackageAppVisitWithResponse(
 	endVisit: (() => Promise<void>) | null | undefined,
 ) {
 	if (!endVisit) return response
+	const cleanup = async () => {
+		try {
+			await endVisit()
+		} catch (error) {
+			reportHandledError('package-app-visit-response-cleanup', error)
+		}
+	}
 	const webSocket = 'webSocket' in response ? response.webSocket : null
 	if (webSocket || response.status === 101 || !response.body) {
-		await endVisit()
+		await cleanup()
 		return response
 	}
 	try {
 		return new Response(
-			watchPackageAppVisitBody(response.body, endVisit),
+			watchPackageAppVisitBody(response.body, cleanup),
 			response,
 		)
 	} catch (error) {
-		await endVisit()
+		await cleanup()
 		throw error
 	}
 }

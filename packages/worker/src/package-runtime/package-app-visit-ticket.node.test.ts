@@ -387,6 +387,19 @@ test('a visit ticket is never minted without a credential client binding', async
 	).rejects.toThrow('credential client binding')
 })
 
+test('visit cleanup failure does not replace successful HTTP responses', async () => {
+	const failedCleanup = () => Promise.reject(new Error('D1 unavailable'))
+	const empty = new Response(null, { status: 204 })
+	await expect(
+		endPackageAppVisitWithResponse(empty, failedCleanup),
+	).resolves.toBe(empty)
+	const streamed = await endPackageAppVisitWithResponse(
+		new Response('chunk'),
+		failedCleanup,
+	)
+	await expect(streamed.text()).resolves.toBe('chunk')
+})
+
 test('endPackageAppVisitWithResponse keeps the ticket live until the body ends', async () => {
 	resetIsolateState()
 	const minted = await mintFor(visitorA)
