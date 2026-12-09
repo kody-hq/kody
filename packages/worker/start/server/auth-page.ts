@@ -38,7 +38,7 @@ export const loadAuthPage = createServerFn({ method: 'GET' })
 		setAuthSessionSecret(appEnv.COOKIE_SECRET)
 		const request = getRequest()
 		const { user, setCookie } = await loadSessionViewer(request, appEnv)
-		let cookies = setCookie ? [setCookie] : []
+		let intentCookie: string | undefined
 		let adding = false
 		if (data.addAccount) {
 			const { browserAccountAddState } =
@@ -47,13 +47,18 @@ export const loadAuthPage = createServerFn({ method: 'GET' })
 			if (!adding) {
 				const { clearAddAccountIntent } =
 					await import('#app/account-switch-cookies.ts')
-				cookies = [
-					...cookies,
-					await clearAddAccountIntent(request, appEnv.COOKIE_SECRET),
-				]
+				intentCookie = await clearAddAccountIntent(
+					request,
+					appEnv.COOKIE_SECRET,
+				)
 			}
 		}
-		if (cookies.length) setResponseHeader('Set-Cookie', cookies)
+		if (setCookie && intentCookie) {
+			setResponseHeader('Set-Cookie', [setCookie, intentCookie])
+		} else {
+			const cookie = setCookie ?? intentCookie
+			if (cookie) setResponseHeader('Set-Cookie', cookie)
+		}
 		if (user && !adding)
 			throw redirect({
 				href: normalizeRedirectTo(data.redirectTo) ?? '/account',
