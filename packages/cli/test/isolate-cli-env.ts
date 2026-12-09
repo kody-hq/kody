@@ -1,0 +1,33 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+// Isolate CLI node tests from any real Kody CLI login in the host config dir
+// (`~/.config/kody`, `~/Library/Application Support/kody`, or `%APPDATA%/kody`)
+// so tests never read or print a developer's stored tokens on failure.
+const isolatedConfigDir = mkdtempSync(join(tmpdir(), 'kody-cli-test-config-'))
+if (process.platform === 'darwin') {
+	// macOS `cliConfigDir` resolves under `$HOME/Library/Application Support/kody`.
+	// Preserve Playwright's browser cache path before moving `HOME`.
+	if (!process.env.PLAYWRIGHT_BROWSERS_PATH) {
+		process.env.PLAYWRIGHT_BROWSERS_PATH = join(
+			homedir(),
+			'Library',
+			'Caches',
+			'ms-playwright',
+		)
+	}
+	process.env.HOME = isolatedConfigDir
+}
+process.env.XDG_CONFIG_HOME = isolatedConfigDir
+process.env.APPDATA = isolatedConfigDir
+delete process.env.KODY_API_TOKEN
+delete process.env.KODY_ORG
+
+process.on('exit', () => {
+	try {
+		rmSync(isolatedConfigDir, { recursive: true, force: true })
+	} catch {
+		// Best-effort cleanup of temp test config dir.
+	}
+})
