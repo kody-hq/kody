@@ -5,7 +5,8 @@ you need deployed behavior, and exercise the changed flow as a signed-in user
 with the data it needs. A health or login smoke test does not replace that proof
 or `npm run validate`.
 
-- **Need a PR preview?** Start with [one command](#one-command), then
+- **Need a PR preview?** [Request it first](#when-a-preview-exists), then run
+  [one command](#one-command) and
   [exercise the logged-in flow](#logged-in-data-and-ui-pass).
 - **Need a specific account state?** See [seed login](#seed-login),
   [feature flags](#feature-flags-on-the-preview-seed), or
@@ -88,10 +89,16 @@ npm run control-kody -- execute --origin <preview> --code-file .tmp/export-secre
 
 ## When a preview exists
 
-Ready-for-review PRs on this repo (not forks or drafts) get `kody-pr-<n>` plus
-`kody-pr-<n>-platform`, `-runtime`, `-jobs`, isolated app/audit/jobs D1,
-Vectorize, KV, mock workers and a seeded login; the workflow comments the URL.
-Resource names and cleanup: [preview deploys](./setup/preview-deploys.md).
+Previews are optional. Add the `preview` label to a ready-for-review PR on this
+repo (not a fork), or run the Preview workflow with `action=deploy`, `target=pr`
+and the PR number. A draft can carry the label but does not deploy until it is
+ready for review. The PR invitation recommends a preview based on the changed
+files but does not require one.
+
+A requested preview gets `kody-pr-<n>` plus `kody-pr-<n>-platform`, `-runtime`,
+`-jobs`, isolated app/audit/jobs D1, Vectorize, KV, mock workers and a seeded
+login; the workflow comments the URL. Resource names and cleanup:
+[preview deploys](./setup/preview-deploys.md).
 
 `/health` `commitSha` is the run's `github.sha`, which on `pull_request` is the
 merge commit, not `headRefOid`. With no per-PR GitHub Environment, the script is
@@ -176,12 +183,13 @@ kody-bot through the `@kentcdodds/github` Kody package.
 
 ## Feature flags on the preview seed
 
-Experimenter flags stay off until a PR opts in with a `preview-flag:<key>` label
-whose key is in `tools/preview-seed-flag-allowlist.ts` (currently includes
-`execution-contexts` and `mcp-events-extension`), then 🔎 Preview runs (push,
-ready for review, label change, or re-run). Unknown keys fail the seed step;
-`--enable-flag` with `--remote` refuses every wrangler env except `preview`.
-Label changes on closed PRs do not deploy.
+On a requested preview, experimenter flags stay off until a PR adds a
+`preview-flag:<key>` label whose key is in
+`tools/preview-seed-flag-allowlist.ts` (currently includes `execution-contexts`
+and `mcp-events-extension`), then 🔎 Preview runs (push, ready for review, label
+change, or re-run). Unknown keys fail the seed step; `--enable-flag` with
+`--remote` refuses every wrangler env except `preview`. Label changes on closed
+PRs do not deploy.
 
 - The label runs the matching `--enable-flag`, also for each
   `ec-e2e-<runner>@example.com` account
@@ -221,12 +229,13 @@ Never send real provider credentials.
 
 ## Authorization checks
 
-Preview is the required check for owner and member permission fixes (no
-production test accounts or post-deploy check): label `preview-seed:team-org`,
-sign in as the seed (Owner of `preview-team`), create the resource there, grant
-the member Use and confirm the write is refused, then grant Write and confirm it
-succeeds. Record commands and results on the PR. Fixes touching migrations or
-existing grant data also get a read-only production data check after deploy.
+Preview is advised for owner and member permission fixes (no production test
+accounts or post-deploy check). For that test, request a preview with
+`preview-seed:team-org`, sign in as the seed (Owner of `preview-team`), create
+the resource there, grant the member Use and confirm the write is refused, then
+grant Write and confirm it succeeds. Record commands and results on the PR.
+Fixes touching migrations or existing grant data also get a read-only production
+data check after deploy.
 
 ## Logged-in data and UI pass
 
@@ -255,8 +264,11 @@ needs `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_OBSERVABILITY_READ_TOKEN`
 
 ## If the script cannot find a preview
 
-- **Draft PR:** previews skip drafts; mark ready, wait for 🔎 Preview, re-run.
-- **Fork PR:** skipped.
+- **Draft PR:** mark ready and request a preview.
+- **Fork PR:** forks can receive labels from someone with labeling permission,
+  but the workflow will not deploy them.
+- **Not requested:** add the `preview` label, or dispatch the Preview workflow
+  with the PR number.
 - **Still running:** default mode waits 15 minutes; watch the printed run URL.
 - **Failed:** open the run, fix, push, re-run.
 - **Stale URL after a push:** the script waits for this head's run to be
@@ -264,8 +276,9 @@ needs `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_OBSERVABILITY_READ_TOKEN`
   commit with it as parent, or `--sha`). With `--url` and no `--sha`, any
   healthy `/health` passes, so do not assume the new commit.
 
-Never `gh workflow run preview.yml` with `target=pr` to force a preview: it
-checks out the workflow ref (usually `main`). Push or mark ready instead.
+A manual `target=pr` dispatch deploys the PR head, not the workflow ref. Branch
+dispatches (`target=branch`) still deploy the selected workflow ref for
+rehearsals.
 
 ## Resource reset
 

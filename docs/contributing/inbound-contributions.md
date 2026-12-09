@@ -118,7 +118,10 @@ branch moved, remove the worktree and start again. Then re-run the check. Do not
 ask the contributor to sign a second time.
 
 Make the `CLA` check required for `main` in GitHub branch protection so a green
-review cannot skip it.
+review cannot bypass it. The job skips only bot-opened pull requests whose head
+branch is in this repository. GitHub treats a skipped job as a passing required
+check. Pull requests opened by people and all fork pull requests still run the
+check.
 
 ## Out of scope
 
