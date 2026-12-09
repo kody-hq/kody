@@ -227,7 +227,8 @@ export function isSecureRequest(request: Request) {
 }
 
 /**
- * `sessionId` is only for renewing an existing session: sign-out revokes the
+ * `sessionId` is only for re-minting an existing session (remember-me renewal,
+ * email change): sign-out revokes the
  * whole family, so a copied cookie that renews itself cannot escape it. Every
  * fresh sign-in gets a new random id.
  */
