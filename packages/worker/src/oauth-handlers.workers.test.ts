@@ -36,6 +36,7 @@ import {
 	oauthEmailVerificationRequiredMessage,
 } from './oauth-handlers.ts'
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
+import { ensureOAuthAuthorizationCodeClaimsTestSchema } from '#worker/test-support/oauth-authorization-code-claims-test-schema.ts'
 import {
 	ensureRbacTestSchema,
 	seedAccount,
@@ -403,6 +404,7 @@ async function seedWorkerUser(email: string) {
 	// Session approval resolves the cookie through resolveRequestAuth, which
 	// loads roles alongside the users row.
 	await ensureRbacTestSchema(env.APP_DB)
+	await ensureOAuthAuthorizationCodeClaimsTestSchema(env.APP_DB)
 	// The inline OAuth login checks two-factor status, which queries the
 	// verifications table (empty here: no seeded user has 2FA enabled).
 	await env.APP_DB.prepare(
