@@ -10,12 +10,33 @@ export const emailHtmlPreviewSandbox =
 	'allow-popups allow-popups-to-escape-sandbox'
 
 /**
- * Head tags for the preview document: no referrer on any request, and every
- * link opens in a new tab. A `_blank` target without an opener-granting `rel`
- * gets noopener semantics, and no-referrer covers noreferrer.
+ * CSP for sender-controlled email HTML. The srcdoc frame also inherits the
+ * page CSP, whose analytics hosts (Fathom, Scarf, YouTube) would otherwise let
+ * a sender load a tracking pixel or frame; both policies apply, so this one
+ * removes every third-party origin.
  */
-const previewHeadTags =
-	'<meta name="referrer" content="no-referrer"><base target="_blank">'
+export const emailHtmlPreviewCsp = [
+	"default-src 'none'",
+	"img-src 'self' data: blob:",
+	"media-src 'self' data: blob:",
+	"style-src 'self' 'unsafe-inline'",
+	"font-src 'self' data:",
+	"script-src 'none'",
+	"connect-src 'none'",
+	"frame-src 'none'",
+	"worker-src 'none'",
+	"object-src 'none'",
+	"base-uri 'none'",
+	"form-action 'none'",
+].join('; ')
+
+/**
+ * Head tags for the preview document: the email CSP comes first so it governs
+ * every later resource, no referrer on any request, and every link opens in a
+ * new tab. A `_blank` target without an opener-granting `rel` gets noopener
+ * semantics, and no-referrer covers noreferrer.
+ */
+export const emailHtmlPreviewHeadTags = `<meta http-equiv="Content-Security-Policy" content="${emailHtmlPreviewCsp}"><meta name="referrer" content="no-referrer"><base target="_blank">`
 
 /** Strip script blocks from inbound email HTML before sandboxed preview. */
 export function stripDangerousEmailHtml(html: string) {
@@ -204,7 +225,7 @@ const leadingDoctypePattern = /^\s*<!DOCTYPE[^>]*>/i
  */
 function injectPreviewHeadTags(html: string) {
 	const doctype = leadingDoctypePattern.exec(html)?.[0] ?? ''
-	return `${doctype}${previewHeadTags}${html.slice(doctype.length)}`
+	return `${doctype}${emailHtmlPreviewHeadTags}${html.slice(doctype.length)}`
 }
 
 function wrapEmailHtmlFragment(html: string) {
@@ -212,7 +233,7 @@ function wrapEmailHtmlFragment(html: string) {
 <html>
 <head>
 <meta charset="utf-8">
-${previewHeadTags}
+${emailHtmlPreviewHeadTags}
 <style>
 html, body { margin: 0; padding: 0; }
 body {

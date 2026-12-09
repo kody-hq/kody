@@ -191,6 +191,7 @@ export function BlockPicker({
 								<Combobox.Item
 									key={entry.id}
 									value={entry}
+									aria-label={entry.label}
 									css={overlayItemCss}
 								>
 									<span

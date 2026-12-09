@@ -1,11 +1,12 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { isolateState } from '@kody-internal/shared/isolate-state.ts'
-import { createCookie } from 'remix/cookie'
+import { createCookie, type CookieOptions } from 'remix/cookie'
 import { isIssuedAtInvalidatedByPasswordChange } from '#worker/password-change-lockout.ts'
 import { parsePersonId } from '@kody-internal/shared/owner-person-ids.ts'
 
 const defaultSessionMaxAgeSeconds = 60 * 60 * 24 * 7
 const rememberedSessionMaxAgeSeconds = 60 * 60 * 24 * 30
+export const rememberedSessionMaxAgeMs = rememberedSessionMaxAgeSeconds * 1000
 const rememberedSessionRenewAfterMs = 1000 * 60 * 60 * 24 * 14
 
 export type AuthSession = {
@@ -20,6 +21,8 @@ type StoredAuthSession = {
 	email: string
 	rememberMe?: boolean
 	issuedAt?: number
+	/** Random session family id; kept across remember-me renewal. */
+	sid?: string
 }
 
 export type AuthSessionResult = {
@@ -27,8 +30,23 @@ export type AuthSessionResult = {
 	setCookie: string | null
 }
 
+/**
+ * On HTTPS the session cookie is `__Host-kody_session`: browsers only accept
+ * that name host-only (Secure, `Path=/`, no `Domain`), so a sibling subdomain
+ * cannot plant a `Domain=` session cookie that shadows the real one (session
+ * fixation). Plain HTTP (local dev) cannot set `__Host-`, so it keeps the
+ * unprefixed name. HTTPS reads never accept the unprefixed name.
+ */
+const secureAuthSessionCookieName = '__Host-kody_session'
+const insecureAuthSessionCookieName = 'kody_session'
+
+export function getAuthSessionCookieName(secure: boolean) {
+	return secure ? secureAuthSessionCookieName : insecureAuthSessionCookieName
+}
+
 const session = isolateState(() => ({
-	cookie: null as ReturnType<typeof createCookie> | null,
+	secureCookie: null as ReturnType<typeof createCookie> | null,
+	insecureCookie: null as ReturnType<typeof createCookie> | null,
 	secret: null as string | null,
 }))
 
@@ -37,29 +55,61 @@ export function setAuthSessionSecret(secret: string) {
 		throw new Error('Missing COOKIE_SECRET for session signing.')
 	}
 
-	if (session.current.cookie && session.current.secret === secret) {
+	if (session.current.secureCookie && session.current.secret === secret) {
 		return
 	}
 
-	session.current.secret = secret
-	session.current.cookie = createCookie('kody_session', {
+	const options: CookieOptions = {
 		httpOnly: true,
 		sameSite: 'Lax',
 		path: '/',
 		maxAge: defaultSessionMaxAgeSeconds,
 		secrets: [secret],
+	}
+	session.current.secret = secret
+	session.current.secureCookie = createCookie(secureAuthSessionCookieName, {
+		...options,
+		secure: true,
 	})
+	session.current.insecureCookie = createCookie(
+		insecureAuthSessionCookieName,
+		options,
+	)
 }
 
-function getSessionCookie() {
-	if (!session.current.cookie) {
+function getSessionCookie(secure: boolean) {
+	const cookie = secure
+		? session.current.secureCookie
+		: session.current.insecureCookie
+	if (!cookie) {
 		throw new Error('Session cookie not configured. Call setAuthSessionSecret.')
 	}
 
-	return session.current.cookie
+	return cookie
 }
 
-function isStoredAuthSession(value: unknown): value is StoredAuthSession {
+const sessionIdPattern = /^(?:[a-f0-9]{32}|legacy-[1-9][0-9]{0,15})$/
+
+function createAuthSessionId() {
+	const bytes = crypto.getRandomValues(new Uint8Array(16))
+	return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join(
+		'',
+	)
+}
+
+/**
+ * Server-side revocation key for a parsed cookie. Cookies minted before `sid`
+ * existed fall back to their signed `issuedAt`, which every copy (and every
+ * renewal, below) shares.
+ * Permanent: stored data or clients from before this change still exist.
+ */
+export function getAuthSessionId(issuedAt: number, sid?: string) {
+	return sid ?? `legacy-${issuedAt}`
+}
+
+export function isStoredAuthSession(
+	value: unknown,
+): value is StoredAuthSession {
 	if (!value || typeof value !== 'object') return false
 	const record = value as Record<string, unknown>
 	return (
@@ -72,7 +122,9 @@ function isStoredAuthSession(value: unknown): value is StoredAuthSession {
 		(record.issuedAt === undefined ||
 			(typeof record.issuedAt === 'number' &&
 				Number.isFinite(record.issuedAt) &&
-				record.issuedAt > 0))
+				record.issuedAt > 0)) &&
+		(record.sid === undefined ||
+			(typeof record.sid === 'string' && sessionIdPattern.test(record.sid)))
 	)
 }
 
@@ -83,7 +135,7 @@ function getSessionMaxAgeSeconds(session: Pick<AuthSession, 'rememberMe'>) {
 }
 
 /**
- * Absolute expiry of a `kody_session`. There is no schema-introduction
+ * Absolute expiry of a session cookie. There is no schema-introduction
  * timestamp to grant a bounded grace window, so a missing `issuedAt`
  * (legacy v2 cookies from before the field was stamped on every write)
  * is treated as already expired.
@@ -119,6 +171,7 @@ export function isAuthSessionExpired(input: {
 function createStoredAuthSession(
 	session: AuthSession,
 	now: number,
+	sessionId: string,
 ): StoredAuthSession {
 	// Always stamp issuedAt so password resets can invalidate every browser
 	// session, not only remember-me cookies.
@@ -128,6 +181,7 @@ function createStoredAuthSession(
 		email: session.email,
 		rememberMe: session.rememberMe ? true : undefined,
 		issuedAt: now,
+		sid: sessionId,
 	}
 }
 
@@ -163,48 +217,43 @@ function shouldRenewRememberedSession(session: StoredAuthSession, now: number) {
 	return now - session.issuedAt >= rememberedSessionRenewAfterMs
 }
 
-function normalizeProto(value: string) {
-	return value.trim().replace(/^"|"$/g, '').toLowerCase()
-}
-
-function getForwardedProto(request: Request) {
-	const forwarded = request.headers.get('forwarded')
-	if (forwarded) {
-		for (const entry of forwarded.split(',')) {
-			for (const pair of entry.split(';')) {
-				const [key, rawValue] = pair.split('=')
-				if (!key || !rawValue) continue
-				if (key.trim().toLowerCase() === 'proto') {
-					return normalizeProto(rawValue)
-				}
-			}
-		}
-	}
-
-	const xForwardedProto = request.headers.get('x-forwarded-proto')
-	if (xForwardedProto) {
-		return normalizeProto(xForwardedProto.split(',')[0] ?? '')
-	}
-
-	return null
-}
-
+/**
+ * Cookie `Secure` follows the request URL, never client-supplied `Forwarded` /
+ * `X-Forwarded-Proto` (Workers and the `kody dev` proxy set the real scheme).
+ */
 export function isSecureRequest(request: Request) {
-	const forwardedProto = getForwardedProto(request)
-	if (forwardedProto) {
-		return forwardedProto === 'https'
-	}
-
 	return new URL(request.url).protocol === 'https:'
 }
 
+/**
+ * Which of a `__Host-` cookie and its plain local-dev fallback to read. Signed
+ * values do not bind their cookie name, so on HTTPS only the `__Host-` cookie
+ * counts: a plain-name cookie can be planted over plaintext HTTP or from a
+ * sibling host.
+ */
+export function hostCookiesToRead<T>(
+	request: Request,
+	cookies: { secure: T; insecure: T },
+): Array<T> {
+	return isSecureRequest(request)
+		? [cookies.secure]
+		: [cookies.secure, cookies.insecure]
+}
+
+/**
+ * `sessionId` is only for re-minting an existing session (remember-me renewal,
+ * email change): sign-out revokes the
+ * whole family, so a copied cookie that renews itself cannot escape it. Every
+ * fresh sign-in gets a new random id.
+ */
 export async function createAuthCookie(
 	session: AuthSession,
 	secure: boolean,
 	now = Date.now(),
+	sessionId: string = createAuthSessionId(),
 ) {
-	return getSessionCookie().serialize(
-		JSON.stringify(createStoredAuthSession(session, now)),
+	return getSessionCookie(secure).serialize(
+		JSON.stringify(createStoredAuthSession(session, now, sessionId)),
 		{
 			secure,
 			maxAge: getSessionMaxAgeSeconds(session),
@@ -213,22 +262,44 @@ export async function createAuthCookie(
 }
 
 export async function destroyAuthCookie(secure: boolean) {
-	return getSessionCookie().serialize('', {
+	return getSessionCookie(secure).serialize('', {
 		secure,
 		maxAge: 0,
 		expires: new Date(0),
 	})
 }
 
+export async function restoreAuthCookie(
+	session: AuthSession & { issuedAt: number; sid?: string },
+	secure: boolean,
+	now = Date.now(),
+) {
+	const maxAge = Math.floor((getAuthSessionExpiresAtMs(session) - now) / 1000)
+	if (maxAge <= 0) return destroyAuthCookie(secure)
+	return getSessionCookie(secure).serialize(
+		JSON.stringify(
+			createStoredAuthSession(
+				session,
+				session.issuedAt,
+				getAuthSessionId(session.issuedAt, session.sid),
+			),
+		),
+		{ secure, maxAge },
+	)
+}
+
 export type ParsedAuthSession = {
 	session: AuthSession
 	issuedAt: number | undefined
+	/** Revocation key checked by `resolveRequestAuth`; null only without `issuedAt`. */
+	sessionId: string | null
 	setCookie: string | null
 }
 
 /**
  * Parse the signed session cookie and optionally renew a remember-me cookie.
  * Callers that need password-change invalidation should use `issuedAt`.
+ * Signature-only: sign-out revocation is enforced by `resolveRequestAuth`.
  */
 export async function readParsedAuthSession(
 	request: Request,
@@ -237,19 +308,34 @@ export async function readParsedAuthSession(
 	const cookieHeader = request.headers.get('Cookie')
 	if (!cookieHeader) return null
 
-	const stored = await getSessionCookie().parse(cookieHeader)
+	const stored = await getSessionCookie(isSecureRequest(request)).parse(
+		cookieHeader,
+	)
 	if (!stored || typeof stored !== 'string') return null
 
 	try {
 		const parsed = JSON.parse(stored)
 		if (!isStoredAuthSession(parsed)) return null
 		const session = normalizeAuthSession(parsed)
-		const setCookie = shouldRenewRememberedSession(parsed, now)
-			? await createAuthCookie(session, isSecureRequest(request), now)
-			: null
+		const sessionId =
+			typeof parsed.issuedAt === 'number'
+				? getAuthSessionId(parsed.issuedAt, parsed.sid)
+				: (parsed.sid ?? null)
+		const setCookie =
+			sessionId &&
+			!/(?:^|;\s*)(?:__Host-)?kody_add_account=/.test(cookieHeader) &&
+			shouldRenewRememberedSession(parsed, now)
+				? await createAuthCookie(
+						session,
+						isSecureRequest(request),
+						now,
+						sessionId,
+					)
+				: null
 		return {
 			session,
 			issuedAt: parsed.issuedAt,
+			sessionId,
 			setCookie,
 		}
 	} catch (error) {

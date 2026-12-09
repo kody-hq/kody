@@ -431,11 +431,12 @@ files Cloudflare serves before the Worker (`/favicon.svg`, `/fonts/…`,
 ## Auth rate limiting
 
 Credential POSTs share one per-IP bucket (`auth:ip:<ip>`, `app/rate-limit.ts`,
-default 10 per 60 s), so brute force cannot fan out. Deployed: binding
-`AUTH_RATE_LIMITER` (`wrangler.jsonc`); local, tests and self-hosted: a D1
-limiter (batched INSERT + COUNT in one transaction, no KV read-then-write race).
-`app/env.ts` rejects a production runtime without the binding. Excess gets `429`
-with `Retry-After`.
+default 10 per 60 s), so brute force cannot fan out. The D1 limiter (batched
+INSERT + COUNT in one transaction, no KV read-then-write race) enforces the
+budget everywhere. Deployed, the binding `AUTH_RATE_LIMITER` (`wrangler.jsonc`)
+runs first as an outer layer only: it counts per Cloudflare location, so it
+cannot hold a global budget alone. `app/env.ts` rejects a production runtime
+without the binding. Excess gets `429` with `Retry-After`.
 
 `rateLimitedAuthPaths` (`origin-handler.ts`):
 
@@ -446,10 +447,20 @@ with `Retry-After`.
 - `POST /oauth/package-app/authorize` (package-app OAuth)
 - `POST /webauthn/authentication` (passkey authentication)
 
+Authorize requests whose `client_id` is a Client ID Metadata Document URL
+(anything but a pinned document) consume `oauth-cimd:ip:<ip>` (30 per 60 s;
+`OAUTH_CIMD_RATE_LIMITER` deployed, D1 elsewhere) before the client lookup that
+may fetch the document, on every method: `GET /oauth/authorize` page loads,
+`/oauth/authorize-info`, decisions, and the stale-client reset check. One charge
+per request; excess gets `429` with `Retry-After` (the page load renders the
+error) and no metadata fetch.
+
 Password reset (`requestWebsitePasswordReset` / `confirmWebsitePasswordReset`)
 and `verifyWebsiteTwoFactor` consume `auth:ip` from Start functions; two-factor
 management adds per-user `auth:2fa-manage`; signed-in `changePassword` uses only
-per-user `password-change`.
+per-user `password-change`. Signed-in passkey registration options and verify
+each consume a per-user `passkey-registration:<step>:user` budget (10 per 15
+min) before minting a challenge or validating a response.
 
 **Turnstile:** production refuses to boot without both `TURNSTILE_SITE_KEY` and
 `TURNSTILE_SECRET_KEY`; a key missing at request time makes public forms `503`
@@ -640,9 +651,14 @@ egress, so one bad actor can poison shared identity.
 Reviewed and intentionally kept. Record any change here so agents do not
 relitigate them.
 
-- **Stateless sessions revoke on password change and expire at absolute
-  lifetime.** `kody_session` is a signed cookie with no store, so no "log out
-  everywhere".
+- **Signed sessions revoke on sign-out and password change and expire at
+  absolute lifetime.** `kody_session` is a signed cookie; the only server state
+  is `revoked_auth_sessions`, so there is no "log out everywhere" beyond a
+  password change.
+  - Sign-out revokes that session id server-side, so a copied cookie (or a copy
+    renewed under the same id) fails like an invalid one. Derived credentials
+    minted earlier (package-app sessions, open file-collaboration sockets) keep
+    their own short lifetimes.
   - Reset confirmation and `changePassword` revoke every MCP grant, stamp
     `users.password_changed_at`, revoke again, and delete
     `pending_email_changes`; reset also clears TOTP, passkeys and
@@ -660,7 +676,8 @@ relitigate them.
 - **OAuth client reset is grant-scoped.** Users reset a mismatched DCR client
   for their grants only; `deleteClient` runs only when `user_mcp_oauth_clients`
   shows they own it. Shared host clients (Cursor, Claude, Gemini) stay.
-- **Account secret reveal is owner-scoped, not password-reauthenticated**
+- **Account secret reveal is limited to org Owners and Admins, not
+  password-reauthenticated**
   ([authentication](./architecture/authentication.md), "Account secret reveal").
 - **Signup reveals registration only via the cookie.** `POST /auth`
   `mode: signup` for an existing email returns the same `200`

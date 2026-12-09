@@ -99,6 +99,8 @@ import {
 	hydrateKodyRuntimeModules,
 } from './module-graph.ts'
 import { runtimeModulePath } from './module-graph-paths.ts'
+import { createRelativeImportSpecifier } from './module-graph-path-basics.ts'
+import { collectLiteralImportNodes } from './import-specifiers.ts'
 import { reportedCallerModulesForArtifact } from './module-graph-artifacts.ts'
 import type { RuntimeBundle } from './runtime-bundle-types.ts'
 import { assertPublishedSourceCanRebuildWithoutInstallingDeps } from './published-source-dependencies.ts'
@@ -224,6 +226,7 @@ import {
 	createPackageAppRequestVisit,
 	packageAppAnonymousVisitTicketPrefix,
 	packageAppVisitTicketHeaderName,
+	setPackageAppVisitWork,
 	type PackageAppRequestVisit,
 	type PackageAppVisitAudience,
 	type PackageAppVerifiedVisit,
@@ -304,6 +307,7 @@ export const packageAppSandboxBridgeMethods = [
 	'packageEventDispatch',
 	'packageRuntimeRunFinish',
 	'packageRuntimeRunStart',
+	'packageRuntimeVisitWork',
 	'packageSecretGet',
 	'packageSecretHas',
 	'packageStorageClear',
@@ -322,6 +326,7 @@ export const packageAppSandboxBridgeMethods = [
 	'storageGet',
 	'storageList',
 	'storageSet',
+	'storageSql',
 	'workflowCreate',
 ] as const satisfies ReadonlyArray<keyof PackageAppRuntimeBridge>
 
@@ -483,6 +488,11 @@ const __kodyAnonymousVisitTicketPrefix = ${JSON.stringify(packageAppAnonymousVis
 const __kodyStringStartsWithCaptured = String.prototype.startsWith;
 const __kodyVisitStorage = new AsyncLocalStorage();
 
+export function __kodyPackageAppWaitUntil(work) {
+	const waitUntil = __kodyVisitStorage.getStore()?.waitUntil ?? __kodyWorkers.waitUntil;
+	return waitUntil(work);
+}
+
 function __kodyCurrentVisitTicket() {
 	try {
 		return __kodyVisitStorage.getStore()?.ticket ?? null;
@@ -609,14 +619,15 @@ const __kodyArrayIncludesCaptured = Array.prototype.includes;
 // rethrown here instead of crossing RPC as a workerd uncaught exception.
 function __kodySettledBridge(raw) {
 	if (raw == null) return raw;
+	const settle = raw.settle;
 	return new __kodyProxyCaptured({}, {
 		get(_target, name) {
 			if (typeof name !== 'string' || name === 'then') return undefined;
 			if (!__kodyReflectApplyCaptured(__kodyArrayIncludesCaptured, __kodySettledBridgeMethods, [name])) {
-				return raw[name];
+				return undefined;
 			}
 			return async (...args) => {
-				const outcome = await raw.settle(name, args);
+				const outcome = await __kodyReflectApplyCaptured(settle, raw, [name, args]);
 				if (outcome?.ok === true) return outcome.value;
 				throw outcome?.error;
 			};
@@ -1193,14 +1204,15 @@ function createDurableObjectNamespace(runtimeBridge, runtimeEnv, packageId, expo
 	};
 }
 
-function createPackageAppEnv(env, userModule) {
-	const runtimeBridge = __kodySettledBridge(env.${packageAppRuntimeBindingName});
+function createPackageAppEnv(env, userModule, runtimeBridge) {
 	const packageContext = env.__kodyPackageContext ?? null;
 	const packageId = packageContext?.packageId ?? '';
-	const runtimeEnv = Object.create(env);
-	// Package code reaching env.KODY_RUNTIME gets the same settled view, so a
-	// refused call still rejects here without a workerd uncaught exception.
-	runtimeEnv.${packageAppRuntimeBindingName} = runtimeBridge;
+	const runtimeEnv = {
+		__proto__: null,
+		__kodyPackageContext: packageContext,
+		__kodyPackageApps: env.__kodyPackageApps,
+		${packageAppRuntimeBindingName}: runtimeBridge,
+	};
 	for (const [exportName, exported] of Object.entries(userModule)) {
 		if (exportName !== 'default' && typeof exported === 'function') {
 			const namespace = createDurableObjectNamespace(
@@ -1461,6 +1473,71 @@ function finishRuntimeRun(runtimeBridge, executionCtx, input) {
 	);
 }
 
+async function trackVisitWork(runtimeBridge, executionCtx, ticket) {
+	const signal = (state) =>
+		runtimeBridge.packageRuntimeVisitWork(__kodyPackageBindingToken, ticket, state);
+	if (ticket) await signal('started');
+	const pending = new Set();
+	const waitUntil = (work) => {
+		const promise = Promise.resolve(work);
+		pending.add(promise);
+		const remove = () => pending.delete(promise);
+		promise.then(remove, remove);
+		executionCtx.waitUntil(promise);
+	};
+	const ctx = new Proxy(executionCtx, {
+		get(target, key) {
+			if (key === 'waitUntil') return waitUntil;
+			const value = Reflect.get(target, key, target);
+			return typeof value === 'function' ? value.bind(target) : value;
+		},
+	});
+	let finished = false;
+	const finish = () => {
+		if (finished || !ticket) return;
+		finished = true;
+		executionCtx.waitUntil((async () => {
+			while (pending.size) await Promise.allSettled(pending);
+			await signal('settled');
+		})().catch((error) => console.warn('package-app-visit-work-cleanup-failed', error)));
+	};
+	return {
+		ctx,
+		waitUntil,
+		finish,
+		withResponse(response) {
+			if (!ticket || !response.body || response.webSocket || response.status === 101) {
+				finish();
+				return response;
+			}
+			const reader = response.body.getReader();
+			return new Response(new ReadableStream({
+				async pull(controller) {
+					try {
+						const { done, value } = await reader.read();
+						if (done) {
+							finish();
+							controller.close();
+						} else {
+							controller.enqueue(value);
+						}
+					} catch (error) {
+						finish();
+						throw error;
+					}
+				},
+				async cancel(reason) {
+					try {
+						await reader.cancel(reason);
+					} finally {
+						finish();
+					}
+				},
+			}), response);
+		},
+	};
+}
+
 // When the caller disconnects, the runtime cancels this invocation and only
 // waitUntil work keeps running. Holding the handler in waitUntil lets it
 // finish and record its outcome. A handler still running after the grace is
@@ -1677,11 +1754,13 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 				});
 			},
 			handle: async () => {
+		let visitWork;
 		try {
+			visitWork = await trackVisitWork(runtimeBridge, this.ctx, visitTicket);
 			consoleCapture.install();
-			const response = await __kodyVisitStorage.run({ ticket: visitTicket }, async () => await __kodyRuntimeStorage.run(runtime, async () => await __kodyRunUserCode(this.env, async () => {
+			const response = await __kodyVisitStorage.run({ ticket: visitTicket, waitUntil: visitWork.waitUntil }, async () => await __kodyRuntimeStorage.run(runtime, async () => await __kodyRunUserCode(this.env, async () => {
 				const userModule = await __kodyTimeAppPhase('kody.app.user_module', timing, 'userModule', () => import(${JSON.stringify(`./${input.mainModule}`)}));
-				const runtimeEnv = createPackageAppEnv(this.env, userModule);
+				const runtimeEnv = createPackageAppEnv(this.env, userModule, runtimeBridge);
 				const candidate = userModule.default ?? userModule;
 				const fetchHandler =
 					typeof candidate === 'function'
@@ -1692,7 +1771,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 				if (!fetchHandler) {
 					throw new Error('Package apps must default export a fetch handler or an object with fetch().');
 				}
-				return await __kodyTimeAppPhase('kody.app.handler', timing, 'handler', () => fetchHandler(request, runtimeEnv, this.ctx));
+				return await __kodyTimeAppPhase('kody.app.handler', timing, 'handler', () => fetchHandler(request, runtimeEnv, visitWork.ctx));
 			}, identityOnlyVisitor)));
 			// Authors (or proxied upstreams) must not set the internal throw
 			// marker; only the catch path below may attach it.
@@ -1739,8 +1818,13 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 					httpStatus: response.status,
 				},
 			});
-			return outgoing;
+			if (request.method === 'HEAD') {
+				visitWork.finish();
+				return outgoing;
+			}
+			return visitWork.withResponse(outgoing);
 		} catch (error) {
+			visitWork?.finish();
 			const enrichedError = enrichUnboundPackagesInvokeError(error);
 			const runtimeRunId = await readRuntimeRunId(runtimeRun);
 			const serializedError = serializeRuntimeError(enrichedError);
@@ -1808,20 +1892,22 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 			this.env.__kodyPackageApps ?? null,
 			${mcpServerNamesExpr},
 		);
+		let visitWork;
 		try {
+			visitWork = await trackVisitWork(runtimeBridge, this.ctx, visitTicket);
 			consoleCapture.install();
-			const result = await __kodyVisitStorage.run({ ticket: visitTicket }, async () => await __kodyRuntimeStorage.run(runtime, async () => await __kodyRunUserCode(this.env, async () => {
+			const result = await __kodyVisitStorage.run({ ticket: visitTicket, waitUntil: visitWork.waitUntil }, async () => await __kodyRuntimeStorage.run(runtime, async () => await __kodyRunUserCode(this.env, async () => {
 				const userModule = await import(${JSON.stringify(`./${input.mainModule}`)});
-				const runtimeEnv = createPackageAppEnv(this.env, userModule);
+				const runtimeEnv = createPackageAppEnv(this.env, userModule, runtimeBridge);
 				const resolved = resolveRealtimeHandler(userModule, userPayload?.facet);
 				if (!resolved) {
 					return { actions: [] };
 				}
 				if (resolved.kind === 'function') {
-					return await resolved.exported(userPayload, runtimeEnv, this.ctx);
+					return await resolved.exported(userPayload, runtimeEnv, visitWork.ctx);
 				}
 				if (resolved.kind === 'bound-method') {
-					return await resolved.exported.onRealtimeEvent(userPayload, runtimeEnv, this.ctx);
+					return await resolved.exported.onRealtimeEvent(userPayload, runtimeEnv, visitWork.ctx);
 				}
 				const state = createInternalDurableObjectState(
 					runtimeBridge,
@@ -1833,7 +1919,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 				if (typeof instance.onRealtimeEvent !== 'function') {
 					throw new Error(\`Package app facet "\${buildFacetName(userPayload?.facet)}" must implement onRealtimeEvent().\`);
 				}
-				return await instance.onRealtimeEvent(userPayload, runtimeEnv, this.ctx);
+				return await instance.onRealtimeEvent(userPayload, runtimeEnv, visitWork.ctx);
 			})));
 			finishRuntimeRun(runtimeBridge, this.ctx, {
 				run: runtimeRun,
@@ -1856,6 +1942,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 			});
 			throw enrichedError;
 		} finally {
+			visitWork?.finish();
 			consoleCapture.restore();
 		}
 	}
@@ -1970,10 +2057,27 @@ export function buildKodyDevMockSecret(alias: string) {
 	return `kody-dev-mock-secret:${alias.trim()}`
 }
 
-export class PackageAppRuntimeBridge extends WorkerEntrypoint<
+/** Keep the Worker RPC surface separate from the in-process implementation. */
+export class PackageAppRuntimeBridgeRpc extends WorkerEntrypoint<
 	Env,
 	PackageAppRuntimeBridgeProps
 > {
+	#bridge = new PackageAppRuntimeBridge(this.ctx, this.env)
+
+	settle(method: string, args: Array<unknown>) {
+		return this.#bridge.settle(method, args)
+	}
+}
+
+export class PackageAppRuntimeBridge {
+	private readonly ctx: ExecutionContext<PackageAppRuntimeBridgeProps>
+	private readonly env: Env
+
+	constructor(ctx: ExecutionContext, env: Env) {
+		this.ctx = ctx as ExecutionContext<PackageAppRuntimeBridgeProps>
+		this.env = env
+	}
+
 	private readonly credentialClientTools = new Map<
 		string,
 		Promise<AdditionalKodyTools>
@@ -2436,6 +2540,27 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 			console.warn('package-app-run-record-finish-failed', finishError)
 		})
 		this.ctx.waitUntil(finishPromise)
+		return { ok: true }
+	}
+
+	async packageRuntimeVisitWork(
+		token: string,
+		ticket: string,
+		state: 'started' | 'settled',
+	) {
+		if (
+			typeof token !== 'string' ||
+			!(await timingSafeEqualString(token, this.ctx.props.packageBindingToken))
+		) {
+			throw new Error('Package binding capability is invalid.')
+		}
+		if (state !== 'started' && state !== 'settled') return
+		const visit = await this.requireVisit(ticket)
+		if (visit) {
+			const update = setPackageAppVisitWork(this.env.APP_DB, visit.nonce, state)
+			if (state === 'settled') this.ctx.waitUntil(update)
+			await update
+		}
 		return { ok: true }
 	}
 
@@ -4041,11 +4166,11 @@ type PackageAppWorkerTemplate = {
 	}
 	bridgeProps: PackageAppRuntimeBridgeProps
 	gatewayProps: FetchGatewayProps
+	billingWorkerId: string | null
 }
 
 type PackageAppWorkerBuild = {
 	workerId: string | null
-	billingWorkerId: string | null
 	template: PackageAppWorkerTemplate
 }
 
@@ -4873,8 +4998,25 @@ async function buildPackageAppWorkerOptionsUncached(
 				cacheKey: bindingCacheKey,
 			})
 		: createRandomPackageBindingToken()
+	let billingWorkerId: string | null = null
+	if (bindingCacheKey && input.savedPackage.publishedCommit) {
+		const { [mainModule]: _mainModule, ...userModules } =
+			stripKodyRuntimeModules(hydratedModules)
+		billingWorkerId = await createPackageAppBillingId({
+			userId: input.userId,
+			storageContext: {
+				sessionId: null,
+				appId: input.savedPackage.id,
+				packageId: input.savedPackage.id,
+				storageId: null,
+			},
+			packageId: input.savedPackage.id,
+			publishedCommit: input.savedPackage.publishedCommit,
+			userModules,
+		})
+	}
 	const modules = {
-		...hydratedModules,
+		...(await withPackageAppWaitUntilModule(hydratedModules, mainModule)),
 		[mainModule]: createPackageAppWorkerSource({
 			mainModule: bundled.mainModule,
 			packageBindingIds: packageStorageGrantIds,
@@ -4989,7 +5131,48 @@ async function buildPackageAppWorkerOptionsUncached(
 			visitorNeeds: { ...manifest.kody.app?.visitorNeeds },
 		},
 		gatewayProps,
+		billingWorkerId,
 	}
+}
+
+async function withPackageAppWaitUntilModule(
+	modules: WorkerLoaderModules,
+	mainModule: string,
+): Promise<WorkerLoaderModules> {
+	let shimPath = '.__kody_virtual__/package-app-workers.js'
+	while (Object.hasOwn(modules, shimPath)) shimPath = `_${shimPath}`
+	const out = { ...modules }
+	let usesShim = false
+	await Promise.all(
+		Object.entries(modules).map(async ([path, module]) => {
+			const source = typeof module === 'string' ? module : module.js
+			if (!source?.includes('cloudflare:workers')) return
+			const imports = (await collectLiteralImportNodes(source))
+				.filter(({ specifier }) => specifier === 'cloudflare:workers')
+				.sort((a, b) => b.start - a.start)
+			if (imports.length === 0) return
+			const specifier = JSON.stringify(
+				path.includes('/')
+					? createRelativeImportSpecifier(path, shimPath)
+					: `./${shimPath}`,
+			)
+			let rewritten = source
+			for (const { start, end } of imports) {
+				rewritten = rewritten.slice(0, start) + specifier + rewritten.slice(end)
+			}
+			out[path] =
+				typeof module === 'string' ? rewritten : { ...module, js: rewritten }
+			usesShim = true
+		}),
+	)
+	if (usesShim) {
+		const entry = JSON.stringify(
+			createRelativeImportSpecifier(shimPath, mainModule),
+		)
+		out[shimPath] =
+			`export * from 'cloudflare:workers'; export { __kodyPackageAppWaitUntil as waitUntil } from ${entry};`
+	}
+	return out
 }
 
 /**
@@ -5241,34 +5424,13 @@ export async function buildPackageAppWorker(input: {
 					input,
 					cacheKey,
 				)
-				const { [template.options.mainModule]: _mainModule, ...userModules } =
-					stripKodyRuntimeModules(
-						(template.options.modules ?? {}) as WorkerLoaderModules,
-					)
-				const [workerId, billingWorkerId] = await Promise.all([
-					createPackageAppWorkerId({
-						cacheKey,
-						workerOptions: template.options,
-						packageBindingToken: template.bridgeProps.packageBindingToken,
-					}),
-					input.savedPackage.publishedCommit
-						? createPackageAppBillingId({
-								userId: input.userId,
-								storageContext: {
-									sessionId: null,
-									appId: input.savedPackage.id,
-									packageId: input.savedPackage.id,
-									storageId: null,
-								},
-								packageId: input.savedPackage.id,
-								publishedCommit: input.savedPackage.publishedCommit,
-								userModules,
-							})
-						: Promise.resolve(null),
-				])
+				const workerId = await createPackageAppWorkerId({
+					cacheKey,
+					workerOptions: template.options,
+					packageBindingToken: template.bridgeProps.packageBindingToken,
+				})
 				return {
 					workerId,
-					billingWorkerId,
 					template,
 				}
 			},
@@ -5328,7 +5490,7 @@ export async function buildPackageAppWorker(input: {
 						requestVisit,
 					),
 				})
-		const billedWorkerId = build.billingWorkerId ?? build.workerId
+		const billedWorkerId = build.template.billingWorkerId ?? build.workerId
 		if (billedWorkerId) {
 			schedulePackageAppUniqueWorkerDay({
 				env: input.env,

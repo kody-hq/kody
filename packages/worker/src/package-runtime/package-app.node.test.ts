@@ -292,6 +292,7 @@ function createPackageAppTestEnv() {
 	const all = async () => ({ results: [] })
 	const appDb = {
 		prepare: () => ({ bind: () => ({ first: async () => null, all }) }),
+		batch: async () => [],
 	}
 	const bundleArtifactsKv = { get: async () => null }
 	return {
@@ -359,7 +360,14 @@ const {
 	buildPackageAppWorker,
 	createPackageAppWorkerId,
 	PackageAppRuntimeBridge,
+	PackageAppRuntimeBridgeRpc,
 } = await import('./package-app.ts')
+
+test('the package app RPC entrypoint publicly exposes only the allowlisted dispatcher', () => {
+	expect(
+		Object.getOwnPropertyNames(PackageAppRuntimeBridgeRpc.prototype).sort(),
+	).toEqual(['constructor', 'settle'])
+})
 
 type BuildInput = Parameters<typeof buildPackageAppWorker>[0]
 
@@ -742,6 +750,45 @@ test('buildPackageAppWorker claims the unique Dynamic Worker day with its surfac
 		expect(waitUntilTasks).toHaveLength(2)
 		resolveClaim?.()
 		await Promise.all(waitUntilTasks)
+	} finally {
+		recordSpy.mockRestore()
+	}
+})
+
+test('package app billing hashes the modules before waitUntil rewriting', async () => {
+	const { createPackageAppBillingId } =
+		await import('#mcp/dynamic-worker-id.ts')
+	const usageModule = await import('#worker/usage/dynamic-worker-day.ts')
+	const recordSpy = vi
+		.spyOn(usageModule, 'recordUniqueDynamicWorkerDay')
+		.mockResolvedValue(undefined)
+	const { env } = createPackageAppTestEnv()
+	const input = makeBuildInput(env, 'uwd-wait-until')
+	const artifact = makeArtifact(
+		`import { waitUntil } from 'cloudflare:workers'
+		export default { fetch() { waitUntil(Promise.resolve()); return new Response() } }`,
+	)
+	packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity.mockResolvedValue(
+		artifact,
+	)
+	try {
+		await buildPackageAppWorker(input)
+		expect(recordSpy).toHaveBeenCalledWith(
+			expect.objectContaining({
+				workerId: await createPackageAppBillingId({
+					userId: input.userId,
+					storageContext: {
+						sessionId: null,
+						appId: input.savedPackage.id,
+						packageId: input.savedPackage.id,
+						storageId: null,
+					},
+					packageId: input.savedPackage.id,
+					publishedCommit: artifact.row.publishedCommit,
+					userModules: artifact.artifact.modules,
+				}),
+			}),
+		)
 	} finally {
 		recordSpy.mockRestore()
 	}

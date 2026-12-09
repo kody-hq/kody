@@ -364,6 +364,9 @@ export function AccountMcpServersPage({
 	const approvalSearch: Record<string, unknown> = pageLocation.search
 	const approvalPackageId =
 		searchText(approvalSearch.package_id)?.trim() || null
+	const approvalPackage = savedPackages.find(
+		(item) => item.id === approvalPackageId,
+	)
 	const search = filters.q?.trim() ?? ''
 	const filteredServers = filterServers(servers, search)
 	const server =
@@ -520,24 +523,19 @@ export function AccountMcpServersPage({
 							renderMcpServerDetail({
 								server,
 								statusPending,
-								packageApproval: approvalPackageId
+								packageApproval: approvalPackage
 									? {
-											packageId: approvalPackageId,
-											packageName:
-												savedPackages.find(
-													(item) => item.id === approvalPackageId,
-												)?.kodyId ??
-												searchText(approvalSearch.package) ??
-												approvalPackageId,
+											packageId: approvalPackage.id,
+											packageName: approvalPackage.kodyId,
 											alreadyGranted:
 												server.usageMode !== 'packages' ||
 												(server.allowedPackageIds ?? []).includes(
-													approvalPackageId,
+													approvalPackage.id,
 												),
 										}
 									: null,
 								onPackageApprove: () => {
-									if (!approvalPackageId) return
+									if (!approvalPackage) return
 									void postAction({
 										write: () =>
 											usageMutation.mutateAsync({
@@ -546,7 +544,7 @@ export function AccountMcpServersPage({
 												usageMode: 'packages',
 												allowedPackageIds: [
 													...(server.allowedPackageIds ?? []),
-													approvalPackageId,
+													approvalPackage.id,
 												],
 											}),
 										successMessage: () => 'Approved package for this server.',

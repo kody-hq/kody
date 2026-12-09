@@ -54,8 +54,19 @@ import { ProviderIcon } from '../components/provider-icons.tsx'
 import { SiteLink } from '../components/site-link.tsx'
 import { useHydrated } from '../components/use-hydrated.ts'
 import { useSocialSignIn, type PublicAuthConfig } from '../social-sign-in.ts'
+import type { AccountPickerData } from '#universal/account-switching.ts'
+import {
+	cancelAddAccount,
+	startAddAccount,
+} from '#start/server/browser-account-switch'
+import {
+	ContinueBrowserAccounts,
+	PickerButton,
+} from '../components/account-picker.tsx'
+import { navigateAfterAccountChange } from '../account-change.ts'
 import { useUsernameAvailability } from '../components/username-choice-field.tsx'
 import { AuthForm, formMessageCss } from './login-sections.tsx'
+import { RestartAccountAdd } from '../components/restart-account-add.tsx'
 /**
  * Display status for `/login` and `/signup`. `confirming` (username
  * permanence) is a `login.form` machine state; the page shows it as idle plus
@@ -73,12 +84,30 @@ export function LoginPage({
 	mode,
 	currentHref,
 	authConfig,
+	adding = false,
+	addExpectedActor = null,
+	continueAccounts = null,
 }: {
 	mode: 'login' | 'signup'
 	currentHref: string
 	authConfig: PublicAuthConfig
+	adding?: boolean
+	addExpectedActor?: string | null
+	continueAccounts?: AccountPickerData | null
 }) {
 	const startSocialSignIn = useSocialSignIn()
+	const cancelAdd = useServerFn(cancelAddAccount)
+	const startAdd = useServerFn(startAddAccount)
+	const [requiresRestart, setRequiresRestart] = useState(
+		Boolean(addExpectedActor && !adding),
+	)
+	const isAdding = addExpectedActor !== null
+	const [restartPending, setRestartPending] = useState(false)
+	const [restartError, setRestartError] = useState<string | null>(null)
+	const leaveAdd = async () => {
+		const result = await cancelAdd()
+		window.location.assign(result.location)
+	}
 	const authenticateWebsite = useServerFn(authenticateWebsiteFn)
 	const webauthnAuthenticationOptions = useServerFn(
 		webauthnAuthenticationOptionsFn,
@@ -115,6 +144,11 @@ export function LoginPage({
 	const signupStartedTracked = useRef(false)
 	const { providers: authProviders, turnstileSiteKey } = authConfig
 	const searchParams = new URL(currentHref, 'https://kody.local').searchParams
+	const indexParam = searchParams.get('index')
+	const addIndex =
+		indexParam !== null && /^\d+$/.test(indexParam)
+			? Number(indexParam)
+			: undefined
 	const redirectTo = normalizeRedirectTo(searchParams.get('redirectTo'))
 	const trackLifecycle = useCallback(
 		(node: HTMLDivElement | null) => {
@@ -151,7 +185,28 @@ export function LoginPage({
 	function setSubmitError(nextMessage: string) {
 		if (lifecycle.current?.signal.aborted) return
 		resetTurnstileWidgets()
+		if (addExpectedActor) setRequiresRestart(true)
 		sendFormEvent({ type: 'RESPONSE_ERROR', data: { message: nextMessage } })
+	}
+
+	async function restartAdd() {
+		if (!addExpectedActor || restartPending) return
+		setRestartPending(true)
+		setRestartError(null)
+		try {
+			await startAdd({
+				data: { expectedActor: addExpectedActor, index: addIndex },
+			})
+			setRequiresRestart(false)
+			setFormErrorDismissed(true)
+			sendFormEvent({ type: 'RESET', data: {} })
+		} catch {
+			setRestartError(
+				'Unable to restart Add account. Return to your account and try again.',
+			)
+		} finally {
+			setRestartPending(false)
+		}
 	}
 
 	function clearFieldError() {
@@ -160,6 +215,7 @@ export function LoginPage({
 
 	async function handleSubmit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault()
+		if (requiresRestart) return
 		if (getFlow().status === 'submitting') return
 		setFormErrorDismissed(true)
 		if (!(event.currentTarget instanceof HTMLFormElement)) return
@@ -233,6 +289,7 @@ export function LoginPage({
 					password,
 					mode,
 					rememberMe,
+					...(isAdding ? { addAccount: true } : {}),
 					...protection,
 					...(mode === 'signup'
 						? {
@@ -247,6 +304,16 @@ export function LoginPage({
 			if (lifecycle.current?.signal.aborted) return
 
 			if (!payload.successful) {
+				if (payload.code === 'account_created_sign_in') {
+					const params = new URLSearchParams({
+						intent: 'add-account',
+						formError: 'account_created_sign_in',
+					})
+					if (redirectTo) params.set('redirectTo', redirectTo)
+					if (addIndex !== undefined) params.set('index', String(addIndex))
+					window.location.assign(`/login?${params}`)
+					return
+				}
 				const errorMessage =
 					typeof payload?.error === 'string'
 						? payload.error
@@ -274,16 +341,29 @@ export function LoginPage({
 			}
 
 			if (typeof window !== 'undefined') {
-				window.location.assign(
-					resolvePasswordAuthRedirect({
-						mode,
-						requiresTwoFactor: payload?.requiresTwoFactor === true,
-						accountRestoreRequired: payload?.accountRestoreRequired === true,
-						emailVerificationRequired:
-							payload?.emailVerificationRequired === true,
-						redirectTo: redirectTo,
-					}),
-				)
+				const navigate =
+					isAdding && payload?.requiresTwoFactor !== true
+						? navigateAfterAccountChange
+						: (location: string) => window.location.assign(location)
+				const destination = resolvePasswordAuthRedirect({
+					mode,
+					requiresTwoFactor: payload?.requiresTwoFactor === true,
+					accountRestoreRequired: payload?.accountRestoreRequired === true,
+					emailVerificationRequired:
+						payload?.emailVerificationRequired === true,
+					redirectTo: redirectTo,
+				})
+				if (
+					isAdding &&
+					payload?.requiresTwoFactor === true &&
+					addIndex !== undefined
+				) {
+					const verifyPath = new URL(destination, window.location.origin)
+					verifyPath.searchParams.set('index', String(addIndex))
+					navigate(verifyPath.pathname + verifyPath.search)
+				} else {
+					navigate(destination)
+				}
 			}
 		} catch {
 			setSubmitError('Network error. Please try again.')
@@ -291,6 +371,7 @@ export function LoginPage({
 	}
 
 	async function handleProviderSignIn(providerId: string) {
+		if (requiresRestart) return
 		if (!sendFormEvent({ type: 'SUBMIT', data: {} })) return
 		try {
 			const authForm = document.querySelector<HTMLFormElement>(
@@ -304,6 +385,8 @@ export function LoginPage({
 				redirectTo,
 				protection,
 				lifecycle.current?.signal,
+				isAdding,
+				addIndex,
 			)
 			if (errorMessage) {
 				setSubmitError(errorMessage)
@@ -316,6 +399,7 @@ export function LoginPage({
 	}
 
 	async function handlePasskeySignIn() {
+		if (requiresRestart) return
 		if (!sendFormEvent({ type: 'SUBMIT', data: {} })) return
 
 		try {
@@ -339,6 +423,7 @@ export function LoginPage({
 					optionsJSON: optionsPayload.options,
 				})
 			} catch {
+				if (isAdding) await leaveAdd()
 				sendFormEvent({ type: 'CANCEL', data: {} })
 				return
 			}
@@ -358,6 +443,7 @@ export function LoginPage({
 				data: {
 					response: authenticationResponse,
 					rememberMe,
+					...(isAdding ? { addAccount: true } : {}),
 					...protection,
 				},
 			})
@@ -372,7 +458,10 @@ export function LoginPage({
 				return
 			}
 
-			window.location.assign(
+			const navigate = isAdding
+				? navigateAfterAccountChange
+				: (location: string) => window.location.assign(location)
+			navigate(
 				resolvePasswordAuthRedirect({
 					mode: 'login',
 					requiresTwoFactor: verificationPayload.requiresTwoFactor === true,
@@ -387,18 +476,20 @@ export function LoginPage({
 	}
 
 	const oauthErrorMessage =
-		!message && status === 'idle'
+		!formErrorDismissed && !message && status === 'idle'
 			? getOauthLoginErrorMessage(searchParams.get('oauthError'))
 			: null
 	// Set after a plain HTML form post (no page JavaScript) bounced back here.
 	// Offered whenever the sign-in resumes a package app, whatever the
 	// browser: it is the way in when the human check cannot run (ADR 0094).
-	const deviceSignInTarget = !isSignupMode(mode)
-		? packageAppDeviceSignInTarget(redirectTo)
-		: null
+	const deviceSignInTarget =
+		!isAdding && !isSignupMode(mode)
+			? packageAppDeviceSignInTarget(redirectTo)
+			: null
 	// Any other sign-in can approve this browser for the full Kody account
 	// from a device that is already signed in.
-	const accountDeviceSignIn = !isSignupMode(mode) && !deviceSignInTarget
+	const accountDeviceSignIn =
+		!isAdding && !isSignupMode(mode) && !deviceSignInTarget
 	const deviceSignIn = Boolean(deviceSignInTarget) || accountDeviceSignIn
 	const formErrorMessage =
 		!formErrorDismissed && !message && status === 'idle'
@@ -408,7 +499,11 @@ export function LoginPage({
 			: null
 	const isSignup = mode === 'signup'
 	const isSubmitting = status === 'submitting'
-	const title = isSignup ? 'Create your account' : 'Welcome back'
+	const title = addExpectedActor
+		? 'Add account'
+		: isSignup
+			? 'Create your account'
+			: 'Welcome back'
 	const description = isSignup
 		? 'Create an account and start building automations you own.'
 		: 'Sign in to pick up where you left off.'
@@ -427,7 +522,7 @@ export function LoginPage({
 			description={description}
 			visitor={isSignup ? 'new' : 'returning'}
 		>
-			{oauthErrorMessage ? (
+			{oauthErrorMessage && !isAdding ? (
 				<>
 					<p aria-live="polite" data-tone="error" css={formMessageCss}>
 						{oauthErrorMessage}
@@ -441,12 +536,29 @@ export function LoginPage({
 				</>
 			) : null}
 
+			{continueAccounts ? (
+				<ContinueBrowserAccounts
+					picker={continueAccounts}
+					redirectTo={redirectTo}
+				/>
+			) : null}
 			<AuthForm
 				handleId={handleId}
 				turnstileSiteKey={turnstileSiteKey}
-				status={formErrorMessage ? 'error' : status}
-				message={message ?? formErrorMessage}
+				status={
+					restartError || formErrorMessage || (isAdding && oauthErrorMessage)
+						? 'error'
+						: status
+				}
+				message={
+					restartError ??
+					message ??
+					formErrorMessage ??
+					(isAdding ? oauthErrorMessage : null)
+				}
+				reserveMessage={isAdding}
 				isSubmitting={isSubmitting}
+				requiresRestart={requiresRestart}
 				isInteractive={hydrated}
 				isSignup={isSignup}
 				signupUsername={signupUsername}
@@ -468,11 +580,19 @@ export function LoginPage({
 				onSubmit={handleSubmit}
 				onPasskeySignIn={handlePasskeySignIn}
 				onFieldEdit={() => {
+					if (requiresRestart) return
 					setFormErrorDismissed(true)
 					if (mode === 'signup' && getHandleFormatError(signupUsername)) return
 					clearFieldError()
 				}}
 			/>
+			{addExpectedActor ? (
+				<RestartAccountAdd
+					visible={requiresRestart}
+					disabled={!hydrated || restartPending}
+					onClick={() => void restartAdd()}
+				/>
+			) : null}
 
 			{turnstileSiteKey ? <HumanCheckHelp deviceSignIn={deviceSignIn} /> : null}
 
@@ -496,7 +616,7 @@ export function LoginPage({
 							<Button
 								key={provider.id}
 								type="button"
-								disabled={!hydrated || isSubmitting}
+								disabled={requiresRestart || !hydrated || isSubmitting}
 								aria-label={`Continue with ${provider.label}`}
 								data-testid={`social-sign-in-${provider.id}`}
 								variant="secondary"
@@ -537,7 +657,16 @@ export function LoginPage({
 				style={{ '--rise': '5' } as CSSProperties}
 				css={authFootCss}
 			>
-				{isSignup ? (
+				{addExpectedActor ? (
+					<>
+						<SiteLink
+							href={`${isSignup ? '/login' : '/signup'}?intent=add-account${addIndex === undefined ? '' : `&index=${addIndex}`}`}
+						>
+							{isSignup ? 'Sign in' : 'Create an account'}
+						</SiteLink>
+						<PickerButton onClick={() => void leaveAdd()}>Cancel</PickerButton>
+					</>
+				) : isSignup ? (
 					<p>
 						Already have an account?{' '}
 						<SiteLink href={buildAuthPath('login', redirectTo)}>

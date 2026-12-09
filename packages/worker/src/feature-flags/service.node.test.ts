@@ -403,6 +403,35 @@ test('global on/off and percentage rollout evaluation', async () => {
 	expect(db.globals.get('demo-indicator')?.note).toBe('')
 })
 
+test('browser account switching is global on or off and rejects percentage configuration', async () => {
+	const db = createFeatureFlagsTestDb()
+	const key = 'browser-account-switching'
+	const evaluate = () => evaluateFeatureFlag(db, key, null)
+	await expect(evaluate()).resolves.toEqual({
+		enabled: false,
+		source: 'default',
+	})
+	await expect(
+		setGlobal(db, true, { key, rolloutPercent: 100 }),
+	).rejects.toThrow(/not a percentage rollout/)
+	await setGlobal(db, true, { key })
+	await expect(evaluate()).resolves.toEqual({ enabled: true, source: 'global' })
+	const global = db.globals.get(key)!
+	global.rollout_percent = 0
+	global.audience = 'experiments_opt_in'
+	await expect(evaluate()).resolves.toEqual({ enabled: true, source: 'global' })
+	const flags = await listFeatureFlagsForAdmin(db)
+	expect(flags.find((flag) => flag.key === key)?.global).toMatchObject({
+		audience: 'everyone',
+		rolloutPercent: null,
+	})
+	await setGlobal(db, false, { key })
+	await expect(evaluate()).resolves.toEqual({
+		enabled: false,
+		source: 'global',
+	})
+})
+
 test('percentage rollout is deterministic per user and both outcomes appear', async () => {
 	const db = createFeatureFlagsTestDb()
 	await setGlobal(db, true, { rolloutPercent: 50 })

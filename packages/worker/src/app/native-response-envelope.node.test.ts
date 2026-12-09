@@ -145,6 +145,20 @@ test('private asset envelopes preserve streaming ranges while keeping SVG script
 	expect(response.headers.get('X-Frame-Options')).toBe('SAMEORIGIN')
 })
 
+test('README SVG responses retain an isolated policy instead of the app document policy', () => {
+	const response = secureNativeResponse(
+		new Request('https://kody.test/@team/example/assets/diagram.svg'),
+		new Response('<svg/>', {
+			headers: { 'Content-Type': 'image/svg+xml; charset=utf-8' },
+		}),
+		env,
+		'nonce',
+	)
+	expect(response.headers.get('Content-Security-Policy')).toBe(
+		"default-src 'none'; sandbox",
+	)
+})
+
 test('WebSocket upgrades retain the original connection response', () => {
 	const upgrade = { status: 101 } as Response
 	expect(

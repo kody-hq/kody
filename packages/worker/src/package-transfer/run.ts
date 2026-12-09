@@ -1,5 +1,6 @@
 import { readPublishedPayloadStream } from '#worker/package-runtime/published-payload-kv.ts'
 import {
+	type DeadlineClock,
 	DeadlineExceededError,
 	outboundTimeoutMs,
 	withDeadline,
@@ -670,6 +671,8 @@ type PackageTransferInput = {
 			typeof defaultOrgTransferEffects
 		>[0]['stageCheckpoint']
 		deadline: number
+		clock?: DeadlineClock
+		timings?: PackageTransferTimings
 	}
 }
 
@@ -677,19 +680,21 @@ type PackageTransferInput = {
 export async function runPackageTransfer(input: PackageTransferInput) {
 	if (input.mode !== 'dry-run')
 		return { ...(await runPackageTransferPlan(input)), timings: null }
-	const timings = createPackageTransferTimings()
+	const timings = input.background?.timings ?? createPackageTransferTimings()
 	const label = 'package_transfer.dry_run'
 	try {
 		const timeoutMs = input.background
 			? input.background.deadline - Date.now()
 			: packageTransferDryRunBudgetMs
-		const result = await withDeadline({ label, timeoutMs }, (signal) =>
-			runPackageTransferPlan(input, signal, timings),
+		const result = await withDeadline(
+			{ label, timeoutMs, clock: input.background?.clock },
+			(signal) => runPackageTransferPlan(input, signal, timings),
 		)
 		return { ...result, timings: timings.report() }
 	} catch (error) {
 		if (!(error instanceof DeadlineExceededError) || error.label !== label)
 			throw error
+		timings.markPlanningDeadlineExceeded()
 		throw new McpCallerError(
 			`Transfer refused: the dry run did not complete within the ${input.background ? 'background' : `${packageTransferDryRunBudgetMs / 1000}s`} planning budget. No fingerprint was issued. Phase timings: ${JSON.stringify(timings.report())}`,
 		)

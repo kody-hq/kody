@@ -265,6 +265,14 @@
 						"period": 60,
 					},
 				},
+				{
+					"name": "OAUTH_CIMD_RATE_LIMITER",
+					"namespace_id": "1011",
+					"simple": {
+						"limit": 30,
+						"period": 60,
+					},
+				},
 			],
 			// No Smart Placement: with it on, production SSR for an anonymous
 			// profile page went from about 400 ms to about 800 ms (#5571).
@@ -1022,6 +1030,14 @@
 					"namespace_id": "1004",
 					"simple": {
 						"limit": 120,
+						"period": 60,
+					},
+				},
+				{
+					"name": "OAUTH_CIMD_RATE_LIMITER",
+					"namespace_id": "1012",
+					"simple": {
+						"limit": 30,
 						"period": 60,
 					},
 				},

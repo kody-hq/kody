@@ -265,6 +265,7 @@ export const exchangeOAuthToken = createServerFn({ method: 'POST' })
 
 const deviceConnectStartSchema = z.object({
 	provider: z.string(),
+	appSlug: z.string().nullish(),
 	replaceLiveConnection: z.boolean().optional(),
 	platformAppSlug: z.string().nullish(),
 	tokenUrl: z.string().nullish(),
@@ -1367,6 +1368,40 @@ export const revokeConnectedAgent = createServerFn({ method: 'POST' })
 					await revokeAccountConnectedAgent({
 						...context,
 						clientId: data.clientId,
+					}),
+				),
+		)
+	})
+
+export const revokeConnectedAgentToken = createServerFn({ method: 'POST' })
+	.validator(
+		resourceInput
+			.omit({ search: true })
+			.extend({ tokenId: z.string().trim().min(1) }),
+	)
+	.handler(async ({ data }) => {
+		const [
+			{ withWebsiteMutation },
+			{ revokeAccountAgentApiToken },
+			{ requireOperationResult },
+		] = await Promise.all([
+			import('./mutation-context.ts'),
+			import('../../src/app/handlers/account-connected-agents.ts'),
+			import('../../src/app/operation-result.ts'),
+		])
+		// Grant-only collaborators can approve auth.md agents for an org, so they
+		// must be able to revoke them; the handler scopes to the caller's own token.
+		return withWebsiteMutation(
+			{
+				scope: data.orgSlug
+					? { orgSlug: data.orgSlug, requireMembership: false }
+					: undefined,
+			},
+			async (context) =>
+				requireOperationResult(
+					await revokeAccountAgentApiToken({
+						...context,
+						tokenId: data.tokenId,
 					}),
 				),
 		)

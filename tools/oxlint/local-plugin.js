@@ -179,6 +179,16 @@ const preferLoaderDataTypesRule = {
  */
 export const importBoundaries = [
 	{
+		id: 'request-auth-to-background-accounts',
+		filePattern:
+			/(^|\/)packages\/worker\/src\/app\/(auth-session|request-auth-cache|authenticated-user|session-info)\.ts$/,
+		forbiddenSpecifierPattern:
+			/(^|\/)(account-switch-cookies|browser-account-switch)(\.ts)?$/,
+		message:
+			'Request auth must not import browser account switching or background cookies.',
+		allowedSpecifiers: [],
+	},
+	{
 		id: 'mcp-to-app',
 		filePattern: /(^|\/)packages\/worker\/src\/mcp\/.+$/,
 		forbiddenPrefixes: ['#app/'],
@@ -240,9 +250,11 @@ function findBoundaryViolation(boundary, specifier) {
 	) {
 		return boundary.neverAllowedMessage
 	}
-	const matchesForbidden = getForbiddenPrefixes(boundary).some((prefix) =>
-		specifier.startsWith(prefix),
-	)
+	const matchesForbidden =
+		boundary.forbiddenSpecifierPattern?.test(specifier) ||
+		getForbiddenPrefixes(boundary).some((prefix) =>
+			specifier.startsWith(prefix),
+		)
 	if (!matchesForbidden) return null
 	const allowed = boundary.allowedSpecifiers.some(
 		(entry) => entry.specifier === specifier,

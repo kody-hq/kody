@@ -155,7 +155,10 @@ function inRollout(request: Request, rollout: Rollout) {
 	if (!rollout.enabled) return false
 	if (rollout.percent === null) return true
 	// Sticky for a signed-in browser; a signed-out request is bucketed alone.
-	const subject = readCookie(request, 'kody_session') ?? crypto.randomUUID()
+	const subject =
+		readCookie(request, '__Host-kody_session') ??
+		readCookie(request, 'kody_session') ??
+		crypto.randomUUID()
 	return fnv1a32(`${d1ReplicaReadsFlagKey}:${subject}`) % 100 < rollout.percent
 }
 
@@ -267,6 +270,16 @@ const primaryScope = new AsyncLocalStorage<true>()
  */
 export function runOnD1Primary<Result>(work: () => Result): Result {
 	return primaryScope.run(true, work)
+}
+
+/**
+ * Whether a read issued now goes to the request's replica session. Reads
+ * that must see the latest write (a sign-out revocation) check this and run
+ * on the primary with {@link runOnD1Primary}.
+ */
+export function readsD1Replica() {
+	const state = getRequestContext()?.d1ReplicaReads
+	return Boolean(state?.allowed && state.start && !primaryScope.getStore())
 }
 
 class D1ReplicaReadWriteError extends Error {

@@ -40,12 +40,6 @@ export async function seedPackageCollaborators() {
 	const sqlite = new DatabaseSync(':memory:')
 	const db = createD1FromSqlite(sqlite)
 	await ensureOrgsTestSchema(db)
-	// Read by the unmappable-credential lock; empty means no package is locked.
-	sqlite.exec(
-		`CREATE TABLE IF NOT EXISTS saved_packages (
-		   id TEXT PRIMARY KEY, user_id TEXT NOT NULL, source_id TEXT, deleted_at TEXT
-		 )`,
-	)
 	await ensureUsersTestSchema({ db, columns: ['avatar_key'] })
 	for (const [username, person] of Object.entries(collaboratorPeople)) {
 		sqlite
@@ -102,6 +96,13 @@ export async function seedPackageCollaborators() {
 		{ id: 'pkg-1', kodyId: 'demo-package', name: 'demo-package' },
 		{ id: 'pkg-2', kodyId: 'other-package', name: 'other-package' },
 	].map((savedPackage) => ({ ...savedPackage, userId: orgId }))
+	for (const savedPackage of savedPackages) {
+		sqlite
+			.prepare(
+				`INSERT INTO saved_packages (id, user_id, name, kody_id) VALUES (?, ?, ?, ?)`,
+			)
+			.run(savedPackage.id, orgId, savedPackage.name, savedPackage.kodyId)
+	}
 	return {
 		sqlite,
 		db,

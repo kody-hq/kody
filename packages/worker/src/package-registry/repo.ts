@@ -280,6 +280,8 @@ export async function updateSavedPackage(
 		hasSkills?: boolean
 		hidden?: boolean
 		isPrivate?: boolean
+		publishingListing?: D1PreparedStatement
+		unlist?: true | string
 		isInternetVisible?: boolean
 		redirectPageToApp?: boolean
 		/** Override the stamp written to `updated_at` (defaults to now). */
@@ -353,6 +355,14 @@ export async function updateSavedPackage(
 
 	const expectedUpdatedAtClause =
 		input.expectedUpdatedAt === undefined ? '' : ' AND updated_at = ?'
+	const listingId = typeof input.unlist === 'string' ? input.unlist : null
+	const listingClause = input.publishingListing
+		? ' AND changes() > 0'
+		: listingId
+			? ` AND EXISTS (SELECT 1 FROM community_listings
+				WHERE id = ? AND package_id = saved_packages.id
+				AND owner_user_id = saved_packages.user_id AND status = 'active'${andLiveDeletedAtSql()})`
+			: ''
 	const revision = input.expectedServingRevision
 	const expectedRevisionClause = revision
 		? ` AND EXISTS (
@@ -370,13 +380,14 @@ export async function updateSavedPackage(
 		...(revision
 			? [revision.sourceId, revision.commit, revision.commit, revision.attempt]
 			: []),
+		...(listingId ? [listingId] : []),
 	]
 
 	const update = db
 		.prepare(
 			`UPDATE saved_packages
 			SET ${assignments.join(', ')}
-			WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}${expectedUpdatedAtClause}${expectedRevisionClause}`,
+			WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}${expectedUpdatedAtClause}${expectedRevisionClause}${listingClause}`,
 		)
 		.bind(...bindValues)
 	// Visibility decides who may open the app, so it moves the org access
@@ -389,14 +400,30 @@ export async function updateSavedPackage(
 		input.audit && (changesVisibility || input.redirectPageToApp !== undefined)
 			? await readPackageSettingsForAudit(db, input)
 			: null
-	const [result] = changesVisibility
+	const results = changesVisibility
 		? await db.batch([
+				...(input.publishingListing ? [input.publishingListing] : []),
 				update,
 				bumpAccessEpochStatement(db, input.userId, {
 					onlyIfPreviousChanged: true,
 				}),
+				...(input.unlist && input.isPrivate
+					? [
+							db
+								.prepare(`DELETE FROM community_listings
+						WHERE owner_user_id = ? AND package_id = ? AND status = 'active'${andLiveDeletedAtSql()}
+						AND EXISTS (SELECT 1 FROM saved_packages WHERE id = ? AND user_id = ? AND is_private = 1${andLiveDeletedAtSql()})`)
+								.bind(
+									input.userId,
+									input.packageId,
+									input.packageId,
+									input.userId,
+								),
+						]
+					: []),
 			])
 		: [await update.run()]
+	const result = results[input.publishingListing ? 1 : 0]
 
 	const changed = (result?.meta.changes ?? 0) > 0
 	if (changed) input.onCommitted?.()

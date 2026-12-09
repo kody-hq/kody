@@ -1,4 +1,5 @@
 import { createTwoFilesPatch } from 'diff'
+import { reviewFilename } from '#universal/review-filename.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import {
 	formatWasmExport,
@@ -88,8 +89,8 @@ function buildFilePatch(input: {
 		return null
 	}
 	return createTwoFilesPatch(
-		`a/${input.path}`,
-		`b/${input.path}`,
+		`a/${reviewFilename(input.path)}`,
+		`b/${reviewFilename(input.path)}`,
 		input.publishedContent,
 		input.pendingContent,
 	)

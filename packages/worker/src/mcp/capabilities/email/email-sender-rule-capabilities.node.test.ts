@@ -4,6 +4,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import type * as Authorize from '#worker/authorization/authorize.ts'
 import type * as EmailSenderRules from '#worker/email/sender-rules.ts'
 import {
 	EmailSenderRuleLimitError,
@@ -14,7 +15,13 @@ const mocks = vi.hoisted(() => ({
 	listEmailSenderRules: vi.fn(),
 	upsertEmailSenderRule: vi.fn(),
 	deleteEmailSenderRule: vi.fn(),
+	authorizeOrgWide: vi.fn(async () => undefined),
 }))
+
+vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => {
+	const actual = await importOriginal<typeof Authorize>()
+	return { ...actual, authorizeOrgWide: mocks.authorizeOrgWide }
+})
 
 vi.mock('#worker/email/sender-rules.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof EmailSenderRules>()
@@ -167,4 +174,33 @@ test('emailSenderRuleSet/list/delete scopes to the mailbox owner org and maps do
 		userId: mailboxOwnerId,
 		ruleId: 'other-user-rule',
 	})
+})
+
+test('emailSenderRuleSet/delete require org-wide email:write before changing rules', async () => {
+	const env = createEnv()
+	const callerContext = createUserContext()
+	mocks.upsertEmailSenderRule.mockClear()
+	mocks.deleteEmailSenderRule.mockClear()
+	mocks.authorizeOrgWide.mockRejectedValue(
+		new Error('Missing email:write across this org'),
+	)
+	await expect(
+		emailSenderRuleSetCapability.handler(
+			{ kind: 'address', value: 'a@example.com', effect: 'block' },
+			{ env, callerContext },
+		),
+	).rejects.toThrow('Missing email:write across this org')
+	await expect(
+		emailSenderRuleDeleteCapability.handler(
+			{ rule_id: 'rule-1' },
+			{ env, callerContext },
+		),
+	).rejects.toThrow('Missing email:write across this org')
+	expect(mocks.authorizeOrgWide).toHaveBeenCalledWith(
+		{ env, request: callerContext.request },
+		'email:write',
+	)
+	expect(mocks.upsertEmailSenderRule).not.toHaveBeenCalled()
+	expect(mocks.deleteEmailSenderRule).not.toHaveBeenCalled()
+	mocks.authorizeOrgWide.mockReset()
 })

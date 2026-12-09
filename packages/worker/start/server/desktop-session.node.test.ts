@@ -71,7 +71,9 @@ test('PKCE rejects a wrong verifier without consuming the code, success sets onl
 	expect((await redeem({ code, verifier: 'w'.repeat(43) })).status).toBe(400)
 	const success = await redeem()
 	expect(success.status).toBe(204)
-	expect(success.headers.get('Set-Cookie')).toMatch(/^kody_session=.*HttpOnly/i)
+	expect(success.headers.get('Set-Cookie')).toMatch(
+		/^__Host-kody_session=.*HttpOnly/i,
+	)
 	expect(success.headers.get('Set-Cookie')).toContain('Secure')
 	expect(await success.text()).toBe('')
 	expect((await redeem()).status).toBe(400)

@@ -18,7 +18,7 @@ import {
 	useState,
 	type ReactNode,
 } from 'react'
-import { Plugin, TextSelection } from '@tiptap/pm/state'
+import { Plugin, TextSelection, type Command } from '@tiptap/pm/state'
 import {
 	Node,
 	Extension,
@@ -950,8 +950,9 @@ export function WorkspacePageEditor({
 						? {
 								id,
 								kind: 'table',
-								rows: Array.from({ length: 2 }, () =>
+								rows: Array.from({ length: 2 }, (_, row) =>
 									Array.from({ length: 2 }, () => ({
+										...(row === 0 && { header: true }),
 										paragraphs: [{ text: '' }],
 									})),
 								),
@@ -1632,6 +1633,7 @@ export function WorkspacePageEditor({
 											variant="ghost"
 											css={{ marginInlineEnd: 'auto' }}
 											href={linkDraft.href.trim()}
+											reloadDocument
 											target={
 												pageLinkBlockId(linkDraft.href.trim())
 													? '_self'
@@ -2002,6 +2004,26 @@ function WorkspaceBlockView({
 					? 'table'
 					: node.attrs.kind
 	const [expanded, setExpanded] = useState(editable)
+	function editTable(command: Command) {
+		const position = getPos()
+		if (typeof position !== 'number') return
+		const { view } = editor
+		const { $from, $to } = view.state.selection
+		if (
+			$from.depth === 0 ||
+			$to.depth === 0 ||
+			$from.before(1) !== position ||
+			$to.before(1) !== position
+		) {
+			view.dispatch(
+				view.state.tr.setSelection(
+					TextSelection.near(view.state.doc.resolve(position + 3)),
+				),
+			)
+		}
+		command(view.state, view.dispatch, view)
+		view.focus()
+	}
 	return (
 		<NodeViewWrapper
 			className="workspace-block"
@@ -2080,9 +2102,34 @@ function WorkspaceBlockView({
 					)}
 				</>
 			) : kind === 'table' ? (
-				<div className="workspace-table-scroll">
-					<NodeViewContent<'table'> as="table" />
-				</div>
+				<>
+					<div className="workspace-table-scroll">
+						<NodeViewContent<'table'> as="table" />
+					</div>
+					{editable && (
+						<div contentEditable={false} className="block-table-actions">
+							{(
+								[
+									['Add row', addRowAfter],
+									['Add column', addColumnAfter],
+									['Remove row', deleteRow],
+									['Remove column', deleteColumn],
+								] as const
+							).map(([label, command]) => (
+								<Button
+									key={label}
+									type="button"
+									variant="ghost"
+									size="xs"
+									onMouseDown={(event) => event.preventDefault()}
+									onClick={() => editTable(command)}
+								>
+									{label}
+								</Button>
+							))}
+						</div>
+					)}
+				</>
 			) : kind === 'collapse' ? (
 				<details
 					open={expanded}
@@ -2461,7 +2508,6 @@ const documentExtensions = [
 	WorkspaceText,
 	WorkspaceFile,
 	WorkspaceContents,
-	...workspaceTableExtensions(WorkspaceTable),
 	LegacyWorkspaceTable.extend({
 		addNodeView() {
 			return ReactNodeViewRenderer(WorkspaceBlockView, {
@@ -2471,6 +2517,7 @@ const documentExtensions = [
 	}),
 	...workspaceTableParts,
 	WorkspaceTables,
+	...workspaceTableExtensions(WorkspaceTable),
 	StableBlockIds,
 	WorkspacePageFindExtension,
 ]
@@ -2486,6 +2533,11 @@ const documentCss: import('@emotion/react').CSSObject = {
 		color: colors.primary,
 		textDecoration: 'underline',
 		textUnderlineOffset: 3,
+	},
+	'& .block-table-actions': {
+		display: 'flex',
+		flexWrap: 'wrap',
+		gap: spacing.xs,
 	},
 	'& .workspace-table-scroll': { overflowX: 'auto', maxWidth: '100%' },
 	'& .workspace-table-scroll table': {

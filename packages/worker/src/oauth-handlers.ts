@@ -4,6 +4,7 @@ import {
 } from '#worker/guest/guest-accounts.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { jsonResponse } from '#worker/json-response.ts'
+import { describeOAuthClientForConsent } from '#worker/oauth-client-identity.ts'
 import { scheduleUserCreatedEvent } from '#worker/identity/schedule-user-lifecycle-event.ts'
 import {
 	type AuthRequest,
@@ -24,6 +25,7 @@ import {
 	setAuthSessionSecret,
 } from '#app/auth-session.ts'
 import { readLiveAuthSession } from '#app/request-auth-cache.ts'
+import { browserAccountSwitchingEnabled } from '#app/browser-account-switch.ts'
 import {
 	createVerifySessionCookie,
 	setVerifySessionSecret,
@@ -45,6 +47,7 @@ import { upgradePasswordHashIfNeeded } from './password-upgrade.ts'
 import { wantsJson } from './utils.ts'
 import { isTwoFactorEnabled } from '#worker/identity/two-factor.ts'
 import { verifyPassword } from '@kody-internal/shared/password-hash.ts'
+import { escapeHtml } from '@kody-internal/shared/escape-html.ts'
 import { invalidClientIdMismatchMessage } from '@kody-internal/shared/oauth-messages.ts'
 import {
 	getUsernameFormatValidationError,
@@ -68,7 +71,12 @@ import {
 import {
 	knownCimdClientKind,
 	normalizeCimdClientId,
+	pinnedCimdDocument,
 } from '#worker/oauth-known-cimd-clients.ts'
+import {
+	checkOAuthCimdLookupRateLimit,
+	type RateLimitResult,
+} from '#app/rate-limit.ts'
 import {
 	oauthAuthorizeClientFailureMessage,
 	type OAuthAuthorizeClientFailure,
@@ -206,7 +214,7 @@ let oauthClientResetVerificationCookieSecret: string | null = null
 
 function standaloneAuthorizeErrorHtmlResponse(message: string, status: number) {
 	return new Response(
-		`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>OAuth authorization failed</title></head><body><main style="font-family:system-ui,sans-serif;max-width:36rem;margin:4rem auto;padding:0 1rem"><p style="font-size:.8rem;letter-spacing:.08em;text-transform:uppercase;color:#57606a">Kody secure connection</p><h1>Authorize access</h1><p>${message}</p><p><a href="/">Back home</a></p></main></body></html>`,
+		`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>OAuth authorization failed</title></head><body><main style="font-family:system-ui,sans-serif;max-width:36rem;margin:4rem auto;padding:0 1rem"><p style="font-size:.8rem;letter-spacing:.08em;text-transform:uppercase;color:#57606a">Kody secure connection</p><h1>Authorize access</h1><p>${escapeHtml(message)}</p><p><a href="/">Back home</a></p></main></body></html>`,
 		{
 			status,
 			headers: {
@@ -381,6 +389,49 @@ function isMissingClientRegistrationError(error: unknown) {
 /** Requests whose unknown-client outcome was already logged (dedupe). */
 const loggedAuthorizeClientFailures = new WeakSet<Request>()
 
+const cimdLookupRateLimitedMessage =
+	'Too many app connection attempts from your network. Wait a minute and try again.'
+
+/** One budget charge per request, however many client lookups it makes. */
+const cimdLookupBudgetByRequest = new WeakMap<
+	Request,
+	Promise<RateLimitResult>
+>()
+
+/** Client ids the provider may resolve with a live metadata fetch. */
+function mayFetchClientIdMetadataDocument(clientId: string) {
+	if (pinnedCimdDocument(clientId)) return false
+	try {
+		return new URL(clientId).protocol === 'https:'
+	} catch {
+		return false
+	}
+}
+
+/**
+ * Charges `oauth-cimd:ip:<ip>` before a client_id that may trigger a live
+ * Client ID Metadata Document fetch is looked up, so anonymous authorize page
+ * loads and decisions cannot drive unbounded metadata fetches.
+ */
+function consumeCimdLookupBudget(
+	request: Request,
+	env: Env,
+	clientId: string | null,
+): Promise<RateLimitResult> {
+	if (!clientId || !mayFetchClientIdMetadataDocument(clientId)) {
+		return Promise.resolve({ allowed: true, retryAfterSeconds: null })
+	}
+	let budget = cimdLookupBudgetByRequest.get(request)
+	if (!budget) {
+		budget = checkOAuthCimdLookupRateLimit(
+			env,
+			`oauth-cimd:ip:${getRequestIp(request) ?? 'unknown'}`,
+		)
+		cimdLookupBudgetByRequest.set(request, budget)
+	}
+	return budget
+}
+
 function cimdFetchClientFailure(error: {
 	metadataUrl: string
 	detail?: unknown
@@ -459,8 +510,24 @@ async function resolveAuthRequest(
 	surface: AuthorizeSurface,
 ): Promise<
 	| { authRequest: AuthRequest; client: ClientInfo }
-	| { error: string; clientFailure?: OAuthAuthorizeClientFailure }
+	| {
+			error: string
+			clientFailure?: OAuthAuthorizeClientFailure
+			/** Set when the CIMD lookup budget refused the request. */
+			retryAfterSeconds?: number
+	  }
 > {
+	const budget = await consumeCimdLookupBudget(
+		request,
+		env,
+		readClientIdFromAuthorizeRequest(request, authorizeUrl),
+	)
+	if (!budget.allowed) {
+		return {
+			error: cimdLookupRateLimitedMessage,
+			retryAfterSeconds: budget.retryAfterSeconds ?? 60,
+		}
+	}
 	let clientId: string | undefined
 	try {
 		// The provider parser consumes an HTTP authorize request. Keep this adapter
@@ -607,11 +674,15 @@ function readRegisteredRedirectUris(client: ClientInfo) {
 async function requestHasRedirectUriMismatch(
 	helpers: OAuthHelpers,
 	request: Request,
+	env: Env,
 	url = new URL(request.url),
 ) {
 	const clientId = url.searchParams.get('client_id')?.trim()
 	const redirectUri = url.searchParams.get('redirect_uri')?.trim()
 	if (!clientId || !redirectUri) return false
+	if (!(await consumeCimdLookupBudget(request, env, clientId)).allowed) {
+		return false
+	}
 	let client: ClientInfo | null
 	try {
 		client = await helpers.lookupClient(clientId)
@@ -650,6 +721,7 @@ async function resolveAuthorizeInfoResetState(
 	const redirectUriMismatch = await requestHasRedirectUriMismatch(
 		helpers,
 		request,
+		env,
 		authorizeUrl,
 	)
 	if (redirectUriMismatch) {
@@ -745,6 +817,7 @@ async function handleResetClientRequest(
 	const redirectUriMismatch = await requestHasRedirectUriMismatch(
 		helpers,
 		request,
+		env,
 		authorizeUrl,
 	)
 	const canResetStoredClient =
@@ -1077,6 +1150,18 @@ export async function loadOAuthAuthorizeData(
 		authorizeUrl,
 		'page_load',
 	)
+	if ('error' in resolution && resolution.retryAfterSeconds !== undefined) {
+		return {
+			data: {
+				ok: false,
+				error: resolution.error,
+				allowClientReset: false,
+				code: 'rate_limited',
+				retryAfterSeconds: resolution.retryAfterSeconds,
+			},
+			setCookies: [],
+		}
+	}
 	if ('error' in resolution) {
 		const { allowClientReset, setCookies } =
 			await resolveAuthorizeInfoResetState(
@@ -1086,11 +1171,15 @@ export async function loadOAuthAuthorizeData(
 				resolution.error ?? 'Unable to parse OAuth request.',
 				authorizeUrl,
 			)
+		const expectedActor = allowClientReset
+			? (await resolveAuthorizeSession(request, env)).stableUserId
+			: null
 		return {
 			data: {
 				ok: false,
 				error: resolution.error ?? 'Unable to parse OAuth request.',
 				allowClientReset,
+				...(expectedActor ? { expectedActor } : {}),
 				...(resolution.clientFailure
 					? { clientFailure: resolution.clientFailure }
 					: {}),
@@ -1205,7 +1294,11 @@ export async function loadOAuthAuthorizeData(
 			ok: true,
 			client: {
 				id: client.clientId,
-				name: client.clientName ?? client.clientId,
+				...describeOAuthClientForConsent({
+					clientId: client.clientId,
+					clientName: client.clientName,
+					origin: authorizeUrl.origin,
+				}),
 			},
 			scopes: resolvedScopes,
 			emailVerified,
@@ -1213,6 +1306,7 @@ export async function loadOAuthAuthorizeData(
 			orgs,
 			selectedOrgSlug,
 			requiredOrgSlug,
+			expectedActor: authorizeSession.stableUserId ?? '',
 		},
 		setCookies: [...clearResetVerificationCookie, sessionSetCookie],
 	}
@@ -1223,12 +1317,31 @@ export async function handleAuthorizeInfo(
 	env: Env,
 ): Promise<Response> {
 	const { data, setCookies } = await loadOAuthAuthorizeData(request, env)
+	if (!data.ok && data.code === 'rate_limited') {
+		return jsonResponse(
+			{
+				ok: false,
+				error: data.error,
+				allowClientReset: false,
+				code: data.code,
+			},
+			{
+				status: 429,
+				headers: {
+					'Retry-After': String(data.retryAfterSeconds ?? 60),
+				},
+			},
+		)
+	}
 	if (!data.ok) {
 		return jsonResponse(
 			{
 				ok: false,
 				error: data.error,
 				allowClientReset: data.allowClientReset,
+				...(data.expectedActor !== undefined
+					? { expectedActor: data.expectedActor }
+					: {}),
 				...(data.clientFailure ? { clientFailure: data.clientFailure } : {}),
 			},
 			{
@@ -1346,6 +1459,17 @@ export async function tryHandleSilentOidcAuthorize(
 		undefined,
 		'page_load',
 	)
+	if ('error' in resolution && resolution.retryAfterSeconds !== undefined) {
+		return respondAuthorizeError(
+			request,
+			resolution.error,
+			429,
+			'rate_limited',
+			{
+				'Retry-After': String(resolution.retryAfterSeconds),
+			},
+		)
+	}
 	if ('error' in resolution) {
 		return respondAuthorizeError(
 			request,
@@ -1510,8 +1634,12 @@ export async function tryHandleSilentOidcAuthorize(
 		approvedUserId,
 		authRequest.clientId,
 	)
+	// Consent is bound to the redirect URI it was given for; a legacy grant
+	// without one cannot vouch for any redirect URI. Permanent: consent for a
+	// web callback must not leak to another registered (e.g. loopback) URI.
 	const hasMatchingConsent = existingGrants.some(
 		(grant) =>
+			grant.redirectUri === authRequest.redirectUri &&
 			resolvedScopes.every((scope) => grant.scope.includes(scope)) &&
 			grantMatchesConsentOrg({
 				metadata: grant.metadata,
@@ -1810,6 +1938,21 @@ export async function decideOAuthAuthorization({
 	}
 
 	if (!formData) return decisionError('Invalid form data')
+	const authorizeSession = await resolveAuthorizeSession(request, env)
+	const expectedActor = formData.get('expectedActor')
+	if (
+		(expectedActor !== null ||
+			(/(?:^|;\s*)(?:__Host-)?kody_accounts=/.test(
+				request.headers.get('Cookie') ?? '',
+			) &&
+				(await browserAccountSwitchingEnabled(env)))) &&
+		expectedActor !== (authorizeSession.stableUserId ?? '')
+	) {
+		return decisionError(
+			'Your browser account changed. Reload and review access again.',
+			409,
+		)
+	}
 
 	if (
 		isOAuthAuthorizeClobberedResubmit({
@@ -1837,6 +1980,11 @@ export async function decideOAuthAuthorization({
 		authorizeUrl,
 		'decision',
 	)
+	if ('error' in resolution && resolution.retryAfterSeconds !== undefined) {
+		return decisionError(resolution.error, 429, 'rate_limited', {
+			'Retry-After': String(resolution.retryAfterSeconds),
+		})
+	}
 	if ('error' in resolution) {
 		const result = decisionError(
 			resolution.error ?? 'Unable to process OAuth request.',
@@ -1889,7 +2037,6 @@ export async function decideOAuthAuthorization({
 	const email = String(formData.get('email') ?? '').trim()
 	const password = String(formData.get('password') ?? '')
 	const normalizedEmail = email.toLowerCase()
-	const authorizeSession = await resolveAuthorizeSession(request, env)
 	let setCookie = authorizeSession.setCookie
 	const sessionEmail = oidcGate.treatAsSignedOut ? null : authorizeSession.email
 	const session = oidcGate.treatAsSignedOut ? null : authorizeSession.session

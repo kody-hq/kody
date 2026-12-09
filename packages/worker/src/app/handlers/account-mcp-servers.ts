@@ -19,9 +19,11 @@ import {
 	AuthorizationError,
 	authorize,
 } from '#worker/authorization/authorize.ts'
+import { credentialResource } from '#worker/credentials/credential-ids.ts'
 import { createMcpClientHubClient } from '#worker/mcp-client/hub-client.ts'
 import { mcpOAuthAttemptActorFromIds } from '#worker/mcp-client/oauth-attempt.ts'
 import { enrichMcpOAuthProviderError } from '#worker/mcp-client/oauth-provider-error.ts'
+import { sanitizeMcpErrorSnippet } from '#worker/mcp-client/oauth-settle-error.ts'
 import { extractMcpServerIdFromOAuthState } from '#worker/mcp-client/oauth-state.ts'
 import { normalizeMcpPreRegisteredOAuthClientInput } from '#worker/mcp-client/preregistered-oauth-client.ts'
 import { getMcpServerOwnerId } from '#worker/mcp-client/settings-repo.ts'
@@ -85,7 +87,17 @@ async function callbackRequestForServer(input: {
 		source: { kind: 'session' },
 		orgBinding,
 	})
-	await authorize({ env: input.env, request }, 'integration:write')
+	const setting = await getMcpServerSettingById({
+		env: input.env,
+		userId: request.org.id,
+		id: serverId,
+	})
+	if (!setting) return fallback
+	await authorize(
+		{ env: input.env, request },
+		'integration:write',
+		credentialResource(request.org.id, setting),
+	)
 	return request
 }
 
@@ -156,8 +168,26 @@ export function createAccountMcpServersOauthCallbackHandler(env: Env) {
 		}
 
 		if (authError) {
-			authError = enrichMcpOAuthProviderError(authError, oauth)
-			if (lastError) lastError = { ...lastError, message: authError }
+			authError = enrichMcpOAuthProviderError(
+				sanitizeMcpErrorSnippet(authError, mcpOAuthCallbackReasonLimit) ??
+					'Authorization failed.',
+				oauth,
+			)
+			if (lastError) {
+				lastError = { ...lastError, message: authError }
+			} else if (serverId && !authSuccess && !authorizationNeeded) {
+				lastError = {
+					message: authError,
+					phase: null,
+					httpStatus: null,
+					httpBodySnippet: null,
+					mcpEndpoint: null,
+					resource: null,
+					authServer: null,
+					attemptId: crypto.randomUUID(),
+					at: new Date().toISOString(),
+				}
+			}
 		}
 
 		if (serverId && authSuccess && !lastError) {
@@ -204,7 +234,6 @@ export function createAccountMcpServersOauthCallbackHandler(env: Env) {
 			}
 		} else {
 			target.searchParams.set('auth', 'error')
-			target.searchParams.set('reason', authError ?? 'Authorization failed.')
 		}
 		const headers = new Headers({ Location: target.toString() })
 		if (returnToOnboarding) {
@@ -219,6 +248,9 @@ export function createAccountMcpServersOauthCallbackHandler(env: Env) {
 		return new Response(null, { status: 303, headers })
 	}
 }
+
+/** Provider error text is redacted and capped before it reaches the URL. */
+const mcpOAuthCallbackReasonLimit = 1000
 
 async function handleAddAction(input: {
 	env: Env
@@ -389,11 +421,12 @@ async function handleOAuthClientAction(input: {
 	request: Request
 	kind: 'set' | 'remove'
 }) {
+	const setting = await requireSetting(input)
 	await authorize(
 		{ env: input.env, request: input.user.request },
 		'integration:write',
+		credentialResource(input.user.request.org.id, setting),
 	)
-	const setting = await requireSetting(input)
 	let client: { clientId: string; clientSecret: string } | null = null
 	if (input.kind === 'set') {
 		const parsed = normalizeMcpPreRegisteredOAuthClientInput({

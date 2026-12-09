@@ -204,7 +204,8 @@ test('a newly declared credential pauses an approved public app before publish a
 	expect(publishFromExternalRef).toHaveBeenCalledOnce()
 	await expect(getEntitySourceById(t.db, source.id)).resolves.toMatchObject({
 		published_commit: 'commit-credential',
-		serving_commit: 'commit-credential',
+		serving_commit: 'commit-1',
+		held_commit: 'commit-credential',
 	})
 })
 
@@ -513,7 +514,7 @@ test('a wider publish holds the serving commit, is listed for approval, and is c
 	).resolves.toMatchObject({ serving_commit: 'commit-held', held_commit: null })
 })
 
-test('an already queued needs approval releases a self-published hold without wider access', async () => {
+test('an already queued needs approval leaves the self-published capability hold in place', async () => {
 	const t = await setup()
 	const { id: packageId, sourceId } = t.savedPackage
 	const actorUserId = t.people.bea.stableUserId
@@ -595,8 +596,8 @@ test('an already queued needs approval releases a self-published hold without wi
 		}),
 	).resolves.toEqual({ ok: true })
 	await expect(getEntitySourceById(t.db, sourceId)).resolves.toMatchObject({
-		serving_commit: pendingCommit,
-		held_commit: null,
+		serving_commit: 'commit-1',
+		held_commit: pendingCommit,
 	})
 })
 

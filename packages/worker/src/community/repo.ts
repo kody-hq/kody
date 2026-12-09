@@ -331,9 +331,10 @@ export async function insertCommunityListing(
 		published_at?: string
 		package_version?: string | null
 	},
+	commit?: (statement: D1PreparedStatement) => Promise<boolean>,
 ): Promise<void> {
 	const now = new Date().toISOString()
-	await db
+	const statement = db
 		.prepare(
 			`INSERT INTO community_listings (
 				id, owner_user_id, package_id, source_id, kody_id, name, description,
@@ -362,7 +363,12 @@ export async function insertCommunityListing(
 			row.updated_at ?? now,
 			row.published_at ?? now,
 		)
-		.run()
+	if (commit) {
+		if (!(await commit(statement)))
+			throw new Error('Could not make the listed package public.')
+	} else {
+		await statement.run()
+	}
 }
 
 export async function updateCommunityListing(
@@ -387,6 +393,7 @@ export async function updateCommunityListing(
 		/** Only update while the listing is still pinned to this commit. */
 		requirePinnedCommit?: string
 	},
+	commit?: (statement: D1PreparedStatement) => Promise<boolean>,
 ): Promise<boolean> {
 	const assignments: Array<string> = []
 	const values: Array<unknown> = []
@@ -431,17 +438,25 @@ export async function updateCommunityListing(
 		...(input.requirePinnedCommit != null ? [input.requirePinnedCommit] : []),
 	]
 
-	const result = await db
+	const statement = db
 		.prepare(
 			`UPDATE community_listings
 			SET ${assignments.join(', ')}
 			WHERE id = ? AND owner_user_id = ?${statusClause}${andLiveDeletedAtSql()}`,
 		)
 		.bind(...values, input.listingId, input.ownerUserId, ...statusBindings)
-		.run()
 
+	if (commit) return await commit(statement)
+	const result = await statement.run()
 	return (result.meta.changes ?? 0) > 0
 }
+
+const publicListingPackageClause = `AND NOT EXISTS (
+	SELECT 1 FROM saved_packages
+	WHERE saved_packages.id = community_listings.package_id
+		AND saved_packages.user_id = community_listings.owner_user_id
+		AND saved_packages.is_private = 1
+)`
 
 export async function getCommunityListingById(
 	db: D1Database,
@@ -452,7 +467,7 @@ export async function getCommunityListingById(
 ): Promise<CommunityListingRecord | null> {
 	const statusClause = input.includeDelisted
 		? ''
-		: `AND community_listings.status IN ${activeListingSql}`
+		: `AND community_listings.status IN ${activeListingSql} ${publicListingPackageClause}`
 	const row = await db
 		.prepare(
 			`SELECT ${communityListingSelectColumns}
@@ -481,7 +496,7 @@ export async function getCommunityListingsByIds(
 	const uniqueIds = [...new Set(input.listingIds)]
 	const statusClause = input.includeDelisted
 		? ''
-		: `AND community_listings.status IN ${activeListingSql}`
+		: `AND community_listings.status IN ${activeListingSql} ${publicListingPackageClause}`
 	const byId = new Map<string, CommunityListingRecord>()
 	for (const idChunk of chunkArray(uniqueIds, maxSqlBindingsPerChunk)) {
 		const placeholders = idChunk.map(() => '?').join(', ')
@@ -526,6 +541,7 @@ export async function getActiveCommunityListingWithPublisherUsername(
 			LEFT JOIN users ON users.stable_user_id = community_listings.owner_user_id
 			WHERE community_listings.id = ?
 				AND community_listings.status IN ${activeListingSql}${andLiveDeletedAtSql('community_listings')}
+				${publicListingPackageClause}
 				AND users.deleted_at IS NULL`,
 		)
 		.bind(input.listingId)
@@ -656,7 +672,8 @@ export async function getCommunityListingByOwnerAndKodyId(
 			${communityListingSourceJoin}
 			WHERE community_listings.owner_user_id = ?
 				AND community_listings.kody_id = ?
-				AND community_listings.status IN ${activeListingSql}${andLiveDeletedAtSql('community_listings')}`,
+				AND community_listings.status IN ${activeListingSql}${andLiveDeletedAtSql('community_listings')}
+				${publicListingPackageClause}`,
 		)
 		.bind(input.ownerUserId, input.kodyId)
 		.first<Record<string, unknown>>()
@@ -671,6 +688,7 @@ export async function countActiveCommunityListingsByCategory(
 			`SELECT category, COUNT(*) AS listing_count
 			FROM community_listings
 			WHERE status = 'active'${andLiveDeletedAtSql()}
+				${publicListingPackageClause}
 			GROUP BY category`,
 		)
 		.all<{ category: string; listing_count: number }>()
@@ -707,7 +725,9 @@ export async function listCommunityListingCandidates(
 	]
 	const bindings: Array<unknown> = []
 	if (!input.includeDelisted) {
-		conditions.push(`community_listings.status IN ${activeListingSql}`)
+		conditions.push(
+			`community_listings.status IN ${activeListingSql} ${publicListingPackageClause}`,
+		)
 	}
 	if (input.category != null) {
 		conditions.push(`community_listings.category = ?`)
@@ -770,6 +790,7 @@ export async function listCommunityIndexOverviewCandidates(
 				FROM community_listings
 				WHERE status = 'active'
 					AND deleted_at IS NULL
+					${publicListingPackageClause}
 					${categoryFilter}
 			)
 			SELECT ${communityListingSelectColumns}
@@ -790,16 +811,23 @@ export async function deleteCommunityListing(
 	input: {
 		listingId: string
 		ownerUserId?: string
+		onlyIfPackageMissing?: boolean
 	},
 ): Promise<boolean> {
 	const ownerClause = input.ownerUserId != null ? 'AND owner_user_id = ?' : ''
+	const missingPackageClause = input.onlyIfPackageMissing
+		? `AND status = 'active' AND NOT EXISTS (
+			SELECT 1 FROM saved_packages p WHERE p.id = community_listings.package_id
+				AND p.user_id = community_listings.owner_user_id${andLiveDeletedAtSql('p')}
+		)`
+		: ''
 	const bindings =
 		input.ownerUserId != null
 			? [input.listingId, input.ownerUserId]
 			: [input.listingId]
 	const result = await db
 		.prepare(
-			`DELETE FROM community_listings WHERE id = ? ${ownerClause}${andLiveDeletedAtSql()}`,
+			`DELETE FROM community_listings WHERE id = ? ${ownerClause}${andLiveDeletedAtSql()} ${missingPackageClause}`,
 		)
 		.bind(...bindings)
 		.run()
@@ -846,6 +874,7 @@ export async function listFeaturedCommunityListings(
 			${communityListingSourceJoin}
 			WHERE community_listings.status IN ${activeListingSql}
 				AND community_listings.featured_at IS NOT NULL${andLiveDeletedAtSql('community_listings')}
+				${publicListingPackageClause}
 			ORDER BY community_listings.featured_at ASC
 			LIMIT ?`,
 		)
@@ -1649,15 +1678,18 @@ export async function insertCommunityReport(
 		created_at?: string
 		updated_at?: string
 	},
-): Promise<void> {
+): Promise<boolean> {
 	const now = new Date().toISOString()
-	await db
+	// idx_community_reports_open_listing_reporter keeps one open report per
+	// reporter per listing; a repeat report inserts nothing.
+	const result = await db
 		.prepare(
 			`INSERT INTO community_reports (
 				id, listing_id, listing_name, listing_owner_user_id, reporter_user_id,
 				reason, status, resolved_by_user_id, resolved_at, resolution_note,
 				created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT DO NOTHING`,
 		)
 		.bind(
 			row.id,
@@ -1674,6 +1706,7 @@ export async function insertCommunityReport(
 			row.updated_at ?? now,
 		)
 		.run()
+	return (result.meta.changes ?? 0) > 0
 }
 
 export async function listCommunityReports(

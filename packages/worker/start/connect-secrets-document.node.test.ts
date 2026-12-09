@@ -32,6 +32,8 @@ async function renderConnectSecrets(
 	secret: ReturnType<typeof userSecret>,
 	approval: {
 		requestedHosts: Array<string>
+		scope?: 'user' | 'package' | 'session'
+		storageBoundary?: { id: string; title: string | null }
 		rejectedHosts?: Array<{
 			host: string
 			reason: 'malformed' | 'unknown_suffix'
@@ -51,7 +53,8 @@ async function renderConnectSecrets(
 				approval: {
 					name: secret.name,
 					names: [secret.name],
-					scope: 'user',
+					scope: approval.scope ?? 'user',
+					storageBoundary: approval.storageBoundary,
 					requestedHost: approval.requestedHosts[0]!,
 					requestedHosts: approval.requestedHosts,
 					rejectedHosts: approval.rejectedHosts ?? [],
@@ -80,12 +83,34 @@ test('native Start renders the dedicated connect-secrets approval page', async (
 	expect(
 		missing(html, [
 			'data-testid="connect-secrets"',
+			'User-scoped secret',
 			'gmail.googleapis.com',
 			'oauth2.googleapis.com',
 			'Allow all 2 hosts',
 		]),
 	).toEqual([])
 	expect(html).not.toContain('New secret')
+})
+
+test('host approval names the owning package or session before allowing access', async () => {
+	for (const [scope, id, title, label] of [
+		['package', 'pkg-123', 'Example Tool', 'Package-scoped secret'],
+		['session', 'session-123', null, 'Session-scoped secret'],
+	] as const) {
+		const { html } = await renderConnectSecrets(
+			'name=token&hosts=api.example.com',
+			userSecret('token', []),
+			{
+				requestedHosts: ['api.example.com'],
+				scope,
+				storageBoundary: { id, title },
+			},
+		)
+		expect(html).toContain(label)
+		expect(html).toContain(id)
+		if (title) expect(html).toContain(title)
+		expect(html.indexOf(id)).toBeLessThan(html.indexOf('Allow access'))
+	}
 })
 
 test('native Start flags invalid connect-secrets hosts instead of offering Allow all', async () => {

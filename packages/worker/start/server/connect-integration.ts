@@ -30,16 +30,26 @@ export const readConnectChooser = createServerFn({ method: 'GET' })
 		return withWebsiteRead(
 			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
 			async ({ env, user }) => {
-				const { loadConnectOauthChooser } =
-					await import('../../src/app/connect-oauth-chooser.ts')
-				const { ownerIdFromCaller } =
-					await import('../../src/request-context/owner-id.ts')
+				const [
+					{ loadConnectOauthChooser },
+					{ ownerIdFromCaller },
+					{ loadResourceListScope },
+				] = await Promise.all([
+					import('../../src/app/connect-oauth-chooser.ts'),
+					import('../../src/request-context/owner-id.ts'),
+					import('../../src/authorization/authorize.ts'),
+				])
 				return loadConnectOauthChooser({
 					env,
 					userId: ownerIdFromCaller({
 						request: user.request,
 						user: user.mcpUser,
 					}),
+					listScope: await loadResourceListScope(
+						{ env, request: user.request },
+						'integration:read',
+						'credential',
+					),
 				})
 			},
 		)

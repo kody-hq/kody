@@ -44,9 +44,10 @@ runs:
 }
 ```
 
-Publish with `"enabled": false`. The entry is a no-argument wrapper. The usual
-shape is a thin module that calls a callable export and notifies only when there
-is news:
+Publish with `"enabled": false`. The entry's default export receives the job's
+`params` (set with `jobUpdate`) as its first argument; this one needs none. The
+usual shape is a thin module that calls a callable export and notifies only when
+there is news:
 
 ```ts
 import sweep from './sweep.ts'

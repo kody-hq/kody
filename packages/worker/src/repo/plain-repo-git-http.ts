@@ -1,3 +1,9 @@
+import {
+	checkRateLimit,
+	releaseRateLimit,
+	type RateLimitConfig,
+} from '#app/rate-limit.ts'
+import { getRequestIp } from '#worker/audit-log.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -37,6 +43,24 @@ import {
 
 const gitUploadPackService = 'git-upload-pack'
 const gitReceivePackService = 'git-receive-pack'
+
+/**
+ * Failed-auth budgets for the git proxy. Every attempt holds a slot until
+ * Artifacts accepts its token, so only rejected tokens and unknown repos stay
+ * counted. A forged-token flood is refused before the source lookup and the
+ * upstream Artifacts call, while successful git traffic stays on the org
+ * wallet guard alone.
+ */
+export const plainRepoGitAuthFailureIpRateLimit: RateLimitConfig = {
+	maxRequests: 30,
+	windowSeconds: 60,
+}
+
+/** Caps a distributed guessing run against one repo across many addresses. */
+export const plainRepoGitAuthFailureSourceRateLimit: RateLimitConfig = {
+	maxRequests: 120,
+	windowSeconds: 60,
+}
 
 export {
 	artifactsGitReceivePackBusyCode,
@@ -186,6 +210,74 @@ function unauthorizedResponse() {
 	headers.append('WWW-Authenticate', 'Basic realm="kody-git"')
 	headers.append('WWW-Authenticate', 'Bearer realm="kody-git"')
 	return new Response('Unauthorized', { status: 401, headers })
+}
+
+function rateLimitedResponse(retryAfterSeconds: number) {
+	return new Response('Too Many Requests', {
+		status: 429,
+		headers: {
+			'Cache-Control': 'no-store',
+			'Content-Type': 'text/plain; charset=utf-8',
+			'Retry-After': String(retryAfterSeconds),
+		},
+	})
+}
+
+function isGitAuthFailureStatus(status: number) {
+	return status === 401 || status === 403 || status === 404
+}
+
+/**
+ * Takes a failed-auth slot per client IP and per source. Returns the keys to
+ * refund once the attempt turns out not to be an auth failure, or the 429 to
+ * answer when either budget is spent.
+ */
+async function reserveGitAuthFailureSlots(input: {
+	env: Env
+	request: Request
+	sourceId: string
+}): Promise<
+	{ kind: 'ok'; keys: Array<string> } | { kind: 'limited'; response: Response }
+> {
+	const ip = getRequestIp(input.request) ?? 'unknown'
+	const budgets = [
+		{
+			key: `plain-git-auth-fail:ip:${ip}`,
+			config: plainRepoGitAuthFailureIpRateLimit,
+		},
+		{
+			key: `plain-git-auth-fail:source:${input.sourceId}`,
+			config: plainRepoGitAuthFailureSourceRateLimit,
+		},
+	]
+	const results = await Promise.all(
+		budgets.map((budget) =>
+			checkRateLimit(input.env.APP_DB, budget.key, budget.config),
+		),
+	)
+	const reserved = budgets
+		.filter((_, index) => results[index]?.allowed)
+		.map((budget) => budget.key)
+	if (reserved.length === budgets.length) {
+		return { kind: 'ok', keys: reserved }
+	}
+	await releaseGitAuthFailureSlots(input.env, reserved)
+	const retryAfterSeconds = Math.max(
+		...budgets.map((budget, index) =>
+			results[index]?.allowed
+				? 0
+				: (results[index]?.retryAfterSeconds ?? budget.config.windowSeconds),
+		),
+	)
+	return { kind: 'limited', response: rateLimitedResponse(retryAfterSeconds) }
+}
+
+async function releaseGitAuthFailureSlots(env: Env, keys: Array<string>) {
+	try {
+		await Promise.all(keys.map((key) => releaseRateLimit(env.APP_DB, key)))
+	} catch (error) {
+		reportHandledError('plain-repo-git-auth-failure-release', error)
+	}
 }
 
 function methodNotAllowedResponse(allow: string) {
@@ -644,6 +736,43 @@ export async function handlePlainRepoGitHttpRequest(
 		return methodNotAllowedResponse('POST')
 	}
 
+	const authFailureSlots = await reserveGitAuthFailureSlots({
+		env,
+		request,
+		sourceId: parsed.sourceId,
+	})
+	if (authFailureSlots.kind === 'limited') return authFailureSlots.response
+	let response: Response
+	try {
+		response = await proxyResolvedPlainRepoGitRequest({
+			env,
+			parsed,
+			request,
+			token,
+			service:
+				parsed.kind === 'info-refs' ? url.searchParams.get('service') : null,
+		})
+	} catch (error) {
+		await releaseGitAuthFailureSlots(env, authFailureSlots.keys)
+		throw error
+	}
+	if (!isGitAuthFailureStatus(response.status)) {
+		await releaseGitAuthFailureSlots(env, authFailureSlots.keys)
+	}
+	return response
+}
+
+async function proxyResolvedPlainRepoGitRequest(input: {
+	env: Env
+	parsed: Extract<
+		PlainRepoGitHttpPath,
+		{ kind: 'info-refs' | 'upload-pack' | 'receive-pack' }
+	>
+	request: Request
+	token: string
+	service: string | null
+}): Promise<Response> {
+	const { env, parsed, request, token } = input
 	const resolved = await resolvePlainRepoGitTarget({
 		env,
 		sourceId: parsed.sourceId,
@@ -680,8 +809,7 @@ export async function handlePlainRepoGitHttpRequest(
 			parsed,
 			request,
 			token,
-			service:
-				parsed.kind === 'info-refs' ? url.searchParams.get('service') : null,
+			service: input.service,
 		})
 		if (response.ok) {
 			await enforceWalletGuard({ ...gitGuard, mode: 'record' })

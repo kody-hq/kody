@@ -208,6 +208,7 @@ export default defineConfig(async ({ command }) => {
 				// Prebundle the late-injected Buffer polyfill and lazy feature
 				// dependencies so first use cannot reload an unfinished form.
 				optimizeDeps: {
+					exclude: ['pptxgenjs'],
 					include: [
 						'buffer',
 						'd3-scale',
@@ -262,6 +263,26 @@ export default defineConfig(async ({ command }) => {
 			outDir: process.env.KODY_VITE_OUTDIR ?? 'dist',
 		},
 		plugins: [
+			{
+				name: 'pptxgenjs-browser-target',
+				enforce: 'pre',
+				transform(code, id) {
+					if (
+						this.environment.name !== 'client' ||
+						!/[/\\]pptxgenjs[/\\]dist[/\\]pptxgen\.es\.js$/.test(id)
+					)
+						return
+					// PptxGenJS shares its ESM entry across runtimes. Lock its runtime
+					// checks to the browser so the bundler can drop the Node branches.
+					return {
+						code: code.replace(
+							/const isNode = typeof process [^;]+;/g,
+							'const isNode = false;',
+						),
+						map: null,
+					}
+				},
+			},
 			servePublishBuilder(publishBuilder),
 			officeViewers(),
 			harfbuzzWorker(),

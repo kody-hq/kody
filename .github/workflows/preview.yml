@@ -29,6 +29,7 @@ on:
         options:
           - deploy
           - cleanup
+          - cleanup_idle
       target:
         description: Preview naming strategy
         required: true
@@ -52,12 +53,117 @@ permissions:
 
 concurrency:
   group: >-
-    preview-${{ github.event.pull_request.number || format('{0}-{1}',
-    inputs.target, inputs.target == 'pr' && inputs.pr_number ||
-    inputs.preview_name || github.ref_name) }}
-  cancel-in-progress: true
+    preview-${{ (github.event.action == 'labeled' || github.event.action ==
+    'unlabeled') && github.event.label.name != 'preview' &&
+    !startsWith(github.event.label.name, 'preview-flag:') &&
+    !startsWith(github.event.label.name, 'preview-plan:') &&
+    !startsWith(github.event.label.name, 'preview-seed:') &&
+    github.event.label.name != 'preview-vectorize-split' && github.run_id ||
+    github.event.pull_request.number || (inputs.target == 'pr' &&
+    inputs.pr_number) || format('branch-{0}', inputs.preview_name ||
+    github.ref_name) }}
+  cancel-in-progress: ${{ inputs.action != 'cleanup_idle' }}
 
 jobs:
+  route:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 3
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+        ((github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
+          github.event.label.name == 'preview' ||
+          startsWith(github.event.label.name, 'preview-flag:') ||
+          startsWith(github.event.label.name, 'preview-plan:') ||
+          startsWith(github.event.label.name, 'preview-seed:') ||
+          github.event.label.name == 'preview-vectorize-split'))
+    outputs:
+      action: ${{ steps.route.outputs.action }}
+      checkout_sha: ${{ steps.route.outputs.checkout_sha }}
+      labels: ${{ steps.route.outputs.labels }}
+      pr_url: ${{ steps.route.outputs.pr_url }}
+      pr_title: ${{ steps.route.outputs.pr_title }}
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          persist-credentials: false
+      - id: route
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        env:
+          ACTION: ${{ inputs.action }}
+          TARGET: ${{ inputs.target }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+        with:
+          script: |
+            const {
+              decidePrPreview, findPreviewComment,
+              previewUrlMarker, readPreviewRequest, writePreviewDispatchRun, writePreviewRequest,
+            } = require(`${process.env.GITHUB_WORKSPACE}/tools/ci/preview-request.ts`)
+            const { ACTION, TARGET, PR_NUMBER } = process.env
+            const manual = context.eventName === 'workflow_dispatch'
+            if (manual && TARGET === 'branch') {
+              if (ACTION !== 'cleanup_idle') core.setOutput('action', ACTION)
+              return
+            }
+            const number = context.payload.pull_request?.number ?? Number(PR_NUMBER)
+            if (!Number.isSafeInteger(number) || number <= 0 || (manual && String(number) !== PR_NUMBER)) {
+              throw new Error('Use a positive pull request number for target=pr.')
+            }
+            const scope = { ...context.repo, issue_number: number }
+            const event = context.payload.action
+            if (event === 'closed' || (manual && ACTION === 'cleanup')) {
+              core.setOutput('action', 'cleanup')
+              return
+            }
+
+            const { data: pr } = await github.rest.pulls.get({
+              ...context.repo, pull_number: number,
+            })
+            const eligible = pr.state === 'open' &&
+              pr.head.repo?.full_name === process.env.GITHUB_REPOSITORY
+            if (!eligible) return
+            const labels = pr.labels.map((label) => label.name)
+            const hasLabel = labels.some((name) => name.toLowerCase() === 'preview')
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              ...scope, per_page: 100,
+            })
+            const existing = findPreviewComment(comments, previewUrlMarker)
+            const request = readPreviewRequest(existing?.body)
+            const removed = event === 'unlabeled' && context.payload.label?.name.toLowerCase() === 'preview'
+            const now = Date.now()
+            const decision = decidePrPreview({
+              action: removed ? 'remove_label' : manual ? (ACTION === 'deploy' ? 'dispatch' : ACTION) : event,
+              eligible,
+              targetsMain: pr.base.ref === 'main',
+              draft: pr.draft,
+              hasLabel,
+              request,
+              head: pr.head.sha,
+              eventHead: context.payload.pull_request?.head.sha,
+              now,
+            })
+            if (!decision) return
+            if (decision === 'cleanup') {
+              core.setOutput('action', 'cleanup')
+              return
+            }
+
+            let body = writePreviewRequest(
+              existing?.body ?? `${previewUrlMarker}\nThe preview was requested. Its URL will appear here after deployment.`,
+              { mode: decision, head: pr.head.sha, requestedAt: now },
+            )
+            if (manual) body = writePreviewDispatchRun(body, process.env.GITHUB_RUN_ID)
+            if (existing) {
+              await github.rest.issues.updateComment({ ...context.repo, comment_id: existing.id, body })
+            } else {
+              await github.rest.issues.createComment({ ...scope, body })
+            }
+            core.setOutput('action', 'deploy')
+            core.setOutput('checkout_sha', manual ? pr.head.sha : context.sha)
+            core.setOutput('labels', JSON.stringify(labels))
+            core.setOutput('pr_url', pr.html_url)
+            core.setOutput('pr_title', pr.title)
+
   deploy:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     name: 🔎 Deploy Preview Resources
@@ -69,19 +175,11 @@ jobs:
     # `preview-<n>` (or `preview-<run_id>`) entries that pile up in Settings;
     # the preview URL is posted as a PR comment instead. Cleanup still deletes
     # any leftover `preview-*` Environment on PR close.
-    if: >-
-      (github.event_name == 'pull_request' &&
-        github.event.action != 'closed' &&
-        github.event.pull_request.state == 'open' &&
-        github.event.pull_request.head.repo.fork == false &&
-        github.event.pull_request.draft == false &&
-        ((github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
-          startsWith(github.event.label.name, 'preview-flag:') ||
-          startsWith(github.event.label.name, 'preview-plan:') ||
-          startsWith(github.event.label.name, 'preview-seed:') ||
-          github.event.label.name == 'preview-vectorize-split')) ||
-      (github.event_name == 'workflow_dispatch' &&
-        inputs.action == 'deploy')
+    needs: route
+    if: needs.route.outputs.action == 'deploy'
+    env:
+      PREVIEW_CHECKOUT_SHA:
+        ${{ needs.route.outputs.checkout_sha || github.sha }}
     steps:
       - name: 📦 Checkout
         uses: actions/checkout@v6.0.2
@@ -89,6 +187,7 @@ jobs:
           # Full history so rename-aware d1_migrations rewrite can recover the
           # pre-renumber SQL blob for sha256 matching (#2776 / Devin).
           fetch-depth: 0
+          ref: ${{ env.PREVIEW_CHECKOUT_SHA }}
 
       - name: 🟢 Setup Node
         uses: actions/setup-node@v6
@@ -105,12 +204,12 @@ jobs:
       - name: 🧾 Collect deploy info
         id: deploy_info
         env:
-          DEPLOY_COMMIT_SHA: ${{ github.sha }}
+          DEPLOY_COMMIT_SHA: ${{ env.PREVIEW_CHECKOUT_SHA }}
           DEPLOY_ENVIRONMENT: preview
           DEPLOY_PR_NUMBER:
             ${{ github.event.pull_request.number || inputs.pr_number }}
-          DEPLOY_PR_URL: ${{ github.event.pull_request.html_url }}
-          DEPLOY_PR_TITLE: ${{ github.event.pull_request.title }}
+          DEPLOY_PR_URL: ${{ needs.route.outputs.pr_url }}
+          DEPLOY_PR_TITLE: ${{ needs.route.outputs.pr_title }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
@@ -181,7 +280,7 @@ jobs:
           APP_WORKER_NAME: ${{ steps.names.outputs.worker_name }}
           # Decision 0047: the label deploys this preview with the Vectorize split on.
           PREVIEW_VECTORIZE_LAYOUT:
-            ${{ contains(github.event.pull_request.labels.*.name,
+            ${{ contains(fromJSON(needs.route.outputs.labels || '[]'),
             'preview-vectorize-split') && 'split' || '' }}
         run: |
           set -euo pipefail
@@ -377,7 +476,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_ENV: preview
-          DEPLOY_COMMIT_SHA: ${{ github.sha }}
+          DEPLOY_COMMIT_SHA: ${{ env.PREVIEW_CHECKOUT_SHA }}
           APP_WORKER_NAME: ${{ steps.names.outputs.worker_name }}
         run: |
           set -euo pipefail
@@ -391,7 +490,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_ENV: preview
-          DEPLOY_COMMIT_SHA: ${{ github.sha }}
+          DEPLOY_COMMIT_SHA: ${{ env.PREVIEW_CHECKOUT_SHA }}
           APP_WORKER_NAME: ${{ steps.names.outputs.worker_name }}
         run: |
           set -euo pipefail
@@ -405,7 +504,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_ENV: preview
-          DEPLOY_COMMIT_SHA: ${{ github.sha }}
+          DEPLOY_COMMIT_SHA: ${{ env.PREVIEW_CHECKOUT_SHA }}
           APP_WORKER_NAME: ${{ steps.names.outputs.worker_name }}
           WRANGLER_CONFIG:
             ${{ steps.jobs_resources.outputs.jobs_wrangler_bootstrap_config }}
@@ -433,7 +532,7 @@ jobs:
           WRANGLER_CONFIG:
             ${{ steps.platform_config.outputs.platform_bootstrap_wrangler_config
             }}
-          DEPLOY_COMMIT_SHA: ${{ github.sha }}
+          DEPLOY_COMMIT_SHA: ${{ env.PREVIEW_CHECKOUT_SHA }}
         run: |
           set -euo pipefail
           npm run deploy -- --name "$PLATFORM_WORKER_NAME" --config "$WRANGLER_CONFIG" --var "APP_COMMIT_SHA:${DEPLOY_COMMIT_SHA}"
@@ -448,7 +547,7 @@ jobs:
             ${{ steps.runtime_config.outputs.runtime_worker_name }}
           WRANGLER_CONFIG:
             ${{ steps.runtime_config.outputs.runtime_wrangler_config }}
-          DEPLOY_COMMIT_SHA: ${{ github.sha }}
+          DEPLOY_COMMIT_SHA: ${{ env.PREVIEW_CHECKOUT_SHA }}
         run: |
           set -euo pipefail
           echo "worker_name=$RUNTIME_WORKER_NAME" >> "$GITHUB_OUTPUT"
@@ -500,7 +599,7 @@ jobs:
             ${{ steps.platform_config.outputs.platform_worker_name }}
           WRANGLER_CONFIG:
             ${{ steps.platform_config.outputs.platform_wrangler_config }}
-          DEPLOY_COMMIT_SHA: ${{ github.sha }}
+          DEPLOY_COMMIT_SHA: ${{ env.PREVIEW_CHECKOUT_SHA }}
         run: |
           set -euo pipefail
           echo "worker_name=$PLATFORM_WORKER_NAME" >> "$GITHUB_OUTPUT"
@@ -552,7 +651,7 @@ jobs:
           WRANGLER_CONFIG: ${{ steps.resources.outputs.wrangler_config }}
           ORIGIN_DEPLOY_MODE: ${{ steps.resources.outputs.origin_deploy_mode }}
           ORIGIN_ENTRY: ${{ steps.resources.outputs.origin_entry }}
-          DEPLOY_COMMIT_SHA: ${{ github.sha }}
+          DEPLOY_COMMIT_SHA: ${{ env.PREVIEW_CHECKOUT_SHA }}
           APP_DEPLOY_INFO: ${{ steps.deploy_info.outputs.app_deploy_info }}
         run: |
           set -euo pipefail
@@ -605,7 +704,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_ENV: preview
-          DEPLOY_COMMIT_SHA: ${{ github.sha }}
+          DEPLOY_COMMIT_SHA: ${{ env.PREVIEW_CHECKOUT_SHA }}
           APP_WORKER_NAME: ${{ steps.names.outputs.worker_name }}
           WRANGLER_CONFIG:
             ${{ steps.jobs_resources.outputs.jobs_wrangler_config }}
@@ -621,7 +720,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_ENV: preview
-          DEPLOY_COMMIT_SHA: ${{ github.sha }}
+          DEPLOY_COMMIT_SHA: ${{ env.PREVIEW_CHECKOUT_SHA }}
           APP_WORKER_NAME: ${{ steps.names.outputs.worker_name }}
           REPO_SESSION_BLOBS_BUCKET:
             ${{ steps.resources.outputs.repo_session_blobs_bucket_name }}
@@ -763,7 +862,7 @@ jobs:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           SENTRY_ORG: ${{ vars.SENTRY_ORG }}
           SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT }}
-          APP_COMMIT_SHA: ${{ github.sha }}
+          APP_COMMIT_SHA: ${{ env.PREVIEW_CHECKOUT_SHA }}
           # Preview deploy already succeeded; keep sourcemap upstream blips
           # visible via ::warning:: / step summary instead of failing the job.
           SENTRY_UPLOAD_SOFT_FAIL: '1'
@@ -785,7 +884,7 @@ jobs:
           WRANGLER_CONFIG: ${{ steps.resources.outputs.wrangler_config }}
           EVENT_NAME: ${{ github.event_name }}
           PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
-          PR_LABELS_JSON: ${{ toJson(github.event.pull_request.labels.*.name) }}
+          PR_LABELS_JSON: ${{ needs.route.outputs.labels || '[]' }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
@@ -836,7 +935,7 @@ jobs:
         shell: bash
         env:
           PREVIEW_URL: ${{ steps.deploy_preview.outputs.url }}
-          EXPECTED_COMMIT_SHA: ${{ github.sha }}
+          EXPECTED_COMMIT_SHA: ${{ env.PREVIEW_CHECKOUT_SHA }}
         run: |
           set -euo pipefail
 
@@ -894,7 +993,7 @@ jobs:
         shell: bash
         env:
           PLATFORM_URL: ${{ steps.deploy_platform.outputs.url }}
-          EXPECTED_COMMIT_SHA: ${{ github.sha }}
+          EXPECTED_COMMIT_SHA: ${{ env.PREVIEW_CHECKOUT_SHA }}
         run: |
           set -euo pipefail
 
@@ -936,7 +1035,7 @@ jobs:
         shell: bash
         env:
           RUNTIME_URL: ${{ steps.deploy_runtime.outputs.url }}
-          EXPECTED_COMMIT_SHA: ${{ github.sha }}
+          EXPECTED_COMMIT_SHA: ${{ env.PREVIEW_CHECKOUT_SHA }}
         run: |
           set -euo pipefail
 
@@ -985,7 +1084,7 @@ jobs:
         shell: bash
         env:
           API_URL: ${{ steps.deploy_api.outputs.url }}
-          EXPECTED_COMMIT_SHA: ${{ github.sha }}
+          EXPECTED_COMMIT_SHA: ${{ env.PREVIEW_CHECKOUT_SHA }}
           CORE_HEALTHY: ${{ steps.preview_healthy.outputs.ok }}
         run: |
           set -euo pipefail
@@ -1082,9 +1181,23 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: 📦 Checkout workflow helpers for manual PR deploy
+        if: >-
+          github.event_name == 'workflow_dispatch' &&
+          steps.names.outputs.preview_kind == 'pr'
+        uses: actions/checkout@v6.0.2
+        with:
+          path: .preview-workflow
+          repository: ${{ github.repository }}
+          ref: ${{ github.workflow_sha }}
+          sparse-checkout: |
+            tools/ci/preview-request.ts
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
       - name: 💬 Comment Preview URL on PR
         if: >-
-          github.event_name == 'pull_request' &&
+          steps.names.outputs.preview_kind == 'pr' &&
           steps.deploy_preview.outputs.url != ''
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         env:
@@ -1101,6 +1214,7 @@ jobs:
           MOCK_SUMMARY: ${{ steps.deploy_mocks.outputs.mock_comment_summary }}
           D1_DATABASE_NAME: ${{ steps.resources.outputs.d1_database_name }}
           OAUTH_KV_TITLE: ${{ steps.resources.outputs.oauth_kv_title }}
+          PR_NUMBER: ${{ steps.names.outputs.preview_id }}
         with:
           script: |
             const path = require("node:path");
@@ -1123,7 +1237,11 @@ jobs:
               });
             }
 
-            const marker = "<!-- kody-preview-url -->";
+            const helperRoot = context.eventName === "workflow_dispatch"
+              ? path.join(process.env.GITHUB_WORKSPACE, ".preview-workflow")
+              : process.env.GITHUB_WORKSPACE;
+            const { findPreviewComment, previewUrlMarker: marker, readPreviewRequest, writePreviewDispatchRun, writePreviewRequest } =
+              require(path.join(helperRoot, "tools/ci/preview-request.ts"));
             const previewUrl = process.env.PREVIEW_URL;
             const loginDeepLink = `${previewUrl}/login?redirectTo=${encodeURIComponent("/account")}`;
             const bodyLines = [
@@ -1178,10 +1296,8 @@ jobs:
               bodyLines.push("Mocks:");
               bodyLines.push(process.env.MOCK_SUMMARY.trim());
             }
-            const body = bodyLines.join("\n");
-
             const { owner, repo } = context.repo;
-            const issue_number = context.payload.pull_request.number;
+            const issue_number = Number(process.env.PR_NUMBER);
 
             const comments = await githubApi("listComments", () =>
               github.paginate(github.rest.issues.listComments, {
@@ -1192,7 +1308,14 @@ jobs:
               }),
             );
 
-            const existing = comments.find((c) => c.body?.includes(marker));
+            const existing = findPreviewComment(comments, marker);
+            const request = readPreviewRequest(existing?.body);
+            let body = request
+              ? writePreviewRequest(bodyLines.join("\n"), { ...request, requestedAt: Date.now() })
+              : bodyLines.join("\n");
+            if (request && context.eventName === "workflow_dispatch") {
+              body = writePreviewDispatchRun(body, process.env.GITHUB_RUN_ID);
+            }
 
             if (existing) {
               await githubApi("updateComment", () =>
@@ -1214,9 +1337,7 @@ jobs:
                     github.rest.issues.listComments,
                     { owner, repo, issue_number, per_page: 100 },
                   );
-                  const created = latest.find((c) =>
-                    c.body?.includes(marker),
-                  );
+                  const created = findPreviewComment(latest, marker);
                   if (created) {
                     return github.rest.issues.updateComment({
                       owner,
@@ -1254,7 +1375,7 @@ jobs:
       # that passed its healthchecks stays up even if a later step fails.
       - name: 🧹 Clean up preview resources after a failed deploy
         if: >-
-          failure() && github.event_name == 'pull_request' &&
+          failure() && steps.names.outputs.preview_kind == 'pr' &&
           steps.names.outputs.worker_name != '' &&
           steps.preview_healthy.outputs.ok != 'true'
         env:
@@ -1290,12 +1411,9 @@ jobs:
     permissions:
       contents: read
       deployments: write
-    if: >-
-      (github.event_name == 'pull_request' &&
-        github.event.action == 'closed' &&
-        github.event.pull_request.head.repo.fork == false) ||
-      (github.event_name == 'workflow_dispatch' &&
-        inputs.action == 'cleanup')
+      pull-requests: write
+    needs: route
+    if: needs.route.outputs.action == 'cleanup'
     steps:
       - name: 📦 Checkout
         uses: actions/checkout@v6.0.2
@@ -1358,9 +1476,10 @@ jobs:
           fi
 
           echo "worker_name=$APP_WORKER_NAME" >> "$GITHUB_OUTPUT"
+          echo "preview_kind=$PREVIEW_KIND" >> "$GITHUB_OUTPUT"
+          echo "preview_id=$PREVIEW_ID" >> "$GITHUB_OUTPUT"
 
       - name: 🧹 Delete preview Workers and resources (D1 + KV + R2 + Vectorize)
-        if: always()
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
@@ -1368,6 +1487,33 @@ jobs:
         run: |
           set -euo pipefail
           node tools/ci/preview-resources.ts cleanup --worker-name "$APP_WORKER_NAME"
+
+      - name: 💬 Update preview status after cleanup
+        if: steps.names.outputs.preview_kind == 'pr'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        env:
+          PR_NUMBER: ${{ steps.names.outputs.preview_id }}
+          ACTION: ${{ inputs.action }}
+        with:
+          script: |
+            const { findPreviewComment, previewUrlMarker, readPreviewRequest, writePreviewRequest } =
+              require(`${process.env.GITHUB_WORKSPACE}/tools/ci/preview-request.ts`)
+            const scope = { ...context.repo, issue_number: Number(process.env.PR_NUMBER) }
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              ...scope, per_page: 100,
+            })
+            const existing = findPreviewComment(comments, previewUrlMarker)
+            if (existing) {
+              const request = readPreviewRequest(existing.body)
+              const body = process.env.ACTION === 'cleanup_idle' && request
+                ? writePreviewRequest(`${previewUrlMarker}\nThis preview was cleaned up after seven days of inactivity. A new push will deploy it again if it is still requested.`, { ...request, idle: true })
+                : `${previewUrlMarker}\nThis preview was cleaned up.`
+              await github.rest.issues.updateComment({
+                ...context.repo,
+                comment_id: existing.id,
+                body,
+              })
+            }
 
       - name: 🗑️ Delete GitHub preview deployments
         if: always()

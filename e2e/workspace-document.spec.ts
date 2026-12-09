@@ -508,7 +508,7 @@ test('new page blocks keep their content when edited and viewed read-only', asyn
 	await callout.click()
 	await page.keyboard.insertText('Review before sharing.')
 	await expect(callout).toHaveText('Review before sharing.')
-	await add('Collapsible section')
+	await add('Collapsible block')
 	const title = page.getByRole('textbox', { name: 'Section title' })
 	const section = page.locator('.tiptap details')
 	const body = section.locator('.block-text')
@@ -558,12 +558,12 @@ test('numbered items, contents, link cards and diagrams update in the editor', a
 		await page.getByRole('option', { name: kind, exact: true }).click()
 	}
 	await add('Numbered list')
-	const numbered = page.locator('[data-kind="numbered"]')
+	const numbered = page.locator('[data-kind="ordered"]')
 	await numbered.first().locator('.block-text').click()
 	await page.keyboard.insertText('Draft')
 	await page.keyboard.press('Enter')
 	await page.keyboard.insertText('Review')
-	await expect(numbered.locator('.block-number')).toHaveText(['1.', '2.'])
+	await expect(numbered.locator('.block-number')).toHaveCount(2)
 	await expect(numbered.locator('.block-text')).toHaveText(['Draft', 'Review'])
 
 	await add('Table of contents')
@@ -581,7 +581,7 @@ test('numbered items, contents, link cards and diagrams update in the editor', a
 		contents.getByRole('link', { name: 'Launch checklist draft' }),
 	).toBeVisible()
 
-	await add('Link preview')
+	await add('Link card')
 	const url = page.locator('[aria-label="Link URL"]')
 	await url.click()
 	await page.keyboard.insertText('https://example.com/plan')

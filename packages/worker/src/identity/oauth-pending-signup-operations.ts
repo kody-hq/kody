@@ -2,11 +2,15 @@ import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
 import { authOperationResult } from './auth-operation-result.ts'
 import { createOauthSignupAccount } from './oauth-signup-account.ts'
 import {
-	createAuthCookie,
 	destroyAuthCookie,
 	isSecureRequest,
 	readAuthSessionResult,
 } from '#app/auth-session.ts'
+import {
+	browserAccountAddState,
+	issueBrowserSession,
+	withBrowserAccountAdd,
+} from '#app/browser-account-switch.ts'
 import {
 	destroyOauthPendingSignupCookie,
 	readOauthPendingSignup,
@@ -49,14 +53,41 @@ function appendCookies(headers: Headers, cookies: Array<string>) {
 	}
 }
 
-export async function completeOauthPendingSignup({
+export async function completeOauthPendingSignup(input: {
+	env: Env
+	request: Request
+	body: Record<string, unknown>
+}) {
+	setOauthPendingSignupSecret(input.env.COOKIE_SECRET)
+	const pending = await readOauthPendingSignup(input.request)
+	const result = await withBrowserAccountAdd(
+		input.request,
+		input.env,
+		pending?.addAccount === true,
+		(adding) => finishOauthPendingSignup({ ...input, adding }),
+	)
+	if (pending?.addAccount && result.status >= 400) {
+		const params = new URLSearchParams({ intent: 'add-account' })
+		const redirectTo = normalizeRedirectTo(pending.redirectTo)
+		if (redirectTo) params.set('redirectTo', redirectTo)
+		return {
+			...result,
+			data: { ...result.data, restartAddTo: `/login?${params}` },
+		}
+	}
+	return result
+}
+
+async function finishOauthPendingSignup({
 	env,
 	request,
 	body,
+	adding,
 }: {
 	env: Env
 	request: Request
 	body: Record<string, unknown>
+	adding: boolean
 }) {
 	setOauthPendingSignupSecret(env.COOKIE_SECRET)
 	const secure = isSecureRequest(request)
@@ -65,7 +96,7 @@ export async function completeOauthPendingSignup({
 	const url = new URL(request.url)
 	const { session } = await readAuthSessionResult(request)
 
-	if (session) {
+	if (session && !adding) {
 		return authOperationResult(
 			{
 				ok: false as const,
@@ -206,10 +237,14 @@ export async function completeOauthPendingSignup({
 				stableUserId,
 				email: created.user.email,
 				rememberMe: false,
+				...(adding ? { addAccount: true } : {}),
 			},
 			secure,
 		)
-		appendCookies(headers, [verifyCookie, await destroyAuthCookie(secure)])
+		appendCookies(headers, [
+			verifyCookie,
+			...(adding ? [] : [await destroyAuthCookie(secure)]),
+		])
 		appendCookies(headers, [
 			serializeReferralCookie({ code: null, secure }),
 			serializeFirstTouchAttributionCookie({ attribution: null, secure }),
@@ -226,10 +261,11 @@ export async function completeOauthPendingSignup({
 		)
 	}
 
-	const sessionCookie = await createAuthCookie(
-		{ stableUserId, email: created.user.email, rememberMe: false },
-		secure,
-	)
+	const sessionCookies = await issueBrowserSession(request, env, {
+		stableUserId,
+		email: created.user.email,
+		rememberMe: false,
+	})
 	await touchLastActiveAt(env.APP_DB, { stableUserId })
 	await reconcileSignupWelcomeCreditsIfPending({
 		db: env.APP_DB,
@@ -239,7 +275,7 @@ export async function completeOauthPendingSignup({
 		),
 	})
 	appendCookies(headers, [
-		sessionCookie,
+		...sessionCookies,
 		serializeReferralCookie({ code: null, secure }),
 		serializeFirstTouchAttributionCookie({ attribution: null, secure }),
 	])
@@ -276,7 +312,14 @@ export async function loadOauthPendingSignupPage({
 	setOauthPendingSignupSecret(env.COOKIE_SECRET)
 	const secure = isSecureRequest(request)
 	const { session } = await readAuthSessionResult(request)
-	if (session) {
+	const pending = await readOauthPendingSignup(request)
+	if (
+		session &&
+		!(
+			pending?.addAccount &&
+			(await browserAccountAddState(request, env)) === 'valid'
+		)
+	) {
 		return {
 			ok: false as const,
 			code: 'already_signed_in' as const,
@@ -284,7 +327,6 @@ export async function loadOauthPendingSignupPage({
 		}
 	}
 
-	const pending = await readOauthPendingSignup(request)
 	if (!pending) {
 		return {
 			ok: false as const,

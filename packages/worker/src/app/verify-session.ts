@@ -13,6 +13,7 @@ export type PendingTwoFactorSession = {
 	stableUserId: string
 	email: string
 	rememberMe: boolean
+	addAccount?: true
 }
 
 type StoredPendingTwoFactorSession = PendingTwoFactorSession & {
@@ -61,7 +62,8 @@ function isPendingTwoFactorSession(
 		parsePersonId(record.stableUserId) !== null &&
 		typeof record.email === 'string' &&
 		record.email.length > 0 &&
-		typeof record.rememberMe === 'boolean'
+		typeof record.rememberMe === 'boolean' &&
+		(record.addAccount === undefined || record.addAccount === true)
 	)
 }
 
@@ -102,6 +104,7 @@ export async function readVerifySession(
 				stableUserId: parsed.stableUserId,
 				email: parsed.email,
 				rememberMe: parsed.rememberMe,
+				...(parsed.addAccount ? { addAccount: true } : {}),
 			}
 		}
 	} catch {

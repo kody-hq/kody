@@ -50,6 +50,10 @@ export const selfPublishBlockerReasonSchema = z.discriminatedUnion('kind', [
 		matches: z.array(storageMatchSchema).optional(),
 	}),
 	z.object({
+		kind: z.literal('profile_grant_entry'),
+		permissions: z.array(z.string()),
+	}),
+	z.object({
 		kind: z.literal('realtime_entry'),
 		anonymousRealtime: z.enum(['receive', 'two-way']),
 	}),

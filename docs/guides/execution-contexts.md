@@ -124,6 +124,12 @@ it starts a stopped one, restarts one on an older version or with a changed
 service file, and leaves a running, current one alone. It exits 0 once the
 service runs this CLI's version.
 
+On macOS, `kody daemon status` distinguishes a disabled service from one
+installed but not loaded in launchd. For an unloaded service, use
+`kody daemon restart` or `kody daemon install`. If the GUI session is
+unreachable (for example, over SSH with nobody logged in at the Mac), run
+`kody daemon install` from a logged-in Mac session.
+
 | Command                                        | What it does                                           |
 | ---------------------------------------------- | ------------------------------------------------------ |
 | `kody daemon status` (`--json`)                | Names each problem with the command that fixes it      |
@@ -521,9 +527,12 @@ run with an `execution` setting of the same shape: `context` (with optional
 `fallback: "chain"`) or their own `chain`, plus `requires`. Set it in the
 package manifest (`kody.jobs.<name>.execution`, `kody.webhooks[].execution`,
 `kody.subscriptions.<topic>.execution`) or override it with
-`automationExecutionSet` or in the UI. An override wins over the manifest; a
-bare `{ context: "cloud" }` pins an automation to Kody cloud. A job's `entry` or
-a subscription's `handler` can run on a context without being listed under
+`automationExecutionSet` or in the UI. Reading an override needs Read on that
+job (`job:read`) or on the package declaring the webhook or subscription
+(`package:read`); setting one needs Write on it (`job:write` or
+`package:write`). An override wins over the manifest; a bare
+`{ context: "cloud" }` pins an automation to Kody cloud. A job's `entry` or a
+subscription's `handler` can run on a context without being listed under
 `exports`. Webhooks name a package export.
 
 If no target can take an explicitly routed run, it fails by default. With

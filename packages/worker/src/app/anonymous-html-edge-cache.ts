@@ -14,9 +14,8 @@ import { parseReferralCode } from '#universal/referral-program.ts'
 import { prefersMarkdown } from '#app/markdown-negotiation.ts'
 
 export const anonymousHtmlEdgeCacheHeader = 'X-Kody-Cache'
-export const anonymousHtmlCacheAcceptParam = '__accept'
 export const anonymousHtmlCacheAcceptHtml = 'html'
-const anonymousHtmlCacheVersionParam = '__worker_version'
+export const anonymousHtmlCacheKeyPathPrefix = '/__kody-anonymous-html'
 
 const browserVaryStorageHeader = 'X-Kody-Browser-Vary'
 
@@ -72,6 +71,12 @@ export function isAnonymousHtmlCacheRequest(
 	return !parseReferralCode({ searchParams: url.searchParams })
 }
 
+/**
+ * Keep the URL search string without reserializing `searchParams`, since the
+ * router can distinguish encodings such as `%7E` and `~`. Prefix the request
+ * path with the Worker version and representation rather than adding query
+ * parameters that could replace caller-supplied values.
+ */
 export function buildAnonymousHtmlCacheKey(
 	request: Request,
 	env: AnonymousHtmlCacheEnv,
@@ -79,13 +84,13 @@ export function buildAnonymousHtmlCacheKey(
 	const versionId = env.CF_VERSION_METADATA?.id.trim()
 	if (!versionId) throw new Error('HTML cache requires Worker version metadata')
 	const url = new URL(request.url)
-	url.searchParams.set(anonymousHtmlCacheVersionParam, versionId)
 	const origin = getCanonicalAppBaseUrl({ env, requestUrl: url })
-	url.searchParams.set(
-		anonymousHtmlCacheAcceptParam,
+	const keyPrefix = [
+		anonymousHtmlCacheKeyPathPrefix,
+		encodeURIComponent(versionId),
 		anonymousHtmlCacheAcceptHtml,
-	)
-	return new Request(`${origin}${url.pathname}${url.search}`, {
+	].join('/')
+	return new Request(`${origin}${keyPrefix}${url.pathname}${url.search}`, {
 		method: 'GET',
 	})
 }

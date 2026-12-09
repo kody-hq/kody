@@ -341,8 +341,9 @@ Validate plus one Deploy. To put a known-good commit live, make it `main` HEAD
 2. Check `/admin/insights` error and delivery charts.
 3. Sentry events should attach to the restored `APP_COMMIT_SHA` (source maps
    upload under it; equals `/health` `commitSha`).
-4. Post a **manual** Discord note (`kody:@kentcdodds/discord/send-shipped-pr` is
-   for merged PRs; no rollback equivalent).
+4. Post a **manual** Discord note about the rollback. For a merged rollback PR,
+   post its ship summary to the factory card as described in the
+   [ship-pr skill](../../.agents/skills/ship-pr/SKILL.md).
 5. Leftovers (shim, dual-write, later `deleted_classes`, extra column) get a
    `Cleanup:` issue ([cleanup](./cleanup-after-migrations.md)).
 6. Data incidents (D1 apply, Time Travel, DO storage, Mailbox) get a row in the

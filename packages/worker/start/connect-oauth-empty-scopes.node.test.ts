@@ -160,6 +160,58 @@ test('explicit query scopes still win over empty stored Google scopes', async ()
 	)
 })
 
+test('a reconnect login hint affects authorization without changing the shared app settings', async () => {
+	using _browser = installBrowserSession()
+	const config = mergeConnectOauthConfig({
+		queryConfig: googlePersonalQuery(
+			'/connect/oauth?provider=google-personal&loginHint=person%40example.com',
+		),
+		storedIntegration: googlePersonalStored,
+	})
+	expect(config?.extraAuthorizeParams).toEqual(
+		googlePersonalStored.authorization?.extraAuthorizeParams,
+	)
+	const href = await buildConnectOauthAuthorizeUrl({
+		config: config!,
+		hasConfigError: false,
+		redirectUri: 'https://kody.codes/connect/oauth',
+	})
+	expect(new URL(href).searchParams.get('login_hint')).toBe(
+		'person@example.com',
+	)
+})
+
+test('a reconnect link applies consent parameters only to the authorization request', async () => {
+	using _browser = installBrowserSession()
+	const query = new URL(
+		'/connect/oauth?provider=google-personal',
+		'https://kody.codes',
+	)
+	query.searchParams.set(
+		'extraAuthorizeParams',
+		JSON.stringify({ prompt: 'consent' }),
+	)
+	const config = mergeConnectOauthConfig({
+		queryConfig: googlePersonalQuery(query.href),
+		storedIntegration: {
+			...googlePersonalStored,
+			appSlug: 'google-personal',
+			authorization: {
+				...googlePersonalStored.authorization!,
+				extraAuthorizeParams: { access_type: 'offline' },
+			},
+		},
+	})
+	expect(config?.extraAuthorizeParams).toEqual({ access_type: 'offline' })
+	const href = await buildConnectOauthAuthorizeUrl({
+		config: config!,
+		hasConfigError: false,
+		redirectUri: 'https://kody.codes/connect/oauth',
+	})
+	expect(new URL(href).searchParams.get('prompt')).toBe('consent')
+	expect(new URL(href).searchParams.get('access_type')).toBe('offline')
+})
+
 test('platform Google with cleared scopes refuses authorize instead of omitting scope', async () => {
 	using _browser = installBrowserSession()
 	const queryConfig = googlePersonalQuery(

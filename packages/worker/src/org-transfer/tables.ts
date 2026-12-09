@@ -291,6 +291,9 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	),
 	mcp_tasks_revoked_grants: keep(personOwned),
 	oauth_connections: keep(personOwned),
+	revoked_auth_sessions: keep(
+		'Signed-out website session ids belong to the person, not to an organization.',
+	),
 	oauth_device_authorizations: keep(personOwned),
 	agent_registrations: keep(personOwned),
 	org_invite_link_pending: keep(orgMembershipShape),

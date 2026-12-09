@@ -46,6 +46,8 @@ import { rewriteTransferRelease } from './renamed-release.ts'
 import { collectEventDispatchEdits } from './rewrite-event-dispatch.ts'
 import type { PackageTransferDetails } from './review.ts'
 import { packageTransferScope, runPackageTransfer } from './run.ts'
+import { createPackageTransferTimings } from './timings.ts'
+import { expectWindowedDryRunToMatch } from './planning-windows.test-support.ts'
 
 const git = vi.hoisted(() => ({
 	verify: vi.fn(),
@@ -288,6 +290,7 @@ test('profiles a seven-package dry run without exceeding two concurrent build ch
 		)
 		expect(result.timings?.every(({ completed }) => completed)).toBe(true)
 		expect(peak).toBe(2)
+		await expectWindowedDryRunToMatch(input)
 		const factory = selections[2]!
 		const checkpoints = new Map<string, unknown>()
 		const checkpoint = async <T>(name: string, work: () => Promise<T>) => {
@@ -307,9 +310,11 @@ test('profiles a seven-package dry run without exceeding two concurrent build ch
 			renames: new Map(),
 		}
 		const beforeBackground = buildCheck.mock.calls.length
+		const buildTimings = createPackageTransferTimings()
 		const background = await stageRenamedTransferRelease({
 			...stageInput,
 			checkpoint,
+			timings: buildTimings,
 		})
 		expect(background).toHaveProperty('stage')
 		if (!('stage' in background)) throw new Error('Expected a staged release')
@@ -319,6 +324,23 @@ test('profiles a seven-package dry run without exceeding two concurrent build ch
 			(value) => value && typeof value === 'object' && 'completed' in value,
 		) as Array<{ completed: Array<unknown> }>
 		expect(waves.length).toBeGreaterThan(1)
+		expect(buildTimings.report()).toEqual([
+			expect.objectContaining({
+				phase: 'builds',
+				package_id: factory.id,
+				completed: true,
+				build_progress: {
+					current_step: null,
+					steps_completed: waves.length,
+					steps_total: waves.length,
+					steps: waves.map((_, index) => ({
+						step: index + 1,
+						elapsed_ms: expect.any(Number),
+						status: 'complete',
+					})),
+				},
+			}),
+		])
 		expect(
 			waves.every(
 				({ completed }) => completed.length > 0 && completed.length <= 8,
@@ -382,6 +404,37 @@ test('profiles a seven-package dry run without exceeding two concurrent build ch
 			prepare.mockRestore()
 		}
 		expect(buildCheck).toHaveBeenCalledTimes(afterBackground + 1)
+		buildCheck.mockImplementationOnce(async ({ targets }) => {
+			const message =
+				'D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window.'
+			return {
+				ok: false,
+				message,
+				results: targets.map((target) => ({ ok: false, target, message })),
+			}
+		})
+		const overloadedTimings = createPackageTransferTimings()
+		expect(
+			await stageRenamedTransferRelease({
+				...stageInput,
+				checkpoint: async (_name, work) => await work(),
+				timings: overloadedTimings,
+			}),
+		).toMatchObject({ failure: 'renamed_build_failed' })
+		expect(overloadedTimings.report()[0]?.build_progress).toEqual({
+			current_step: null,
+			steps_completed: 0,
+			steps_total: 1,
+			steps: [
+				{
+					step: 1,
+					status: 'failed',
+					last_error_category: 'd1_overload',
+					last_error_message: expect.stringContaining('D1 DB is overloaded'),
+					elapsed_ms: expect.any(Number),
+				},
+			],
+		})
 		const originalBuild = buildCheck.getMockImplementation()!
 		const retryError = vi.fn()
 		buildCheck.mockImplementationOnce(async ({ targets }) => ({
@@ -558,6 +611,48 @@ test('profiles a seven-package dry run without exceeding two concurrent build ch
 		).rejects.toThrow(
 			'a staging checkpoint did not finish. No fingerprint was issued.',
 		)
+		vi.useFakeTimers({ shouldAdvanceTime: true })
+		try {
+			const blockedWave = vi.fn(() => new Promise<never>(() => {}))
+			const timings = createPackageTransferTimings()
+			const run = runPackageTransfer({
+				...input,
+				background: {
+					deadline: Date.now() + 600_000,
+					timings,
+					checkpoint: async (name, work) =>
+						name.endsWith('-build-wave-1') ? await blockedWave() : await work(),
+				},
+			})
+			const refused = expect(run).rejects.toThrow(
+				/No fingerprint was issued.*"current_step":2,"steps_completed":1,"steps_total":\d+,"error_category":"deadline"/u,
+			)
+			await vi.waitFor(() => expect(blockedWave).toHaveBeenCalledOnce())
+			await vi.advanceTimersByTimeAsync(600_000)
+			await refused
+			expect(timings.report()).toContainEqual(
+				expect.objectContaining({
+					phase: 'builds',
+					completed: false,
+					build_progress: expect.objectContaining({
+						current_step: 2,
+						steps_completed: 1,
+						steps_total: expect.any(Number),
+						error_category: 'deadline',
+						steps: [
+							expect.objectContaining({ step: 1, status: 'complete' }),
+							expect.objectContaining({
+								step: 2,
+								status: 'running',
+								elapsed_ms: expect.any(Number),
+							}),
+						],
+					}),
+				}),
+			)
+		} finally {
+			vi.useRealTimers()
+		}
 		await expect(
 			runPackageTransfer({
 				...input,

@@ -13,6 +13,7 @@ export type PackageAppDeviceRequest = {
 	/** Plain label for the browser that asked, e.g. "Chrome 80 on Linux". */
 	requester: string
 	rememberMe: boolean
+	unverifiedClient?: true
 }
 
 function versionOf(token: string, pattern: RegExp) {
@@ -75,6 +76,7 @@ export function parsePackageAppDeviceRequest(row: DeviceAuthorizationRow) {
 					? parsed.requester
 					: 'An unknown browser',
 			rememberMe: parsed.rememberMe === true,
+			...(parsed.unverifiedClient === true ? { unverifiedClient: true } : {}),
 		} satisfies PackageAppDeviceRequest
 	} catch {
 		return null

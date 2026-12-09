@@ -155,6 +155,27 @@ test('anonymous, identity_assertion, and bad login hints are refused', async () 
 	expect(await badHint.json()).toMatchObject({ error: 'invalid_login_hint' })
 })
 
+test('oversized login hints and bodies are refused before storage', async () => {
+	const countRegistrations = async () =>
+		(await env.APP_DB.prepare(
+			'SELECT COUNT(*) AS count FROM agent_registrations',
+		).first<{ count: number }>())!.count
+	const before = await countRegistrations()
+	const longHint = await postJson('/agent/identity', {
+		type: 'service_auth',
+		login_hint: `${'a'.repeat(243)}@example.com`,
+	})
+	expect(longHint.status).toBe(400)
+	expect(await longHint.json()).toMatchObject({ error: 'invalid_login_hint' })
+	const hugeBody = await postJson('/agent/identity', {
+		type: 'service_auth',
+		login_hint: `${'a'.repeat(60_000)}@example.invalid`,
+	})
+	expect(hugeBody.status).toBe(413)
+	expect(await hugeBody.json()).toMatchObject({ error: 'invalid_request' })
+	expect(await countRegistrations()).toBe(before)
+})
+
 test('registration returns spec fields; the claim mints one kody_at_ token', async () => {
 	const person = await seedPerson()
 	const registration = await register(person.email.toUpperCase())

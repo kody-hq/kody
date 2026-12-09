@@ -412,6 +412,47 @@ test('a package app Open link starts on the app host and resumes as a device sig
 	expect(callback.searchParams.get('state')).toBe('state-open-link')
 })
 
+test('matching device intents do not distinguish a private app from a missing one before approval', async () => {
+	for (const [index, leaf] of ['notes', 'missing'].entries()) {
+		const ip = `198.51.100.${30 + index}`
+		const started = await startFromPackagePath(
+			`/@${ownerUsername}/packages/${leaf}/open`,
+			ip,
+		)
+		const intent = cookiePair(started, 'kody_pkg_device_intent')
+		expect(intent).toMatch(/kody_pkg_device_intent=./)
+		const url = new URL(await authorizePath('state-matching-intent'), appOrigin)
+		url.searchParams.set('client_id', `${ownerUsername}/${leaf}`)
+		const response = await handlePackageAppOauthAuthorizeRequest(
+			new Request(url, { headers: { Cookie: intent, 'CF-Connecting-IP': ip } }),
+			env,
+		)
+		if (!(response instanceof Response)) throw new Error('Expected a redirect')
+		expect(response.status).toBe(303)
+		expect(response.headers.get('Location')).toBe(packageAppOauthPaths.device)
+		expect(cookiePair(response, 'kody_pkg_device_intent')).toMatch(
+			/^(__Host-)?kody_pkg_device_intent=$/,
+		)
+		const cookie = cookiePair(response, 'kody_pkg_device')
+		const view = await pendingCode(cookie)
+		expect(view.appName).toBe(leaf)
+		expect(view.appDomain).toBe(`${ownerUsername}.packages.isolated.test`)
+		if (leaf === 'missing') {
+			const decision = await decideOnPhone(view.userCode, 'approve')
+			if (!(decision instanceof Response)) throw new Error('Expected an error')
+			expect(decision.status).toBe(400)
+			expect(decision.headers.get('Location')).toBeNull()
+			await expect(decision.text()).resolves.toContain('invalid_client')
+			await expect(
+				handlePackageAppDeviceSignInDocument({
+					env,
+					request: limitedRequest(cookie),
+				}),
+			).resolves.toEqual({ pending: true })
+		}
+	}
+})
+
 test('authorize still asks for sign-in without an intent for that app', async () => {
 	const plain = await handlePackageAppOauthAuthorizeRequest(
 		new Request(`${appOrigin}${await authorizePath('state-no-intent')}`),
@@ -464,4 +505,61 @@ test('only package app targets can start a device sign-in', async () => {
 		)
 		expect(response.headers.getSetCookie()).toEqual([])
 	}
+})
+
+test('on HTTPS only the __Host- device cookie counts, and cross-site navigations cannot finish', async () => {
+	const cookie = await startOnLimitedBrowser(
+		'state-cookie-scope',
+		'198.51.100.31',
+	)
+	expect(cookie).toMatch(/^__Host-kody_pkg_device=/)
+	const plainCookie = cookie.replace(/^__Host-/, '')
+	await expect(
+		loadPackageAppDeviceSignInView({
+			env,
+			request: limitedRequest(plainCookie),
+			error: null,
+		}),
+	).resolves.toMatchObject({ kind: 'none' })
+
+	const { userCode } = await pendingCode(cookie)
+	await decideOnPhone(userCode, 'approve')
+
+	await expect(
+		handlePackageAppDeviceSignInDocument({
+			env,
+			request: limitedRequest(plainCookie),
+		}),
+	).resolves.toEqual({ pending: false })
+	for (const site of ['cross-site', 'same-site']) {
+		for (const method of ['GET', 'HEAD']) {
+			await expect(
+				handlePackageAppDeviceSignInDocument({
+					env,
+					request: new Request(`${appOrigin}${packageAppOauthPaths.device}`, {
+						method,
+						headers: { Cookie: cookie, 'Sec-Fetch-Site': site },
+					}),
+				}),
+			).resolves.toEqual({ pending: false })
+		}
+	}
+
+	const finished = await handlePackageAppDeviceSignInDocument({
+		env,
+		request: new Request(`${appOrigin}${packageAppOauthPaths.device}`, {
+			headers: { Cookie: cookie, 'Sec-Fetch-Site': 'same-origin' },
+		}),
+	})
+	if (!(finished instanceof Response)) throw new Error('Expected a redirect')
+	expect(finished.status).toBe(303)
+	expect(
+		new URL(finished.headers.get('Location') ?? '').searchParams.get('state'),
+	).toBe('state-cookie-scope')
+	await expect(
+		handlePackageAppDeviceSignInDocument({
+			env,
+			request: limitedRequest(cookie),
+		}),
+	).resolves.toEqual({ pending: false })
 })

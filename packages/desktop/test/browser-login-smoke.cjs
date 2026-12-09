@@ -146,16 +146,22 @@ async function smoke() {
 			]),
 			[400, 400],
 		)
-		const cookies = await app.evaluate(async ({ BrowserWindow }) =>
-			(
-				await BrowserWindow.getAllWindows()[0].webContents.session.cookies.get({
-					name: 'kody_session',
-				})
-			).map((cookie) => ({
-				httpOnly: cookie.httpOnly,
-				hostOnly: cookie.hostOnly,
-				sameSite: cookie.sameSite,
-			})),
+		const cookies = await app.evaluate(
+			async ({ BrowserWindow }, name) =>
+				(
+					await BrowserWindow.getAllWindows()[0].webContents.session.cookies.get(
+						{
+							name,
+						},
+					)
+				).map((cookie) => ({
+					httpOnly: cookie.httpOnly,
+					hostOnly: cookie.hostOnly,
+					sameSite: cookie.sameSite,
+				})),
+			new URL(origin).protocol === 'https:'
+				? '__Host-kody_session'
+				: 'kody_session',
 		)
 		assert.deepEqual(cookies, [
 			{ httpOnly: true, hostOnly: true, sameSite: 'lax' },

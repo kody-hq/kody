@@ -15,7 +15,6 @@ function readAuthOutcomeFromLocation(): Omit<McpOAuthDoneMessage, 'type'> {
 	const params = new URLSearchParams(window.location.search)
 	return {
 		auth: params.get('auth'),
-		reason: params.get('reason'),
 		server: params.get('server'),
 	}
 }

@@ -70,7 +70,7 @@ export function wouldReplaceLiveApp(input: {
 /**
  * A stored confidential secret is bound to the saved client ID. Editing the
  * client ID must collect a new secret before token exchange, or the callback
- * fails with "No saved client secret matches this client ID and token URL."
+ * fails with "No saved client secret matches this OAuth app configuration."
  */
 export function storedClientSecretApplies(input: {
 	hasStoredClientSecret: boolean

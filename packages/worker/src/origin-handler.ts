@@ -17,6 +17,7 @@ import { getWorkerSentryOptions } from './sentry-options.ts'
 import { handleRequest } from '../start/http-entry.ts'
 import { setAuthSessionSecret } from '#app/auth-session.ts'
 import { loadResolvedRequestAuth } from '#app/request-auth-cache.ts'
+import { sessionGuestClaimPath } from '#universal/guest-claim-link.ts'
 import { recordClientVersion } from '#worker/usage/client-version-telemetry.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
@@ -223,6 +224,12 @@ const appHandler = withCors({
 	},
 	async handler(request, env, ctx) {
 		const url = new URL(request.url)
+		if (request.method === 'GET' && url.pathname === sessionGuestClaimPath) {
+			const { handleSessionGuestClaim } =
+				await import('#worker/guest/session-guest-claim.ts')
+			setAuthSessionSecret(env.COOKIE_SECRET)
+			return handleSessionGuestClaim(request, env)
+		}
 		// Limited browsers (ADR 0094) get sign-in pages without the app bundle.
 		// The flag lives in the URL so cached documents never mix the two.
 		if (
@@ -1237,8 +1244,10 @@ async function handleOriginAppFetch(
 				await discardUnreadRequestBody(request)
 				const { handleDeviceCodeTokenRequest } =
 					await import('#worker/oauth-device/token-grant.ts')
-				const fetchProvider = (providerRequest: Request) =>
-					oauthProvider.fetch(providerRequest, env, ctx)
+				const fetchProvider = (
+					providerRequest: Request,
+					providerEnv: Env = env,
+				) => oauthProvider.fetch(providerRequest, providerEnv, ctx)
 				const result = await handleDeviceCodeTokenRequest({
 					request,
 					env,
@@ -1258,12 +1267,19 @@ async function handleOriginAppFetch(
 			const { response, grantType } = await handleMcpOAuthTokenRequest({
 				request,
 				env,
-				fetchProvider: (providerRequest) =>
-					oauthProvider.fetch(providerRequest, env, ctx),
+				fetchProvider: (providerRequest, providerEnv = env) =>
+					oauthProvider.fetch(providerRequest, providerEnv, ctx),
 			})
 			return enrichOAuthTokenResponse(request, response, env, {
 				grantType,
 			})
+		}
+		if (url.pathname === oauthPaths.register && request.method === 'POST') {
+			const { screenOAuthClientRegistration } =
+				await import('#worker/oauth-client-identity.ts')
+			const screened = await screenOAuthClientRegistration(request)
+			if ('response' in screened) return screened.response
+			return await oauthProvider.fetch(screened.request, env, ctx)
 		}
 		if (isMcpResourceOwnedPath(url.pathname) && request.method === 'POST') {
 			const peeked = await peekMcpJsonRpcRequestIds(request)

@@ -29,6 +29,7 @@ const ciphertextVersion = 'v1'
 const ivBytes = 12
 
 export type OauthPendingSignup = {
+	addAccount?: true
 	provider: OauthProviderId
 	providerUserId: string
 	email: string
@@ -44,6 +45,7 @@ export type OauthPendingSignup = {
 
 type StoredOauthPendingSignup = {
 	v: 1
+	addAccount?: true
 	provider: OauthProviderId
 	providerUserId: string
 	email: string
@@ -185,6 +187,7 @@ function isStoredOauthPendingSignup(
 		record.suggestedUsername.length > 0 &&
 		(record.redirectTo === null || typeof record.redirectTo === 'string') &&
 		typeof record.csrf === 'string' &&
+		(record.addAccount === undefined || record.addAccount === true) &&
 		record.csrf.length > 0 &&
 		(record.accessTokenEnc === null ||
 			typeof record.accessTokenEnc === 'string') &&
@@ -219,6 +222,7 @@ async function normalizePending(
 		csrf: value.csrf,
 		accessToken,
 		issuedAt: value.issuedAt,
+		...(value.addAccount ? { addAccount: true } : {}),
 	}
 }
 
@@ -244,6 +248,7 @@ export async function createOauthPendingSignupCookie(
 		csrf: state.csrf,
 		accessTokenEnc,
 		issuedAt: state.issuedAt,
+		...(state.addAccount ? { addAccount: true } : {}),
 	}
 	return getPendingCookie().serialize(JSON.stringify(stored), { secure })
 }

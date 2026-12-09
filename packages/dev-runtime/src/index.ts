@@ -5,7 +5,7 @@
  * System boundaries are local mocks: the mock Cloudflare worker answers the
  * Cloudflare REST API (Artifacts, email sending), a local git server backs
  * Artifacts repos, and every key the worker needs is generated per state dir.
- * Nothing here reaches hosted Kody or reads a real secret.
+ * The worker bindings and Cloudflare service endpoints are local.
  */
 import { spawn, type ChildProcess } from 'node:child_process'
 import {
@@ -54,7 +54,7 @@ export type DevRuntimeLogLine = {
 export type StartDevRuntimeInput = {
 	/** Where local D1, Durable Object and git state persists. */
 	stateDir: string
-	/** Local origin port. A free port is picked when omitted. */
+	/** Local origin port. If omitted, reuse the saved port or pick a free one. */
 	port?: number
 	/** Username of the seeded local account (the package scope). */
 	username: string
@@ -282,7 +282,7 @@ export class DevPortInUseError extends Error {
 	readonly code = 'dev_port_in_use'
 	/** The port Wrangler named, when it named one. */
 	readonly port: number | null
-	/** Whether a retry can help: false when a saved port is the one taken. */
+	/** Whether a retry can help: false when a known requested or saved port is taken. */
 	readonly retryable: boolean
 	constructor(message: string, port: number | null, retryable = true) {
 		super(message)
@@ -500,6 +500,8 @@ function miniflareD1SqlitePath(persistDir: string, databaseId: string) {
 	)
 }
 
+const localD1BusyTimeoutMs = 10_000
+
 /**
  * Apply pending D1 SQL migrations directly to Miniflare's local SQLite file.
  * Running `wrangler d1 migrations apply` over 250+ files takes ~2 minutes per
@@ -513,7 +515,7 @@ function applyLocalD1Migrations(input: {
 }) {
 	const dbPath = miniflareD1SqlitePath(input.persistDir, input.databaseId)
 	mkdirSync(dirname(dbPath), { recursive: true })
-	const db = new DatabaseSync(dbPath)
+	const db = new DatabaseSync(dbPath, { timeout: localD1BusyTimeoutMs })
 	try {
 		db.exec(`CREATE TABLE IF NOT EXISTS d1_migrations(
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -563,7 +565,7 @@ function executeLocalD1Sql(input: {
 }) {
 	const dbPath = miniflareD1SqlitePath(input.persistDir, input.databaseId)
 	mkdirSync(dirname(dbPath), { recursive: true })
-	const db = new DatabaseSync(dbPath)
+	const db = new DatabaseSync(dbPath, { timeout: localD1BusyTimeoutMs })
 	try {
 		db.exec(input.sql)
 	} finally {
@@ -734,10 +736,8 @@ async function openSavedPorts(stateDir: string, input: StartDevRuntimeInput) {
 const portInUseAttempts = 3
 
 /**
- * A port picked by {@link getFreePort} is free only until Wrangler binds it,
- * and workerd's own sockets can take one first, so startup retries a port
- * collision: on new ports when this start picked them, or on new inspector
- * ports when a saved port was not the one taken.
+ * Retry Wrangler bind collisions up to three attempts. A collision on a known
+ * requested or saved port is reported instead of changing that port.
  */
 export async function startDevRuntime(
 	input: StartDevRuntimeInput,

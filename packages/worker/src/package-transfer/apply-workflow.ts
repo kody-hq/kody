@@ -36,10 +36,15 @@ import {
 import { isolatedArtifactRebuildStagingTtlSeconds } from '#worker/repo/isolated-artifact-rebuild.ts'
 import { TransferCheckpointRefused } from './stage-release.ts'
 import type { DependencyRewrite } from './dependency-rewrites.ts'
+import { createPackageTransferTimings } from './timings.ts'
+import {
+	packageTransferPlanningWindows,
+	transferCheckpointTimeoutMinutes,
+} from './planning-windows.ts'
 
 const inlineCheckpointMaxBytes = 384 * 1024
 
-/** Ids only: the workflow never holds a credential value. */
+/** Transfer selection and review metadata; credentials are referenced by ID. */
 export type OrgTransferApplyPayload = {
 	actor: { userId: string; username: string | null }
 	baseUrl: string
@@ -80,8 +85,13 @@ async function runPackageTransferDryRunJob(input: {
 		toOrgId: payload.toOrgId,
 		enablements: payload.enablements ?? 'move',
 	}
-	const deadline = input.startedAt + 10 * 60_000
+	const windows = packageTransferPlanningWindows(
+		input.startedAt,
+		isolatedArtifactRebuildStagingTtlSeconds * 1_000,
+	)
+	const { deadline } = windows
 	const authorizationLabel = 'package_transfer.dry_run.authorize'
+	const timings = createPackageTransferTimings()
 	try {
 		const timeoutMs = deadline - Date.now()
 		const denied = await withDeadline(
@@ -104,11 +114,18 @@ async function runPackageTransferDryRunJob(input: {
 			dryRunJobId: instanceId,
 			mode: 'dry-run',
 			background: {
-				deadline,
+				get deadline() {
+					return windows.deadline
+				},
+				clock: windows.clock,
+				timings,
 				checkpoint: async (name, work) => {
 					const result = await step.do(
 						name,
-						{ timeout: '2 minutes', retries: { limit: 2, delay: '3 seconds' } },
+						{
+							timeout: `${transferCheckpointTimeoutMinutes} minutes`,
+							retries: { limit: 2, delay: '3 seconds' },
+						},
 						async () => {
 							const denial = await actorDenied(env, payload)
 							if (denial) return { refused: denial.message }
@@ -137,20 +154,23 @@ async function runPackageTransferDryRunJob(input: {
 					)
 					if (result.refused !== undefined)
 						throw new TransferCheckpointRefused(result.refused)
-					if (result.completed !== undefined)
-						return JSON.parse(result.completed)
-					const completed = await getStagedJson<string>({
-						kv: env.BUNDLE_ARTIFACTS_KV,
-						key: result.key,
-					})
-					if (
-						completed === null ||
-						(await sha256Hex(completed)) !== result.digest
-					)
-						throw new TransferCheckpointRefused(
-							'Transfer refused: an oversized staging checkpoint is missing or changed. No fingerprint was issued.',
-						)
-					return JSON.parse(completed)
+					let completed: string
+					if (result.completed !== undefined) {
+						completed = result.completed
+					} else {
+						const stored = await getStagedJson<string>({
+							kv: env.BUNDLE_ARTIFACTS_KV,
+							key: result.key,
+						})
+						if (stored === null || (await sha256Hex(stored)) !== result.digest)
+							throw new TransferCheckpointRefused(
+								'Transfer refused: an oversized staging checkpoint is missing or changed. No fingerprint was issued.',
+							)
+						completed = stored
+					}
+					const value = JSON.parse(completed)
+					windows.checkpointCompleted()
+					return value
 				},
 			},
 		})
@@ -175,6 +195,7 @@ async function runPackageTransferDryRunJob(input: {
 				? 'Transfer refused: authorization did not complete within the background planning budget. No fingerprint was issued.'
 				: error.message,
 			plan: null,
+			timings: timings.report(),
 		}
 	}
 }

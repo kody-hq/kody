@@ -22,8 +22,8 @@ import { nodeUpgradeHint, stableNodePath } from './node-path.js'
  * `kody daemon install`: run one execution context's daemon as a per-user
  * background service (systemd --user on Linux, a LaunchAgent on macOS, a
  * per-user Task Scheduler task at logon on Windows) so it survives reboots
- * and crashes. The unit holds paths and flags only, never a
- * secret: the daemon unwraps its own machine key at start.
+ * and crashes. The daemon unwraps its own machine key at start. Extra
+ * environment variables are stored in the service definition, not the keystore.
  */
 
 export type ServiceManager = 'systemd' | 'launchd' | 'taskscheduler'
@@ -220,7 +220,7 @@ function servicePath(input: { node: string; platform?: NodeJS.Platform }) {
 	return [...new Set(dirs)].join(platform === 'win32' ? ';' : ':')
 }
 
-/** Variables the service passes through (paths only, never secrets). */
+/** Built-in settings plus configured variables carried in the service definition. */
 function serviceEnvironment(input: UnitInput) {
 	const base = kodyServiceEnvironment(input)
 	const extra = Object.entries(input.extraEnv ?? {}).filter(
@@ -1083,12 +1083,12 @@ export type InstallResult = {
 	restarted: boolean
 	/** A start or restart was issued, so a new daemon process should report in. */
 	launched: boolean
-	/** The service manager rejected loading or starting the service. */
+	/** launchd rejected bootstrap, so the service did not start. */
 	failed?: boolean
 	warnings: Array<string>
 }
 
-/** Writes the unit and (re)starts it. Running it again repairs the service. */
+/** Ensures the unit is installed and starts it if needed. Reinstallation repairs it. */
 export async function installService(input: {
 	unit: string
 	paths: ServicePaths
@@ -1304,7 +1304,7 @@ export async function startService(input: {
 		throw new Error(`Could not start the service: ${result.stderr.trim()}`)
 }
 
-/** Stops the service until the next login or boot (SIGTERM drains runs first). */
+/** Stops the service until started again or the next login or boot. On Unix the daemon drains on SIGTERM. */
 export function stopService(input: {
 	manager: ServiceManager
 	ecid: string

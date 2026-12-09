@@ -28,6 +28,7 @@ import { resolveArtifactSourceHead } from '#worker/repo/artifacts.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
 import { runProtectedMainMigrationForPackage } from '#worker/app/package-merge-requests.ts'
+import { guestWebsiteWriteError } from '#worker/guest/guest-policy.ts'
 import { resolveListingBehindPublishHint } from '#worker/community/resolve-listing-behind-publish-hint.ts'
 import { loadSecretMountCompatNotice } from '#worker/package-runtime/secret-mount-compat.ts'
 import { buildCredentialAllowedPackagesPublishWarningNotice } from '#worker/credentials/credential-allowed-packages-publish-warning.ts'
@@ -303,7 +304,10 @@ export function unlockAccountPackage(input: PublishMutationContext) {
 	return changePackagePublishState({ ...input, action: 'unlock' })
 }
 export function approveAccountPackagePublish(
-	input: PublishMutationContext & { commit: string },
+	input: PublishMutationContext & {
+		commit: string
+		target?: 'head' | 'pinned'
+	},
 ) {
 	return changePackagePublishState({ ...input, action: 'approve-publish' })
 }
@@ -311,7 +315,11 @@ async function changePackagePublishState(
 	input: PublishMutationContext &
 		(
 			| { action: 'lock' | 'unlock' }
-			| { action: 'approve-publish'; commit: string }
+			| {
+					action: 'approve-publish'
+					commit: string
+					target?: 'head' | 'pinned'
+			  }
 		),
 ): Promise<PackageMutationResult> {
 	const action = input.action
@@ -367,6 +375,20 @@ async function changePackagePublishState(
 		})
 	}
 
+	if (!savedPackage.isPrivate || savedPackage.isInternetVisible) {
+		const guestError = await guestWebsiteWriteError({
+			env: input.env,
+			baseUrl: new URL(input.request.url).origin,
+			email: input.user.email,
+			personId: input.user.mcpUser.userId,
+			capability: { name: 'packagePublishExternalPush' },
+		})
+		if (guestError)
+			return packageMutationResult(
+				{ ok: false, error: guestError.message },
+				403,
+			)
+	}
 	const commit = ('commit' in input ? input.commit : '').trim().toLowerCase()
 	if (!isGitCommitSha(commit)) {
 		return packageMutationResult(
@@ -411,6 +433,25 @@ async function changePackagePublishState(
 		)
 	}
 	const sessionId = `approve-publish-${savedPackage.id}`
+	if (input.action === 'approve-publish' && input.target === 'head') {
+		const head = await withDeadline(
+			{
+				label: 'artifacts.source_head',
+				timeoutMs: outboundTimeoutMs.artifacts,
+			},
+			() => resolveArtifactSourceHead(input.env, source.repo_id),
+		)
+		if (head.commit !== commit) {
+			return packageMutationResult(
+				{
+					ok: false,
+					error:
+						'Default-branch HEAD changed. Reload and review it before publishing.',
+				},
+				409,
+			)
+		}
+	}
 	let publishResult: Awaited<
 		ReturnType<ReturnType<typeof repoSessionRpc>['publishFromExternalRef']>
 	>

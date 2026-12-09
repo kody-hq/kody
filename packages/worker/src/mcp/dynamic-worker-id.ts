@@ -24,7 +24,7 @@ export const dynamicWorkerRuntimeVersion = 1
  * Bump only when a security-relevant change must evict already-loaded
  * package app isolates.
  */
-export const packageAppRuntimeVersion = 1
+export const packageAppRuntimeVersion = 4
 
 /**
  * Billing / cap version for {@link createPackageAppBillingId}. Bump only

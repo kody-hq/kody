@@ -2,10 +2,19 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { createCookie } from 'remix/cookie'
 import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { createAuthCookie, isSecureRequest } from '#app/auth-session.ts'
+import {
+	createAuthCookie,
+	hostCookiesToRead,
+	isSecureRequest,
+	setAuthSessionSecret,
+} from '#app/auth-session.ts'
+import { readLiveAuthSession } from '#app/request-auth-cache.ts'
 import { buildAccountDeviceSignInApprovedEmail } from '#app/email/messages.ts'
 import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
-import { buildQrCodePath } from '#app/package-app-device-sign-in.ts'
+import {
+	buildQrCodePath,
+	mayCompleteDeviceSignIn,
+} from '#app/package-app-device-sign-in.ts'
 import { describeRequestingBrowser } from '#app/package-app-device-request.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
@@ -225,7 +234,7 @@ async function readDeviceRow(request: Request, env: Env) {
 	const header = request.headers.get('Cookie')
 	if (!header) return null
 	const cookies = await getCookies(env)
-	for (const cookie of [cookies.secure, cookies.insecure]) {
+	for (const cookie of hostCookiesToRead(request, cookies)) {
 		const value = await cookie.parse(header)
 		if (typeof value !== 'string' || !value.startsWith('kody_dc_')) continue
 		const row = await findDeviceAuthorizationByDeviceCodeHash(
@@ -279,6 +288,9 @@ export async function startAccountDeviceSignIn(input: {
 			headers: { 'Cache-Control': 'no-store' },
 		})
 	}
+	setAuthSessionSecret(env.COOKIE_SECRET)
+	if ((await readLiveAuthSession(request, env)).parsed)
+		return seeOther('/account')
 	const contentType = mediaType(request.headers.get('Content-Type'))
 	const form =
 		contentType === 'application/x-www-form-urlencoded'
@@ -448,6 +460,13 @@ export async function handleAccountDeviceSignInDocument(input: {
 	const { request, env } = input
 	const row = await readDeviceRow(request, env)
 	if (!row) return { refreshSeconds: null }
+	const secure = isSecureRequest(request)
+	setAuthSessionSecret(env.COOKIE_SECRET)
+	if ((await readLiveAuthSession(request, env)).parsed) {
+		return seeOther('/account', [
+			await serializeDeviceCookie({ env, secure, deviceCode: null }),
+		])
+	}
 	const now = nowSeconds()
 	if (row.expires_at <= now || row.status === 'denied') {
 		return { refreshSeconds: null }
@@ -465,6 +484,7 @@ export async function handleAccountDeviceSignInDocument(input: {
 	if (row.status === 'pending') {
 		return { refreshSeconds: accountDeviceRefreshSeconds }
 	}
+	if (!mayCompleteDeviceSignIn(request)) return { refreshSeconds: null }
 	if (!(await consumeApprovedDeviceAuthorization(env.APP_DB, row.id, now))) {
 		return { refreshSeconds: null }
 	}
@@ -486,7 +506,6 @@ export async function handleAccountDeviceSignInDocument(input: {
 	})
 	if (!user || user.deleted_at) return fail('approver_unavailable')
 	const stableUserId = personIdFromStored(user.stable_user_id)
-	const secure = isSecureRequest(request)
 	const sessionCookie = await createAuthCookie(
 		{ stableUserId, email: user.email, rememberMe: details.rememberMe },
 		secure,

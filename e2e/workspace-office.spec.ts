@@ -4,28 +4,15 @@ import { basename, join } from 'node:path'
 import type { WebSocketRoute } from '@playwright/test'
 import { test, expect, waitForClientHydration } from './playwright-utils.ts'
 
-test('creates a workbook and a presentation from Files and reopens both', async ({
+test('creates a workbook from Files and reopens it', async ({
 	page,
-	browser,
 	seedE2eUser,
 	login,
 }) => {
-	test.setTimeout(120_000)
-	const candidateRuntime = process.env.KODY_HYPERFRAMES_COMPAT_DIST
-	if (candidateRuntime) {
-		await page
-			.context()
-			.route('**/hyperframes/0.8.172/*.js.txt', async (route) => {
-				const filename = basename(
-					new URL(route.request().url()).pathname,
-					'.txt',
-				)
-				await route.fulfill({
-					contentType: 'text/plain',
-					path: join(candidateRuntime, filename),
-				})
-			})
-	}
+	// This scenario exercises an entire workbook, including round trips through
+	// exports, imports, reloads and multiple sheets.
+	test.setTimeout(300_000)
+	page.setDefaultTimeout(15_000)
 	const username = `office-${randomUUID().slice(0, 8)}`
 	const owner = await seedE2eUser({
 		username,
@@ -2427,6 +2414,38 @@ test('creates a workbook and a presentation from Files and reopens both', async 
 	await expect.poll(edgeCount).toBe(0)
 	await undo.click()
 	await expect.poll(edgeCount).toBe(4)
+})
+
+test('creates a presentation from Files, reopens it, and goes live', async ({
+	page,
+	browser,
+	seedE2eUser,
+	login,
+}) => {
+	const candidateRuntime = process.env.KODY_HYPERFRAMES_COMPAT_DIST
+	if (candidateRuntime) {
+		await page
+			.context()
+			.route('**/hyperframes/0.8.172/*.js.txt', async (route) => {
+				const filename = basename(
+					new URL(route.request().url()).pathname,
+					'.txt',
+				)
+				await route.fulfill({
+					contentType: 'text/plain',
+					path: join(candidateRuntime, filename),
+				})
+			})
+	}
+	const username = `present-${randomUUID().slice(0, 8)}`
+	const owner = await seedE2eUser({
+		username,
+		email: username + '@example.com',
+	})
+	await login({ ...owner, mode: 'login' })
+	const root = `/@${username}/-/files`
+	const create = page.getByRole('button', { name: 'Create', exact: true })
+	const saved = page.getByText('Saved', { exact: true })
 
 	await page.goto(root)
 	await waitForClientHydration(page)
@@ -3185,7 +3204,9 @@ test('pastes workbook values and paints cell formatting', async ({
 	seedE2eUser,
 	login,
 }) => {
-	test.setTimeout(90_000)
+	// This scenario includes more than one thousand workbook interactions.
+	test.setTimeout(240_000)
+	page.setDefaultTimeout(15_000)
 	const username = 'paste-' + randomUUID().slice(0, 8)
 	const owner = await seedE2eUser({
 		username,

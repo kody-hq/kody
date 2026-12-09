@@ -86,6 +86,7 @@ export type DevicePendingSession = {
 	/** Earliest time the next poll may hit the provider. */
 	nextPollAtMs: number
 	provider: string
+	appSlug?: string | null
 	platformAppSlug: string | null
 	tokenUrl: string
 	apiBaseUrl: string | null
@@ -417,6 +418,7 @@ export async function startDeviceAuthorization(input: {
 	extraAuthorizeParams: Record<string, string>
 	allowedHosts: Array<string>
 	provider: string
+	appSlug?: string | null
 	platformAppSlug: string | null
 	usePkce: boolean | null
 	tokenExchangeStyle: TokenExchangeStyle | null
@@ -587,6 +589,7 @@ export async function startDeviceAuthorization(input: {
 		expiresAtMs: now + expiresIn * 1000,
 		nextPollAtMs: now,
 		provider: input.provider,
+		appSlug: input.appSlug,
 		platformAppSlug: input.platformAppSlug,
 		tokenUrl: input.tokenUrl,
 		apiBaseUrl: input.apiBaseUrl,

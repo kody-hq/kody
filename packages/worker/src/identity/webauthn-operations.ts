@@ -1,5 +1,6 @@
 import { personalOrgIdFromUserRow } from '#worker/orgs/personal-org-id.ts'
 import { authOperationResult } from './auth-operation-result.ts'
+import { deletedAccountAddMessage } from '#universal/account-switching.ts'
 import {
 	findRestorableDeletedAccountById,
 	startAccountRecovery,
@@ -18,11 +19,11 @@ import {
 	getRequestIp,
 	deferAuditEvent,
 } from '#worker/audit-log.ts'
+import { isSecureRequest, setAuthSessionSecret } from '#app/auth-session.ts'
 import {
-	createAuthCookie,
-	isSecureRequest,
-	setAuthSessionSecret,
-} from '#app/auth-session.ts'
+	issueBrowserSession,
+	withBrowserAccountAdd,
+} from '#app/browser-account-switch.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { buildDefaultPasskeyName } from '#app/passkey-label.ts'
 import {
@@ -37,11 +38,49 @@ import {
 	createWebAuthnChallengeCookie,
 	destroyWebAuthnChallengeCookie,
 	getWebAuthnConfig,
-	readWebAuthnChallenge,
+	consumeWebAuthnChallenge,
 	setWebAuthnChallengeSecret,
 } from '#app/webauthn.ts'
+import {
+	checkRateLimit,
+	passkeyRegistrationRateLimitConfig,
+} from '#app/rate-limit.ts'
 import { createDb, usersTable } from '#worker/db.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+
+async function limitPasskeyRegistration({
+	env,
+	userId,
+	step,
+}: {
+	env: Env
+	userId: number
+	step: 'options' | 'verify'
+}) {
+	const rateLimit = await checkRateLimit(
+		env.APP_DB,
+		`passkey-registration:${step}:user:${String(userId)}`,
+		passkeyRegistrationRateLimitConfig,
+	)
+	// Blocked requests write nothing (no audit row) so a flood past the
+	// limit costs one indexed count, not a D1 write per attempt.
+	if (rateLimit.allowed) return null
+	return authOperationResult(
+		{
+			ok: false,
+			error: 'Too many passkey registration attempts. Please try again later.',
+		},
+		{
+			status: 429,
+			headers: {
+				'Retry-After': String(
+					rateLimit.retryAfterSeconds ??
+						passkeyRegistrationRateLimitConfig.windowSeconds,
+				),
+			},
+		},
+	)
+}
 
 export async function webauthnRegistrationOptions({
 	env,
@@ -57,6 +96,12 @@ export async function webauthnRegistrationOptions({
 	if (!user) {
 		return authOperationResult({ ok: false, error: 'Unauthorized.' }, 401)
 	}
+	const rateLimited = await limitPasskeyRegistration({
+		env,
+		userId: user.userId,
+		step: 'options',
+	})
+	if (rateLimited) return rateLimited
 
 	const config = getWebAuthnConfig(request)
 	const secure = isSecureRequest(request)
@@ -92,6 +137,7 @@ export async function webauthnRegistrationOptions({
 						stableUserId: user.mcpUser.userId,
 					},
 					secure,
+					env.APP_DB,
 				),
 			},
 		},
@@ -114,12 +160,18 @@ export async function webauthnRegistrationVerify({
 	if (!user) {
 		return authOperationResult({ ok: false, error: 'Unauthorized.' }, 401)
 	}
+	const rateLimited = await limitPasskeyRegistration({
+		env,
+		userId: user.userId,
+		step: 'verify',
+	})
+	if (rateLimited) return rateLimited
 
 	const config = getWebAuthnConfig(request)
 	const secure = isSecureRequest(request)
 
 	const requestIp = getRequestIp(request) ?? undefined
-	const challengeData = await readWebAuthnChallenge(request)
+	const challengeData = await consumeWebAuthnChallenge(request, env.APP_DB)
 	const clearChallengeCookie = await destroyWebAuthnChallengeCookie(secure)
 	// The ceremony must complete for the same user it started for, so a
 	// session swap between GET and POST can't bind the credential to the
@@ -247,22 +299,43 @@ export async function webauthnAuthenticationOptions({
 				'Set-Cookie': await createWebAuthnChallengeCookie(
 					{ challenge: options.challenge },
 					secure,
+					env.APP_DB,
 				),
 			},
 		},
 	)
 }
 
-export async function webauthnAuthenticationVerify({
+export function webauthnAuthenticationVerify(input: {
+	env: Env
+	request: Request
+	url: URL
+	body: {
+		response?: AuthenticationResponseJSON
+		rememberMe?: unknown
+		addAccount?: unknown
+	}
+}) {
+	return withBrowserAccountAdd(
+		input.request,
+		input.env,
+		input.body.addAccount === true,
+		(adding) => finishWebauthnAuthentication({ ...input, adding }),
+	)
+}
+
+async function finishWebauthnAuthentication({
 	env,
 	request,
 	url,
 	body,
+	adding,
 }: {
 	env: Env
 	request: Request
 	url: URL
 	body: { response?: AuthenticationResponseJSON; rememberMe?: unknown }
+	adding: boolean
 }) {
 	const db = createDb(env.APP_DB)
 	setWebAuthnChallengeSecret(env.COOKIE_SECRET)
@@ -272,7 +345,7 @@ export async function webauthnAuthenticationVerify({
 	const secure = isSecureRequest(request)
 
 	const requestIp = getRequestIp(request) ?? undefined
-	const challengeData = await readWebAuthnChallenge(request)
+	const challengeData = await consumeWebAuthnChallenge(request, env.APP_DB)
 	const clearChallengeCookie = await destroyWebAuthnChallengeCookie(secure)
 	if (!challengeData) {
 		return authOperationResult(
@@ -359,6 +432,12 @@ export async function webauthnAuthenticationVerify({
 			userRecord.id,
 		)
 		if (restorable) {
+			if (adding) {
+				return authOperationResult(
+					{ ok: false, error: deletedAccountAddMessage },
+					{ status: 403, headers: { 'Set-Cookie': clearChallengeCookie } },
+				)
+			}
 			const recoveryHeaders = new Headers({ 'Cache-Control': 'no-store' })
 			recoveryHeaders.append('Set-Cookie', clearChallengeCookie)
 			for (const cookie of await startAccountRecovery({
@@ -392,17 +471,12 @@ export async function webauthnAuthenticationVerify({
 	// user verification), so skip the TOTP challenge even when 2FA is
 	// enabled. Password and social logins still require it.
 	const stableUserId = personIdFromStored(userRecord.stable_user_id)
-	headers.append(
-		'Set-Cookie',
-		await createAuthCookie(
-			{
-				stableUserId,
-				email: userRecord.email,
-				rememberMe,
-			},
-			secure,
-		),
-	)
+	for (const cookie of await issueBrowserSession(request, env, {
+		stableUserId,
+		email: userRecord.email,
+		rememberMe,
+	}))
+		headers.append('Set-Cookie', cookie)
 	await touchLastActiveAt(env.APP_DB, {
 		stableUserId,
 	})
