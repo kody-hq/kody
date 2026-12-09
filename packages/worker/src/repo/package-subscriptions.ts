@@ -1,3 +1,4 @@
+import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { runQueueableDynamicWorkerWork } from '#worker/dynamic-worker-evaluation-budget.ts'
 import {
@@ -318,7 +319,7 @@ export async function dispatchRepoSubscriptionEvents(input: {
 			console.error('repo-subscription-invoke-failed', {
 				topic,
 				repoId: input.source.repo_id,
-				error: result.reason,
+				error: getErrorMessage(result.reason),
 			})
 		}
 	}

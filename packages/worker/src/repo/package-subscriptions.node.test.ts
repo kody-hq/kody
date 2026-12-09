@@ -217,6 +217,41 @@ test('repo.pushed fans out only to the owning user packages', async () => {
 	)
 })
 
+test('a failed repo subscription dispatch logs the error message', async () => {
+	consoleError.mockImplementation(() => {})
+	mocks.listSavedPackagesByUserId.mockResolvedValueOnce([
+		{
+			id: 'package-1',
+			userId: source.user_id,
+			sourceId: 'source-pkg-1',
+			kodyId: 'subscriber',
+			name: '@user/subscriber',
+		},
+	])
+	mocks.loadPackageManifestBySourceId.mockResolvedValueOnce({
+		manifest: {
+			name: '@user/subscriber',
+			kody: {
+				id: 'subscriber',
+				description: 'Notify on push',
+				subscriptions: { 'repo.pushed': { handler: './handler.ts' } },
+			},
+		},
+	})
+	mocks.getUserRepoById.mockResolvedValueOnce(userRepo)
+	const error = new Error('Invocation service unavailable.')
+	mocks.invokePackageSubscription.mockRejectedValueOnce(error)
+
+	await expect(
+		dispatchRepoSubscriptionEvents({ env, providerEvent: pushedEvent, source }),
+	).rejects.toMatchObject({ cause: error })
+	expect(consoleError).toHaveBeenCalledWith('repo-subscription-invoke-failed', {
+		topic: 'repo.pushed',
+		repoId: source.repo_id,
+		error: error.message,
+	})
+})
+
 test('processCloudflareArtifactsRepoEvent ignores, unmatched, and dispatches by entity_sources lookup', async () => {
 	const ignoredBodies = [
 		{
