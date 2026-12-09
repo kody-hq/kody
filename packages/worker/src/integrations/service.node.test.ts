@@ -958,16 +958,28 @@ test('switching a connection to a different OAuth app identity drops its refresh
 
 	await save(userId, google())
 	seedTokens('google')
-	// Same app identity (scope-only resave): the grant and its refresh token stay.
-	await save(userId, google({ scopes: ['openid', 'email', 'profile'] }))
-	expect(tokens('google')).toMatchObject({
-		refresh_token_encrypted: 'refresh-ciphertext',
-	})
+	// Same token endpoint and client: the refresh token stays.
+	for (const kept of [
+		google({ scopes: ['openid', 'email', 'profile'] }),
+		{ ...google(), flow: 'confidential' as const },
+		{
+			...google(),
+			authorization: {
+				...baseGoogleConfig.authorization,
+				authorizeUrl: 'https://accounts.example.com/authorize',
+			},
+		},
+	]) {
+		await save(userId, kept)
+		expect(tokens('google')).toMatchObject({
+			refresh_token_encrypted: 'refresh-ciphertext',
+		})
+	}
+	await save(userId, google())
 
 	for (const changed of [
 		google({ tokenUrl: 'https://auth.example.com/token' }),
 		google({ clientId: 'other-client-id' }),
-		{ ...google(), flow: 'confidential' as const },
 	]) {
 		seedTokens('google')
 		await save(userId, changed)

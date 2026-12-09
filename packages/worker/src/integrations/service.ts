@@ -453,6 +453,20 @@ export async function upsertIntegration(
 		name: config.name,
 	})
 	assertLocallyManagedIntegration(existing)
+	// Before the connection points at the new app: a refresh that reads the
+	// new token endpoint must never find the old provider's refresh token.
+	if (
+		existing &&
+		(existing.lane !== 'user' ||
+			existing.app.tokenUrl !== config.tokenUrl ||
+			existing.app.clientId !== config.clientId)
+	) {
+		await clearIntegrationRefreshToken({
+			db: input.env.APP_DB,
+			userId: input.userId,
+			name: config.name,
+		})
+	}
 
 	const { appSlug } = await resolveOrCreateOauthApp({
 		db: input.env.APP_DB,
@@ -486,27 +500,6 @@ export async function upsertIntegration(
 			updated_at: now,
 		},
 	})
-	if (
-		existing &&
-		(existing.lane !== 'user' ||
-			oauthAppIdentityChanged(
-				existing.app,
-				buildOauthAppRow({
-					userId: input.userId,
-					slug: appSlug,
-					config: oauthAppWriteConfigFromIntegration(config),
-					label: null,
-					createdAt: '',
-					updatedAt: '',
-				}),
-			))
-	) {
-		await clearIntegrationRefreshToken({
-			db: input.env.APP_DB,
-			userId: input.userId,
-			name: config.name,
-		})
-	}
 	if (!existing) {
 		if (input.audit?.actorUserId) {
 			recordRecapEvent(input.env, {
@@ -689,6 +682,16 @@ export async function upsertPlatformIntegration(input: {
 		name,
 	})
 	assertLocallyManagedIntegration(existing)
+	if (
+		existing &&
+		(existing.lane !== 'platform' || existing.app.slug !== app.slug)
+	) {
+		await clearIntegrationRefreshToken({
+			db: input.env.APP_DB,
+			userId: input.userId,
+			name,
+		})
+	}
 	const now = new Date().toISOString()
 	await upsertIntegrationConnection({
 		db: input.env.APP_DB,
@@ -713,16 +716,6 @@ export async function upsertPlatformIntegration(input: {
 			updated_at: now,
 		},
 	})
-	if (
-		existing &&
-		(existing.lane !== 'platform' || existing.app.slug !== app.slug)
-	) {
-		await clearIntegrationRefreshToken({
-			db: input.env.APP_DB,
-			userId: input.userId,
-			name,
-		})
-	}
 	if (!existing) {
 		if (input.audit?.actorUserId) {
 			recordRecapEvent(input.env, {
