@@ -1460,7 +1460,7 @@ async function resolveWorkflowPayload(input: {
 		ref: packageIdOrKodyId,
 	})
 	if (!savedPackage) {
-		throw new Error(
+		throw new McpCallerError(
 			`Package "${packageIdOrKodyId}" was not found or is not owned by the current user.`,
 		)
 	}

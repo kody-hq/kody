@@ -1,3 +1,4 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { reportedCallerModulesForArtifact } from '#worker/package-runtime/module-graph-artifacts.ts'
 import { servingCommitForSource } from '#worker/repo/serving-commit.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
@@ -495,7 +496,7 @@ export async function runSavedPackageModuleOnce(
 							messageId,
 						})
 						if (!loaded) {
-							throw new Error(`Email message not found: ${messageId}`)
+							throw new McpCallerError(`Email message not found: ${messageId}`)
 						}
 						return {
 							id: loaded.message.id,
@@ -549,7 +550,9 @@ export async function runSavedPackageModuleOnce(
 							attachmentId,
 						})
 						if (!attachment) {
-							throw new Error(`Email attachment not found: ${attachmentId}`)
+							throw new McpCallerError(
+								`Email attachment not found: ${attachmentId}`,
+							)
 						}
 						const message = await getInternalEmailMessageById({
 							env: input.env,
@@ -557,6 +560,7 @@ export async function runSavedPackageModuleOnce(
 							messageId: attachment.messageId,
 						})
 						if (!message) {
+							// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the id comes from a stored row, not from the caller
 							throw new Error(
 								`Email message not found for attachment: ${attachment.messageId}`,
 							)

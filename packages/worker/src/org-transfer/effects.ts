@@ -62,6 +62,8 @@ export function defaultOrgTransferEffects(input: {
 							maxPackages: details.transfer === 'packages' ? 16 : undefined,
 							subscriptionRepoints: (details as Partial<PackageTransferDetails>)
 								.subscription_repoints,
+							dependencyRewrites: (details as Partial<PackageTransferDetails>)
+								.dependency_rewrites,
 							mappingsMoved:
 								(details as Partial<PackageTransferDetails>).credential_transfer
 									?.mappings_moved ?? [],
@@ -90,6 +92,7 @@ export function defaultOrgTransferEffects(input: {
 				{ label: 'community_assets.get', timeoutMs: outboundTimeoutMs.r2 },
 				() => env.COMMUNITY_ASSETS.get(copy.fromKey),
 			)
+			// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- internal maintenance path with no caller to blame
 			if (!object) throw new Error(`Logo ${copy.fromKey} was not found.`)
 			await withDeadline(
 				{ label: 'community_assets.put', timeoutMs: outboundTimeoutMs.r2 },

@@ -213,6 +213,7 @@ export async function writePackageCodemodBranch(input: {
 	}
 	const source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
 	if (!source || source.entity_kind !== 'package') {
+		// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- internal maintenance path with no caller to blame
 		throw new Error('Package source was not found for codemod branch writing.')
 	}
 	if (source.user_id !== input.userId) {
@@ -446,6 +447,7 @@ export async function writeIndependentPackageDraft(input: {
 		input.env,
 		input.sourceRepoId,
 	)
+	// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- internal maintenance path with no caller to blame
 	if (!source) throw new Error('The published source repo was not found.')
 	const [info, token] = await Promise.all([
 		withDeadline(
@@ -528,6 +530,7 @@ export async function writePackageHistoryRepairBranch(input: {
 	}
 	const source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
 	if (!source || source.entity_kind !== 'package') {
+		// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- internal maintenance path with no caller to blame
 		throw new Error('Package source was not found for history repair.')
 	}
 	if (source.user_id !== input.userId) {
@@ -633,6 +636,7 @@ export async function fastForwardPackageCodemodBranch(input: {
 }): Promise<'fast_forwarded' | 'main_moved'> {
 	const source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
 	if (!source || source.entity_kind !== 'package') {
+		// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- internal maintenance path with no caller to blame
 		throw new Error('Package source was not found for codemod branch publish.')
 	}
 	if (source.user_id !== input.userId) {

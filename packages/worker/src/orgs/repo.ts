@@ -239,11 +239,28 @@ export type ListedOrganization = {
 	avatarKey: string | null
 }
 
+function personGrantOrgIdsSql(personId: string) {
+	const now = new Date().toISOString()
+	return {
+		sql: `SELECT g.org_id FROM grants g
+		      WHERE g.subject_type = 'user' AND g.subject_id = ?
+		        AND g.deleted_at IS NULL AND (g.expires_at IS NULL OR g.expires_at > ?)
+		      UNION
+		      SELECT g.org_id FROM team_members tm
+		      CROSS JOIN teams t ON t.id = tm.team_id AND t.deleted_at IS NULL
+		      CROSS JOIN grants g
+		        ON g.subject_type = 'team' AND g.subject_id = t.id AND g.org_id = t.org_id
+		      WHERE tm.user_id = ? AND tm.deleted_at IS NULL
+		        AND g.deleted_at IS NULL AND (g.expires_at IS NULL OR g.expires_at > ?)`,
+		binds: [personId, now, personId, now],
+	}
+}
+
 export async function listOrganizationsForPerson(
 	db: D1Database,
 	personId: string,
 ): Promise<Array<ListedOrganization>> {
-	const now = new Date().toISOString()
+	const grantOrgIds = personGrantOrgIdsSql(personId)
 	const membershipStatement = db
 		.prepare(
 			`SELECT o.slug AS slug,
@@ -266,44 +283,18 @@ export async function listOrganizationsForPerson(
 		.bind(personId, personId, personId)
 	const grantStatement = db
 		.prepare(
-			`SELECT DISTINCT o.slug AS slug, o.display_name AS display_name,
+			`SELECT o.slug AS slug, o.display_name AS display_name,
 			        o.avatar_key AS avatar_key
-			 FROM grants g
-			 INNER JOIN orgs o ON o.id = g.org_id
-			 WHERE g.deleted_at IS NULL
-			   AND (g.expires_at IS NULL OR g.expires_at > ?)
-			   AND g.subject_type = 'user'
-			   AND g.subject_id = ?${andActiveOrgSql('o')}
-			   AND NOT EXISTS (
-			     SELECT 1 FROM org_memberships m
-			     WHERE m.org_id = o.id
-			       AND m.user_id = ?
-			       AND m.deleted_at IS NULL
-			   )
-			 UNION
-			 SELECT DISTINCT o.slug AS slug, o.display_name AS display_name,
-			        o.avatar_key AS avatar_key
-			 FROM team_members tm
-			 INNER JOIN teams t
-			   ON t.id = tm.team_id
-			  AND t.deleted_at IS NULL
-			 INNER JOIN grants g
-			   ON g.subject_type = 'team'
-			  AND g.subject_id = t.id
-			  AND g.org_id = t.org_id
-			  AND g.deleted_at IS NULL
-			  AND (g.expires_at IS NULL OR g.expires_at > ?)
-			 INNER JOIN orgs o ON o.id = t.org_id
-			 WHERE tm.user_id = ?
-			   AND tm.deleted_at IS NULL${andActiveOrgSql('o')}
-			   AND NOT EXISTS (
+			 FROM (${grantOrgIds.sql}) c
+			 CROSS JOIN orgs o ON o.id = c.org_id${andActiveOrgSql('o')}
+			 WHERE NOT EXISTS (
 			     SELECT 1 FROM org_memberships m
 			     WHERE m.org_id = o.id
 			       AND m.user_id = ?
 			       AND m.deleted_at IS NULL
 			   )`,
 		)
-		.bind(now, personId, personId, now, personId, personId)
+		.bind(...grantOrgIds.binds, personId)
 	const [memberships, grants] = (await db.batch([
 		membershipStatement,
 		grantStatement,
@@ -595,23 +586,26 @@ export async function listOrgsForPerson(
 	db: D1Database,
 	personId: string,
 ): Promise<Array<PersonOrg>> {
-	const liveGrant = liveGrantForPersonSql('o.id', personId)
+	const grantOrgIds = personGrantOrgIdsSql(personId)
 	const rows = await db
 		.prepare(
-			`SELECT o.id, o.slug, o.display_name, o.avatar_key, o.plan, o.entitlement_ladder,
+			`WITH candidate_orgs AS (
+			   SELECT org_id FROM org_memberships
+			   WHERE user_id = ? AND deleted_at IS NULL
+			   UNION
+			   ${grantOrgIds.sql}
+			 )
+			 SELECT o.id, o.slug, o.display_name, o.avatar_key, o.plan, o.entitlement_ladder,
 			        m.role AS role
-			 FROM orgs o
+			 FROM candidate_orgs c
+			 CROSS JOIN orgs o ON o.id = c.org_id${andActiveOrgSql('o')}
 			 LEFT JOIN org_memberships m
 			   ON m.org_id = o.id
 			  AND m.user_id = ?
 			  AND m.deleted_at IS NULL
-			 WHERE (
-			     m.user_id IS NOT NULL
-			     OR EXISTS (${liveGrant.sql})
-			   )${andActiveOrgSql('o')}
 			 ORDER BY o.slug ASC, o.id ASC`,
 		)
-		.bind(personId, ...liveGrant.binds)
+		.bind(personId, ...grantOrgIds.binds, personId)
 		.all<OrgRecord & { role: OrgRole | null }>()
 	return (rows.results ?? []).map((row) => ({
 		...row,

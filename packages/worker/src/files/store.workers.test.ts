@@ -1,3 +1,4 @@
+import { isMcpCallerError } from '#mcp/caller-error.ts'
 import {
 	env,
 	runInDurableObject,
@@ -87,6 +88,15 @@ test('immutable revisions survive retries and conflicting concurrent writes', as
 		{ ...input, content: 'Different' },
 		'different content',
 	)
+})
+
+test('an unknown file id stays a caller error across the store RPC', async () => {
+	const { store, ownerId } = workspace()
+	const missing = await store
+		.setPublicLink(ownerId, crypto.randomUUID(), null)
+		.catch((error: unknown) => error)
+	expect(isMcpCallerError(missing)).toBe(true)
+	expect((missing as Error).message).toBe('File not found.')
 })
 
 test('quota includes history and reads remain available when writes are disabled', async () => {

@@ -1,3 +1,4 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { allStorageRows } from './storage-pages.ts'
 import type {
 	FileNotification,
@@ -50,7 +51,7 @@ export class CommentLedger {
 	async listComments(threadId: string, cursor?: string) {
 		await this.ensureIndexes()
 		if (!(await this.storage.get(`thread:${threadId}`)))
-			throw new Error('Discussion not found.')
+			throw new McpCallerError('Discussion not found.')
 		const prefix = `comment-order:${threadId}:`
 		if (cursor && !cursor.startsWith(prefix))
 			throw new Error('Invalid discussion cursor.')
@@ -288,7 +289,7 @@ export class CommentLedger {
 				c.kind === 'read'
 			) {
 				const thread = await tx.get<FileThread>(`thread:${c.threadId}`)
-				if (!thread) throw new Error('Discussion not found.')
+				if (!thread) throw new McpCallerError('Discussion not found.')
 				if (c.kind === 'reply') {
 					if (await tx.get(`comment-index:${c.commentId}`))
 						throw new Error('Comment already exists.')
@@ -355,7 +356,7 @@ export class CommentLedger {
 				const comment = threadId
 					? await tx.get<FileComment>(`comment:${threadId}:${c.commentId}`)
 					: undefined
-				if (!comment) throw new Error('Comment not found.')
+				if (!comment) throw new McpCallerError('Comment not found.')
 				if (comment.deletedAt) throw new Error('Comment was removed.')
 				if (
 					comment.author.id !== actor.id &&

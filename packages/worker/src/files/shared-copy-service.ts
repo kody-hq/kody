@@ -2,6 +2,7 @@ import {
 	readWorkspacePresentation,
 	workspacePresentationMediaType,
 } from '#universal/workspace-presentation.ts'
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { fileCollaborationEnabled } from './feature.ts'
 import { z } from 'zod'
 import { fileIdSchema } from '#universal/files.ts'
@@ -167,7 +168,7 @@ export async function copySharedItem(
 	)
 		throw new Error('This copy session expired. Start a new copy.')
 	const entry = plan.entries[data.index]
-	if (!entry) throw new Error('Copy item not found.')
+	if (!entry) throw new McpCallerError('Copy item not found.')
 	// Recheck revocation, current ancestry and restrictions before every item, even on retry.
 	const visible = await resolvePublicFileScope(
 		ctx.env,

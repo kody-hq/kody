@@ -1454,6 +1454,7 @@ function CollaborationView({
 									draftAnchor={composing ? anchor : undefined}
 									onSelectThread={selectThread}
 									onChange={
+										state.ready &&
 										access?.write &&
 										!['forbidden', 'error'].includes(state.status)
 											? setContent

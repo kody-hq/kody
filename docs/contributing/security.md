@@ -212,10 +212,11 @@ and the rest).
   plus-tag or substring matcher: `alice+kody@inbox…` is mail for `alice`.
 - A claim fails when the lowercase-trimmed name equals a reserved token, or its
   hyphen/underscore-stripped form does (`f-aq` matches `faq`). Substring
-  blocking applies only to KV tokens and brand/system roots (`kody`, `kent`,
-  permanent system-email locals, `kody`-prefixed built-ins) of length ≥4, so
-  `assistant` passes even if KV adds `ass`; `user`, `test`, `help` are
-  exact-only. Underscores are stripped for matching only.
+  blocking applies only to built-in brand/system roots (`kody`, `kent`,
+  permanent system-email locals, `kody`-prefixed built-ins) of length ≥4.
+  Operator-added terms and built-ins such as `user`, `test`, and `help` match
+  only by exact token or compact equality. Underscores are stripped for matching
+  only.
 - Error: `This username is reserved.` Existing holders keep colliding names;
   `adminReservedUsernameList` `conflicts` lists them. Resolve conflicts before
   expanding the built-in list (not a mandatory post-expansion run). Operators

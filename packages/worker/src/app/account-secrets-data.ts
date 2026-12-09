@@ -1,3 +1,4 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
@@ -411,7 +412,7 @@ async function resolveSecretApprovalView(input: {
 	})
 	if (approval.kind === 'package_bulk') {
 		if (!input.savedPackageIds.has(approval.packageId)) {
-			throw new Error('Package not found for approval.')
+			throw new McpCallerError('Package not found for approval.')
 		}
 		const secrets = await listSecrets({
 			env: input.env,
@@ -505,13 +506,13 @@ async function resolveSecretApprovalView(input: {
 		(item) => item.name === approval.name && item.scope === approval.scope,
 	)
 	if (!secret) {
-		throw new Error(secretNotFound)
+		throw new McpCallerError(secretNotFound)
 	}
 	if (
 		approval.kind === 'package' &&
 		!input.savedPackageIds.has(approval.packageId)
 	) {
-		throw new Error('Package not found for approval.')
+		throw new McpCallerError('Package not found for approval.')
 	}
 	return {
 		name: approval.name,

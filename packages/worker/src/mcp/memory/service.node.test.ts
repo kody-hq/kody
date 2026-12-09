@@ -1,5 +1,7 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import { McpCallerError } from '#mcp/caller-error.ts'
+import { toApiError } from '#worker/open-api/errors.ts'
 import {
 	CAPABILITY_EMBEDDING_DIMENSIONS,
 	deterministicEmbedding,
@@ -504,19 +506,23 @@ test('memory search returns mutable user-owned ids and upsert rejects unknown id
 	expect(deleted?.id).toBe(match.id)
 	expect(deleted?.status).toBe('deleted')
 
-	await expect(
-		upsertMemory({
-			...base,
-			memoryId: 'transcribed-memory-id',
-			subject: 'Preferred editor theme',
-			summary: 'User prefers a dark theme in editors.',
-			category: 'preference',
-			verificationReference: 'verify-6',
-			audit: null,
-		}),
-	).rejects.toThrow(
-		'Memory "transcribed-memory-id" was not found in mutable memory storage for this signed-in user.',
-	)
+	const missing = await upsertMemory({
+		...base,
+		memoryId: 'transcribed-memory-id',
+		subject: 'Preferred editor theme',
+		summary: 'User prefers a dark theme in editors.',
+		category: 'preference',
+		verificationReference: 'verify-6',
+		audit: null,
+	}).catch((error: unknown) => error)
+	expect(missing).toBeInstanceOf(McpCallerError)
+	expect(toApiError(missing)).toMatchObject({
+		status: 404,
+		code: 'not_found',
+		message: expect.stringContaining(
+			'Memory "transcribed-memory-id" was not found in mutable memory storage for this signed-in user.',
+		),
+	})
 })
 
 test('memory search with a granted scope ranks only granted memories', async () => {

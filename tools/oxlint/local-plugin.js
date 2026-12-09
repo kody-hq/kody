@@ -477,6 +477,74 @@ const noNonRetryableErrorNameRule = {
 	},
 }
 
+const NOT_FOUND_PATTERN = /\bnot found\b/i
+const NOT_FOUND_NAME_PATTERN = /NotFound/
+
+function readStaticText(node) {
+	if (!node) return ''
+	if (node.type === 'Literal' && typeof node.value === 'string') {
+		return node.value
+	}
+	if (node.type === 'TemplateLiteral') {
+		return node.quasis.map((quasi) => quasi.value.cooked ?? '').join(' ')
+	}
+	if (node.type === 'BinaryExpression' && node.operator === '+') {
+		return `${readStaticText(node.left)} ${readStaticText(node.right)}`
+	}
+	return ''
+}
+
+function readReferenceName(node) {
+	if (!node) return null
+	if (node.type === 'Identifier') return node.name
+	if (node.type === 'CallExpression') return readReferenceName(node.callee)
+	if (
+		node.type === 'MemberExpression' &&
+		!node.computed &&
+		node.property.type === 'Identifier'
+	) {
+		return node.property.name
+	}
+	return null
+}
+
+/**
+ * A plain Error is a server failure: the Open API maps it to a 500 and the MCP
+ * reporter sends it to Sentry. An id the caller sent that does not resolve is
+ * the caller's to fix, so it must be an McpCallerError (404 not_found).
+ */
+const noBareNotFoundErrorRule = {
+	meta: {
+		type: 'problem',
+		docs: {
+			description:
+				'Forbid a plain Error whose message says something was not found.',
+		},
+		schema: [],
+		messages: {
+			bareNotFound:
+				'A plain Error that says something was not found becomes HTTP 500 and a Sentry issue. When an id the caller sent did not resolve, throw McpCallerError (404 not_found). For a server-side invariant, disable this line with the reason after --.',
+		},
+	},
+	createOnce(context) {
+		function check(node) {
+			if (node.callee.type !== 'Identifier' || node.callee.name !== 'Error') {
+				return
+			}
+			const message = node.arguments[0]
+			if (!message) return
+			const name = readReferenceName(message)
+			if (
+				NOT_FOUND_PATTERN.test(readStaticText(message)) ||
+				(name !== null && NOT_FOUND_NAME_PATTERN.test(name))
+			) {
+				context.report({ node, messageId: 'bareNotFound' })
+			}
+		}
+		return { NewExpression: check, CallExpression: check }
+	},
+}
+
 const USER_METER_BUDGET_CHECK_ALLOWED_FILES = [
 	'packages/worker/src/entitlements/user-meter-client.ts',
 	'packages/worker/src/entitlements/user-meter-client.node.test.ts',
@@ -1756,6 +1824,7 @@ const plugin = {
 		'no-inline-type-only-import': noInlineTypeOnlyImportRule,
 		'no-literal-frame-src': noLiteralFrameSrcRule,
 		'no-nonretryable-error-name': noNonRetryableErrorNameRule,
+		'no-bare-not-found-error': noBareNotFoundErrorRule,
 		'no-oversized-guide-section': noOversizedGuideSectionRule,
 		'no-raw-button-style': noRawButtonStyleRule,
 		'prefer-shared-button': preferSharedButtonRule,

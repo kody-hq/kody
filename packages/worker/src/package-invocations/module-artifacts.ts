@@ -617,7 +617,7 @@ export function resolvePackageModuleResolution(input: {
 			const topic = normalizePackageSubscriptionTopic(input.selector.topic)
 			const handler = input.manifest.kody.subscriptions?.[topic]?.handler
 			if (!handler) {
-				throw new Error(
+				throw new McpCallerError(
 					buildPackageSubscriptionNotFoundMessage({
 						kodyId: input.manifest.kody.id,
 						topic,

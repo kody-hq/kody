@@ -494,12 +494,3 @@ export function isRepoSessionSourceBranchMismatchMessage(message: string) {
 		message.startsWith('Source "') && message.includes('" is published from "')
 	)
 }
-
-/**
- * Stable phrase from RepoSession DO `restoreFiles` when a requested path does
- * not exist at the restore commit (agents guess paths or restore files they
- * just created). Caller-correctable, so it stays out of Sentry.
- */
-export function isRepoRestorePathNotFoundMessage(message: string) {
-	return message.startsWith('Path "') && message.includes('" was not found at ')
-}

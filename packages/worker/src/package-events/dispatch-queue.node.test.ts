@@ -4,6 +4,7 @@ import {
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import { InvocationReclaimDeferred } from '#worker/package-invocations/queue-deferral.ts'
 import { consoleError } from '#worker/test-support/console-spies.ts'
 import { sessionRequestLineage } from '#worker/test-support/request-context.ts'
 import { parsePackageEventsDispatchQueueMessage } from './dispatch-queue-producer.ts'
@@ -85,6 +86,42 @@ function createBatch(messages: Array<ReturnType<typeof createQueueMessage>>) {
 	} as unknown as MessageBatch<unknown>
 }
 
+test('package events defer a busy subscription without logging a failure', async () => {
+	const message = createQueueMessage('queue-busy', createMessageBody())
+	const send =
+		vi.fn<(body: unknown, options: QueueSendOptions) => Promise<void>>()
+	const env = { PACKAGE_EVENTS_DISPATCH_QUEUE: { send } } as unknown as Env
+	const ctx = { waitUntil: vi.fn() } as unknown as ExecutionContext
+	mocks.deliverPackageEvent.mockRejectedValueOnce(
+		new InvocationReclaimDeferred(Date.now() + 90_500),
+	)
+	await handlePackageEventsDispatchQueue(createBatch([message]), env, ctx)
+	expect(send).toHaveBeenCalledExactlyOnceWith(
+		{
+			kind: 'package-invocation-continuation',
+			hops: 1,
+			body: message.body,
+		},
+		{ delaySeconds: 91 },
+	)
+	expect(message.retry).not.toHaveBeenCalled()
+	expect(message.ack).toHaveBeenCalledOnce()
+	expect(consoleError).not.toHaveBeenCalled()
+	expect(mocks.releasePackageEventSlot).toHaveBeenCalledWith(
+		expect.objectContaining({ id: message.id }),
+	)
+	const continuation = createQueueMessage(
+		'queue-continuation',
+		send.mock.calls[0]?.[0],
+	)
+	mocks.deliverPackageEvent.mockResolvedValueOnce({ failed: 0 })
+	await handlePackageEventsDispatchQueue(createBatch([continuation]), env, ctx)
+	expect(mocks.deliverPackageEvent).toHaveBeenLastCalledWith(
+		expect.objectContaining({ subscriptionOnly: true }),
+	)
+	expect(continuation.ack).toHaveBeenCalledOnce()
+})
+
 test('package events queue delivers valid messages and acks invalid ones', async () => {
 	consoleError.mockImplementation(() => {})
 	const valid = createQueueMessage('queue-valid', createMessageBody())
@@ -117,6 +154,8 @@ test('package events queue delivers valid messages and acks invalid ones', async
 		env: expect.anything(),
 		baseUrl: 'https://kody.dev',
 		message: createMessageBody(),
+		deferInProgressInvocations: true,
+		subscriptionOnly: false,
 		waitUntil: expect.any(Function),
 	})
 	for (const message of [valid, invalid, handlerFailure]) {

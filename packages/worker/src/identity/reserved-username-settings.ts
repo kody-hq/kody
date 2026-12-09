@@ -274,7 +274,6 @@ const conflictQueryPageSize = 200
 export async function findReservedUsernameConflicts(
 	db: D1Database,
 	effectiveUsernames: ReadonlySet<string>,
-	added?: Iterable<string>,
 ) {
 	const conflicts: Array<ReservedUsernameConflict> = []
 	let offset = 0
@@ -292,9 +291,7 @@ export async function findReservedUsernameConflicts(
 		const rows = result.results ?? []
 		for (const row of rows) {
 			if (
-				!usernameCollidesWithReservedNames(row.username, effectiveUsernames, {
-					added,
-				})
+				!usernameCollidesWithReservedNames(row.username, effectiveUsernames)
 			) {
 				continue
 			}
@@ -314,11 +311,7 @@ export async function loadReservedUsernameAdminSnapshot(env: Env) {
 	// username-validation memo can be stale for its TTL after another request.
 	const record = await loadReservedUsernameRecordUncached(env)
 	const effective = computeEffectiveReservedUsernames(record)
-	const conflicts = await findReservedUsernameConflicts(
-		env.APP_DB,
-		effective,
-		record.added,
-	)
+	const conflicts = await findReservedUsernameConflicts(env.APP_DB, effective)
 	return {
 		builtIn: [...builtInReservedUsernameList],
 		added: record.added,

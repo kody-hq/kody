@@ -141,6 +141,7 @@ function buildMainGeneratedConfig(envName: string) {
 			producers: [
 				...producers(
 					envName === 'production' ? 'kody' : 'kody-pr-7',
+					'ARTIFACTS_REPO_EVENTS_QUEUE',
 					'PLATFORM_FEEDBACK_DISPATCH_QUEUE',
 					'COMMUNITY_ACTIVITY_DISPATCH_QUEUE',
 					'COMMUNITY_LISTING_PUBLISHED_DISPATCH_QUEUE',
@@ -272,6 +273,7 @@ test('generate rewrites worker names, copies resource ids, and writes a bootstra
 		{ binding: 'MCP_SEARCH_EVENTS', dataset: 'kody_mcp_search_events_pr' },
 	])
 	expect(previewEnv?.queues?.producers?.map((entry) => entry.binding)).toEqual([
+		'ARTIFACTS_REPO_EVENTS_QUEUE',
 		'PLATFORM_FEEDBACK_DISPATCH_QUEUE',
 		'COMMUNITY_ACTIVITY_DISPATCH_QUEUE',
 		'COMMUNITY_LISTING_PUBLISHED_DISPATCH_QUEUE',

@@ -1,3 +1,4 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { assertProfileCanPublishImports } from '#worker/profiles/publish-imports.ts'
 import { PackageAppProfileGrantsMissingError } from '#worker/package-runtime/package-app-profile.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
@@ -480,7 +481,7 @@ export async function publishFromExternalRef(input: {
 }): Promise<RepoExternalPublishResult> {
 	const source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
 	if (!source || source.user_id !== input.userId) {
-		throw new Error('Repo source was not found for this user.')
+		throw new McpCallerError('Repo source was not found for this user.')
 	}
 	if (source.entity_kind === 'repo') {
 		throw new Error(

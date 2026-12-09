@@ -1,3 +1,4 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { toHex } from '@kody-internal/shared/hex.ts'
 import { routes } from '#universal/routes.ts'
 import {
@@ -100,7 +101,7 @@ export async function setUserOauthAppLogo(input: {
 		slug: input.slug,
 	})
 	if (!app) {
-		throw new Error(`OAuth app "${input.slug}" was not found.`)
+		throw new McpCallerError(`OAuth app "${input.slug}" was not found.`)
 	}
 	// Favicon fill is async; a user upload that lands while we are fetching
 	// must win. Re-read happens here so the write itself is the guard.

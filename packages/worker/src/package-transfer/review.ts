@@ -5,6 +5,7 @@ import { summarizeTransferEnablement } from '#worker/org-transfer/report.ts'
 import type { OrgTransferSnapshot } from '#worker/org-transfer/snapshot.ts'
 import type { PackageCredentialUse } from './credential-use.ts'
 import type { CredentialTransferDetails } from './credentials.ts'
+import type { VerifiedDependencyRewrite } from './dependency-rewrites.ts'
 import type { VerifiedSubscriptionRepoint } from './subscription-repoints.ts'
 
 export type PackageOwnerRedirectRow = {
@@ -73,6 +74,7 @@ export type PackageTransferDetails = {
 	credential_use?: Array<PackageCredentialUse>
 	/** Set when the batch also moves credentials. */
 	credential_transfer?: CredentialTransferDetails
+	dependency_rewrites?: ReadonlyArray<VerifiedDependencyRewrite>
 	subscription_repoints?: ReadonlyArray<VerifiedSubscriptionRepoint>
 }
 

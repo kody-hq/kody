@@ -868,7 +868,7 @@ export async function sendOutboundEmail(
 					? mailboxMessageToEmailMessageRecord(originalRecord, input.userId)
 					: null
 				if (!original) {
-					throw new Error(
+					throw new McpCallerError(
 						`Cannot reply because original message ${input.inReplyToHeader} was not found.`,
 					)
 				}
@@ -971,7 +971,9 @@ export async function sendOutboundEmail(
 					)
 				: null
 			if (existingThreadId && !existingThread) {
-				throw new Error(`Email thread was not found: ${existingThreadId}`)
+				throw new McpCallerError(
+					`Email thread was not found: ${existingThreadId}`,
+				)
 			}
 			thread = existingThread
 				? {

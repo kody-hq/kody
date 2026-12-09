@@ -2935,8 +2935,13 @@ test('a live audience follows muted media and sees only the data it can read', a
 				.getByRole('button', { name: 'Details & permissions', exact: true })
 				.click()
 			const dialog = page.getByRole('dialog')
-			await dialog.getByLabel('Collaborator email').fill(viewer.email)
-			await dialog.getByRole('button', { name: 'Create invite' }).click()
+			await dialog
+				.getByRole('combobox', { name: 'Add people', exact: true })
+				.fill(viewer.email)
+			await page
+				.getByRole('option', { name: `Invite ${viewer.email}`, exact: true })
+				.click()
+			await dialog.getByRole('button', { name: 'Share', exact: true }).click()
 			const url = await dialog.getByLabel('Invitation link').inputValue()
 			await dialog.getByRole('button', { name: 'Done', exact: true }).click()
 			await acceptance.goto(url)
@@ -10726,8 +10731,13 @@ test('a synced Page block follows its source without exposing sibling blocks', a
 		.getByRole('button', { name: 'Details & permissions', exact: true })
 		.click()
 	const permissions = page.getByRole('dialog')
-	await permissions.getByLabel('Collaborator email').fill(guest.email)
-	await permissions.getByRole('button', { name: 'Create invite' }).click()
+	await permissions
+		.getByRole('combobox', { name: 'Add people', exact: true })
+		.fill(guest.email)
+	await page
+		.getByRole('option', { name: `Invite ${guest.email}`, exact: true })
+		.click()
+	await permissions.getByRole('button', { name: 'Share', exact: true }).click()
 	const invite = await permissions.getByLabel('Invitation link').inputValue()
 	await permissions.getByRole('button', { name: 'Done', exact: true }).click()
 	const guestContext = await browser.newContext({ baseURL })
@@ -11053,6 +11063,7 @@ test('imports Markdown as an editable Page', async ({
 		'href',
 		'#block-' + (await heading.getAttribute('data-page-block-id')),
 	)
+	await expect(editor).toBeEditable()
 	await heading.locator('.block-text').click()
 	await page.keyboard.press('End')
 	await page.keyboard.insertText(' for the copy')

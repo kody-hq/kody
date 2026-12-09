@@ -10,6 +10,11 @@ import { runWithRequestContext } from '#worker/request-context.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import { fakeReplicatedD1 } from '#worker/test-support/replicated-d1.ts'
 import type { PackageMergeRequestResult } from '#worker/repo/package-merge-result.ts'
+import { isMcpCallerError } from '#mcp/caller-error.ts'
+import type * as Authorize from '#worker/authorization/authorize.ts'
+import { AuthorizationError } from '#worker/authorization/authorize.ts'
+import { AuthorizationUnavailableError } from '#worker/authorization/authorization-unavailable.ts'
+import { toApiError } from '#worker/open-api/errors.ts'
 
 const mockModule = vi.hoisted(() => {
 	const noticePromises: Array<Promise<unknown>> = []
@@ -153,7 +158,8 @@ vi.mock('#worker/mcp-auth-user-context.ts', () => ({
 	buildMcpUserContextFromGrantProps: (...args: Array<unknown>) =>
 		callMock(mockModule.buildMcpUserContextFromGrantProps, args),
 }))
-vi.mock('#worker/authorization/authorize.ts', () => ({
+vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof Authorize>()),
 	authorize: (...args: Array<unknown>) => callMock(mockModule.authorize, args),
 	packageResource: (...args: Array<unknown>) =>
 		callMock(mockModule.packageResource, args),
@@ -239,6 +245,7 @@ vi.mock('#worker/orgs/owner-emails.ts', () => ({
 }))
 
 const {
+	isPackageMergeRequestNotFound,
 	getPackageMergeRequestForPackage,
 	listPackageMergeRequestsForPackage,
 	mergePackageMergeRequest,
@@ -246,6 +253,15 @@ const {
 	rejectPackageMergeRequest,
 	updatePackageMergeRequest,
 } = await import('./package-merge-requests.ts')
+
+const denied = () =>
+	new AuthorizationError({
+		code: 'missing_permission',
+		permission: 'package:read',
+		orgId: null,
+		resource: null,
+		message: 'denied',
+	})
 
 function testEnv(codemodHead = 'head-1') {
 	const APP_DB = {
@@ -319,7 +335,7 @@ beforeEach(() => {
 test('opening a request requires package:write while merging requires package:publish', async () => {
 	const env = testEnv()
 	mockModule.authorize.mockImplementation(async (_ctx, permission) => {
-		if (permission === 'package:write') throw new Error('denied')
+		if (permission === 'package:write') throw denied()
 	})
 	await expect(
 		openPackageMergeRequest({
@@ -333,7 +349,7 @@ test('opening a request requires package:write while merging requires package:pu
 	).rejects.toMatchObject({ code: 'permission_denied' })
 
 	mockModule.authorize.mockImplementation(async (_ctx, permission) => {
-		if (permission === 'package:publish') throw new Error('denied')
+		if (permission === 'package:publish') throw denied()
 	})
 	await expect(
 		mergePackageMergeRequest({
@@ -554,7 +570,7 @@ test('live request closes when its hidden merge ref is not the current main', as
 test('publishers may reject while an opener without publish may close their request', async () => {
 	const env = testEnv()
 	mockModule.authorize.mockImplementation(async (_ctx, permission) => {
-		if (permission === 'package:publish') throw new Error('denied')
+		if (permission === 'package:publish') throw denied()
 	})
 	await expect(
 		rejectPackageMergeRequest({
@@ -610,7 +626,7 @@ test('publishers may reject while an opener without publish may close their requ
 	expect(mockModule.resolvePackageMergeRequest).not.toHaveBeenCalled()
 	mockModule.resolvePackageMergeRequest.mockClear()
 	mockModule.deleteMergeRequestBranch.mockResolvedValue(undefined)
-	mockModule.authorize.mockRejectedValueOnce(new Error('denied'))
+	mockModule.authorize.mockRejectedValueOnce(denied())
 	await rejectPackageMergeRequest({
 		env,
 		ownerUserId: 'owner-1',
@@ -979,4 +995,99 @@ test('owner notice failures are captured and never fail opening a request', asyn
 		'package-merge-request-owner-email-failed',
 		expect.objectContaining({ requestId: 'mr-1' }),
 	)
+})
+
+test('an unknown merge request id is a 404 caller error', async () => {
+	mockModule.getPackageMergeRequest.mockResolvedValueOnce(null as never)
+	const missing = await getPackageMergeRequestForPackage({
+		env: testEnv(),
+		ownerUserId: 'owner-1',
+		packageId: 'package-1',
+		actorUserId: 'owner-1',
+		requestId: 'mr-missing',
+	}).catch((error: unknown) => error)
+	expect(isMcpCallerError(missing)).toBe(true)
+	expect(isPackageMergeRequestNotFound(missing)).toBe(true)
+	expect(toApiError(missing)).toMatchObject({
+		status: 404,
+		code: 'not_found',
+		message: 'Merge request not found.',
+	})
+})
+
+test('listing merge requests answers the same 404 for a missing package and one the caller cannot read', async () => {
+	const list = () =>
+		listPackageMergeRequestsForPackage({
+			env: testEnv(),
+			ownerUserId: 'owner-1',
+			packageId: 'package-1',
+			actorUserId: 'outsider-1',
+		}).catch((error: unknown) => error)
+	mockModule.getSavedPackageById.mockResolvedValueOnce(null as never)
+	const missing = await list()
+	mockModule.loadOrgBindingForOrg.mockResolvedValueOnce(null as never)
+	const notMember = await list()
+	mockModule.authorize.mockRejectedValueOnce(denied())
+	const unauthorized = await list()
+	for (const error of [missing, notMember, unauthorized]) {
+		expect(isPackageMergeRequestNotFound(error)).toBe(true)
+		expect(toApiError(error)).toEqual(toApiError(missing))
+		expect(toApiError(error)).toMatchObject({
+			status: 404,
+			code: 'not_found',
+			message: 'Package not found.',
+		})
+	}
+})
+
+test('editing an unknown merge request id is the same 404 as reading it', async () => {
+	mockModule.getPackageMergeRequest.mockResolvedValueOnce(null as never)
+	const missing = await updatePackageMergeRequest({
+		env: testEnv(),
+		ownerUserId: 'owner-1',
+		packageId: 'package-1',
+		actorUserId: 'owner-1',
+		requestId: 'mr-missing',
+		title: 'Edit',
+		description: '',
+	}).catch((error: unknown) => error)
+	expect(toApiError(missing)).toMatchObject({
+		status: 404,
+		code: 'not_found',
+		message: 'Merge request not found.',
+	})
+})
+
+test('rejecting before the access check does not tell an unknown id from a resolved one', async () => {
+	const reject = () =>
+		rejectPackageMergeRequest({
+			env: testEnv(),
+			ownerUserId: 'owner-1',
+			packageId: 'package-1',
+			actorUserId: 'outsider-1',
+			requestId: 'mr-1',
+		}).catch((error: unknown) => error)
+	mockModule.getPackageMergeRequest.mockResolvedValueOnce(null as never)
+	const unknown = await reject()
+	mockModule.getPackageMergeRequest.mockResolvedValueOnce({
+		...mockModule.request,
+		status: 'merged',
+	} as never)
+	const resolved = await reject()
+	expect(isMcpCallerError(unknown)).toBe(true)
+	expect(toApiError(unknown)).toEqual(toApiError(resolved))
+})
+
+test('an authorization outage while listing merge requests stays a server error', async () => {
+	mockModule.authorize.mockRejectedValueOnce(
+		new AuthorizationUnavailableError(),
+	)
+	await expect(
+		listPackageMergeRequestsForPackage({
+			env: testEnv(),
+			ownerUserId: 'owner-1',
+			packageId: 'package-1',
+			actorUserId: 'owner-1',
+		}),
+	).rejects.toBeInstanceOf(AuthorizationUnavailableError)
 })

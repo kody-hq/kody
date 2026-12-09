@@ -116,10 +116,10 @@ test('delivery updates fan out only through the stored message owner', async () 
 			eventTimestamp: '2026-07-17T20:00:00.000Z',
 		},
 	}
-	const dispatch = () =>
+	const dispatch = (storedMessage = message) =>
 		dispatchEmailDeliverySubscriptionEvents({
 			env,
-			message: message as never,
+			message: storedMessage as never,
 			providerEvent: providerEvent as never,
 		})
 
@@ -147,6 +147,15 @@ test('delivery updates fan out only through the stored message owner', async () 
 			}),
 		}),
 	)
+
+	const firstDispatch = mocks.invokePackageSubscription.mock.lastCall
+	subscribePackage('delivery-notifier', emailDeliveryUpdatedTopic)
+	await dispatch({
+		...message,
+		deliveryStatus: 'delivered',
+		deliveryStatusAt: '2026-07-17T20:01:00.000Z',
+	})
+	expect(mocks.invokePackageSubscription.mock.lastCall).toEqual(firstDispatch)
 
 	subscribePackage('delivery-notifier', emailDeliveryUpdatedTopic)
 	mocks.invokePackageSubscription.mockResolvedValueOnce({

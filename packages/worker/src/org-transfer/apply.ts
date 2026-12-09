@@ -535,7 +535,10 @@ export async function runOrgResourceTransfer(input: {
 		return notApplied({
 			mode: 'dry-run',
 			outcome: planned.refusals.some(
-				(refusal) => refusal.code === 'pinned_dependency_stays_in_source',
+				(refusal) =>
+					refusal.code === 'pinned_dependency_stays_in_source' ||
+					refusal.code === 'dependency_rewrite_invalid' ||
+					refusal.code === 'dependency_rewrite_target_unavailable',
 			)
 				? 'refused'
 				: 'planned',

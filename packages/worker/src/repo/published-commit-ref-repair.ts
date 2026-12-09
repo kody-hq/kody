@@ -146,6 +146,7 @@ export async function inspectRemote(input: {
 		input.source.repo_id,
 	)
 	if (!repo) {
+		// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- internal maintenance path with no caller to blame
 		throw new Error(`Artifact repo "${input.source.repo_id}" was not found.`)
 	}
 	const info = await withDeadline(

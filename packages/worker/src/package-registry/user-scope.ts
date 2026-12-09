@@ -45,6 +45,7 @@ export async function getPackageScopeByUserId(db: D1Database, userId: string) {
 		.bind(userId)
 		.first<{ slug?: unknown }>()
 	if (!org?.slug || typeof org.slug !== 'string' || !org.slug.trim()) {
+		// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the signed-in account resolved upstream, so a miss here is a server invariant
 		throw new Error(
 			'Cannot validate package scope because the signed-in user record was not found.',
 		)

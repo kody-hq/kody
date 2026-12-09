@@ -279,10 +279,14 @@ invalidate through their Query lifecycle even after unmount. Routes:
   platform failures also go to Sentry at **error** with MCP tags. Caller-fixable
   failures (`McpCallerError`, `failurePhase: 'parse_input'`, a `callerError`
   flag, sandbox user-code failures) stay log-only. New "not found / bad
-  argument" throws in `mcp/**` use `McpCallerError`. Auth denials are **not**
-  `McpCallerError`: `/mcp` rejects anonymous callers first, so a handler-level
-  denial is a defect; attack visibility is the audit log
-  ([security](../security.md)).
+  argument" throws use `McpCallerError`, which the Open API maps to 404 or 400
+  (409 `conflict` with `Retry-After` when it carries `retryAfterSeconds`, for
+  example a fork already in progress); `kody-custom/no-bare-not-found-error`
+  rejects a plain `Error` that says something was not found in deployed server
+  code. Every Worker keeps `enhanced_error_serialization` on so the error name
+  survives RPC. Auth denials are **not** `McpCallerError`: `/mcp` rejects
+  anonymous callers first, so a handler-level denial is a defect; attack
+  visibility is the audit log ([security](../security.md)).
 - **Search timing:** exclusive tiles (`rateLimitMs`, `usernameLookupMs`,
   `identityResolutionMs`, `loadAndRankMs`, `formattingMs`) plus `exclusiveMs` /
   `unaccountedMs` reconcile with `timing.durationMs`; overlapping detail (memory
