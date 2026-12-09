@@ -1136,11 +1136,6 @@ export async function handleWebhookIngressRequest(
 	}
 
 	try {
-		await retirePreviousWebhookUrlIfConfirmed({
-			env,
-			endpoint: liveEndpoint,
-			secretMatch,
-		})
 		const response = await withDeadline(
 			{
 				label: 'webhook.sync_invocation',
@@ -1216,8 +1211,13 @@ export async function handleWebhookIngressRequest(
 			)
 		}
 		// Sync: retire only after a successful invocation. A 409/502/timeout
-		// must leave previous_* so providers still retrying the old key keep
+		// must leave previous_* so senders still on the old URL or key keep
 		// working for the rest of the grace window.
+		await retirePreviousWebhookUrlIfConfirmed({
+			env,
+			endpoint: liveEndpoint,
+			secretMatch,
+		})
 		await retirePreviousWebhookHmacIfConfirmed({
 			env,
 			endpoint: liveEndpoint,
