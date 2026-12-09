@@ -674,7 +674,10 @@ test('creates a workbook from Files and reopens it', async ({
 		.getByRole('menuitemradio', { name: 'Pale amber', exact: true })
 		.click()
 	await page.getByRole('button', { name: 'Fill color', exact: true }).click()
-	await page.getByRole('menuitemradio', { name: 'Blue', exact: true }).click()
+	await page
+		.getByRole('menu', { name: 'Fill color', exact: true })
+		.getByRole('menuitemradio', { name: 'Blue', exact: true })
+		.click()
 	await page.getByRole('button', { name: 'Borders', exact: true }).click()
 	await page
 		.getByRole('menuitem', { name: 'Outside borders', exact: true })
@@ -2345,7 +2348,10 @@ test('creates a workbook from Files and reopens it', async ({
 
 	await resizedCell.focus()
 	await page.getByRole('button', { name: 'Fill color', exact: true }).click()
-	await page.getByRole('menuitemradio', { name: 'Blue', exact: true }).click()
+	await page
+		.getByRole('menu', { name: 'Fill color', exact: true })
+		.getByRole('menuitemradio', { name: 'Blue', exact: true })
+		.click()
 	const coloredCell = importedTsv.locator('[data-workbook-cell="B2"]')
 	await expect(coloredCell).toHaveCSS('background-color', 'rgb(29, 78, 216)')
 	await page.getByRole('button', { name: 'Text color', exact: true }).click()
@@ -3204,7 +3210,7 @@ test('pastes workbook values and paints cell formatting', async ({
 	seedE2eUser,
 	login,
 }) => {
-	// This scenario includes more than one thousand workbook interactions.
+	// This scenario covers workbook formatting, pivots, filters and printing.
 	test.setTimeout(240_000)
 	page.setDefaultTimeout(15_000)
 	const username = 'paste-' + randomUUID().slice(0, 8)
@@ -3221,7 +3227,10 @@ test('pastes workbook values and paints cell formatting', async ({
 		.click()
 	const sheetTab = page.getByRole('tab', { name: 'Sheet 1', exact: true })
 	await page.getByRole('button', { name: 'Tab color', exact: true }).click()
-	await page.getByRole('menuitemradio', { name: 'Blue', exact: true }).click()
+	await page
+		.getByRole('menu', { name: 'Tab color', exact: true })
+		.getByRole('menuitemradio', { name: 'Blue', exact: true })
+		.click()
 	await expect(sheetTab).toHaveCSS('border-bottom-color', 'rgb(29, 78, 216)')
 	const grid = page.getByRole('table', { name: 'Sheet 1', exact: true })
 	const cell = (name: string) =>
@@ -4507,7 +4516,10 @@ test('pastes workbook values and paints cell formatting', async ({
 	await address.fill('E9')
 	await address.press('Enter')
 	await page.getByRole('button', { name: 'Fill color', exact: true }).click()
-	await page.getByRole('menuitemradio', { name: 'Blue', exact: true }).click()
+	await page
+		.getByRole('menu', { name: 'Fill color', exact: true })
+		.getByRole('menuitemradio', { name: 'Blue', exact: true })
+		.click()
 	await address.fill('E10')
 	await address.press('Enter')
 	await page.getByRole('button', { name: 'Text color', exact: true }).click()
