@@ -185,7 +185,7 @@ function getErrorFields(error: unknown) {
 	if (!error) return { errorName: null, errorMessage: null }
 	if (error instanceof Error) {
 		return {
-			errorName: error.name,
+			errorName: redactGuestClaimLinks(error.name),
 			errorMessage: truncateUtf8(
 				redactGuestClaimLinks(error.message),
 				runRecordMaxTextBytes,
@@ -198,7 +198,8 @@ function getErrorFields(error: unknown) {
 		if (typeof message === 'string') {
 			const name = record['name']
 			return {
-				errorName: typeof name === 'string' ? name : 'Error',
+				errorName:
+					typeof name === 'string' ? redactGuestClaimLinks(name) : 'Error',
 				errorMessage: truncateUtf8(
 					redactGuestClaimLinks(message),
 					runRecordMaxTextBytes,

@@ -689,7 +689,10 @@ function mapRunRow(
 		finishedAt: row['finished_at'] == null ? null : String(row['finished_at']),
 		durationMs:
 			row['duration_ms'] == null ? null : Number(row['duration_ms']) || 0,
-		errorName: row['error_name'] == null ? null : String(row['error_name']),
+		errorName:
+			row['error_name'] == null
+				? null
+				: redactGuestClaimLinks(String(row['error_name'])),
 		errorMessage:
 			row['error_message'] == null
 				? null
@@ -5375,7 +5378,24 @@ class RunLogBase extends DurableObject<Env> {
 		const limit = normalizePageSize(input.limit, runRecordMaxPageSize)
 		const clauses = [`status = 'error'`]
 		const params: Array<SqlStorageValue> = []
-		let redactedErrorMessage: string | undefined
+		const redactedFilters: Array<{
+			column: 'error_name' | 'error_message'
+			value: string
+		}> = []
+		function addErrorFilter(
+			column: 'error_name' | 'error_message',
+			filter: string | null | undefined,
+		) {
+			if (!filter) return
+			const value = redactGuestClaimLinks(filter)
+			if (/\/claim\/\[REDACTED\]/i.test(value)) {
+				redactedFilters.push({ column, value })
+				clauses.push(`instr(lower(${column}), '/claim/') > 0`)
+			} else {
+				clauses.push(`${column} = ?`)
+				params.push(value)
+			}
+		}
 		// Reopening already-open rows is a no-op and must not inflate matched or
 		// updated counts, regardless of selector type.
 		if (input.errorTriage == null) {
@@ -5409,20 +5429,8 @@ class RunLogBase extends DurableObject<Env> {
 				clauses.push('name = ?')
 				params.push(filter.name)
 			}
-			if (filter.errorName) {
-				clauses.push('error_name = ?')
-				params.push(filter.errorName)
-			}
-			if (filter.errorMessage) {
-				const message = redactGuestClaimLinks(filter.errorMessage)
-				if (/\/claim\/\[REDACTED\]/i.test(message)) {
-					redactedErrorMessage = message
-					clauses.push("instr(lower(error_message), '/claim/') > 0")
-				} else {
-					clauses.push('error_message = ?')
-					params.push(message)
-				}
-			}
+			addErrorFilter('error_name', filter.errorName)
+			addErrorFilter('error_message', filter.errorMessage)
 			const filterTriage =
 				filter.errorTriage ??
 				(input.errorTriage == null ? null : ('open' as const))
@@ -5442,19 +5450,24 @@ class RunLogBase extends DurableObject<Env> {
 			}
 		}
 
-		const rows = this.sql.exec<{ id: string; error_message: string | null }>(
-			`SELECT id, error_message FROM runs
+		const rows = this.sql.exec<{
+			id: string
+			error_name: string | null
+			error_message: string | null
+		}>(
+			`SELECT id, error_name, error_message FROM runs
 				WHERE ${clauses.join(' AND ')}
 				ORDER BY started_at DESC, id DESC
-				${redactedErrorMessage === undefined ? `LIMIT ${limit + 1}` : ''}`,
+				${redactedFilters.length === 0 ? `LIMIT ${limit + 1}` : ''}`,
 			...params,
 		)
 		const matchedRunIds: Array<string> = []
 		for (const row of rows) {
 			if (
-				redactedErrorMessage !== undefined &&
-				(row.error_message == null ||
-					redactGuestClaimLinks(row.error_message) !== redactedErrorMessage)
+				redactedFilters.some(({ column, value }) => {
+					const stored = row[column]
+					return stored == null || redactGuestClaimLinks(stored) !== value
+				})
 			)
 				continue
 			matchedRunIds.push(row.id)
