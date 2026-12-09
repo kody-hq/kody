@@ -3,8 +3,8 @@ name: ship-pr
 description: >
   Babysit a PR to done with the @kody/kody-factory ship-pr tick: tick the PR,
   read the focused step, fix / reply / decide, and tick again until done (merge
-  or park, deploy, leftover friction, Discord summary). Use when a pull request
-  needs to be shepherded to done.
+  or park, deploy, leftover friction, factory card report). Use when a pull
+  request needs to be shepherded to done.
 ---
 
 ```bash
@@ -29,13 +29,19 @@ card on the factory board, so anyone can see where it is.
 
 Run every follow-up tick suggests (`decide`, `reply-review`, `reply-comment`,
 `review-sort`, `merge`) from `kody:@kody/kody-factory/ship-pr/*` with
-`--org kody`. The factory has no `send-summary` yet; send the summary with
-`kody:@kentcdodds/ship-pr/send-summary` (Remove when: `@kody/kody-factory`
-publishes `./ship-pr/send-summary`, #5420). Decisions live in the package that
-recorded them, so a `kody:@kentcdodds/ship-pr/decide` call is invisible to the
-factory tick and leaves it stuck. If the factory tick errors, the old
+`--org kody`. Decisions live in the package that recorded them, so a
+`kody:@kentcdodds/ship-pr/decide` call is invisible to the factory tick and
+leaves it stuck. If the factory tick errors, the old
 `kody:@kentcdodds/ship-pr/*` (run without `--org kody`, same params) still
-works: run the whole loop there, and file friction on `@kody/kody-factory`.
+works: run the loop there, and file friction on `@kody/kody-factory`.
+
+For the report step, even when using the fallback, post the summary to the
+factory card with `kody:@kody/kody-factory/cards/report` via
+`npx @kodycodes/cli execute --org kody`. Set `summary` to the report text and
+`outcome` to the result (for example, `"shipped"` for a merged PR). `prUrl`
+finds the card; pass `cardId` when known. If no card is linked, pass
+`create: {}` to file one quietly and post the report there. Do not post ship
+summaries to Discord.
 
 - **Risk:** pick `low`, `medium`, or `high` yourself. High means auth, secrets,
   billing, data migrations, destructive changes, or anything hard to undo.
