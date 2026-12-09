@@ -28,6 +28,7 @@ import {
 	adminPackageTransferDryRunJobCapability,
 } from './admin-package-transfer.ts'
 import { adminPackageCopyCapability } from './admin-package-copy.ts'
+import { adminCredentialCopyCapability } from './admin-credential-copy.ts'
 import { adminCredentialTransferCapability } from './admin-credential-transfer.ts'
 import { adminCredentialNeedsBackfillIdentifyCapability } from './admin-credential-needs-backfill-identify.ts'
 import { adminCredentialNeedsBackfillCapability } from './admin-credential-needs-backfill.ts'
@@ -383,6 +384,7 @@ export const adminDomain = defineDomain({
 		adminPackageTransferCapability,
 		adminPackageTransferDryRunJobCapability,
 		adminPackageCopyCapability,
+		adminCredentialCopyCapability,
 		adminCredentialTransferCapability,
 		adminStaleCredentialMappingsCleanupCapability,
 		adminOrgTransferApplyStatusCapability,

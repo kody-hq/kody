@@ -23,6 +23,39 @@ await kody.adminOrgResourceTransfer({
 
 The engine lives in `packages/worker/src/org-transfer/`.
 
+## Copy credentials without transferring them
+
+`adminCredentialCopy` is execute-only. Use a signed-in session or a device token
+from `kody login`. The caller must be a site admin and an owner or admin of the
+source org, and must be able to create credentials in the target org. Only the
+owner can copy credentials from their private vault. Switch the source gate to
+unified Reveal when #5916 lands.
+
+```ts
+const selection = {
+	fromOrgId: 'org_source',
+	toOrgId: 'org_target',
+	credentialIds: ['credential_example'],
+}
+const plan = await kody.adminCredentialCopy({ ...selection, mode: 'dry-run' })
+await kody.adminCredentialCopy({
+	...selection,
+	mode: 'apply',
+	expectedFingerprint: plan.fingerprint,
+})
+```
+
+Review the plan before applying. Each copy has a new identity, with an audit
+entry in both orgs. Kind, provider, allowed hosts, and fill placement carry
+over. Allowed package IDs carry over only if the same ID belongs to a live
+package in the target. The plan lists each omitted ID. Source grants do not
+carry over, and values are never returned.
+
+The dry run explains why platform OAuth, bring-your-own OAuth, external OAuth
+app connections, MCP servers, vault-backed credentials, package-scoped keys,
+rotating refresh-token logins, and compositions cannot be copied. Reconnect
+connections in the target or set up the unsupported credentials separately.
+
 ## Copy a package without transferring it
 
 `adminPackageCopy` makes an independent draft from a published package. Use
