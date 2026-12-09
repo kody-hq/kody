@@ -26,6 +26,10 @@ import type {
 } from '#universal/loader-data.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { loadViewerPrivateCommunityForks } from '#app/community-forks-data.ts'
+import {
+	loadSavedPackageViewerAccess,
+	savedPackageViewerAllows,
+} from '#app/package-viewer-access.ts'
 import { setRequestDataCacheLookup } from '#app/request-cache.ts'
 import {
 	countCommunityForksByListingIds,
@@ -641,19 +645,31 @@ async function loadViewerListingInstalls(input: {
 		const listingIds = input.listings.map((listing) => listing.id)
 		const slugs = input.listings.map((listing) => listing.kodyId)
 		const ownerId = input.ownerId ?? input.user.userId
-		const [packageScope, forks, savedByKody] = await Promise.all([
-			input.ownerId
-				? getPackageScopeByUserId(input.env.APP_DB, input.ownerId)
-				: getMcpUserPackageScope(input.env.APP_DB, input.user),
-			listCommunityForksByListingIdsAndUser(input.env.APP_DB, {
-				listingIds,
-				userId: ownerId,
-			}),
-			listSavedPackagesBySlugs(input.env.APP_DB, {
-				userId: ownerId,
-				slugs,
-			}),
-		])
+		const [packageScope, ownerForks, ownerSavedByKody, canReadPackage] =
+			await Promise.all([
+				input.ownerId
+					? getPackageScopeByUserId(input.env.APP_DB, input.ownerId)
+					: getMcpUserPackageScope(input.env.APP_DB, input.user),
+				listCommunityForksByListingIdsAndUser(input.env.APP_DB, {
+					listingIds,
+					userId: ownerId,
+				}),
+				listSavedPackagesBySlugs(input.env.APP_DB, {
+					userId: ownerId,
+					slugs,
+				}),
+				loadViewerPackageReadCheck({
+					env: input.env,
+					viewer: input.user,
+					ownerId: input.ownerId,
+				}),
+			])
+		const forks = ownerForks.filter((fork) =>
+			canReadPackage(fork.forkedPackageId),
+		)
+		const savedByKody = ownerSavedByKody.filter((savedPackage) =>
+			canReadPackage(savedPackage.id),
+		)
 		const missingPackageIds = [
 			...new Set(
 				forks
@@ -713,6 +729,27 @@ async function loadViewerListingInstalls(input: {
 		console.error('Failed to load viewer listing installs:', error)
 		return new Map()
 	}
+}
+
+/**
+ * Install badges for a picked org name its forks and their package and
+ * source ids, so each matched fork needs `package:read` in that org, the
+ * same check as opening the package. The viewer's own account reads all.
+ */
+async function loadViewerPackageReadCheck(input: {
+	env: Env
+	viewer: McpUserContext
+	ownerId?: OwnerId
+}): Promise<(packageId: string) => boolean> {
+	const ownerId = input.ownerId
+	if (!ownerId) return () => true
+	const access = await loadSavedPackageViewerAccess({
+		env: input.env,
+		viewer: input.viewer,
+		ownerId,
+	})
+	return (packageId) =>
+		savedPackageViewerAllows(access, 'package:read', { ownerId, packageId })
 }
 
 async function resolveViewerListingAncestry(input: {
