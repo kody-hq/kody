@@ -388,6 +388,75 @@ test('shared app identity survives reuse and scope-only resaves across sibling c
 	})
 })
 
+test('an unchanged integration save keeps its confidential app over a matching secretless app', async () => {
+	const { env, save } = createEnv()
+	const userId = ownerIdFromStored('user-confidential-rematch')
+	const config = { ...baseGoogleConfig, flow: 'confidential' as const }
+	await upsertOauthAppWithoutConnection({ env, userId, config })
+	const selected = await upsertOauthAppWithoutConnection({
+		env,
+		userId,
+		config: { ...config, name: 'google-selected' },
+		clientSecret: 'selected-secret',
+		liveConnectionGuard: { confirmed: false, newConnection: true },
+	})
+	const work = { ...config, name: 'google-work' }
+	await upsertIntegration({
+		env,
+		userId,
+		config: work,
+		appSlug: selected.slug,
+		connecting: true,
+		audit: null,
+	})
+
+	await save(userId, work)
+
+	expect(
+		await getJoinedIntegration({ env, userId, name: work.name }),
+	).toMatchObject({
+		app: { slug: selected.slug, hasClientSecret: true },
+	})
+})
+
+test('a shared confidential connection cannot move to a preferred secretless draft', async () => {
+	const { env, save } = createEnv()
+	const userId = ownerIdFromStored('user-confidential-shared')
+	const config = { ...baseGoogleConfig, flow: 'confidential' as const }
+	await upsertOauthAppWithoutConnection({
+		env,
+		userId,
+		config,
+		clientSecret: 'shared-secret',
+	})
+	await save(userId, config)
+	const work = { ...config, name: 'google-work' }
+	await save(userId, work)
+	const draft = await upsertOauthAppWithoutConnection({
+		env,
+		userId,
+		config: { ...work, clientId: 'draft-client' },
+		liveConnectionGuard: { confirmed: true },
+	})
+	expect(draft).toMatchObject({ slug: work.name, hasClientSecret: false })
+
+	await expect(
+		save(userId, {
+			...work,
+			authorization: {
+				...work.authorization,
+				extraAuthorizeParams: { prompt: 'consent' },
+			},
+		}),
+	).rejects.toThrow('Nothing was changed.')
+	expect(await getOauthApp({ env, userId, slug: draft.slug })).toEqual(draft)
+	expect(
+		await getJoinedIntegration({ env, userId, name: work.name }),
+	).toMatchObject({
+		app: { slug: config.name, hasClientSecret: true },
+	})
+})
+
 test('rematch deletes orphan apps, keeps sibling apps intact, and converts sole user apps to platform', async () => {
 	const { env, query, save } = createEnv()
 	const orphanUserId = 'user-orphan'

@@ -283,6 +283,7 @@ export async function findOauthAppByClientCredentials(input: {
 export async function findOauthAppByAppTuple(input: {
 	db: D1Database
 	userId: string
+	preferredSlug?: string
 	clientId: string
 	tokenUrl: string
 	authorizeUrl: string | null
@@ -309,6 +310,7 @@ export async function findOauthAppByAppTuple(input: {
 				AND COALESCE(token_exchange_style, ?) = ?
 				AND scope_separator IS ?
 				AND extra_authorize_params_json = ?${andLiveDeletedAtSql()}
+			ORDER BY slug IS ? DESC
 			LIMIT 1`,
 		)
 		.bind(
@@ -324,6 +326,7 @@ export async function findOauthAppByAppTuple(input: {
 			resolveTokenExchangeStyle(input),
 			input.scopeSeparator,
 			input.extraAuthorizeParamsJson,
+			input.preferredSlug ?? null,
 		)
 		.first<UserOauthAppRow>()
 	return row ? mapOauthAppRow(row) : null

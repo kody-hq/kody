@@ -1348,6 +1348,7 @@ async function findOauthAppMatchingConfig(input: {
 	userId: string
 	config: OauthAppWriteConfig
 	appSlug?: string | null
+	preferredSlug?: string
 }) {
 	const now = new Date().toISOString()
 	const appTupleFields = buildOauthAppRow({
@@ -1371,6 +1372,7 @@ async function findOauthAppMatchingConfig(input: {
 	return await findOauthAppByAppTuple({
 		db: input.db,
 		userId: input.userId,
+		preferredSlug: input.preferredSlug,
 		clientId: appTupleFields.client_id,
 		tokenUrl: appTupleFields.token_url,
 		authorizeUrl: appTupleFields.authorize_url,
@@ -1477,14 +1479,24 @@ async function resolveOrCreateOauthApp(input: {
 			userId: input.userId,
 			config: input.config,
 			appSlug,
+			preferredSlug: input.existingConnectionApp?.slug,
 		})
 	const selectedSlug =
 		input.appSlug ||
 		(input.connecting ? input.existingConnectionApp?.slug : null)
 	const selected = selectedSlug ? await match(selectedSlug) : null
 	const matchedApp = selected ?? (input.appSlug ? null : await match())
+	const needsSecretForRematch = (app: UserOauthApp) =>
+		!input.appSlug &&
+		input.existingConnectionApp?.hasClientSecret &&
+		!clientSecret &&
+		!app.hasClientSecret
+	const separateAppSecretMessage =
+		'Re-enter the client secret to create a separate OAuth app. Nothing was changed.'
 
 	if (matchedApp) {
+		if (needsSecretForRematch(matchedApp))
+			throw new Error(separateAppSecretMessage)
 		// Additive reuse: attach/return only. Do not rewrite slug-derived
 		// identity (provider), label, created_at, or updated_at on the app.
 		if (clientSecret)
@@ -1533,15 +1545,13 @@ async function resolveOrCreateOauthApp(input: {
 		// An unfinished setup leaves an app with zero connections. Reuse that
 		// slug when the user re-runs setup (or connects) for the same provider
 		// key so we do not pile up orphan apps as they edit the client id.
-		if (connectionCount === 0) {
+		if (connectionCount === 0 && !needsSecretForRematch(preferred)) {
 			return save(preferred.slug, preferred)
 		}
 	}
 
 	if (current?.hasClientSecret && !clientSecret) {
-		throw new Error(
-			'Re-enter the client secret to create a separate OAuth app. Nothing was changed.',
-		)
+		throw new Error(separateAppSecretMessage)
 	}
 
 	return create()

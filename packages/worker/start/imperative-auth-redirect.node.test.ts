@@ -304,12 +304,12 @@ test('OAuth setup saves link defaults only when creating a separate app from a s
 	expect(state.saveApp.mock.calls[1]?.[0].data.fields).toMatchObject({
 		appSlug: undefined,
 		newConnection: true,
-		extraAuthorizeParams: { prompt: 'consent' },
+		extraAuthorizeParams: { access_type: 'offline', prompt: 'consent' },
 	})
 	expect(result).toMatchObject({
 		ok: true,
 		appSlug: 'example-new',
-		extraAuthorizeParams: { prompt: 'consent' },
+		extraAuthorizeParams: { access_type: 'offline', prompt: 'consent' },
 	})
 })
 

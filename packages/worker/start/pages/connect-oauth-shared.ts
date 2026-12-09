@@ -621,11 +621,12 @@ async function saveConnectOauthApp(
 	orgSlug: string | null = null,
 	options: { replaceLiveConnection?: boolean; newConnection?: boolean } = {},
 ): Promise<SaveOauthAppResult> {
-	const overrides = nextConfig.authorizeParamOverrides
-	const extraAuthorizeParams =
-		options.newConnection && overrides && Object.keys(overrides).length
-			? overrides
-			: nextConfig.extraAuthorizeParams
+	const extraAuthorizeParams = options.newConnection
+		? {
+				...nextConfig.extraAuthorizeParams,
+				...nextConfig.authorizeParamOverrides,
+			}
+		: nextConfig.extraAuthorizeParams
 	const payload = (await saveOAuthApp({
 		data: {
 			orgSlug: orgSlug ?? undefined,
