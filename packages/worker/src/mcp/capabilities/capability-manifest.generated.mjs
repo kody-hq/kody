@@ -73261,7 +73261,8 @@ export const capabilityManifest = {
 						"properties": {
 							"package_id": {
 								"type": "string",
-								"minLength": 1
+								"minLength": 1,
+								"description": "Saved package ID or scoped name (`@owner/leaf`)."
 							}
 						},
 						"required": [
@@ -73269,7 +73270,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type PackageBranchListInput = {\n\tpackage_id: string\n}"
+					"inputTypeDefinition": "type PackageBranchListInput = {\n\t/** Saved package ID or scoped name (`@owner/leaf`). */\n\tpackage_id: string\n}"
 				},
 				{
 					"name": "packageMergeRequestOpen",
@@ -73294,7 +73295,8 @@ export const capabilityManifest = {
 						"properties": {
 							"package_id": {
 								"type": "string",
-								"minLength": 1
+								"minLength": 1,
+								"description": "Saved package ID or scoped name (`@owner/leaf`)."
 							},
 							"branch": {
 								"type": "string",
@@ -73317,7 +73319,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type PackageMergeRequestOpenInput = {\n\tpackage_id: string\n\tbranch: string\n\ttitle: string\n\tdescription?: string\n}"
+					"inputTypeDefinition": "type PackageMergeRequestOpenInput = {\n\t/** Saved package ID or scoped name (`@owner/leaf`). */\n\tpackage_id: string\n\tbranch: string\n\ttitle: string\n\tdescription?: string\n}"
 				},
 				{
 					"name": "packageMergeRequestList",
@@ -73341,7 +73343,8 @@ export const capabilityManifest = {
 						"properties": {
 							"package_id": {
 								"type": "string",
-								"minLength": 1
+								"minLength": 1,
+								"description": "Saved package ID or scoped name (`@owner/leaf`)."
 							},
 							"status": {
 								"type": "string",
@@ -73358,7 +73361,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type PackageMergeRequestListInput = {\n\tpackage_id: string\n\tstatus?: \"open\" | \"merged\" | \"rejected\" | \"closed\"\n}"
+					"inputTypeDefinition": "type PackageMergeRequestListInput = {\n\t/** Saved package ID or scoped name (`@owner/leaf`). */\n\tpackage_id: string\n\tstatus?: \"open\" | \"merged\" | \"rejected\" | \"closed\"\n}"
 				},
 				{
 					"name": "packageMergeRequestGet",
@@ -73382,7 +73385,8 @@ export const capabilityManifest = {
 						"properties": {
 							"package_id": {
 								"type": "string",
-								"minLength": 1
+								"minLength": 1,
+								"description": "Saved package ID or scoped name (`@owner/leaf`)."
 							},
 							"request_id": {
 								"type": "string",
@@ -73395,7 +73399,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type PackageMergeRequestGetInput = {\n\tpackage_id: string\n\trequest_id: string\n}"
+					"inputTypeDefinition": "type PackageMergeRequestGetInput = {\n\t/** Saved package ID or scoped name (`@owner/leaf`). */\n\tpackage_id: string\n\trequest_id: string\n}"
 				},
 				{
 					"name": "packageMergeRequestUpdate",
@@ -73419,7 +73423,8 @@ export const capabilityManifest = {
 						"properties": {
 							"package_id": {
 								"type": "string",
-								"minLength": 1
+								"minLength": 1,
+								"description": "Saved package ID or scoped name (`@owner/leaf`)."
 							},
 							"request_id": {
 								"type": "string",
@@ -73443,7 +73448,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type PackageMergeRequestUpdateInput = {\n\tpackage_id: string\n\trequest_id: string\n\ttitle: string\n\tdescription: string\n}"
+					"inputTypeDefinition": "type PackageMergeRequestUpdateInput = {\n\t/** Saved package ID or scoped name (`@owner/leaf`). */\n\tpackage_id: string\n\trequest_id: string\n\ttitle: string\n\tdescription: string\n}"
 				},
 				{
 					"name": "packageMergeRequestMerge",
@@ -73468,7 +73473,8 @@ export const capabilityManifest = {
 						"properties": {
 							"package_id": {
 								"type": "string",
-								"minLength": 1
+								"minLength": 1,
+								"description": "Saved package ID or scoped name (`@owner/leaf`)."
 							},
 							"request_id": {
 								"type": "string",
@@ -73491,7 +73497,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type PackageMergeRequestMergeInput = {\n\tpackage_id: string\n\trequest_id: string\n\texpected_head_commit: string\n\texpected_base_commit: string\n}"
+					"inputTypeDefinition": "type PackageMergeRequestMergeInput = {\n\t/** Saved package ID or scoped name (`@owner/leaf`). */\n\tpackage_id: string\n\trequest_id: string\n\texpected_head_commit: string\n\texpected_base_commit: string\n}"
 				},
 				{
 					"name": "packageMergeRequestReject",
@@ -73519,7 +73525,8 @@ export const capabilityManifest = {
 						"properties": {
 							"package_id": {
 								"type": "string",
-								"minLength": 1
+								"minLength": 1,
+								"description": "Saved package ID or scoped name (`@owner/leaf`)."
 							},
 							"request_id": {
 								"type": "string",
@@ -73536,7 +73543,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type PackageMergeRequestRejectInput = {\n\tpackage_id: string\n\trequest_id: string\n\treason?: string\n}"
+					"inputTypeDefinition": "type PackageMergeRequestRejectInput = {\n\t/** Saved package ID or scoped name (`@owner/leaf`). */\n\tpackage_id: string\n\trequest_id: string\n\treason?: string\n}"
 				},
 				{
 					"name": "packageMergeRequestClose",
@@ -73563,7 +73570,8 @@ export const capabilityManifest = {
 						"properties": {
 							"package_id": {
 								"type": "string",
-								"minLength": 1
+								"minLength": 1,
+								"description": "Saved package ID or scoped name (`@owner/leaf`)."
 							},
 							"request_id": {
 								"type": "string",
@@ -73580,7 +73588,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type PackageMergeRequestCloseInput = {\n\tpackage_id: string\n\trequest_id: string\n\treason?: string\n}"
+					"inputTypeDefinition": "type PackageMergeRequestCloseInput = {\n\t/** Saved package ID or scoped name (`@owner/leaf`). */\n\tpackage_id: string\n\trequest_id: string\n\treason?: string\n}"
 				},
 				{
 					"name": "enablementList",

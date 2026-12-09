@@ -170,8 +170,9 @@ Use when a filesystem and git client are available.
    (`kody package publish` does this). A run that does not publish ends
    `errored` and frees a retry. Statuses: [Packages](../use/packages.md).
    Protected packages: push a branch and
-   `kody package mr open <package-id> --branch <branch> --title "<title>"`. Too
-   big for the isolate: `--build local` or `--build context`
+   `kody package mr open <package> --branch <branch> --title "<title>"` with the
+   scoped package name or saved package ID. Too big for the isolate:
+   `--build local` or `--build context`
    ([Publish large packages](./publish-large-packages.md)).
 
 Do not call `repoRunChecks` on a pushed tree: `repoOpenSession` refuses
