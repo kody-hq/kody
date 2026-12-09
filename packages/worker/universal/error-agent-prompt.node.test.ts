@@ -98,8 +98,17 @@ test('redactErrorAgentPromptText strips Slack, AWS, and base64-alphabet credenti
 	expect(redactErrorAgentPromptText('key sk_live_abcdefghijklmnop1234')).toBe(
 		'key [REDACTED]',
 	)
+	expect(redactErrorAgentPromptText('password=abc"def\'ghi rest')).toBe(
+		'password=[REDACTED] rest',
+	)
+	expect(redactErrorAgentPromptText("client_secret: 'q1\"w2' rest")).toBe(
+		"client_secret: '[REDACTED]' rest",
+	)
 	// Readable text, paths, and digitless identifiers stay legible.
 	for (const text of [
+		'/@kody/packages/bdc2f958-c419-49b5-a7c7-e4fcd0feeeed/app/index',
+		'packages/worker/src/v2/handlers/route1/handler3/index',
+		'src/components/v2/UserCard2/settings/page1/index',
 		'packages/worker/src/mcp/capabilities/packages/security-audit-record.ts:3',
 		'PackageSecurityAuditRecordInputSchemaValidatorFactory',
 		'https://kody.codes/@kody/mau-chart/approve-capabilities',

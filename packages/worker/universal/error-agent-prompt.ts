@@ -108,6 +108,24 @@ const longHexPattern = /\b[A-Fa-f0-9]{40,}\b/g
 const mixedOpaqueTokenPattern =
 	/(?<![A-Za-z0-9_\-/+])(?=[A-Za-z0-9_\-/+]*[A-Za-z])(?=[A-Za-z0-9_\-/+]*\d)[A-Za-z0-9_\-/+]{40,}(?![A-Za-z0-9_\-/+])=*/g
 
+function hasMixedCaseAndDigit(value: string) {
+	return /[A-Z]/.test(value) && /[a-z]/.test(value) && /\d/.test(value)
+}
+
+/**
+ * A `/` run is redacted only when it reads as base64 (`+` or `=` padding),
+ * has the 40-char AWS secret shape, or carries a long random-looking
+ * segment, so package paths and numbered source paths stay legible.
+ */
+function isOpaqueCredential(match: string) {
+	if (!match.includes('/')) return true
+	if (match.includes('+') || match.endsWith('=')) return true
+	if (match.length === 40 && hasMixedCaseAndDigit(match)) return true
+	return match
+		.split('/')
+		.some((segment) => segment.length >= 20 && hasMixedCaseAndDigit(segment))
+}
+
 function redactSecretQueryParams(text: string) {
 	let next = text
 	for (const name of secretQueryNames) {
@@ -118,10 +136,14 @@ function redactSecretQueryParams(text: string) {
 	}
 	for (const name of secretAssignmentNames) {
 		const assignmentPattern = new RegExp(
-			`(\\b${name}["']?\\s*[:=]\\s*["']?)([^\\s,;"']+)`,
+			`(\\b${name}["']?\\s*[:=]\\s*)(?:(["'])(?:(?!\\2)[^\\n])*\\2|[^\\s,;]+)`,
 			'gi',
 		)
-		next = next.replace(assignmentPattern, `$1${REDACTED}`)
+		next = next.replace(
+			assignmentPattern,
+			(_match, prefix: string, quote: string | undefined) =>
+				quote ? `${prefix}${quote}${REDACTED}${quote}` : `${prefix}${REDACTED}`,
+		)
 	}
 	return next
 }
@@ -140,7 +162,9 @@ function redactPlainErrorAgentPromptText(text: string) {
 	next = next.replace(providerTokenPattern, REDACTED)
 	next = redactSecretQueryParams(next)
 	next = next.replace(longHexPattern, REDACTED)
-	next = next.replace(mixedOpaqueTokenPattern, REDACTED)
+	next = next.replace(mixedOpaqueTokenPattern, (match) =>
+		isOpaqueCredential(match) ? REDACTED : match,
+	)
 	return next
 }
 
