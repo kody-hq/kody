@@ -3,6 +3,7 @@ import {
 	setAuthSessionSecret,
 	type AuthSession,
 } from '#app/auth-session.ts'
+import { writeAddAccountIntent } from '#app/account-switch-cookies.ts'
 import { testAccountTwoFactorApiHandler } from '#app/handlers/account-two-factor.test-support.ts'
 import { twoFactorVerifyRateLimitConfig } from '#app/rate-limit.ts'
 import {
@@ -175,16 +176,20 @@ async function setupTwoFactor({ seedUser = true } = {}) {
 			await post({ intent: 'confirm', code: await currentCode(row) })
 			return row
 		},
-		login() {
+		login(cookie?: string) {
 			return runAuthHandler(
 				createAuthHandler(
 					env as unknown as Parameters<typeof createAuthHandler>[0],
 				),
-				postJson('/auth', {
-					email: 'kody@example.com',
-					password: 'ilikecode',
-					mode: 'login',
-				}),
+				postJson(
+					'/auth',
+					{
+						email: 'kody@example.com',
+						password: 'ilikecode',
+						mode: 'login',
+					},
+					cookie,
+				),
 			)
 		},
 		verify(
@@ -212,6 +217,36 @@ async function setupTwoFactor({ seedUser = true } = {}) {
 		},
 	}
 }
+
+test('password add cannot complete two-factor sign-in after its intent is gone', async () => {
+	const { enable, login, verify, sqlite } = await setupTwoFactor()
+	const row = await enable()
+	sqlite.exec(
+		"INSERT INTO feature_flags (key, enabled) VALUES ('browser-account-switching', 1)",
+	)
+	const active = (await createAuthCookie(session, false)).split(';')[0]!
+	const intent = (
+		await writeAddAccountIntent(
+			new Request('http://example.com/auth', { headers: { Cookie: active } }),
+			testCookieSecret,
+			session.stableUserId,
+		)
+	).split(';')[0]
+	const pending = await login(`${active}; ${intent}`)
+	const challenge = pending.headers
+		.getSetCookie()
+		.find((cookie) => cookie.startsWith('kody_verify='))
+		?.split(';')[0]
+	expect(challenge).toBeDefined()
+	const response = await verify(
+		await currentCode(row),
+		`${active}; ${challenge}`,
+	)
+	expect(response.status).toBe(409)
+	expect(response.headers.getSetCookie()).not.toEqual(
+		expect.arrayContaining([expect.stringMatching(/^kody_session=/)]),
+	)
+})
 
 test('two-factor setup requires authentication and a valid code before activating', async () => {
 	const anonymous = await setupTwoFactor({ seedUser: false })

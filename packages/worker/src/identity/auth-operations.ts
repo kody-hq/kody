@@ -907,6 +907,7 @@ async function runWebsiteAuthentication({
 				stableUserId: personIdFromStored(liveUserRecord.stable_user_id),
 				email: normalizedEmail,
 				rememberMe,
+				...(adding ? { addAccount: true } : {}),
 			},
 			secure,
 		)
