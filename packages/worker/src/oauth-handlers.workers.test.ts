@@ -2144,6 +2144,14 @@ test("reset client revokes only this user's matching grants and deletes only own
 		createEnv(clientMismatch.helpers, sharedClientDb),
 	)
 	const resetInfo = await authorizeInfoResponse.json()
+	if (
+		resetInfo === null ||
+		typeof resetInfo !== 'object' ||
+		!('expectedActor' in resetInfo) ||
+		typeof resetInfo.expectedActor !== 'string'
+	) {
+		throw new Error('Missing OAuth reset actor')
+	}
 	expect(resetInfo).toMatchObject({
 		ok: false,
 		allowClientReset: true,
