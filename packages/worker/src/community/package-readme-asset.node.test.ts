@@ -48,6 +48,22 @@ test.each([
 	).toBeNull()
 })
 
+test('accepts an Inkscape named view without allowing renderable children', () => {
+	const encode = (children: string) =>
+		new TextEncoder().encode(
+			`<svg xmlns="http://www.w3.org/2000/svg" xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"><sodipodi:namedview inkscape:zoom="1">${children}</sodipodi:namedview><path d="M0 0h1"/></svg>`,
+		)
+	expect(
+		sniffPackageReadmeImageContentType(
+			encode('<inkscape:page/>'),
+			'diagram.svg',
+		),
+	).toBe('image/svg+xml')
+	expect(
+		sniffPackageReadmeImageContentType(encode('<script/>'), 'diagram.svg'),
+	).toBeNull()
+})
+
 test('package README image sniffing requires matching magic bytes and size', () => {
 	expect(
 		sniffPackageReadmeImageContentType(tinyPngBytes, 'docs/poster.png'),

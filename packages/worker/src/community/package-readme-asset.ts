@@ -42,6 +42,8 @@ function extensionOfPath(path: string) {
 
 function isSvgMarkup(bytes: Uint8Array) {
 	const svgNamespace = 'http://www.w3.org/2000/svg'
+	const sodipodiNamespace = 'http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd'
+	const inkscapeNamespace = 'http://www.inkscape.org/namespaces/inkscape'
 	const metadataNamespaces = new Set([
 		'http://www.w3.org/1999/02/22-rdf-syntax-ns#',
 		'http://creativecommons.org/ns#',
@@ -67,19 +69,32 @@ function isSvgMarkup(bytes: Uint8Array) {
 		}
 		const elements = doc.getElementsByTagName('*')
 		const metadata = new Set<unknown>()
+		const namedViews = new Set<unknown>()
 		for (let i = 0; i < elements.length; i++) {
 			const element = elements.item(i)!
 			const name = element.localName.toLowerCase()
 			const inMetadata = metadata.has(element.parentNode)
+			const isNamedView =
+				element.parentNode === doc.documentElement &&
+				element.namespaceURI === sodipodiNamespace &&
+				name === 'namedview'
+			const isNamedViewChild =
+				namedViews.has(element.parentNode) &&
+				((element.namespaceURI === sodipodiNamespace && name === 'guide') ||
+					(element.namespaceURI === inkscapeNamespace && name === 'page'))
 			if (
 				(inMetadata
 					? !metadataNamespaces.has(element.namespaceURI ?? '')
-					: element.namespaceURI !== svgNamespace) ||
+					: namedViews.has(element.parentNode)
+						? !isNamedViewChild
+						: element.namespaceURI !== svgNamespace && !isNamedView) ||
 				['foreignobject', 'script', 'set', 'discard'].includes(name) ||
 				name.startsWith('animate')
 			)
 				return false
 			if (inMetadata || name === 'metadata') metadata.add(element)
+			if (isNamedView) namedViews.add(element)
+			if (isNamedViewChild && element.firstChild) return false
 			for (let j = 0; j < element.attributes.length; j++) {
 				const attr = element.attributes.item(j)!
 				const name = attr.localName.toLowerCase()
