@@ -20,6 +20,7 @@ const pr = {
 	action: 'synchronize',
 	draft: false,
 	eligible: true,
+	targetsMain: true,
 	hasLabel: false,
 	request: null,
 	now: requestedAt,
@@ -40,6 +41,11 @@ test.each([
 	['draft dispatch', { action: 'dispatch', draft: true }, null],
 	['ineligible PR dispatch', { action: 'dispatch', eligible: false }, null],
 	[
+		'dispatch to a non-main PR',
+		{ action: 'dispatch', targetsMain: false },
+		null,
+	],
+	[
 		'remove label after a dispatch',
 		{ action: 'remove_label', request },
 		'cleanup',
@@ -59,6 +65,26 @@ test.each([
 		'idle request',
 		{ action: 'cleanup_idle', request, now: requestedAt + previewIdleMs },
 		'cleanup',
+	],
+	[
+		'idle request after retargeting',
+		{
+			action: 'cleanup_idle',
+			targetsMain: false,
+			request,
+			now: requestedAt + previewIdleMs,
+		},
+		'cleanup',
+	],
+	[
+		'idle request on an ineligible PR',
+		{
+			action: 'cleanup_idle',
+			eligible: false,
+			request,
+			now: requestedAt + previewIdleMs,
+		},
+		null,
 	],
 	[
 		'recent request',

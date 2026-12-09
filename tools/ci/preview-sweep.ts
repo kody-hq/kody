@@ -550,7 +550,10 @@ export async function isPreviewDeployInProgress(input: {
 }): Promise<boolean> {
 	const fetcher = input.fetcher ?? fetch
 	const event = input.allEvents ? '' : '&event=workflow_dispatch'
-	for (const status of ['in_progress', 'queued']) {
+	const statuses = input.allEvents
+		? ['in_progress', 'queued', 'pending']
+		: ['in_progress', 'queued']
+	for (const status of statuses) {
 		const response = await fetcher(
 			`https://api.github.com/repos/${input.repository}/actions/workflows/preview.yml/runs?status=${status}${event}&per_page=1`,
 			{
@@ -636,9 +639,12 @@ export async function readIdlePrPreview(
 	}
 }
 
-async function dispatchIdlePrCleanup(
+export async function dispatchIdlePrCleanup(
 	input: IdlePreviewInput & { ref: string },
 ) {
+	if (await isPreviewDeployInProgress({ ...input, allEvents: true })) {
+		return false
+	}
 	const response = await (input.fetcher ?? fetch)(
 		`https://api.github.com/repos/${input.repository}/actions/workflows/preview.yml/dispatches`,
 		{
@@ -666,6 +672,7 @@ async function dispatchIdlePrCleanup(
 			`Preview idle cleanup dispatch for PR ${input.number} failed (${response.status}).`,
 		)
 	}
+	return true
 }
 
 /** Recent `workflow_dispatch` preview.yml runs, newest first. */
@@ -1007,12 +1014,7 @@ async function main() {
 			if (!(await readIdlePrPreview({ ...input, now: now() }))) continue
 			if (
 				!dryRun &&
-				idleDispatches === 0 &&
-				(await isPreviewDeployInProgress({
-					repository,
-					githubToken,
-					allEvents: true,
-				}))
+				!(await dispatchIdlePrCleanup({ ...input, ref: defaultBranch }))
 			) {
 				console.log(
 					'Preview sweep: preview runs are active, deferring idle PR cleanup.',
@@ -1022,7 +1024,6 @@ async function main() {
 			console.log(
 				`Preview sweep: idle kody-pr-${number}${dryRun ? ' (dry run)' : ''}.`,
 			)
-			if (!dryRun) await dispatchIdlePrCleanup({ ...input, ref: defaultBranch })
 			idleDispatches += 1
 		} catch (error) {
 			console.error(error instanceof Error ? error.message : String(error))

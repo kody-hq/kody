@@ -5,6 +5,7 @@ import {
 	collectBranchPreviewSources,
 	collectPreviewBranchWorkerNames,
 	collectPreviewPullRequestNumbers,
+	dispatchIdlePrCleanup,
 	hasBudgetForAnotherCleanup,
 	isPreviewDeployInProgress,
 	listBranchPullRequests,
@@ -420,6 +421,40 @@ test('isPreviewDeployInProgress checks in_progress then queued workflow_dispatch
 			fetcher: (async () => jsonResponse({}, 502)) as typeof fetch,
 		}),
 	).rejects.toThrow(/502/)
+})
+
+test('each idle cleanup dispatch rechecks for pending deploys', async () => {
+	let deployPending = false
+	const dispatched: Array<unknown> = []
+	const fetcher: typeof fetch = async (url, init) => {
+		const requestUrl = new URL(String(url))
+		if (init?.method === 'POST') {
+			dispatched.push(JSON.parse(String(init.body)))
+			deployPending = true
+			return new Response(null, { status: 204 })
+		}
+		expect(requestUrl.searchParams.has('event')).toBe(false)
+		return jsonResponse({
+			total_count:
+				deployPending && requestUrl.searchParams.get('status') === 'pending'
+					? 1
+					: 0,
+		})
+	}
+	const input = {
+		repository: 'kody-hq/kody',
+		githubToken: 'token',
+		ref: 'main',
+		fetcher,
+	}
+	expect(await dispatchIdlePrCleanup({ ...input, number: 42 })).toBe(true)
+	expect(await dispatchIdlePrCleanup({ ...input, number: 43 })).toBe(false)
+	expect(dispatched).toEqual([
+		{
+			ref: 'main',
+			inputs: { action: 'cleanup_idle', target: 'pr', pr_number: '42' },
+		},
+	])
 })
 
 test('hasBudgetForAnotherCleanup requires room for a full cleanup before the deadline', () => {

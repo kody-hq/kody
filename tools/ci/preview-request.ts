@@ -72,6 +72,7 @@ export function isIdlePreview(
 export function decidePrPreview(input: {
 	action: string
 	eligible: boolean
+	targetsMain: boolean
 	draft: boolean
 	hasLabel: boolean
 	request: PreviewRequest | null
@@ -85,6 +86,7 @@ export function decidePrPreview(input: {
 			? 'cleanup'
 			: null
 	}
+	if (!input.targetsMain) return null
 	if (input.action === 'remove_label') return input.hasLabel ? null : 'cleanup'
 	if (
 		input.action !== 'dispatch' &&
