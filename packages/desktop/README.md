@@ -129,7 +129,9 @@ with the next desktop release. For an urgent desktop fix, add a
 `Client-Release: desktop` commit trailer. A trailer does not require a desktop
 shell change, but the ship-input fingerprint still applies. The workflow's
 `force` input bypasses the fingerprint, not the intent requirement. Re-run
-failed jobs or dispatch the same source to resume a matching draft. If the
+failed jobs or dispatch the same source to resume a matching draft. A draft from
+a different source reserves its version but cannot supply assets for the new
+release. Publishing a newer version automatically deletes older drafts. If the
 listed feed hash is wrong for a complete target, fix the mismatch, remove the
 draft, then dispatch again. Runner starvation retries are handled by
 [Desktop release watch](../../.github/workflows/desktop-release-watch.yml) and
