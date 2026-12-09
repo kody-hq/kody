@@ -54,9 +54,7 @@ import {
 } from './credential-needs.ts'
 
 /**
- * The package's files relative to its source root, plus its manifest.
- * Repo-session snapshots key files from the repo root; check results key them
- * from the source root. Both shapes reach publish.
+ * Normalize publish inputs to source-root-relative files and include the manifest.
  */
 export function packageSourceFiles(input: {
 	source: Pick<EntitySourceRow, 'manifest_path' | 'source_root'>
@@ -306,8 +304,6 @@ export function recomputeCredentialNeedsForEnforcementRetry(
  * Load the current closures for the static imports the bundle snapshots.
  * Normal publish leaves unresolved imports to the bundle check; staged
  * transfer can require every dependency to resolve here.
- *
- * Resolve import names before batching entity-source reads in one query.
  */
 async function loadDependencyCredentialNeeds(input: {
 	env: Env

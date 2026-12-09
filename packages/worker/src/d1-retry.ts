@@ -1,6 +1,7 @@
 import type { ErrorEvent, EventHint } from '@sentry/core'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import {
+	isBareRetryableD1LockAggregateError,
 	isBareRetryableD1LockSentryEvent,
 	isRetryableD1StorageUnavailabilityError,
 	transientDatabaseUnavailableMessage,
@@ -38,6 +39,7 @@ export function isRetryableD1LockSentryEvent(
 	hint?: EventHint,
 ) {
 	if (isRetryableD1LockRemapError(hint?.originalException)) return true
+	if (isBareRetryableD1LockAggregateError(hint?.originalException)) return true
 	// Drop only when every reported message is a bare D1 platform blip.
 	// Shared anchored/exact predicate (not the substring retry matcher) so
 	// rebuild/recovery wrappers that embed SQLITE_BUSY, export, or reset text
