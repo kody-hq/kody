@@ -438,12 +438,16 @@ export async function endPackageAppVisit(
 	nonce: string | null | undefined,
 ) {
 	if (!nonce) return
-	await runOnD1Primary(() =>
-		db
-			.prepare('DELETE FROM package_app_visits WHERE nonce = ?')
-			.bind(nonce)
-			.run(),
-	)
+	try {
+		await runOnD1Primary(() =>
+			db
+				.prepare('DELETE FROM package_app_visits WHERE nonce = ?')
+				.bind(nonce)
+				.run(),
+		)
+	} catch (error) {
+		reportHandledError('package-app-visit-delete', error)
+	}
 }
 
 /**

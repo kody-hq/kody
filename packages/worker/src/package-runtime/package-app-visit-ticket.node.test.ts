@@ -400,6 +400,22 @@ test('visit cleanup failure does not replace successful HTTP responses', async (
 	await expect(streamed.text()).resolves.toBe('chunk')
 })
 
+test('a failed visit deletion does not override a completed invocation', async () => {
+	const db = {
+		prepare() {
+			throw new Error('D1 unavailable')
+		},
+	} as unknown as D1Database
+	const invoke = async () => {
+		try {
+			return ['hook action']
+		} finally {
+			await endPackageAppVisit(db, 'test-nonce')
+		}
+	}
+	await expect(invoke()).resolves.toEqual(['hook action'])
+})
+
 test('endPackageAppVisitWithResponse keeps the ticket live until the body ends', async () => {
 	resetIsolateState()
 	const minted = await mintFor(visitorA)
