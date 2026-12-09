@@ -322,6 +322,7 @@ export const packageAppSandboxBridgeMethods = [
 	'storageGet',
 	'storageList',
 	'storageSet',
+	'storageSql',
 	'workflowCreate',
 ] as const satisfies ReadonlyArray<keyof PackageAppRuntimeBridge>
 
@@ -609,14 +610,15 @@ const __kodyArrayIncludesCaptured = Array.prototype.includes;
 // rethrown here instead of crossing RPC as a workerd uncaught exception.
 function __kodySettledBridge(raw) {
 	if (raw == null) return raw;
+	const settle = raw.settle;
 	return new __kodyProxyCaptured({}, {
 		get(_target, name) {
 			if (typeof name !== 'string' || name === 'then') return undefined;
 			if (!__kodyReflectApplyCaptured(__kodyArrayIncludesCaptured, __kodySettledBridgeMethods, [name])) {
-				return raw[name];
+				return undefined;
 			}
 			return async (...args) => {
-				const outcome = await raw.settle(name, args);
+				const outcome = await __kodyReflectApplyCaptured(settle, raw, [name, args]);
 				if (outcome?.ok === true) return outcome.value;
 				throw outcome?.error;
 			};
@@ -1193,14 +1195,15 @@ function createDurableObjectNamespace(runtimeBridge, runtimeEnv, packageId, expo
 	};
 }
 
-function createPackageAppEnv(env, userModule) {
-	const runtimeBridge = __kodySettledBridge(env.${packageAppRuntimeBindingName});
+function createPackageAppEnv(env, userModule, runtimeBridge) {
 	const packageContext = env.__kodyPackageContext ?? null;
 	const packageId = packageContext?.packageId ?? '';
-	const runtimeEnv = Object.create(env);
-	// Package code reaching env.KODY_RUNTIME gets the same settled view, so a
-	// refused call still rejects here without a workerd uncaught exception.
-	runtimeEnv.${packageAppRuntimeBindingName} = runtimeBridge;
+	const runtimeEnv = {
+		__proto__: null,
+		__kodyPackageContext: packageContext,
+		__kodyPackageApps: env.__kodyPackageApps,
+		${packageAppRuntimeBindingName}: runtimeBridge,
+	};
 	for (const [exportName, exported] of Object.entries(userModule)) {
 		if (exportName !== 'default' && typeof exported === 'function') {
 			const namespace = createDurableObjectNamespace(
@@ -1681,7 +1684,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 			consoleCapture.install();
 			const response = await __kodyVisitStorage.run({ ticket: visitTicket }, async () => await __kodyRuntimeStorage.run(runtime, async () => await __kodyRunUserCode(this.env, async () => {
 				const userModule = await __kodyTimeAppPhase('kody.app.user_module', timing, 'userModule', () => import(${JSON.stringify(`./${input.mainModule}`)}));
-				const runtimeEnv = createPackageAppEnv(this.env, userModule);
+				const runtimeEnv = createPackageAppEnv(this.env, userModule, runtimeBridge);
 				const candidate = userModule.default ?? userModule;
 				const fetchHandler =
 					typeof candidate === 'function'
@@ -1812,7 +1815,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 			consoleCapture.install();
 			const result = await __kodyVisitStorage.run({ ticket: visitTicket }, async () => await __kodyRuntimeStorage.run(runtime, async () => await __kodyRunUserCode(this.env, async () => {
 				const userModule = await import(${JSON.stringify(`./${input.mainModule}`)});
-				const runtimeEnv = createPackageAppEnv(this.env, userModule);
+				const runtimeEnv = createPackageAppEnv(this.env, userModule, runtimeBridge);
 				const resolved = resolveRealtimeHandler(userModule, userPayload?.facet);
 				if (!resolved) {
 					return { actions: [] };
@@ -1970,10 +1973,28 @@ export function buildKodyDevMockSecret(alias: string) {
 	return `kody-dev-mock-secret:${alias.trim()}`
 }
 
-export class PackageAppRuntimeBridge extends WorkerEntrypoint<
+/** Keep the Worker RPC surface separate from the in-process implementation. */
+export class PackageAppRuntimeBridgeRpc extends WorkerEntrypoint<
 	Env,
 	PackageAppRuntimeBridgeProps
 > {
+	#bridge = new PackageAppRuntimeBridge(this.ctx, this.env)
+
+	settle(method: string, args: Array<unknown>) {
+		return this.#bridge.settle(method, args)
+	}
+}
+
+export class PackageAppRuntimeBridge {
+	private readonly ctx: ExecutionContext<PackageAppRuntimeBridgeProps>
+
+	constructor(
+		ctx: ExecutionContext,
+		private readonly env: Env,
+	) {
+		this.ctx = ctx as ExecutionContext<PackageAppRuntimeBridgeProps>
+	}
+
 	private readonly credentialClientTools = new Map<
 		string,
 		Promise<AdditionalKodyTools>
