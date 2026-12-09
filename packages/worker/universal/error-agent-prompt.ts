@@ -113,21 +113,32 @@ function hasMixedCaseAndDigit(value: string) {
 }
 
 /**
- * A `/` run is redacted when it reads as base64: `+` or `=` padding, upper and
- * lower case each at least a quarter of its letters (random base64 is about
- * half and half), or a long random-looking segment. Package paths, UUID paths,
- * and numbered source paths are mostly lowercase, so they stay legible.
+ * A `/` run is redacted when it reads as base64: `+` or `=` padding, the
+ * 40-char AWS secret shape, a long random-looking segment, or balanced case
+ * (each at least a quarter of its letters, as random base64 is about half and
+ * half) with a digit between letters. Package paths, UUID paths, and numbered
+ * source paths (`route1`, `UserCard2`) stay legible.
  */
 function isOpaqueCredential(match: string) {
 	if (!match.includes('/')) return true
 	if (match.includes('+') || match.endsWith('=')) return true
+	if (match.length === 40 && hasMixedCaseAndDigit(match)) return true
+	const segments = match.split('/')
+	if (
+		segments.some(
+			(segment) => segment.length >= 20 && hasMixedCaseAndDigit(segment),
+		)
+	) {
+		return true
+	}
 	const upper = match.replace(/[^A-Z]/g, '').length
 	const lower = match.replace(/[^a-z]/g, '').length
 	const letters = upper + lower
-	if (upper * 4 >= letters && lower * 4 >= letters) return true
-	return match
-		.split('/')
-		.some((segment) => segment.length >= 20 && hasMixedCaseAndDigit(segment))
+	return (
+		upper * 4 >= letters &&
+		lower * 4 >= letters &&
+		segments.some((segment) => /[A-Za-z]\d+[A-Za-z]/.test(segment))
+	)
 }
 
 function redactSecretQueryParams(text: string) {

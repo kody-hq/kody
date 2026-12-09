@@ -60,6 +60,7 @@ test('redactErrorAgentPromptText strips Slack, AWS, and base64-alphabet credenti
 	const awsSecret = 'Ab3dEf6Gh9Ik2Lm5No8Pq1Rs4Tu7Vw0Xy/123456'
 	const lowercaseOpaque = 'k9/zq2+wm4nx7tb1yv3ce8ra5fs0gh6dj2lp9oux'
 	const unpaddedBase64 = 'aB3dE/fG7hI/jK9lM/nO1pQ/rS3tU/vW5xY/zA7bC/dE9fG'
+	const upperHeavyAwsSecret = 'wJALRXUTNFEMI/K7MDENG/BPXRFICYEXAMPLEKEY'
 	const slackTokens = [
 		'xoxb-123456789012-123456789012-rtauditcanary12345678901',
 		'xoxp-1234567890-1234567890-abcdefabcdef',
@@ -74,6 +75,7 @@ test('redactErrorAgentPromptText strips Slack, AWS, and base64-alphabet credenti
 		awsSecret,
 		lowercaseOpaque,
 		unpaddedBase64,
+		upperHeavyAwsSecret,
 	]) {
 		const redacted = redactErrorAgentPromptText(`found ${token} here`)
 		expect(redacted).toBe('found [REDACTED] here')
@@ -115,6 +117,7 @@ test('redactErrorAgentPromptText strips Slack, AWS, and base64-alphabet credenti
 		'/@kody/packages/bdc2f958-c419-49b5-a7c7-e4fcd0feeeed/app/index',
 		'packages/worker/src/v2/handlers/route1/handler3/index',
 		'src/components/v2/UserCard2/settings/page1/index',
+		'src/UI/API/V2/Routes/Page1/Settings/Index/Card',
 		'packages/worker/src/mcp/capabilities/packages/security-audit-record.ts:3',
 		'PackageSecurityAuditRecordInputSchemaValidatorFactory',
 		'https://kody.codes/@kody/mau-chart/approve-capabilities',
