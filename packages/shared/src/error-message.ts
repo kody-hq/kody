@@ -84,6 +84,81 @@ export function errorCauseChainIncludes(
 	)
 }
 
+function getAggregateErrors(error: unknown): Array<unknown> {
+	if (!error || typeof error !== 'object') return []
+	const errors = (error as { errors?: unknown }).errors
+	return Array.isArray(errors) ? errors : []
+}
+
+/**
+ * First non-null `classify(message)` along the cause chain, where an
+ * AggregateError-style entry (non-empty `errors`) also yields a result when
+ * every one of its errors does (each unwrapped the same way, so nested
+ * aggregates and cause chains work). A mixed aggregate yields nothing through
+ * its errors, so one non-matching cause keeps the whole aggregate unmatched.
+ */
+export function findErrorTreeMatch<T>(
+	error: unknown,
+	classify: (message: string) => T | null,
+	seen: Set<unknown> = new Set(),
+): T | null {
+	for (const entry of getErrorCauseChain(error)) {
+		if (seen.has(entry)) return null
+		seen.add(entry)
+		const direct = classify(getErrorMessage(entry))
+		if (direct !== null) return direct
+		const children = getAggregateErrors(entry)
+		if (children.length === 0) continue
+		let first: T | null = null
+		let everyChildMatches = true
+		for (const child of children) {
+			const match = findErrorTreeMatch(child, classify, new Set(seen))
+			if (match === null) {
+				everyChildMatches = false
+				break
+			}
+			first ??= match
+		}
+		if (everyChildMatches) return first
+	}
+	return null
+}
+
+/** {@link errorCauseChainIncludes} that also unwraps all-matching aggregates. */
+export function errorTreeMatches(
+	error: unknown,
+	matches: (message: string) => boolean,
+) {
+	return (
+		findErrorTreeMatch(error, (message) => (matches(message) ? true : null)) !==
+		null
+	)
+}
+
+/**
+ * True when `error` is an AggregateError-style value whose errors all match
+ * `matches` on their own message (or are themselves such aggregates). Unlike
+ * {@link errorTreeMatches}, causes are not followed, so a wrapper that only
+ * nests a matching cause does not count.
+ */
+export function isAggregateOfMatchingErrors(
+	error: unknown,
+	matches: (message: string) => boolean,
+	seen: Set<unknown> = new Set(),
+): boolean {
+	if (seen.has(error)) return false
+	seen.add(error)
+	const children = getAggregateErrors(error)
+	return (
+		children.length > 0 &&
+		children.every(
+			(child) =>
+				matches(getErrorMessage(child)) ||
+				isAggregateOfMatchingErrors(child, matches, new Set(seen)),
+		)
+	)
+}
+
 export function formatErrorCauseChain(error: unknown) {
 	return getErrorCauseChain(error)
 		.map(getErrorMessage)
