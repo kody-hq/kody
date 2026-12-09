@@ -12,6 +12,7 @@ export type AuthFormError =
 	| 'unavailable'
 	| 'expired'
 	| 'account_deleted'
+	| 'account_created_sign_in'
 
 /**
  * The sentence a server-rendered auth form shows for `?formError=`.
@@ -37,6 +38,8 @@ export function authFormErrorMessage(
 			return 'Your sign-in expired. Sign in again.'
 		case 'account_deleted':
 			return deletedAccountAddMessage
+		case 'account_created_sign_in':
+			return 'Your account was created. Sign in to add it to this browser.'
 		default:
 			return null
 	}

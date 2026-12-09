@@ -304,6 +304,16 @@ export function LoginPage({
 			if (lifecycle.current?.signal.aborted) return
 
 			if (!payload.successful) {
+				if (payload.code === 'account_created_sign_in') {
+					const params = new URLSearchParams({
+						intent: 'add-account',
+						formError: 'account_created_sign_in',
+					})
+					if (redirectTo) params.set('redirectTo', redirectTo)
+					if (addIndex !== undefined) params.set('index', String(addIndex))
+					window.location.assign(`/login?${params}`)
+					return
+				}
 				const errorMessage =
 					typeof payload?.error === 'string'
 						? payload.error

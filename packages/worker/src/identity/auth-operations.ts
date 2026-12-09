@@ -23,6 +23,7 @@ import {
 	hasAddAccountIntent,
 } from '#app/account-switch-cookies.ts'
 import {
+	BrowserAccountAddError,
 	issueBrowserSession,
 	withBrowserAccountAdd,
 } from '#app/browser-account-switch.ts'
@@ -817,11 +818,6 @@ async function runWebsiteAuthentication({
 		}
 
 		const secure = isSecureRequest(request)
-		const cookies = await issueSession({
-			stableUserId: record.stableUserId,
-			email: normalizedEmail,
-			rememberMe: false,
-		})
 		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
@@ -836,7 +832,18 @@ async function runWebsiteAuthentication({
 			userId: record.stableUserId,
 		})
 		const headers = new Headers()
-		for (const cookie of cookies) headers.append('Set-Cookie', cookie)
+		let addEnded = false
+		try {
+			for (const cookie of await issueSession({
+				stableUserId: record.stableUserId,
+				email: normalizedEmail,
+				rememberMe: false,
+			}))
+				headers.append('Set-Cookie', cookie)
+		} catch (error) {
+			if (!adding || !(error instanceof BrowserAccountAddError)) throw error
+			addEnded = true
+		}
 		headers.append(
 			'Set-Cookie',
 			serializeReferralCookie({ code: null, secure }),
@@ -845,6 +852,16 @@ async function runWebsiteAuthentication({
 			'Set-Cookie',
 			serializeFirstTouchAttributionCookie({ attribution: null, secure }),
 		)
+		if (addEnded) {
+			return authOperationResult(
+				{
+					ok: false as const,
+					code: 'account_created_sign_in' as const,
+					error: 'Your account was created. Sign in to add it to this browser.',
+				},
+				{ status: 409, headers },
+			)
+		}
 		return authOperationResult(signupAcceptedBody(normalizedMode), { headers })
 	}
 
