@@ -1,3 +1,4 @@
+import { chunkArray } from '@kody-internal/shared/chunk.ts'
 import {
 	listOrgCredentialsByIds,
 	type CredentialKind,
@@ -148,20 +149,25 @@ export async function listOrgGrantsForView(
 						kody_id: string | null
 					}>,
 				)
-			: db
-					.prepare(
-						`SELECT id, name, kody_id FROM saved_packages
-						 WHERE user_id = ?
-						   AND deleted_at IS NULL
-						   AND id IN (${packageIds.map(() => '?').join(', ')})`,
-					)
-					.bind(orgId, ...packageIds)
-					.all<{
-						id: string
-						name: string | null
-						kody_id: string | null
-					}>()
-					.then((result) => result.results ?? []),
+			: // D1 binds at most 100 parameters; one is the org id.
+				Promise.all(
+					chunkArray(packageIds, 90).map((batch) =>
+						db
+							.prepare(
+								`SELECT id, name, kody_id FROM saved_packages
+								 WHERE user_id = ?
+								   AND deleted_at IS NULL
+								   AND id IN (${batch.map(() => '?').join(', ')})`,
+							)
+							.bind(orgId, ...batch)
+							.all<{
+								id: string
+								name: string | null
+								kody_id: string | null
+							}>()
+							.then((result) => result.results ?? []),
+					),
+				).then((batches) => batches.flat()),
 		listOrgCredentialsByIds(db, orgId, credentialIds),
 	])
 
