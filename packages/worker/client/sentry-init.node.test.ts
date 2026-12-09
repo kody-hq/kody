@@ -1,4 +1,4 @@
-import type { ErrorEvent, EventHint } from '@sentry/browser'
+import type { Breadcrumb, ErrorEvent, EventHint } from '@sentry/browser'
 import { afterEach, expect, test, vi } from 'vitest'
 
 const { init, replayIntegration } = vi.hoisted(() => ({
@@ -53,6 +53,57 @@ test('claim pages do not record replay and browser event strings redact bearer l
 	) => ErrorEvent | null
 	expect(beforeSend({ message: href } as ErrorEvent, {})).toMatchObject({
 		message: 'https://kody.codes/claim/[REDACTED]',
+	})
+})
+
+test('browser Sentry hooks drop payloads that cannot be scrubbed safely', async () => {
+	const href = `https://kody.codes/claim/${'a'.repeat(24)}`
+	const redacted = 'https://kody.codes/claim/[REDACTED]'
+	globalThis.window = {
+		location: new URL('https://kody.codes/'),
+	} as unknown as Window & typeof globalThis
+	const { initBrowserSentry } = await import('./sentry-init.ts')
+	initBrowserSentry({
+		dsn: 'https://key@o1.ingest.sentry.io/2',
+		environment: 'production',
+		tunnel: '/sentry-tunnel',
+	})
+	const { beforeSend, beforeBreadcrumb } = init.mock.calls[0]![0] as {
+		beforeSend: (event: ErrorEvent, hint: EventHint) => ErrorEvent | null
+		beforeBreadcrumb: (breadcrumb: Breadcrumb) => Breadcrumb | null
+	}
+	const [{ beforeAddRecordingEvent }] = replayIntegration.mock
+		.calls[0] as unknown as [
+		{ beforeAddRecordingEvent: (event: unknown) => unknown },
+	]
+	const frozen = Object.freeze({ href })
+	expect(beforeSend({ extra: frozen } as ErrorEvent, {})).toBeNull()
+	expect(beforeSend({ extra: { href } } as ErrorEvent, {})).toMatchObject({
+		extra: { href: redacted },
+	})
+
+	const setter = vi.fn(() => {
+		throw new Error('read-only accessor')
+	})
+	const accessor = Object.defineProperty({}, 'href', {
+		enumerable: true,
+		get: () => href,
+		set: setter,
+	})
+	expect(beforeBreadcrumb({ data: accessor })).toBeNull()
+	expect(setter).not.toHaveBeenCalled()
+
+	const unreadable = new Proxy(
+		{},
+		{
+			ownKeys() {
+				throw new Error('unreadable payload')
+			},
+		},
+	)
+	expect(beforeAddRecordingEvent({ data: unreadable })).toBeNull()
+	expect(beforeAddRecordingEvent({ data: { href } })).toEqual({
+		data: { href: redacted },
 	})
 })
 

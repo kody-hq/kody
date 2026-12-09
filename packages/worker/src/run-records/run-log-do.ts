@@ -699,9 +699,9 @@ function mapRunRow(
 		triagedAt: row['triaged_at'] == null ? null : String(row['triaged_at']),
 		triagedBy: row['triaged_by'] == null ? null : String(row['triaged_by']),
 		startedBy: mapStartedByColumns(row),
-		metadata: redactGuestClaimLinksInPayload(
-			parseJsonRecord(row['metadata_json']),
-		),
+		metadata:
+			redactGuestClaimLinksInPayload(parseJsonRecord(row['metadata_json'])) ??
+			{},
 		logCount,
 	}
 }
