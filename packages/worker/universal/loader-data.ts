@@ -1904,9 +1904,19 @@ export type AccountConnectedAgentListItem = ConnectedMcpAgent & {
 	grantIds: Array<string>
 }
 
+/** An active `kody-agent` API token an auth.md agent claim minted for this org. */
+export type AccountAgentApiTokenListItem = {
+	id: string
+	name: string
+	createdAt: string
+	lastUsedAt: string | null
+	expiresAt: string
+}
+
 export type AccountConnectedAgentsLoaderData = {
 	ok: true
 	agents: Array<AccountConnectedAgentListItem>
+	agentTokens: Array<AccountAgentApiTokenListItem>
 	/**
 	 * This deployment's MCP URL for connecting another host. Empty until the
 	 * account email is verified, matching the onboarding payload, so the page

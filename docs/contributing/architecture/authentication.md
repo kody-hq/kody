@@ -727,15 +727,15 @@ configuration is missing or unsafe.
 
 ## Account secret reveal
 
-The account secrets page (`packages/worker/src/app/handlers/account-secrets.ts`,
-loaded by `loadSecretsPage`) returns a decrypted secret value to the **owner**
-only, and only for the selected secret:
+The account secrets page (`loadSecretsPage`) lists secret metadata only. The
+`revealAccountSecret` server function (`readAccountSecretValue` in
+`packages/worker/src/app/account-secrets-data.ts`) returns one decrypted value:
 
-- Selecting a secret resolves the value into the `selectedSecret.value` field of
-  the page payload
-- Requires an active `kody_session` cookie; the value is scoped to the
-  authenticated user's `mcpUser.userId`, so a session can only ever read its own
-  secrets
+- Requires an active `kody_session` cookie and a secret in the current org's
+  list
+- Requires `secret:read` on that credential (`authorizeSecret`). The permission
+  is never grantable, so only org Owners and Admins pass; a Member who can see
+  or even write the secret gets `notFound`
 - All responses set `Cache-Control: no-store`
 - There is **no** separate `/@<slug>/-/secrets/reveal` endpoint and **no**
   password reauthentication step — revealing a secret is inside the owner's own
@@ -828,8 +828,11 @@ compatibility flag for SSRF safety.
 `listUserGrants` joined with `lookupClient`, grouped by display name. Last used
 comes from UserMeter `inbound_mcp_connection_last_used` (stamped on successful
 `/mcp` validation, 5-minute DO debounce, `waitUntil`); "never" is the revoke
-signal. Revoke deletes that row with the grant. Onboarding step 3 counts two
-known agent ecosystems, not grants or client ids.
+signal. Revoke deletes that row with the grant. The same page lists active
+`kody-agent` API tokens minted by auth.md agent claims
+(`created_via = agent-registration`) for that org under Agent API tokens; the
+claim consent page links there, and revoke sets `revoked_at` on the token.
+Onboarding step 3 counts two known agent ecosystems, not grants or client ids.
 
 **CIMD resilience** (the patch adds three options):
 
@@ -886,17 +889,21 @@ client (`connection_pruned` audit), never pruning by age.
 **Refresh families** (`oauth-refresh-family.ts` intercepts refresh grants):
 
 - Reusing the previous refresh token returns the stored current tokens without
-  rotating; only the current token rotates.
-- A one-hour replay record keyed by the consumed hash returns the current family
-  while it still matches the grant; after the next rotation it is
-  `invalid_grant`.
+  rotating, but only for the client that rotated it (same `client_id` and client
+  secret hash, form or Basic) and only within 2 minutes of the rotation; only
+  the current token rotates. A replay record keyed by the consumed hash follows
+  the same rules while it still matches the grant.
+- Any other presentation of a consumed token (another client, no client, after
+  the window, or after the next rotation) is `invalid_grant` from Kody and never
+  reaches the provider, so a leaked dead token cannot recover or remint the live
+  family.
 - Any other token mints nothing, so a stolen token cannot walk the family.
 - Rotation is serialized per grant in the handling isolate only (not across
   isolates). Revoke forgets the grant immediately and waits for in-flight
   persists.
 - Encrypted snapshots live in `BUNDLE_ARTIFACTS_KV`
-  (`derived-cache:v1:mcp-oauth-refresh-family:` and `-replay:`, TTL 2 h and 1
-  h); account deletion prefix-deletes them. Writes are best-effort.
+  (`derived-cache:v1:mcp-oauth-refresh-family:` and `-replay:`, TTL 2 min);
+  account deletion prefix-deletes them. Writes are best-effort.
 
 **OAuth helpers off the provider path.** `env.OAUTH_PROVIDER` exists only inside
 the provider's `fetch` wrapper. Token, UserInfo, logout, soft delete, purge

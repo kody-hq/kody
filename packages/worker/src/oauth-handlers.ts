@@ -1619,8 +1619,12 @@ export async function tryHandleSilentOidcAuthorize(
 		approvedUserId,
 		authRequest.clientId,
 	)
+	// Consent is bound to the redirect URI it was given for; a legacy grant
+	// without one cannot vouch for any redirect URI. Permanent: consent for a
+	// web callback must not leak to another registered (e.g. loopback) URI.
 	const hasMatchingConsent = existingGrants.some(
 		(grant) =>
+			grant.redirectUri === authRequest.redirectUri &&
 			resolvedScopes.every((scope) => grant.scope.includes(scope)) &&
 			grantMatchesConsentOrg({
 				metadata: grant.metadata,
