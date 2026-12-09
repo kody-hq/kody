@@ -8,7 +8,10 @@ test('TanStack partner page renders and links to signup with the starter destina
 	const response = await page.goto('/with/tanstack')
 	expect(response?.status()).toBe(200)
 	await expect(
-		page.getByRole('heading', { level: 1, name: /Start with TanStack/ }),
+		page.getByRole('heading', {
+			level: 1,
+			name: /Build on the TanStack suite/,
+		}),
 	).toBeVisible()
 	await expect(page).toHaveTitle('Kody + TanStack')
 	await expect(

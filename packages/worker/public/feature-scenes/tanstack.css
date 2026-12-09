@@ -1,27 +1,41 @@
 /* /with/tanstack: the TanStack partner page, on the feature-page system
    (`feature-pages.css`) and the shared `.pw` stage look (`styles.css`).
 
-   Motion rules for this page:
-   - Without `data-motion` every scene is the finished still. That is the
-     server render, the no-JS view, and the reduced-motion view.
-   - Every loop starts and ends on that still, so adding `data-motion` after
-     hydration never makes anything jump.
-   - Keyframes only touch transform and opacity. Nothing animates size or
-     position in flow, so the page never shifts. */
+   FeaturePage also injects feature-pages.css through Emotion <Global>, after
+   this sheet, so rules that compete with it are scoped one level deeper
+   (`.feature-detail .tanstack …`).
+
+   Layout rules for this page:
+   - Alternate states (tabs, statuses, views) share one grid cell, so every
+     widget is as tall as its tallest state and switching never moves the
+     page.
+   - Animations only touch transform and opacity.
+   - Without `data-motion` a `.pw` scene is its finished still: the server
+     render, the no-JS view and the reduced-motion view. feature-pages.css
+     also turns every animation and transition off under reduced motion. */
 
 .feature-detail:has(.tanstack),
 .feature-detail .tanstack {
 	--hue: 220;
 }
 
+/* The shared Button reads --color-primary; keep it in this page's teal. */
+.feature-detail .tanstack {
+	--color-primary: var(--accent);
+	--color-primary-hover: color-mix(in oklab, var(--accent) 86%, var(--text));
+	--color-primary-active: color-mix(in oklab, var(--accent) 78%, var(--text));
+	--color-on-primary: var(--on-accent);
+	--ts-ok: light-dark(oklch(0.5 0.13 152), oklch(0.8 0.15 152));
+	--ts-bad: light-dark(oklch(0.52 0.18 25), oklch(0.78 0.13 25));
+	--ts-term-bg: light-dark(oklch(0.25 0.02 240), oklch(0.16 0.012 240));
+	--ts-term-text: oklch(0.93 0.01 240);
+	--ts-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
 .pw.pw-tanstack {
 	--pw-accent: light-dark(oklch(0.58 0.13 220), oklch(0.76 0.12 220));
 	--pw-ink: light-dark(oklch(0.43 0.11 225), oklch(0.86 0.08 220));
 	--pw-soft: light-dark(oklch(0.95 0.03 220), oklch(0.32 0.05 220));
-	--ts-term-bg: light-dark(oklch(0.25 0.02 240), oklch(0.16 0.012 240));
-	--ts-term-text: oklch(0.93 0.01 240);
-	--ts-ok: oklch(0.8 0.15 152);
-	--ts-loop: 11s;
 	--ts-flow-loop: 9s;
 }
 
@@ -31,14 +45,19 @@
 	color: var(--accent);
 }
 
-.feature-detail .tanstack code {
+.feature-detail .tanstack code,
+.feature-detail .tanstack pre,
+.feature-detail .tanstack kbd {
 	font-family: ui-monospace, monospace;
 }
 
-.ts-check {
+.feature-detail .tanstack .ts-check {
 	flex: none;
+	display: inline-block;
 	width: 1em;
 	height: 1em;
+	max-width: none;
+	margin: 0;
 	fill: none;
 	stroke: currentColor;
 	stroke-width: 2;
@@ -49,10 +68,11 @@
 /* ---------- Hero ---------- */
 
 .feature-detail .tanstack .ts-hero {
-	grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1.02fr);
+	align-items: center;
 }
 
-.feature-detail .ts-lockup {
+.feature-detail .tanstack .ts-lockup {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
@@ -87,566 +107,1029 @@
 }
 
 .feature-detail .tanstack .ts-hero h1 {
-	max-width: 620px;
+	max-width: 640px;
 }
 
-.pw.ts-hero-scene {
-	font-size: 15px;
-	padding: 22px;
-}
+/* ---------- Stack picker (hero widget) ---------- */
 
-.ts-term {
-	--ts-cover-bg: var(--ts-term-bg);
+.feature-detail .tanstack .ts-picker {
 	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	justify-content: space-between;
-	gap: 0.4em 1em;
-	padding: 0.75em 0.95em;
-	border-radius: 0.75em;
-	background: var(--ts-term-bg);
-	color: var(--ts-term-text);
+	flex-direction: column;
+}
+
+.feature-detail .tanstack .ts-picker .ui-title {
+	gap: 8px;
+}
+
+.ts-picker-file {
 	font-family: ui-monospace, monospace;
-	font-size: 0.9em;
-	box-shadow:
-		0 1px 1px var(--pw-shadow),
-		0 0.4em 1.2em var(--pw-shadow);
-}
-
-.ts-term-line {
-	display: inline-flex;
-	gap: 0.6em;
-	white-space: nowrap;
-}
-
-.ts-term-prompt {
-	color: oklch(0.8 0.11 220);
-}
-
-.ts-term-cmd,
-.ts-field-typed {
-	position: relative;
-	display: inline-block;
-}
-
-.ts-cover {
-	position: absolute;
-	inset: -0.1em -0.2em;
-	background: var(--ts-cover-bg);
-	transform: scaleX(0);
-	transform-origin: right center;
-}
-
-.ts-term-done {
-	display: inline-flex;
-	align-items: center;
-	gap: 0.35em;
-	padding: 0.15em 0.6em;
-	border-radius: 99em;
-	background: color-mix(in oklab, var(--ts-ok) 16%, transparent);
-	color: var(--ts-ok);
-	font-size: 0.86em;
 	font-weight: 650;
 }
 
-.ts-drop {
+.ts-picker-name {
+	color: var(--muted);
+	font-family: ui-monospace, monospace;
+}
+
+.feature-detail .tanstack .ts-picker-hint {
+	padding: 14px 18px 0;
+	color: var(--muted);
+	font-size: 13px;
+}
+
+.ts-picker-code {
+	padding: 8px 10px 14px;
+	font-family: ui-monospace, monospace;
+	font-size: 13px;
+	line-height: 1.5;
+}
+
+.ts-picker-code > .ts-code-dim {
+	display: block;
+	padding-inline: 8px;
+}
+
+.ts-picker-code ul {
+	margin: 2px 0;
+	padding: 0;
+	list-style: none;
+}
+
+.ts-code-dim {
+	color: var(--muted);
+}
+
+.feature-detail .tanstack .ts-dep {
 	position: relative;
-	height: 1.9em;
+	display: grid;
+	grid-template-columns: 1.3em minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 4px;
+	width: 100%;
+	min-height: 30px;
+	padding: 2px 8px;
+	border: 0;
+	border-radius: 7px;
+	background: transparent;
+	color: var(--muted);
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+	transition: background-color 0.2s;
 }
 
-.ts-drop::before {
-	content: '';
-	position: absolute;
-	top: 0.2em;
-	bottom: 0.2em;
-	left: calc(50% - 1px);
-	width: 2px;
-	background: repeating-linear-gradient(
-		to bottom,
-		var(--pw-line) 0 0.3em,
-		transparent 0.3em 0.55em
-	);
+.feature-detail .tanstack .ts-dep:hover {
+	background: color-mix(in oklab, var(--selected) 60%, transparent);
 }
 
-.ts-drop-dot {
-	position: absolute;
-	top: 0;
-	left: calc(50% - 0.3em);
-	width: 0.6em;
-	height: 0.6em;
-	border-radius: 50%;
-	background: var(--pw-accent);
-	box-shadow: 0 0 0 0.25em
-		color-mix(in oklab, var(--pw-accent) 25%, transparent);
-	opacity: 0;
+.feature-detail .tanstack .ts-dep:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 1px;
 }
 
-.ts-browser {
+.feature-detail .tanstack .ts-dep[aria-pressed='true'] {
+	background: color-mix(in oklab, var(--accent) 9%, var(--surface));
+	color: var(--text);
+}
+
+.ts-dep-gutter {
+	color: var(--ts-ok);
+	font-weight: 700;
+	text-align: center;
+}
+
+.ts-dep-text {
+	min-width: 0;
 	overflow: hidden;
-	border: 1px solid var(--pw-line);
-	border-radius: 0.9em;
-	background: var(--pw-surface);
-	box-shadow:
-		0 1px 1px var(--pw-shadow),
-		0 0.6em 1.6em var(--pw-shadow);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	opacity: 0.55;
+	transition: opacity 0.2s;
 }
 
-.ts-chrome {
+.ts-dep[aria-pressed='true'] .ts-dep-text {
+	opacity: 1;
+}
+
+.ts-dep[aria-pressed='true'] .ts-dep-key {
+	color: var(--accent);
+}
+
+.ts-dep-version {
+	color: var(--muted);
+}
+
+.ts-dep-tag {
+	padding: 1px 7px;
+	border-radius: 99px;
+	background: var(--selected);
+	color: var(--accent);
+	font: 600 10px/1.6 var(--font-family);
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+}
+
+.ts-dep-flash {
+	position: absolute;
+	inset: 0;
+	border-radius: inherit;
+	background: color-mix(in oklab, var(--ts-bad) 22%, transparent);
+	opacity: 0;
+	pointer-events: none;
+	animation: ts-flash 0.8s var(--ts-ease);
+}
+
+.ts-dep-flash[data-on] {
+	background: color-mix(in oklab, var(--ts-ok) 24%, transparent);
+}
+
+@keyframes ts-flash {
+	from {
+		opacity: 1;
+	}
+	to {
+		opacity: 0;
+	}
+}
+
+.ts-picker-foot {
 	display: flex;
 	align-items: center;
-	gap: 0.6em;
-	padding: 0.55em 0.75em;
-	border-bottom: 1px solid var(--pw-line);
-	background: color-mix(in oklab, var(--pw-accent) 7%, var(--pw-surface));
+	gap: 14px;
+	margin-top: auto;
+	padding: 14px 18px 16px;
+	border-top: 1px solid var(--ui-line);
+	background: var(--ui-stage);
+}
+
+.feature-detail .tanstack .ts-publish {
+	flex: none;
+	min-width: 8.4em;
+	justify-content: center;
+}
+
+.ts-picker-status {
+	display: grid;
+	flex: 1;
+	min-width: 0;
+	font-size: 13px;
+	line-height: 1.4;
+}
+
+.ts-status {
+	display: flex;
+	grid-area: 1 / 1;
+	align-items: center;
+	gap: 8px;
+	color: var(--muted);
+	visibility: hidden;
+	opacity: 0;
+	transform: translateY(4px);
+	transition:
+		opacity 0.25s var(--ts-ease),
+		transform 0.25s var(--ts-ease),
+		visibility 0s 0.25s;
+}
+
+.ts-status[data-show] {
+	visibility: visible;
+	opacity: 1;
+	transform: none;
+	transition:
+		opacity 0.25s var(--ts-ease),
+		transform 0.25s var(--ts-ease);
+}
+
+.ts-status-live {
+	color: var(--text);
+	font-weight: 600;
+}
+
+.ts-status-bar {
+	flex: none;
+	width: 56px;
+	height: 5px;
+	overflow: hidden;
+	border-radius: 99px;
+	background: var(--ui-line);
+}
+
+.ts-status-bar span {
+	display: block;
+	height: 100%;
+	background: var(--accent);
+	transform: scaleX(0);
+	transform-origin: left center;
+	animation: ts-bar 1.6s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+@keyframes ts-bar {
+	to {
+		transform: scaleX(1);
+	}
+}
+
+.ts-live-dot {
+	flex: none;
+	width: 9px;
+	height: 9px;
+	border-radius: 50%;
+	background: var(--ts-ok);
+	box-shadow: 0 0 0 3px color-mix(in oklab, var(--ts-ok) 25%, transparent);
+	animation: ts-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes ts-pulse {
+	50% {
+		opacity: 0.45;
+	}
+}
+
+/* ---------- Section heads ---------- */
+
+.feature-detail .tanstack .ts-section-head {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+	gap: 24px 60px;
+	align-items: end;
+	margin-bottom: 40px;
+}
+
+.feature-detail .tanstack .story-section .ts-section-head h2 {
+	margin-bottom: 0;
+}
+
+.feature-detail .tanstack .story-section .ts-section-head p {
+	margin: 0;
+	color: var(--muted);
+}
+
+.feature-detail .tanstack .story-section .ts-footnote {
+	max-width: 70ch;
+	margin: 22px 0 0;
+	color: var(--muted);
+	font-size: 14px;
+}
+
+/* ---------- Library playground ---------- */
+
+/* minmax(0, 1fr) lets the shared tab track shrink to the column and
+   scroll sideways on phones instead of overflowing the page. */
+.feature-detail .tanstack .ts-playground {
+	grid-template-columns: minmax(0, 1fr);
+	gap: 12px;
+}
+
+.feature-detail .tanstack .ts-tab {
+	gap: 7px;
+}
+
+.ts-tab-dot {
+	display: inline-block;
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: var(--accent);
+}
+
+.feature-detail .tanstack .story-section .ts-tabs-key {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	max-width: none;
+	margin: 0 0 6px;
+	color: var(--muted);
+	font-size: 13px;
+}
+
+.ts-panels {
+	display: grid;
+	padding: clamp(18px, 3vw, 34px);
+	border: 1px solid var(--ui-line);
+	border-radius: 16px;
+	background:
+		radial-gradient(
+				color-mix(in oklab, var(--border) 55%, transparent) 1px,
+				transparent 1.4px
+			)
+			0 0 / 14px 14px,
+		var(--ui-stage);
+}
+
+.ts-panel {
+	display: grid;
+	grid-area: 1 / 1;
+	grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+	gap: 20px 44px;
+	visibility: hidden;
+	opacity: 0;
+	transition:
+		opacity 0.3s var(--ts-ease),
+		visibility 0s 0.3s;
+}
+
+/* TabPanel sets `hidden` on inactive panels; keep them in the shared cell
+   (invisible and inert) so the playground never changes height. */
+.feature-detail .tanstack .ts-panels > .ts-panel[hidden] {
+	display: grid !important;
+}
+
+.ts-panel:not([hidden]) {
+	visibility: visible;
+	opacity: 1;
+	transition: opacity 0.3s var(--ts-ease);
+}
+
+.ts-panel-info {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	min-width: 0;
+}
+
+.ts-panel:not([hidden]) .ts-panel-info {
+	animation: ts-rise-in 0.45s var(--ts-ease) both;
+}
+
+@keyframes ts-rise-in {
+	from {
+		opacity: 0;
+		transform: translateY(10px);
+	}
+	to {
+		opacity: 1;
+		transform: none;
+	}
+}
+
+.feature-detail .tanstack .ts-panel-info h3 {
+	font: 700 28px/1.15 var(--font-display);
+}
+
+.feature-detail .tanstack .story-section .ts-panel-info p {
+	max-width: none;
+	margin: 0;
+	line-height: 1.5;
+}
+
+.feature-detail .tanstack .story-section .ts-panel-job {
+	font-size: 18px;
+}
+
+.feature-detail .tanstack .story-section .ts-panel-pkg code {
+	padding: 3px 8px;
+	border-radius: 6px;
+	background: var(--selected);
+	color: var(--accent);
+	font-size: 13px;
+}
+
+.feature-detail .tanstack .story-section .ts-panel-how {
+	color: var(--muted);
+	font-size: 15px;
+}
+
+.feature-detail .tanstack .story-section .ts-snippet {
+	margin: 8px 0 0;
+	padding: 16px 18px;
+	border-radius: 12px;
+	background: var(--ts-term-bg);
+	color: var(--ts-term-text);
+	font-size: 12.5px;
+	line-height: 1.65;
+	white-space: pre;
+	overflow-wrap: normal;
+	overflow: hidden;
+	tab-size: 2;
+}
+
+.ts-panel-demo {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+}
+
+.feature-detail .tanstack .ts-panel-demo .example {
+	margin-bottom: 10px;
+}
+
+/* ---------- Demo window ---------- */
+
+.ts-demo {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	overflow: hidden;
+	border: 1px solid var(--ui-line);
+	border-radius: 12px;
+	background: var(--surface);
+	box-shadow:
+		0 3px 7px var(--shadow),
+		0 18px 40px color-mix(in oklab, var(--shadow) 35%, transparent);
+	font-size: 14px;
+	line-height: 1.45;
+}
+
+.ts-demo-chrome {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 9px 12px;
+	border-bottom: 1px solid var(--ui-line);
+	background: color-mix(in oklab, var(--accent) 6%, var(--surface));
 }
 
 .ts-dots {
 	flex: none;
-	width: 2.6em;
-	height: 0.7em;
+	width: 40px;
+	height: 10px;
 	background:
-		radial-gradient(circle at 0.32em 50%, #ff6159 0.28em, transparent 0.3em),
-		radial-gradient(circle at 1.32em 50%, #ffbd2e 0.28em, transparent 0.3em),
-		radial-gradient(circle at 2.32em 50%, #28c941 0.28em, transparent 0.3em);
+		radial-gradient(circle at 5px 50%, #ff6159 4px, transparent 4.5px),
+		radial-gradient(circle at 20px 50%, #ffbd2e 4px, transparent 4.5px),
+		radial-gradient(circle at 35px 50%, #28c941 4px, transparent 4.5px);
 }
 
-.ts-url {
-	position: relative;
+.ts-demo-url {
 	flex: 1;
 	min-width: 0;
 	overflow: hidden;
-	padding: 0.2em 0.7em 0.3em;
+	padding: 3px 10px;
 	border-radius: 99px;
-	background: var(--pw-stage);
-	font-family: ui-monospace, monospace;
-	font-size: 0.78em;
+	background: var(--canvas);
+	color: var(--muted);
+	font:
+		12px/1.4 ui-monospace,
+		monospace;
 	text-align: center;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 
-.ts-url::after {
-	content: '';
-	position: absolute;
-	right: 0.8em;
-	bottom: 0.1em;
-	left: 0.8em;
-	height: 2px;
-	border-radius: 99px;
-	background: var(--pw-accent);
-	transform-origin: left center;
-}
-
-.ts-app {
-	display: flex;
-	flex-direction: column;
-	gap: 0.3em;
-	padding: 0.9em 1.1em 1.1em;
-}
-
-.ts-app-nav {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: baseline;
-	gap: 0.2em 1em;
-	margin-bottom: 0.55em;
-	padding-bottom: 0.6em;
-	border-bottom: 1px solid var(--pw-line);
-	color: var(--pw-muted);
-	font-size: 0.8em;
-}
-
-.ts-app-nav strong {
-	margin-right: auto;
-	color: var(--pw-text);
-	font-size: 1.05em;
-}
-
-.ts-app-nav [data-on] {
-	color: var(--pw-ink);
-	font-weight: 650;
-	text-decoration: underline;
-	text-underline-offset: 0.3em;
-}
-
-.ts-app-title {
-	font-size: 1.25em;
-	line-height: 1.2;
-}
-
-.ts-app-lede {
-	color: var(--pw-muted);
-	font-size: 0.82em;
-}
-
-.ts-app-label {
-	margin-top: 0.45em;
-	font-size: 0.78em;
-	font-weight: 650;
-}
-
-.ts-app-form {
-	display: flex;
-	gap: 0.5em;
-	font-size: 0.88em;
-}
-
-.ts-field {
-	--ts-cover-bg: var(--pw-surface);
-	position: relative;
-	display: flex;
-	flex: 1;
-	align-items: center;
-	min-width: 0;
-	height: 2.6em;
-	padding: 0 0.75em;
-	border: 1px solid var(--pw-line);
-	border-radius: 0.5em;
-	background: var(--pw-surface);
-	white-space: nowrap;
-}
-
-.ts-field-empty {
-	position: absolute;
-	top: 0.6em;
-	bottom: 0.6em;
-	left: 0.75em;
-	width: 1.5px;
-	background: var(--pw-ink);
-}
-
-.ts-field-typed {
-	opacity: 0;
-}
-
-.ts-btn {
+.ts-demo-live {
 	display: inline-flex;
 	flex: none;
 	align-items: center;
-	height: 2.6em;
-	padding: 0 1em;
-	border-radius: 0.5em;
-	background: var(--pw-accent);
-	color: var(--pw-on-accent);
-	font-weight: 650;
+	gap: 5px;
+	color: var(--ts-ok);
+	font: 650 11px/1 var(--font-family);
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
 }
 
-.ts-items {
+.ts-demo-live::before {
+	content: '';
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: currentColor;
+	animation: ts-pulse 1.6s ease-in-out infinite;
+}
+
+.ts-demo-body {
+	position: relative;
 	display: flex;
+	flex: 1;
 	flex-direction: column;
-	gap: 0.45em;
-	margin-top: 0.7em;
-	font-size: 0.86em;
+	gap: 10px;
+	padding: 16px;
 }
 
-.ts-items-rest {
-	display: flex;
-	flex-direction: column;
-	gap: 0.45em;
+.feature-detail .tanstack .story-section .ts-demo p {
+	max-width: none;
+	margin: 0;
+	line-height: 1.45;
 }
 
-.ts-item {
+.feature-detail .tanstack .story-section .ts-demo-note {
+	margin-top: auto;
+	padding-top: 6px;
+	color: var(--muted);
+	font:
+		12px/1.4 ui-monospace,
+		monospace;
+}
+
+.ts-demo-actions {
 	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+
+.ts-view-head {
+	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
 	justify-content: space-between;
-	gap: 1em;
-	height: 2.4em;
-	padding: 0 0.8em;
-	border: 1px solid var(--pw-line);
-	border-radius: 0.5em;
-	background: var(--pw-surface);
+	gap: 8px;
+}
+
+.ts-view-head strong,
+.ts-view > strong {
+	font-size: 17px;
+}
+
+.ts-label {
+	display: block;
+	font-size: 13px;
+	font-weight: 600;
+}
+
+.feature-detail .tanstack .ts-demo .ts-input {
+	font-size: 15px;
+}
+
+.ts-pill,
+.ts-chip {
+	padding: 2px 9px;
+	border-radius: 99px;
+	background: var(--selected);
+	color: var(--muted);
+	font: 600 12px/1.6 var(--font-family);
 	white-space: nowrap;
 }
 
-.ts-item small {
-	color: var(--pw-muted);
-	font-size: 0.85em;
+.ts-pill[data-tone='fresh'],
+.ts-chip[data-on] {
+	background: color-mix(in oklab, var(--ts-ok) 16%, var(--surface));
+	color: var(--ts-ok);
 }
 
-.ts-item-new {
-	position: relative;
-	z-index: 1;
-	border-color: var(--pw-accent);
-	background: var(--pw-soft);
+.ts-pill[data-tone='fetching'] {
+	background: color-mix(in oklab, var(--accent) 16%, var(--surface));
+	color: var(--accent);
 }
 
-.ts-toast {
-	display: inline-flex;
-	align-self: flex-start;
-	align-items: center;
-	gap: 0.4em;
-	margin-top: 0.75em;
-	padding: 0.25em 0.7em;
-	border-radius: 99em;
-	background: var(--pw-soft);
-	color: var(--pw-ink);
+.ts-chip {
 	font-family: ui-monospace, monospace;
-	font-size: 0.75em;
+	font-weight: 500;
 }
 
-/* Hero loop: publish, the app comes up, a visitor saves an item. */
+/* Router */
 
-.pw-tanstack[data-motion] .ts-term-cmd .ts-cover {
-	animation: ts-cmd-cover var(--ts-loop) linear infinite;
+.ts-nav-progress {
+	position: absolute;
+	top: 0;
+	right: 0;
+	left: 0;
+	height: 3px;
+	background: var(--accent);
+	transform: scaleX(0);
+	transform-origin: left center;
+	animation: ts-nav 0.7s var(--ts-ease) forwards;
 }
 
-.pw-tanstack[data-motion] .ts-term-done {
-	animation: ts-pop-late var(--ts-loop) var(--pw-ease) infinite;
-}
-
-.pw-tanstack[data-motion] .ts-drop-dot {
-	animation: ts-drop var(--ts-loop) var(--pw-ease) infinite;
-}
-
-.pw-tanstack[data-motion] .ts-url::after {
-	animation: ts-url-line var(--ts-loop) var(--pw-ease) infinite;
-}
-
-.pw-tanstack[data-motion] .ts-app {
-	animation: ts-app-live var(--ts-loop) var(--pw-ease) infinite;
-}
-
-.pw-tanstack[data-motion] .ts-field-empty {
-	animation: ts-caret var(--ts-loop) linear infinite;
-}
-
-.pw-tanstack[data-motion] .ts-field-typed {
-	animation: ts-typed var(--ts-loop) linear infinite;
-}
-
-.pw-tanstack[data-motion] .ts-field-typed .ts-cover {
-	animation: ts-typed-cover var(--ts-loop) linear infinite;
-}
-
-.pw-tanstack[data-motion] .ts-btn {
-	animation: ts-press var(--ts-loop) var(--pw-ease) infinite;
-}
-
-.pw-tanstack[data-motion] .ts-item-new {
-	animation: ts-item-in var(--ts-loop) var(--pw-ease) infinite;
-}
-
-.pw-tanstack[data-motion] .ts-items-rest {
-	animation: ts-items-make-room var(--ts-loop) var(--pw-ease) infinite;
-}
-
-.pw-tanstack[data-motion] .ts-toast {
-	animation: ts-toast var(--ts-loop) var(--pw-ease) infinite;
-}
-
-@keyframes ts-cmd-cover {
-	0%,
-	6% {
+@keyframes ts-nav {
+	0% {
+		opacity: 1;
 		transform: scaleX(0);
 	}
-	7% {
+	70% {
+		opacity: 1;
 		transform: scaleX(1);
 	}
-	11% {
-		transform: scaleX(1);
-		animation-timing-function: steps(20, end);
-	}
-	22%,
-	100% {
-		transform: scaleX(0);
-	}
-}
-
-@keyframes ts-pop-late {
-	0%,
-	6% {
-		opacity: 1;
-		transform: none;
-	}
-	7%,
-	23% {
-		opacity: 0;
-		transform: scale(0.85);
-	}
-	27%,
-	100% {
-		opacity: 1;
-		transform: none;
-	}
-}
-
-@keyframes ts-drop {
-	0%,
-	26% {
-		opacity: 0;
-		transform: translateY(0);
-	}
-	27% {
-		opacity: 1;
-		transform: translateY(0);
-	}
-	33% {
-		opacity: 1;
-		transform: translateY(1.3em);
-	}
-	35%,
 	100% {
 		opacity: 0;
-		transform: translateY(1.3em);
-	}
-}
-
-@keyframes ts-url-line {
-	0%,
-	6% {
-		transform: scaleX(1);
-	}
-	7%,
-	33% {
-		transform: scaleX(0);
-	}
-	41%,
-	100% {
 		transform: scaleX(1);
 	}
 }
 
-@keyframes ts-app-live {
-	0%,
-	6% {
-		opacity: 1;
+.ts-mini-nav {
+	display: flex;
+	gap: 4px;
+	padding-bottom: 10px;
+	border-bottom: 1px solid var(--ui-line);
+}
+
+.ts-stack {
+	display: grid;
+}
+
+.ts-view {
+	display: flex;
+	grid-area: 1 / 1;
+	flex-direction: column;
+	gap: 8px;
+	visibility: hidden;
+}
+
+.ts-view[data-show] {
+	visibility: visible;
+	animation: ts-rise-in 0.4s var(--ts-ease) both;
+}
+
+.ts-seg {
+	display: inline-flex;
+	gap: 2px;
+}
+
+.ts-rows {
+	display: grid;
+	gap: 6px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.ts-rows li {
+	padding: 7px 10px;
+	border: 1px solid var(--ui-line);
+	border-radius: 8px;
+}
+
+/* Query */
+
+.ts-fetch-bar {
+	position: relative;
+	display: block;
+	height: 3px;
+	overflow: hidden;
+	border-radius: 99px;
+	background: var(--ui-line);
+	opacity: 0;
+	transition: opacity 0.2s;
+}
+
+.ts-fetch-bar::after {
+	content: '';
+	position: absolute;
+	inset: 0;
+	width: 40%;
+	border-radius: inherit;
+	background: var(--accent);
+	animation: ts-indeterminate 1s linear infinite;
+}
+
+.ts-fetch-bar[data-on] {
+	opacity: 1;
+}
+
+@keyframes ts-indeterminate {
+	from {
+		transform: translateX(-100%);
 	}
-	8%,
-	33% {
-		opacity: 0.6;
-	}
-	40%,
-	100% {
-		opacity: 1;
+	to {
+		transform: translateX(250%);
 	}
 }
 
-@keyframes ts-caret {
-	0%,
-	44% {
-		opacity: 1;
-	}
-	45%,
-	62% {
-		opacity: 0;
-	}
-	63%,
-	100% {
-		opacity: 1;
-	}
+.ts-readers {
+	display: grid;
+	gap: 6px;
 }
 
-@keyframes ts-typed {
-	0%,
-	44% {
-		opacity: 0;
-	}
-	45%,
-	62% {
-		opacity: 1;
-	}
-	63%,
-	100% {
-		opacity: 0;
-	}
+.ts-reader {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 4px 12px;
+	padding: 8px 10px;
+	border: 1px solid var(--ui-line);
+	border-radius: 8px;
+	visibility: hidden;
 }
 
-@keyframes ts-typed-cover {
-	0%,
-	46% {
-		transform: scaleX(1);
-		animation-timing-function: steps(15, end);
-	}
-	56%,
-	100% {
-		transform: scaleX(0);
-	}
+.ts-reader[data-show] {
+	visibility: visible;
+	animation: ts-rise-in 0.35s var(--ts-ease) both;
 }
 
-@keyframes ts-press {
-	0%,
-	58% {
-		transform: none;
+.ts-reader small {
+	color: var(--muted);
+}
+
+/* Form */
+
+.ts-form {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.ts-form label {
+	font-size: 13px;
+	font-weight: 600;
+}
+
+.feature-detail .tanstack .story-section .ts-form-state {
+	min-height: 1.45em;
+	font-size: 13px;
+	font-weight: 600;
+}
+
+.ts-form-state[data-tone='error'] {
+	color: var(--ts-bad);
+}
+
+.ts-form-state[data-tone='ok'] {
+	color: var(--ts-ok);
+}
+
+.ts-form-state[data-tone='busy'] {
+	color: var(--muted);
+}
+
+/* Table */
+
+.ts-table-wrap {
+	overflow: hidden;
+	border: 1px solid var(--ui-line);
+	border-radius: 8px;
+}
+
+.ts-table {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: 13px;
+	table-layout: fixed;
+}
+
+.ts-table th {
+	padding: 0;
+	background: var(--ui-stage);
+	text-align: left;
+}
+
+.ts-table th:first-child,
+.ts-table td:first-child {
+	width: 24%;
+}
+
+.ts-table th:nth-child(2),
+.ts-table td:nth-child(2) {
+	width: 24%;
+}
+
+.feature-detail .tanstack .ts-sort {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px;
+	width: 100%;
+	padding: 7px 10px;
+	border: 0;
+	background: transparent;
+	color: var(--text);
+	font: 650 12px/1.3 var(--font-family);
+	text-align: left;
+	cursor: pointer;
+}
+
+.feature-detail .tanstack .ts-sort:hover {
+	color: var(--accent);
+}
+
+.ts-sort-icon {
+	color: var(--accent);
+}
+
+.ts-table td {
+	overflow: hidden;
+	padding: 5px 10px;
+	border-top: 1px solid var(--ui-line);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ts-table tbody tr {
+	animation: ts-rise-in 0.35s var(--ts-ease) both;
+	animation-delay: calc(var(--i, 0) * 25ms);
+}
+
+/* Virtual */
+
+.ts-virtual {
+	position: relative;
+	overflow: auto;
+	border: 1px solid var(--ui-line);
+	border-radius: 8px;
+	overscroll-behavior: contain;
+}
+
+.ts-virtual:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+
+.ts-virtual-inner {
+	position: relative;
+	width: 100%;
+}
+
+.ts-virtual-row {
+	position: absolute;
+	top: 0;
+	right: 0;
+	left: 0;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: 0 12px;
+	border-bottom: 1px solid var(--ui-line);
+	font-size: 13px;
+	font-variant-numeric: tabular-nums;
+}
+
+.ts-virtual-row small {
+	color: var(--muted);
+}
+
+/* Store */
+
+.ts-store {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 8px;
+}
+
+.ts-store-part {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 8px;
+	min-width: 0;
+	padding: 10px;
+	border: 1px dashed var(--border);
+	border-radius: 10px;
+}
+
+.ts-store-part > small {
+	color: var(--muted);
+	font: 600 10px/1.3 var(--font-family);
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+}
+
+.ts-store-cart {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	font-weight: 600;
+}
+
+.ts-badge {
+	display: inline-grid;
+	place-items: center;
+	min-width: 24px;
+	height: 24px;
+	padding: 0 6px;
+	border-radius: 99px;
+	background: var(--accent);
+	color: var(--on-accent);
+	font-size: 13px;
+	font-weight: 700;
+	font-variant-numeric: tabular-nums;
+}
+
+.ts-badge[data-pop],
+.ts-toast-inline[data-pop] {
+	animation: ts-pop 0.45s var(--ts-ease);
+}
+
+@keyframes ts-pop {
+	0% {
+		transform: scale(0.6);
 	}
 	60% {
-		transform: scale(0.93);
+		transform: scale(1.15);
 	}
-	62%,
 	100% {
-		transform: none;
+		transform: scale(1);
 	}
 }
 
-@keyframes ts-item-in {
-	0%,
-	6% {
-		opacity: 1;
-		transform: none;
-	}
-	8%,
-	62% {
-		opacity: 0;
-		transform: translateY(-0.5em) scale(0.97);
-	}
-	68%,
-	100% {
-		opacity: 1;
-		transform: none;
-	}
+.ts-store-total {
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	animation: ts-rise-in 0.35s var(--ts-ease);
 }
 
-/* One row is the item height plus the gap (both in `.ts-items` ems). */
-@keyframes ts-items-make-room {
-	0%,
-	6% {
-		transform: none;
-	}
-	8%,
-	62% {
-		transform: translateY(-2.85em);
-	}
-	68%,
-	100% {
-		transform: none;
-	}
+.ts-toast-inline {
+	display: inline-block;
+	transform-origin: left center;
 }
 
-@keyframes ts-toast {
-	0%,
-	6% {
-		opacity: 1;
-		transform: none;
-	}
-	8%,
-	67% {
-		opacity: 0;
-		transform: translateY(0.35em);
-	}
-	72%,
-	100% {
-		opacity: 1;
-		transform: none;
-	}
+/* Pacer */
+
+.ts-timeline {
+	display: grid;
+	grid-template-columns: repeat(18, minmax(0, 1fr));
+	gap: 4px;
+	margin: 4px 0 0;
+	padding: 0;
+	list-style: none;
+}
+
+.ts-timeline li {
+	height: 22px;
+	border-radius: 4px;
+	background: color-mix(in oklab, var(--ui-line) 60%, transparent);
+}
+
+.ts-timeline li[data-kind] {
+	animation: ts-pop 0.35s var(--ts-ease);
+}
+
+.ts-timeline li[data-kind='key'] {
+	background: color-mix(in oklab, var(--muted) 45%, transparent);
+	transform: scaleY(0.55);
+}
+
+.ts-timeline li[data-kind='run'] {
+	background: var(--accent);
+}
+
+.ts-counters {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px 20px;
+	color: var(--muted);
+}
+
+.ts-counters strong {
+	color: var(--text);
+	font-size: 20px;
+	font-variant-numeric: tabular-nums;
+}
+
+/* DB */
+
+.ts-db {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 12px;
+}
+
+.ts-db-col > small {
+	display: block;
+	margin-bottom: 6px;
+	color: var(--muted);
+	font: 600 11px/1.3 var(--font-family);
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+}
+
+/* Room for every task in each column, so moving one never resizes it. */
+.ts-db-col ul {
+	display: grid;
+	align-content: start;
+	gap: 6px;
+	min-height: calc(4 * 38px + 3 * 6px);
+	margin: 0;
+	padding: 8px;
+	border: 1px dashed var(--border);
+	border-radius: 10px;
+	list-style: none;
+}
+
+.feature-detail .tanstack .ts-db-task {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 38px;
+	padding: 0 10px;
+	border: 1px solid var(--ui-line);
+	border-radius: 8px;
+	background: var(--surface);
+	font-size: 13px;
+	cursor: pointer;
+}
+
+.feature-detail .tanstack .ts-db-task input {
+	flex: none;
+	width: 16px;
+	height: 16px;
+	accent-color: var(--accent);
+}
+
+.ts-db-task[data-new] {
+	border-color: var(--accent);
+	animation: ts-rise-in 0.4s var(--ts-ease);
+}
+
+/* Hotkeys */
+
+.feature-detail .tanstack .ts-demo .ts-editor {
+	min-height: 96px;
+	font:
+		13px/1.6 ui-monospace,
+		monospace;
+	resize: none;
+}
+
+.feature-detail .tanstack kbd {
+	padding: 0 5px;
+	border: 1px solid var(--border);
+	border-bottom-width: 2px;
+	border-radius: 5px;
+	background: var(--surface);
+	font-size: 11px;
+	line-height: 1.5;
 }
 
 /* ---------- Repo to running app ---------- */
-
-.feature-detail .ts-section-head {
-	display: grid;
-	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-	gap: 24px 60px;
-	align-items: end;
-	margin-bottom: 44px;
-}
-
-.feature-detail .story-section .ts-section-head h2 {
-	margin-bottom: 0;
-}
-
-.feature-detail .story-section .ts-section-head p {
-	margin: 0;
-	color: var(--muted);
-}
 
 .pw.ts-flow-scene {
 	font-size: 15px;
@@ -734,7 +1217,7 @@
 	right: 100%;
 	width: 3em;
 	height: 2px;
-	background: var(--pw-line);
+	background: color-mix(in oklab, var(--pw-accent) 45%, var(--pw-line));
 }
 
 .ts-wire::after {
@@ -744,13 +1227,16 @@
 	right: 0.1em;
 	width: 0.6em;
 	height: 0.6em;
-	border-top: 2px solid var(--pw-line);
-	border-right: 2px solid var(--pw-line);
+	border-top: 2px solid
+		color-mix(in oklab, var(--pw-accent) 45%, var(--pw-line));
+	border-right: 2px solid
+		color-mix(in oklab, var(--pw-accent) 45%, var(--pw-line));
 	transform: rotate(45deg);
 }
 
 .ts-wire-dot,
-.ts-branch-dot {
+.ts-branch-dot,
+.ts-branch-shot {
 	position: absolute;
 	width: 0.6em;
 	height: 0.6em;
@@ -783,9 +1269,15 @@
 	background: var(--pw-accent);
 }
 
-.ts-branch-dot {
+.ts-branch-dot,
+.ts-branch-shot {
 	top: -0.3em;
 	left: calc(1px - 0.3em);
+}
+
+.ts-branch-shot {
+	animation: ts-branch-y 0.7s var(--ts-ease, ease-out) forwards;
+	animation-iteration-count: 1;
 }
 
 .ts-runtime {
@@ -795,7 +1287,8 @@
 	background: color-mix(in oklab, var(--pw-accent) 6%, var(--pw-surface));
 }
 
-.feature-detail .story-section .ts-runtime-label {
+.feature-detail .tanstack .story-section .ts-runtime-label {
+	max-width: none;
 	margin: 0 0 0.8em;
 	color: var(--pw-ink);
 	font-family: ui-monospace, monospace;
@@ -810,15 +1303,13 @@
 	display: grid;
 	grid-template-columns: repeat(4, minmax(0, 1fr));
 	gap: 0.7em;
-	margin: 0;
-	padding: 0;
-	list-style: none;
 }
 
-.ts-service {
+.feature-detail .tanstack .ts-service {
 	position: relative;
 	display: flex;
 	flex-direction: column;
+	align-items: flex-start;
 	gap: 0.35em;
 	min-width: 0;
 	overflow: hidden;
@@ -826,6 +1317,19 @@
 	border: 1px solid var(--pw-line);
 	border-radius: 0.7em;
 	background: var(--pw-surface);
+	color: var(--pw-text);
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+	transition: border-color 0.2s;
+}
+
+.feature-detail .tanstack .ts-service:hover {
+	border-color: var(--pw-ink);
+}
+
+.feature-detail .tanstack .ts-service[aria-pressed='true'] {
+	border-color: var(--pw-accent);
 }
 
 .ts-service > :not(.ts-service-glow) {
@@ -851,6 +1355,38 @@
 		transparent 75%
 	);
 	opacity: 0;
+	transition: opacity 0.3s;
+}
+
+.ts-service[aria-pressed='true'] .ts-service-glow {
+	opacity: 1;
+}
+
+.ts-service-detail {
+	display: grid;
+	margin-top: 0.8em;
+}
+
+.feature-detail .tanstack .ts-service-example {
+	display: block;
+	grid-area: 1 / 1;
+	padding: 0.7em 0.9em;
+	border-radius: 0.6em;
+	background: var(--ts-term-bg);
+	color: var(--ts-term-text);
+	font-size: 0.8em;
+	line-height: 1.5;
+	overflow-wrap: anywhere;
+	visibility: hidden;
+}
+
+.feature-detail .tanstack .ts-service-example[data-show] {
+	visibility: visible;
+}
+
+.ts-service-example[data-show] span {
+	display: inline-block;
+	animation: ts-rise-in 0.35s var(--ts-ease, ease-out) both;
 }
 
 .pw-tanstack[data-motion] .ts-node-ring {
@@ -864,13 +1400,8 @@
 }
 
 .pw-tanstack[data-motion] .ts-branch-dot {
-	animation: ts-branch-y var(--ts-flow-loop) var(--pw-ease) infinite;
+	animation: ts-branch-loop var(--ts-flow-loop) var(--pw-ease) infinite;
 	animation-delay: 3.1s;
-}
-
-.pw-tanstack[data-motion] .ts-service-glow {
-	animation: ts-glow var(--ts-flow-loop) var(--pw-ease) infinite;
-	animation-delay: calc(3.75s + var(--i, 0) * 0.35s);
 }
 
 @keyframes ts-ring {
@@ -925,7 +1456,7 @@
 	}
 }
 
-@keyframes ts-branch-y {
+@keyframes ts-branch-loop {
 	0% {
 		opacity: 0;
 		transform: translateY(0);
@@ -944,22 +1475,19 @@
 	}
 }
 
-@keyframes ts-glow {
+@keyframes ts-branch-y {
 	0% {
-		opacity: 0;
-	}
-	4%,
-	30% {
 		opacity: 1;
+		transform: translateY(0);
 	}
-	42%,
+	85% {
+		opacity: 1;
+		transform: translateY(2.4em);
+	}
 	100% {
 		opacity: 0;
+		transform: translateY(2.4em);
 	}
-}
-
-.feature-detail .ts-footnote {
-	margin-top: 22px;
 }
 
 /* ---------- The starter ---------- */
@@ -968,7 +1496,7 @@
 	align-items: start;
 }
 
-.feature-detail .ts-includes {
+.feature-detail .tanstack .ts-includes {
 	display: grid;
 	gap: 10px;
 	margin: 26px 0 0;
@@ -976,62 +1504,61 @@
 	list-style: none;
 }
 
-.feature-detail .ts-includes li {
+.feature-detail .tanstack .ts-includes li {
 	display: flex;
 	align-items: flex-start;
 	gap: 10px;
 	line-height: 1.5;
 }
 
-.feature-detail .ts-includes .ts-check {
-	margin-top: 0.25em;
+.feature-detail .tanstack .story-section .ts-includes .ts-check {
+	width: 18px;
+	height: 18px;
+	margin: 0.2em 0 0;
 	color: var(--accent);
 }
 
-/* Every snippet is at most 15 short lines, so switching tabs never changes
-   the window's height, on phones either. */
-.feature-detail .tanstack .ts-code .fx-code {
-	min-height: calc(15lh + 40px);
-}
-
-/* ---------- Make it yours ---------- */
-
-.feature-detail .ts-steps {
+.feature-detail .tanstack .ts-steps {
 	display: grid;
-	grid-template-columns: repeat(3, minmax(0, 1fr));
-	gap: 20px;
-	margin: 36px 0 0;
+	gap: 14px;
+	margin: 0;
 	padding: 0;
 	list-style: none;
 }
 
-.feature-detail .ts-steps li {
+.feature-detail .tanstack .ts-steps li {
 	display: flex;
-	flex-direction: column;
-	gap: 10px;
-	padding: 26px 24px 28px;
+	align-items: flex-start;
+	gap: 18px;
+	padding: 22px 24px;
 	border: 1px solid var(--border);
 	border-radius: 14px;
 	background: var(--surface);
 }
 
-.feature-detail .ts-step-number {
+.ts-step-number {
 	display: grid;
+	flex: none;
 	place-items: center;
 	width: 44px;
 	height: 44px;
-	margin-bottom: 8px;
 	border-radius: 50%;
 	background: var(--selected);
 	color: var(--accent);
 	font: 700 20px/1 var(--font-display);
 }
 
-.feature-detail .ts-steps strong {
-	font: 650 21px/1.25 var(--font-display);
+.ts-step-text {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
 }
 
-.feature-detail .ts-steps li > span:last-child {
+.ts-step-text strong {
+	font: 650 20px/1.25 var(--font-display);
+}
+
+.ts-step-text span {
 	color: var(--muted);
 	line-height: 1.55;
 }
@@ -1042,6 +1569,10 @@
 	.ts-services {
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 	}
+
+	.ts-panel {
+		grid-template-columns: minmax(0, 1fr);
+	}
 }
 
 @media (max-width: 800px) {
@@ -1049,7 +1580,7 @@
 		grid-template-columns: minmax(0, 1fr);
 	}
 
-	.feature-detail .ts-lockup {
+	.feature-detail .tanstack .ts-lockup {
 		gap: 10px 14px;
 		margin-bottom: 24px;
 	}
@@ -1071,14 +1602,18 @@
 		height: 28px;
 	}
 
-	.pw.ts-hero-scene {
-		padding: 16px;
-		font-size: 14px;
+	.feature-detail .tanstack .ts-section-head {
+		grid-template-columns: minmax(0, 1fr);
+		margin-bottom: 28px;
 	}
 
-	.feature-detail .ts-section-head {
-		grid-template-columns: minmax(0, 1fr);
-		margin-bottom: 32px;
+	/* The shared track scrolls sideways on phones; fade its edge as a hint. */
+	.feature-detail .tanstack .ts-tabs {
+		mask-image: linear-gradient(90deg, #000 85%, transparent);
+	}
+
+	.feature-detail .tanstack .ts-panel-info h3 {
+		font-size: 24px;
 	}
 
 	.pw.ts-flow-scene {
@@ -1115,54 +1650,85 @@
 		margin-left: calc(2em - 1px);
 	}
 
-	.feature-detail .ts-steps {
-		grid-template-columns: minmax(0, 1fr);
-		gap: 14px;
-	}
-
-	.feature-detail .ts-steps li {
-		padding: 22px 20px 24px;
+	.feature-detail .tanstack .ts-steps li {
+		padding: 18px;
 	}
 }
 
-@media (max-width: 460px) {
+@media (max-width: 520px) {
+	.ts-picker-name {
+		display: none;
+	}
+
+	.ts-picker-code {
+		font-size: 11.5px;
+	}
+
+	.ts-dep-tag {
+		width: 8px;
+		height: 8px;
+		padding: 0;
+		overflow: hidden;
+		color: transparent;
+	}
+
+	.ts-picker-foot {
+		flex-direction: column;
+		align-items: stretch;
+	}
+
+	.ts-store {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
 	.ts-services {
 		grid-template-columns: minmax(0, 1fr);
 	}
 
-	.ts-app-nav span:not([data-on]) {
+	.feature-detail .tanstack .story-section .ts-snippet {
+		font-size: 11.5px;
+		padding: 14px;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+
+	.ts-table th:nth-child(3),
+	.ts-table td:nth-child(3) {
 		display: none;
+	}
+
+	.ts-table th:first-child,
+	.ts-table td:first-child,
+	.ts-table th:nth-child(2),
+	.ts-table td:nth-child(2) {
+		width: 50%;
 	}
 }
 
-/* `.story-section svg` makes illustrations full width; icons stay 1em. */
-.feature-detail .tanstack .story-section svg.ts-check {
-	display: inline-block;
-	max-width: none;
-	margin: 0;
-	width: 1em;
-	height: 1em;
-	overflow: visible;
+/* TabPanel brings the app's 13px Inter; panels use the page's type. */
+.feature-detail .tanstack .ts-panel {
+	color: var(--text);
+	font-family: var(--font-family);
+	font-size: 16px;
+	line-height: 1.55;
 }
 
-.feature-detail .tanstack .ts-includes svg.ts-check {
-	margin-top: 0.25em;
-	width: 18px;
-	height: 18px;
+/* The note is each demo's status bar, pinned to the bottom of the window. */
+.feature-detail .tanstack .story-section .ts-demo p.ts-demo-note {
+	margin: auto -16px -16px;
+	padding: 9px 16px;
+	border-top: 1px solid var(--ui-line);
+	background: var(--ui-stage);
 }
 
-/* The shared Button reads --color-primary; keep the CTA in this page's teal. */
-.feature-detail .tanstack {
-	--color-primary: var(--accent);
-	--color-primary-hover: color-mix(in oklab, var(--accent) 86%, var(--text));
-	--color-primary-active: color-mix(in oklab, var(--accent) 78%, var(--text));
-	--color-on-primary: var(--on-accent);
+/* "Loading…", "Fetching…" and "Cached" share one width and start at the same
+   x, so neither the pill nor its text moves when the status changes. */
+.feature-detail .tanstack .ts-pill {
+	min-width: 6.4em;
+	text-align: start;
 }
 
-.pw-tanstack .ts-wire {
-	background: color-mix(in oklab, var(--pw-accent) 45%, var(--pw-line));
-}
-
-.pw-tanstack .ts-wire::after {
-	border-color: color-mix(in oklab, var(--pw-accent) 45%, var(--pw-line));
+/* Tabs keep their size; the track scrolls instead of squeezing labels. */
+.feature-detail .tanstack .ts-tab {
+	flex: none;
 }
