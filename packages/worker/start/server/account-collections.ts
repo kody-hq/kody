@@ -1126,15 +1126,11 @@ export const loadIntegrationsPage = createServerFn({ method: 'GET' })
 export const loadIntegrationPlatformCatalog = createServerFn({ method: 'GET' })
 	.validator(z.object({ orgSlug: z.string().regex(/^[a-zA-Z0-9_-]+$/) }))
 	.handler(async ({ data }) => {
-		const [
-			{ loadScopedCollection },
-			{ loadPlatformIntegrationCatalog },
-			{ loadIntegrationReadScope },
-		] = await Promise.all([
-			import('./collection-context.ts'),
-			import('../../src/app/platform-integration-catalog.ts'),
-			import('../../src/app/account-integrations-data.ts'),
-		])
+		const [{ loadScopedCollection }, { loadPlatformIntegrationCatalog }] =
+			await Promise.all([
+				import('./collection-context.ts'),
+				import('../../src/app/platform-integration-catalog.ts'),
+			])
 		const { bindings, user } = await loadScopedCollection({
 			orgSlug: data.orgSlug,
 			section: 'integrations',
@@ -1143,7 +1139,6 @@ export const loadIntegrationPlatformCatalog = createServerFn({ method: 'GET' })
 		return loadPlatformIntegrationCatalog({
 			env: bindings,
 			userId: ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
-			listScope: await loadIntegrationReadScope(bindings, user),
 		})
 	})
 

@@ -421,11 +421,10 @@ export async function loadAccountIntegrationsData(
 		request: user.request,
 		user: user.mcpUser,
 	})
+	// The built-in catalog sees every connection: a name an unreadable
+	// connection holds cannot be connected again, so it is not offered.
 	const reads = {
-		joined: Promise.all([
-			listJoinedIntegrations({ env, userId }),
-			loadIntegrationReadScope(env, user),
-		]).then(([all, scope]) => filterReadableConnections(all, scope)),
+		joined: listJoinedIntegrations({ env, userId }),
 		marks: listPlatformProviderMarks({ db: env.APP_DB }),
 	}
 	const approvalName = options?.approvalName?.trim() ?? ''
@@ -439,7 +438,9 @@ export async function loadAccountIntegrationsData(
 		canWriteShared,
 		canReadAllApps,
 	] = await Promise.all([
-		reads.joined,
+		Promise.all([reads.joined, loadIntegrationReadScope(env, user)]).then(
+			([all, scope]) => filterReadableConnections(all, scope),
+		),
 		listOauthApps({ env, userId }),
 		options?.includeSavedPackages !== false
 			? loadIntegrationPackageOptions(env, user)
