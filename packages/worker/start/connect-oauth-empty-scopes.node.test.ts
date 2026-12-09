@@ -160,6 +160,27 @@ test('explicit query scopes still win over empty stored Google scopes', async ()
 	)
 })
 
+test('a reconnect login hint affects authorization without changing the shared app settings', async () => {
+	using _browser = installBrowserSession()
+	const config = mergeConnectOauthConfig({
+		queryConfig: googlePersonalQuery(
+			'/connect/oauth?provider=google-personal&loginHint=person%40example.com',
+		),
+		storedIntegration: googlePersonalStored,
+	})
+	expect(config?.extraAuthorizeParams).toEqual(
+		googlePersonalStored.authorization?.extraAuthorizeParams,
+	)
+	const href = await buildConnectOauthAuthorizeUrl({
+		config: config!,
+		hasConfigError: false,
+		redirectUri: 'https://kody.codes/connect/oauth',
+	})
+	expect(new URL(href).searchParams.get('login_hint')).toBe(
+		'person@example.com',
+	)
+})
+
 test('platform Google with cleared scopes refuses authorize instead of omitting scope', async () => {
 	using _browser = installBrowserSession()
 	const queryConfig = googlePersonalQuery(

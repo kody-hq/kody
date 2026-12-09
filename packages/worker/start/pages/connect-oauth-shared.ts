@@ -555,6 +555,9 @@ export async function buildConnectOauthAuthorizeUrl(input: {
 		if (reservedAuthorizeParams.has(key.toLowerCase())) continue
 		url.searchParams.set(key, value)
 	}
+	if (input.config.loginHint) {
+		url.searchParams.set('login_hint', input.config.loginHint)
+	}
 	return url.toString()
 }
 

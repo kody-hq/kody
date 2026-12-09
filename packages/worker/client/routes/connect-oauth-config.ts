@@ -325,13 +325,7 @@ export function mergeConnectOauthConfig(input: {
 			: resolveConnectOauthScopes(input).filter((scope) =>
 					platformAllowedScopes.includes(scope),
 				)
-	const extraAuthorizeParams = {
-		...resolveConnectOauthExtraAuthorizeParams(input),
-	}
 	const loginHint = input.queryConfig.loginHint?.trim()
-	if (loginHint) {
-		extraAuthorizeParams.login_hint = loginHint
-	}
 	const allowedHosts = normalizeHosts([
 		tokenHost,
 		...(deviceHost ? [deviceHost] : []),
@@ -374,7 +368,8 @@ export function mergeConnectOauthConfig(input: {
 			input.queryConfig.scopeSeparator ??
 			input.storedIntegration?.authorization?.scopeSeparator ??
 			' ',
-		extraAuthorizeParams,
+		extraAuthorizeParams: { ...resolveConnectOauthExtraAuthorizeParams(input) },
+		...(loginHint ? { loginHint } : {}),
 		providerSetupInstructions: input.queryConfig.providerSetupInstructions,
 		dashboardUrl: input.queryConfig.dashboardUrl,
 		clientId: input.storedIntegration?.clientId?.trim() || '',
