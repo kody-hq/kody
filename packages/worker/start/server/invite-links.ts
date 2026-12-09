@@ -101,14 +101,12 @@ export const revokePackageInviteLink = createServerFn({ method: 'POST' })
 			await import('../../src/app/handlers/package-invite-links.ts')
 		const { requireOperationResult } =
 			await import('../../src/app/operation-result.ts')
-		return withWebsiteMutation(
-			{ guestCapability: { name: 'inviteLinkCreate' } },
-			async (context) =>
-				requireOperationResult(
-					await revokePackageInviteLink({
-						...context,
-						...data,
-					}),
-				),
+		return withWebsiteMutation({}, async (context) =>
+			requireOperationResult(
+				await revokePackageInviteLink({
+					...context,
+					...data,
+				}),
+			),
 		)
 	})

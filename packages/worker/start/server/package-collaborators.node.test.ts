@@ -4,6 +4,8 @@ const state = vi.hoisted(() => ({
 	read: vi.fn(),
 	createInvite: vi.fn(),
 	revokeInvite: vi.fn(),
+	revokeGrant: vi.fn(),
+	revokeLink: vi.fn(),
 	mutation: vi.fn(),
 	authenticated: true,
 }))
@@ -73,13 +75,19 @@ vi.mock('../../src/app/handlers/package-collaborators.ts', () => ({
 	readPackageCollaborators: state.read,
 	createPackageCollaboratorInvite: state.createInvite,
 	revokePackageCollaboratorInvite: state.revokeInvite,
+	revokePackageCollaborator: state.revokeGrant,
+}))
+vi.mock('../../src/app/handlers/package-invite-links.ts', () => ({
+	revokePackageInviteLink: state.revokeLink,
 }))
 vi.mock('./document-head.ts', () => ({ loadDocumentHead: () => ({}) }))
 import {
 	loadPackageCollaborators,
 	createPackageCollaboratorInvite,
 	revokePackageCollaboratorInvite,
+	revokePackageCollaborator,
 } from './package-collaborators.ts'
+import { revokePackageInviteLink } from './invite-links.ts'
 const detail = {
 	kind: 'page',
 	username: 'acme',
@@ -207,6 +215,7 @@ test('addressed invite mutations use the authenticated shared write context and 
 	const revoked = await revokePackageCollaboratorInvite({
 		data: { ...input.data, inviteId: ' invite-1 ' },
 	})
+	expect(state.mutation).toHaveBeenLastCalledWith({})
 	expect(state.revokeInvite).toHaveBeenCalledWith(
 		expect.objectContaining({
 			...input.data,
@@ -218,6 +227,19 @@ test('addressed invite mutations use the authenticated shared write context and 
 	expect(revoked).toEqual({ ok: true })
 	expect(created).not.toHaveProperty('collaborators')
 	expect(state.read).not.toHaveBeenCalled()
+})
+
+test('collaborator and invite link revocations do not request a guest creation restriction', async () => {
+	for (const operation of [state.revokeGrant, state.revokeLink]) {
+		operation.mockResolvedValueOnce({ status: 200, data: { ok: true } })
+	}
+	await expect(
+		revokePackageCollaborator({ data: { ...input.data, grantId: 'grant-1' } }),
+	).resolves.toEqual({ ok: true })
+	await expect(
+		revokePackageInviteLink({ data: { ...input.data, linkId: 'link-1' } }),
+	).resolves.toEqual({ ok: true })
+	expect(state.mutation.mock.calls).toEqual([[{}], [{}]])
 })
 
 test('invite mutation validation and shared authorization failures do not produce successful handoffs', async () => {
