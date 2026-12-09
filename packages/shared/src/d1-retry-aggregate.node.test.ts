@@ -90,6 +90,18 @@ test('an aggregate is judged by its causes, not its own message or cause', () =>
 	).toBe(false)
 })
 
+test('a blank wrapper does not hide a mixed aggregate behind its cause', () => {
+	const mixed = new AggregateError([busy(), realBug()], busy().message)
+	const outer = new AggregateError([new Error('', { cause: mixed })], 'outer')
+	expect(isRetryableD1LockError(outer)).toBe(false)
+	expect(isBareRetryableD1LockAggregateError(outer)).toBe(false)
+	expect(
+		isRetryableD1LockError(
+			new AggregateError([new Error('', { cause: busy() })], 'outer'),
+		),
+	).toBe(true)
+})
+
 test('the same transient error repeated in an aggregate still counts', () => {
 	const shared = overloaded()
 	expect(

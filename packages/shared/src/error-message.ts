@@ -84,6 +84,16 @@ export function errorCauseChainIncludes(
 	)
 }
 
+/** The entry's own message; unlike {@link getErrorMessage}, never its cause's. */
+function readOwnErrorMessage(error: unknown) {
+	if (typeof error === 'string') return escapeNulCharacters(error)
+	const message =
+		error && typeof error === 'object'
+			? (error as { message?: unknown }).message
+			: undefined
+	return typeof message === 'string' ? escapeNulCharacters(message) : ''
+}
+
 function getAggregateErrors(error: unknown): Array<unknown> {
 	if (!error || typeof error !== 'object') return []
 	const errors = (error as { errors?: unknown }).errors
@@ -108,7 +118,7 @@ export function findErrorTreeMatch<T>(
 		seen.add(entry)
 		const children = getAggregateErrors(entry)
 		if (children.length === 0) {
-			const direct = classify(getErrorMessage(entry))
+			const direct = classify(readOwnErrorMessage(entry))
 			if (direct !== null) return direct
 			continue
 		}
@@ -154,7 +164,7 @@ export function isAggregateOfMatchingErrors(
 		children.every((child) =>
 			getAggregateErrors(child).length > 0
 				? isAggregateOfMatchingErrors(child, matches, new Set(seen))
-				: matches(getErrorMessage(child)),
+				: matches(readOwnErrorMessage(child)),
 		)
 	)
 }
