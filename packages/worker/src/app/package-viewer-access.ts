@@ -1,7 +1,10 @@
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
-import type { RequestContext } from '@kody-internal/shared/request-context.ts'
+import type {
+	RequestContext,
+	RequestCredential,
+} from '@kody-internal/shared/request-context.ts'
 import {
 	canReadPrivatePlainRepos,
 	checkPermission,
@@ -32,6 +35,7 @@ export async function viewerCanReadSavedPackage(input: {
 	viewer: Pick<McpUserContext, 'userId' | 'username'> | null
 	ownerId: string
 	packageId: string
+	viewerToken?: PackageSourceViewerToken
 }): Promise<boolean> {
 	return savedPackageViewerAllows(
 		await loadSavedPackageViewerAccess(input),
@@ -78,6 +82,11 @@ export type SavedPackageViewerAccess = {
 	binding: OrgBinding
 }
 
+export type PackageSourceViewerToken = {
+	credential: RequestCredential
+	fixedOrgId: string | null
+}
+
 /**
  * The viewer's compiled access in the org that owns a saved package, or null
  * when they are signed out or not bound to that org. Load it once and check
@@ -88,8 +97,11 @@ export async function loadSavedPackageViewerAccess(input: {
 	env: Env
 	viewer: Pick<McpUserContext, 'userId' | 'username'> | null
 	ownerId: string
+	viewerToken?: PackageSourceViewerToken
 }): Promise<SavedPackageViewerAccess | null> {
 	if (!input.viewer) return null
+	const { credential, fixedOrgId } = input.viewerToken ?? {}
+	if (fixedOrgId && fixedOrgId !== input.ownerId) return null
 	const binding = await loadOrgBindingForOrg(
 		input.env.APP_DB,
 		input.viewer.userId,
@@ -100,8 +112,14 @@ export async function loadSavedPackageViewerAccess(input: {
 		env: input.env,
 		request: deriveRequestContext({
 			user: input.viewer,
-			source: { kind: 'session' },
+			source: credential
+				? { kind: 'api-token', tokenId: credential.id ?? '' }
+				: { kind: 'session' },
 			orgBinding: binding,
+			scopes: credential?.scopes,
+			profileId: credential?.profileId,
+			profileChain: credential?.profileChain,
+			profileOrgId: credential?.profileOrgId ?? credential?.orgId,
 		}),
 	})
 	return { access, binding }

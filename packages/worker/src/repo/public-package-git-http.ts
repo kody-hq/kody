@@ -1661,6 +1661,7 @@ async function resolveAuthenticatedGitTarget(input: {
 		}
 	}
 
+	let profileChain: Array<string> | null = null
 	if (record.profile_id) {
 		const chain = await loadProfileChain(input.env.APP_DB, {
 			orgId: record.org_id,
@@ -1677,6 +1678,7 @@ async function resolveAuthenticatedGitTarget(input: {
 					'The API token profile or a parent profile is no longer active.',
 			}
 		}
+		profileChain = chain.map((row) => row.id)
 	}
 
 	const access = await resolveGitHttpTargetAccess({
@@ -1685,6 +1687,12 @@ async function resolveAuthenticatedGitTarget(input: {
 		ownerHandle: input.username,
 		repoName: input.kodyId,
 		scopes: record.scopes,
+		tokenOrgId: record.org_binding === 'user' ? null : record.org_id,
+		profile: {
+			profileId: record.profile_id,
+			profileChain,
+			profileOrgId: ownerIdFromStored(record.org_id),
+		},
 		needWrite: input.needWrite,
 	})
 	let activity: Promise<boolean> | undefined

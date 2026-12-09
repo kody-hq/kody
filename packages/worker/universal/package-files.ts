@@ -360,7 +360,9 @@ function getCommunityPackageTreeHref(input: {
 	relativePath?: string
 }) {
 	const relativePath = input.relativePath?.trim() || undefined
-	const ref = publicTreeRefForHref(input.ref)
+	const ref = isPublicTreeDefaultRefAlias(input.ref)
+		? 'HEAD'
+		: input.ref!.trim()
 	if (
 		input.ownerUsername &&
 		input.kodyId &&

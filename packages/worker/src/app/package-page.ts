@@ -9,7 +9,9 @@ import {
 	savedPackageViewerMayRunApp,
 	viewerCanReadPrivatePlainRepos,
 	viewerCanReadSavedPackage,
+	type PackageSourceViewerToken,
 } from '#app/package-viewer-access.ts'
+import { checkOrgWide } from '#worker/authorization/authorize.ts'
 import { resolvePackageAppLinks } from '#app/package-repo-actions.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { loadOwnerProfilePublic } from '#worker/orgs/org-public-profile.ts'
@@ -202,6 +204,7 @@ type PackagePageInput = {
 	 * file reads). Omit to read the session cookie. Null is anonymous.
 	 */
 	viewer?: McpUserContext | null
+	viewerToken?: PackageSourceViewerToken
 	/** Org whose community installs badge the page (`?org=`). */
 	installOrg?: string | null
 	view?: 'tab' | 'files'
@@ -239,9 +242,10 @@ export function loadPackagePage(
 		input.viewer === undefined
 			? 'session'
 			: `viewer:${input.viewer?.userId ?? 'anonymous'}`
+	const tokenKey = input.viewerToken?.credential.id ?? ''
 	return memoizePerRequest({
 		request: input.request,
-		key: `package-page:${input.username}:${input.kodyId}:${viewerKey}:${input.installOrg ?? ''}:${input.view ?? 'detail'}:${input.includeManagementDetails !== false}:${input.includeOpenMergeRequestCount === true}`,
+		key: `package-page:${input.username}:${input.kodyId}:${viewerKey}:${tokenKey}:${input.installOrg ?? ''}:${input.view ?? 'detail'}:${input.includeManagementDetails !== false}:${input.includeOpenMergeRequestCount === true}`,
 		load: () =>
 			recordServerTiming(
 				'package-page',
@@ -302,6 +306,7 @@ async function loadPlainRepoPage(input: {
 	username: string
 	kodyId: string
 	viewer: McpUserContext | null
+	viewerToken?: PackageSourceViewerToken
 	view?: PackagePageInput['view']
 }): Promise<PackagePageAccess> {
 	const username = normalizeUsername(input.username.trim())
@@ -321,11 +326,21 @@ async function loadPlainRepoPage(input: {
 	const viewer = input.viewer
 	// Plain repos have no per-repo grants: reading source (and the owner view
 	// of a public one) takes org-wide `package:read`, not membership.
-	const viewerCanRead = await viewerCanReadPrivatePlainRepos({
-		env: input.env,
-		viewer,
-		ownerId: identity.ownerId,
-	})
+	const viewerCanRead = input.viewerToken
+		? await loadSavedPackageViewerAccess({
+				env: input.env,
+				viewer,
+				ownerId: identity.ownerId,
+				viewerToken: input.viewerToken,
+			}).then(
+				(resolved) =>
+					!!resolved && checkOrgWide(resolved.access, 'package:read').allowed,
+			)
+		: await viewerCanReadPrivatePlainRepos({
+				env: input.env,
+				viewer,
+				ownerId: identity.ownerId,
+			})
 	if (repo.isPrivate && !viewerCanRead) return { kind: 'not_found' }
 
 	const source = await getEntitySourceByEntity(input.env.APP_DB, {
@@ -468,6 +483,7 @@ async function resolvePackagePageForViewer(
 			username: input.username,
 			kodyId: input.kodyId,
 			viewer,
+			viewerToken: input.viewerToken,
 			view: input.view,
 		})
 	}
@@ -482,6 +498,7 @@ async function resolvePackagePageForViewer(
 				viewer,
 				ownerId: target.userId,
 				packageId: target.packageId,
+				viewerToken: input.viewerToken,
 			}))
 		) {
 			return { kind: 'not_found' }
@@ -508,6 +525,7 @@ async function resolvePackagePageForViewer(
 				env: input.env,
 				viewer,
 				ownerId: target.userId,
+				viewerToken: input.viewerToken,
 			})
 		: null
 	const viewerIsOwner = target.savedPackage
