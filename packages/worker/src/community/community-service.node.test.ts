@@ -600,6 +600,27 @@ test('automatic listing refresh cannot recreate a removed listing', async () => 
 	expect(mockModule.loadPackageSourceBySourceId).not.toHaveBeenCalled()
 })
 
+test('unpublish removes a stranded listing when the package no longer exists', async () => {
+	mockModule.getCommunityListingById.mockResolvedValue(sampleListing())
+	mockModule.updateSavedPackage.mockResolvedValue(false)
+	mockModule.deleteCommunityListing.mockResolvedValue(true)
+	await expect(
+		unpublishCommunityListing({
+			env: createEnv(),
+			userId: ownerIdFromStored('owner-1'),
+			listingId: 'listing-1',
+		}),
+	).resolves.toBeUndefined()
+	expect(mockModule.deleteCommunityListing).toHaveBeenCalledWith(
+		expect.anything(),
+		{
+			listingId: 'listing-1',
+			ownerUserId: 'owner-1',
+			onlyIfPackageMissing: true,
+		},
+	)
+})
+
 test('publish and adopt treat missing packages as CommunityActionError', async () => {
 	mockModule.getCommunityBan.mockResolvedValue(null)
 	mockModule.getSavedPackageById.mockResolvedValue(null)

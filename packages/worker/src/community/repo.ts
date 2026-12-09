@@ -811,16 +811,23 @@ export async function deleteCommunityListing(
 	input: {
 		listingId: string
 		ownerUserId?: string
+		onlyIfPackageMissing?: boolean
 	},
 ): Promise<boolean> {
 	const ownerClause = input.ownerUserId != null ? 'AND owner_user_id = ?' : ''
+	const missingPackageClause = input.onlyIfPackageMissing
+		? `AND status = 'active' AND NOT EXISTS (
+			SELECT 1 FROM saved_packages p WHERE p.id = community_listings.package_id
+				AND p.user_id = community_listings.owner_user_id${andLiveDeletedAtSql('p')}
+		)`
+		: ''
 	const bindings =
 		input.ownerUserId != null
 			? [input.listingId, input.ownerUserId]
 			: [input.listingId]
 	const result = await db
 		.prepare(
-			`DELETE FROM community_listings WHERE id = ? ${ownerClause}${andLiveDeletedAtSql()}`,
+			`DELETE FROM community_listings WHERE id = ? ${ownerClause}${andLiveDeletedAtSql()} ${missingPackageClause}`,
 		)
 		.bind(...bindings)
 		.run()

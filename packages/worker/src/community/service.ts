@@ -834,7 +834,14 @@ export async function unpublishCommunityListing(input: {
 			userId: input.actorUserId ?? input.userId,
 		}),
 	})
-	if (!deleted) {
+	if (
+		!deleted &&
+		!(await deleteCommunityListing(input.env.APP_DB, {
+			listingId: listing.id,
+			ownerUserId: input.userId,
+			onlyIfPackageMissing: true,
+		}))
+	) {
 		throw new CommunityActionError(
 			`Catalog entry "${input.listingId}" was not found.`,
 		)
