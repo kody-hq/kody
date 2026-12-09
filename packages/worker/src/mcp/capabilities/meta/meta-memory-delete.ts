@@ -85,6 +85,7 @@ export const metaMemoryDeleteCapability = defineDomainCapability(
 				env: ctx.env,
 				userId: auth.userId,
 				memoryId: args.memory_id,
+				includeDeleted: args.force === true,
 			})
 			if (!existing) {
 				throw new McpCallerError(

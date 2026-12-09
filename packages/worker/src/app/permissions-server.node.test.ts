@@ -90,7 +90,7 @@ test('requireUserWithPermission and requireUserWithRole enforce auth and authori
 			email,
 			rememberMe: false,
 		},
-		false,
+		true,
 	)
 	const request = (path: string, headers: Record<string, string> = {}) =>
 		new Request(`https://example.com${path}`, { headers })

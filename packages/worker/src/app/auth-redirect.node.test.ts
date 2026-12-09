@@ -60,7 +60,7 @@ test('redirectToLoginWhenUnauthenticated clears a stale session cookie', async (
 		email: 'missing@example.com',
 		rememberMe: false,
 	}
-	const cookie = await createAuthCookie(session, false)
+	const cookie = await createAuthCookie(session, true)
 	const env = createStaleSessionTestEnv()
 
 	const response = await redirectToLoginWhenUnauthenticated(

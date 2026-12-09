@@ -894,22 +894,14 @@ export async function enableTriggerWithJobForCaller(input: {
 		if ('enablement' in reenabled) {
 			return { enablement: reenabled.enablement, job: null }
 		}
-		const approvalUrl = buildWebhookApprovalUrl({
+		throw webhookApprovalRequiredError({
 			baseUrl: input.baseUrl,
-			orgSlug: input.request.org.slug,
-			packageKodyId: savedPackage.kodyId,
-			webhookName: input.name.trim(),
+			request: input.request,
+			savedPackage,
+			name: input.name,
 			endpointId: plan.instanceId,
+			refusal: reenabled.refusal,
 		})
-		const where = approvalUrl
-			? ` at ${approvalUrl}`
-			: ` from package "${savedPackage.kodyId}"'s Credentials page`
-		throw new TriggerEnablementError(
-			'webhook_approval_required',
-			reenabled.refusal
-				? `Webhook "${input.name.trim()}" needs a new approval: ${reenabled.refusal} Approve it again${where}.`
-				: `Webhook "${input.name.trim()}" is not approved yet. A webhook's first turn-on needs a person to Approve it${where}; enablementEnable cannot do it.`,
-		)
 	}
 	const toggle = planEnablementToggle({
 		env: input.env,
@@ -944,6 +936,75 @@ export async function enableTriggerWithJobForCaller(input: {
 		cause: input.cause ?? null,
 	})
 	return { enablement: created, job }
+}
+
+function webhookApprovalRequiredError(input: {
+	baseUrl: string
+	request: RequestContext
+	savedPackage: SavedPackageRecord
+	name: string
+	endpointId: string
+	refusal: string | null
+}) {
+	const name = input.name.trim()
+	const approvalUrl = buildWebhookApprovalUrl({
+		baseUrl: input.baseUrl,
+		orgSlug: input.request.org.slug,
+		packageKodyId: input.savedPackage.kodyId,
+		webhookName: name,
+		endpointId: input.endpointId,
+	})
+	const where = approvalUrl
+		? ` at ${approvalUrl}`
+		: ` from package "${input.savedPackage.kodyId}"'s Credentials page`
+	return new TriggerEnablementError(
+		'webhook_approval_required',
+		input.refusal
+			? `Webhook "${name}" needs a new approval: ${input.refusal} Approve it again${where}.`
+			: `Webhook "${name}" is not approved yet. A webhook's first turn-on needs a person to Approve it${where}; enablementEnable cannot do it.`,
+	)
+}
+
+/**
+ * The error turning the caller's off webhook back on would throw now, without
+ * writing anything: null when its recorded approval still matches. Lets a
+ * batch refuse before any of its writes run.
+ */
+export async function webhookReenableRefusalForCaller(input: {
+	env: Env
+	baseUrl: string
+	request: RequestContext
+	savedPackage: SavedPackageRecord
+	name: string
+	endpointId: string
+	/** Package needs whose credential picks this batch also changes. */
+	changingNeedKeys?: ReadonlyArray<string>
+}): Promise<TriggerEnablementError | null> {
+	const found = await findApprovedReenable({
+		env: input.env,
+		baseUrl: input.baseUrl,
+		request: input.request,
+		savedPackage: input.savedPackage,
+		kind: 'webhook',
+		triggerName: input.name.trim(),
+		instanceId: input.endpointId,
+	})
+	const changing = [...new Set(input.changingNeedKeys ?? [])].sort()
+	const refusal =
+		'refusal' in found
+			? found.refusal
+			: changing.length > 0
+				? `this save also changes the credentials picked for ${changing.map((key) => `"${key}"`).join(', ')}. Save the credential change on its own first, then`
+				: null
+	if ('candidate' in found && refusal === null) return null
+	return webhookApprovalRequiredError({
+		baseUrl: input.baseUrl,
+		request: input.request,
+		savedPackage: input.savedPackage,
+		name: input.name,
+		endpointId: input.endpointId,
+		refusal,
+	})
 }
 
 function sentence(parts: ReadonlyArray<string>) {
@@ -989,13 +1050,10 @@ export async function hasApprovedOffWebhookEnablement(input: {
 }
 
 /**
- * Turns the caller's own off, approval-gated enablement back on when nothing
- * changed since its approval: same URL, sender, destinations, credential
- * picks, package capabilities and needs, and scopes the caller still holds.
- * Returns the enablement, or `refusal` saying what changed (null when the
- * caller has no approved enablement to turn back on).
+ * {@link reenableApprovedEnablement} up to its write: the off row to turn back
+ * on, or `refusal` saying what changed since its approval.
  */
-async function reenableApprovedEnablement(input: {
+async function findApprovedReenable(input: {
 	env: Env
 	baseUrl: string
 	request: RequestContext
@@ -1003,8 +1061,14 @@ async function reenableApprovedEnablement(input: {
 	kind: EnablementTriggerKind
 	triggerName: string
 	instanceId: string
-	cause: OrgAuditCause | null
-}): Promise<{ enablement: EnablementRecord } | { refusal: string | null }> {
+}): Promise<
+	| {
+			candidate: Awaited<
+				ReturnType<typeof listOffEnablementsForEnabler>
+			>[number]
+	  }
+	| { refusal: string | null }
+> {
 	const actor = requireActor(input.request)
 	const db = input.env.APP_DB
 	const orgId = input.savedPackage.userId
@@ -1075,6 +1139,31 @@ async function reenableApprovedEnablement(input: {
 	})
 	changes.push(...describeApprovalChanges(approved, current))
 	if (changes.length > 0) return { refusal: sentence(changes) }
+	return { candidate }
+}
+
+/**
+ * Turns the caller's own off, approval-gated enablement back on when nothing
+ * changed since its approval: same URL, sender, destinations, credential
+ * picks, package capabilities and needs, and scopes the caller still holds.
+ * Returns the enablement, or `refusal` saying what changed (null when the
+ * caller has no approved enablement to turn back on).
+ */
+async function reenableApprovedEnablement(input: {
+	env: Env
+	baseUrl: string
+	request: RequestContext
+	savedPackage: SavedPackageRecord
+	kind: EnablementTriggerKind
+	triggerName: string
+	instanceId: string
+	cause: OrgAuditCause | null
+}): Promise<{ enablement: EnablementRecord } | { refusal: string | null }> {
+	const found = await findApprovedReenable(input)
+	if ('refusal' in found) return found
+	const { candidate } = found
+	const db = input.env.APP_DB
+	const orgId = input.savedPackage.userId
 	const toggle = planEnablementToggle({
 		env: input.env,
 		request: input.request,

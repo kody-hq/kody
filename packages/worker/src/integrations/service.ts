@@ -39,6 +39,7 @@ import {
 } from './platform-apps.ts'
 import {
 	addPlatformIntegrationRequiredHosts,
+	clearIntegrationRefreshToken,
 	countConnectionsForApp,
 	deleteIntegrationConnection,
 	deleteOauthApp,
@@ -459,6 +460,12 @@ export async function upsertIntegration(
 		name: config.name,
 	})
 	assertLocallyManagedIntegration(existing)
+	const resetRefreshToken = Boolean(
+		existing &&
+		(existing.lane !== 'user' ||
+			existing.app.tokenUrl !== config.tokenUrl ||
+			existing.app.clientId !== config.clientId),
+	)
 
 	const { appSlug } = await resolveOrCreateOauthApp({
 		env: input.env,
@@ -468,8 +475,21 @@ export async function upsertIntegration(
 		appSlug: input.appSlug,
 		connecting: input.connecting,
 		clientSecret: input.clientSecret,
+		resetRefreshToken,
 	})
 
+	// Repoint only after clearing the old app's refresh token. In-place app
+	// edits instead clear it atomically with the app write.
+	if (
+		resetRefreshToken &&
+		(existing?.lane !== 'user' || existing.app.slug !== appSlug)
+	) {
+		await clearIntegrationRefreshToken({
+			db: input.env.APP_DB,
+			userId: input.userId,
+			name: config.name,
+		})
+	}
 	await upsertIntegrationConnection({
 		db: input.env.APP_DB,
 		row: {
@@ -682,6 +702,16 @@ export async function upsertPlatformIntegration(input: {
 		name,
 	})
 	assertLocallyManagedIntegration(existing)
+	if (
+		existing &&
+		(existing.lane !== 'platform' || existing.app.slug !== app.slug)
+	) {
+		await clearIntegrationRefreshToken({
+			db: input.env.APP_DB,
+			userId: input.userId,
+			name,
+		})
+	}
 	const now = new Date().toISOString()
 	await upsertIntegrationConnection({
 		db: input.env.APP_DB,
@@ -1395,6 +1425,7 @@ async function resolveOrCreateOauthApp(input: {
 	connecting?: boolean
 	newApp?: boolean
 	clientSecret?: string | null
+	resetRefreshToken?: boolean
 }): Promise<{ appSlug: string }> {
 	const db = input.env.APP_DB
 	const now = new Date().toISOString()
@@ -1433,6 +1464,10 @@ async function resolveOrCreateOauthApp(input: {
 			db,
 			row,
 			clientSecretEncrypted,
+			clearRefreshTokenFor:
+				input.resetRefreshToken && slug === input.existingConnectionApp?.slug
+					? input.config.name
+					: undefined,
 		})
 		return { appSlug: slug }
 	}

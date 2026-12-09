@@ -589,8 +589,10 @@ test('team packages the viewer cannot see keep their units but not their name', 
 			canSeePackage: (packageId) => canSee || packageId !== pollerId,
 			now,
 		})
-		return usage.connections[0]?.callers.find(
-			(caller) => caller.packageId === pollerId,
+		return usage.connections[0]?.callers.find((caller) =>
+			canSee
+				? caller.packageId === pollerId
+				: caller.label === 'Package you cannot see',
 		)
 	}
 	expect(await pollerCaller(true)).toMatchObject({
@@ -603,7 +605,9 @@ test('team packages the viewer cannot see keep their units but not their name', 
 		href: null,
 		totals: { last7Days: counts(40, 1) },
 	})
+	expect(hidden?.packageId).toBe('hidden-1')
 	expect(JSON.stringify(hidden)).not.toContain('slack-poller')
+	expect(JSON.stringify(hidden)).not.toContain(pollerId)
 })
 
 test('billing readers also see Automation, teammates by username only, and untracked units', async () => {

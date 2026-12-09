@@ -407,6 +407,7 @@ export const oauthClientSecretReentryMessage =
 export async function upsertOauthApp(input: {
 	db: D1Database
 	clientSecretEncrypted?: string
+	clearRefreshTokenFor?: string
 	row: Omit<
 		UserOauthAppRow,
 		| 'created_at'
@@ -424,7 +425,7 @@ export async function upsertOauthApp(input: {
 	const defaultExchangeStyle = resolveTokenExchangeStyle({
 		tokenUrl: input.row.token_url,
 	})
-	const result = await input.db
+	const write = input.db
 		.prepare(
 			`INSERT INTO user_oauth_apps (
 				user_id, slug, provider, label, client_id,
@@ -479,8 +480,20 @@ export async function upsertOauthApp(input: {
 			defaultExchangeStyle,
 			defaultExchangeStyle,
 		)
-		.run()
-	if (result.meta.changes === 0) {
+	const result = input.clearRefreshTokenFor
+		? (
+				await input.db.batch([
+					write,
+					clearIntegrationRefreshTokenStatement({
+						db: input.db,
+						userId: input.row.user_id,
+						name: input.clearRefreshTokenFor,
+						afterAppWrite: true,
+					}),
+				])
+			)[0]
+		: await write.run()
+	if (!result || result.meta.changes === 0) {
 		throw new Error(oauthClientSecretReentryMessage)
 	}
 }
@@ -924,6 +937,38 @@ export async function updateIntegrationCredentialCiphertexts(input: {
 		)
 		.run()
 	return { written: result.meta.changes > 0 }
+}
+
+/**
+ * Drops a connection's refresh token and any in-flight refresh lease. Used when
+ * the connection moves to a different OAuth app identity, so the old
+ * provider's refresh token is never sent to the new token endpoint.
+ */
+export async function clearIntegrationRefreshToken(input: {
+	db: D1Database
+	userId: string
+	name: string
+}): Promise<void> {
+	await clearIntegrationRefreshTokenStatement(input).run()
+}
+
+function clearIntegrationRefreshTokenStatement(input: {
+	db: D1Database
+	userId: string
+	name: string
+	afterAppWrite?: boolean
+}) {
+	return input.db
+		.prepare(
+			`UPDATE user_integrations
+			SET refresh_token_encrypted = NULL,
+				token_refresh_lease_id = NULL,
+				token_refresh_lease_expires_at = NULL,
+				updated_at = ?
+			WHERE user_id = ? AND name = ?${andLiveDeletedAtSql()}
+				${input.afterAppWrite ? 'AND changes() > 0' : ''}`,
+		)
+		.bind(new Date().toISOString(), input.userId, input.name)
 }
 
 /** Live connection names and MCP server names share the by-name namespace. */

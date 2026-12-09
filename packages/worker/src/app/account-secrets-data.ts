@@ -21,6 +21,8 @@ import type { RejectedApprovalHost } from '#universal/approval-host-shape.ts'
 import { classifyBulkApprovalHosts } from '#mcp/secrets/host-approval.ts'
 import { normalizeBulkPackageSecretApprovalNames } from '#mcp/secrets/package-approval-url.ts'
 import { listSavedPackagesByUserId } from '#worker/package-registry/repo.ts'
+import { AuthorizationError } from '#worker/authorization/authorize.ts'
+import { authorizeSecret } from '#mcp/capabilities/secrets/authorize-secret.ts'
 
 const noListedSecretsFound = 'None of the listed secrets were found.'
 const secretNotFound = 'Secret not found.'
@@ -547,13 +549,32 @@ export async function readAccountSecretValue(input: {
 	})
 	if (!secrets.some((secret) => secret.id === input.secretId)) return null
 
+	const storageContext = getSecretContextForAccountSecret(parsed)
+	// Listing a secret shows only metadata; its value needs Read on it.
+	try {
+		await authorizeSecret(
+			{
+				env: input.env,
+				callerContext: {
+					request: input.user.request,
+					user: input.user.mcpUser,
+				},
+			},
+			'secret:read',
+			{ name: parsed.name, scope: parsed.scope, storageContext },
+		)
+	} catch (error) {
+		if (error instanceof AuthorizationError) return null
+		throw error
+	}
+
 	const lookup = {
 		env: input.env,
 		userId,
 		name: parsed.name,
 		scope: parsed.scope,
 		includeExpired: true,
-		storageContext: getSecretContextForAccountSecret(parsed),
+		storageContext,
 	}
 	const resolved = await resolveSecret(lookup)
 	return resolved.found && resolved.value != null ? resolved.value : ''

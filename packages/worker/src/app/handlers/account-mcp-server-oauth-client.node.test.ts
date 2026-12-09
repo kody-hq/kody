@@ -181,6 +181,43 @@ async function seed() {
 	return { env, sqlite }
 }
 
+function grantIntegrationWrite(
+	sqlite: DatabaseSync,
+	person: Person,
+	credentialId: string,
+) {
+	const now = '2026-01-01T00:00:00.000Z'
+	sqlite
+		.prepare(
+			`INSERT INTO mcp_server_settings (id, user_id, name, url) VALUES (?, 'org-acme', ?, ?)`,
+		)
+		.run(credentialId, credentialId, `https://mcp.${credentialId}.example/mcp`)
+	sqlite
+		.prepare(
+			`INSERT INTO grants (id, org_id, resource_type, resource_id, subject_type,
+			   subject_id, preset, created_by_user_id, created_at, updated_at)
+			 VALUES (?, 'org-acme', 'credential', ?, 'user', ?, 'manage', ?, ?, ?)`,
+		)
+		.run(
+			`grant-${credentialId}`,
+			credentialId,
+			personId(person),
+			personId('ada'),
+			now,
+			now,
+		)
+	sqlite
+		.prepare(
+			`INSERT INTO grant_permissions (grant_id, permission) VALUES (?, 'integration:write')`,
+		)
+		.run(`grant-${credentialId}`)
+	sqlite
+		.prepare(
+			`UPDATE orgs SET access_epoch = access_epoch + 1 WHERE id = 'org-acme'`,
+		)
+		.run()
+}
+
 async function callApi(
 	env: Env,
 	input: {
@@ -197,7 +234,7 @@ async function callApi(
 			email: people[input.person].email,
 			rememberMe: false,
 		},
-		false,
+		true,
 	)
 	const request = new Request(
 		`${origin}/@${orgSlug}/-/mcp-servers/server-acme`,
@@ -397,6 +434,35 @@ test('members without integration write, people outside the org, and other orgs 
 		expect(response.text).not.toContain(clientSecret)
 	}
 	expect(JSON.stringify(consoleCalls)).not.toContain(clientSecret)
+})
+
+test('integration write on another server does not let a member touch this server’s client', async () => {
+	const { env, sqlite } = await seed()
+	grantIntegrationWrite(sqlite, 'dan', 'server-other')
+
+	const set = await callApi(env, {
+		person: 'dan',
+		body: {
+			action: 'set-oauth-client',
+			id: 'server-acme',
+			clientId,
+			clientSecret,
+		},
+	})
+	expect(set.status).toBe(403)
+	expect(JSON.parse(set.text)).toMatchObject({
+		ok: false,
+		error: expect.stringContaining('Missing integration:write'),
+	})
+
+	const remove = await callApi(env, {
+		person: 'dan',
+		body: { action: 'remove-oauth-client', id: 'server-acme' },
+	})
+	expect(remove.status).toBe(403)
+
+	expect(mocks.setPreRegisteredOAuthClient).not.toHaveBeenCalled()
+	expect(await auditRows(env)).toEqual([])
 })
 
 test('incomplete input and removing a missing client are rejected and write nothing', async () => {

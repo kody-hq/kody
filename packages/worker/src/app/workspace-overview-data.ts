@@ -72,14 +72,20 @@ export async function loadOverviewUpcomingJobs(input: {
 	env: Env
 	userId: OwnerId
 	now?: Date
+	/** Job-scoped readers: only these jobs are listed. Omit for every job. */
+	visibleJobIds?: ReadonlySet<string>
 }): Promise<Array<OverviewUpcomingJob>> {
 	const now = input.now ?? new Date()
+	const visibleJobIds = input.visibleJobIds
 	const rows = await jobsData(input.env).listJobsForUser({
 		userId: input.userId,
 		runnableAt: now.toISOString(),
-		limit: overviewUpcomingJobsLimit,
+		...(visibleJobIds ? {} : { limit: overviewUpcomingJobsLimit }),
 	})
-	return rows.slice(0, overviewUpcomingJobsLimit).map((row) => {
+	const visibleRows = visibleJobIds
+		? rows.filter((row) => visibleJobIds.has(row.record.id))
+		: rows
+	return visibleRows.slice(0, overviewUpcomingJobsLimit).map((row) => {
 		const job = toJobView(row.record)
 		return {
 			id: job.id,

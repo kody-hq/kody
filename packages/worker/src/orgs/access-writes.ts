@@ -58,12 +58,15 @@ async function runAccessBatchWithAudit(input: {
 	audit: OrgAuditWriter
 	statements: Array<{ run(): Promise<unknown> }>
 	event: OrgAuditOutboxEvent
+	/** Audit and report `changed` only when the last statement changed a row. */
+	onlyIfChanged?: boolean
 }) {
-	await runAppDbBatchWithOrgAudit({
+	return runAppDbBatchWithOrgAudit({
 		appDb: input.db,
 		audit: input.audit,
 		statements: input.statements,
 		event: input.event,
+		onlyIfChanged: input.onlyIfChanged,
 	})
 }
 
@@ -617,10 +620,14 @@ export async function softDeleteGrant(input: {
 			subject_id: string
 		}>()
 	if (!existing) throw new McpCallerError('Grant was not found in this org.')
-	await runAccessBatchWithAudit({
+	// The guarded UPDATE runs last so a concurrent revoke that already deleted
+	// the grant changes zero rows here and neither reports success nor audits.
+	const { changed } = await runAccessBatchWithAudit({
 		db: input.db,
 		audit: input.audit,
+		onlyIfChanged: true,
 		statements: [
+			bumpAccessEpochStatement(input.db, input.orgId),
 			input.db
 				.prepare(
 					`UPDATE grants
@@ -628,7 +635,6 @@ export async function softDeleteGrant(input: {
 				 WHERE id = ? AND org_id = ? AND deleted_at IS NULL`,
 				)
 				.bind(now, now, input.grantId, input.orgId),
-			bumpAccessEpochStatement(input.db, input.orgId),
 		],
 		event: {
 			orgId: input.orgId,
@@ -644,6 +650,7 @@ export async function softDeleteGrant(input: {
 			},
 		},
 	})
+	if (!changed) throw new McpCallerError('Grant was not found in this org.')
 }
 
 export async function updateOrgMemberRole(input: {
@@ -1325,9 +1332,10 @@ export async function markInviteRevoked(input: {
 		.bind(input.inviteId)
 		.first<{ ok: number }>()
 	if (!pending) throw new Error('Only a pending invite can be revoked.')
-	await runAccessBatchWithAudit({
+	const { changed } = await runAccessBatchWithAudit({
 		db: input.db,
 		audit: input.audit,
+		onlyIfChanged: true,
 		statements: [
 			input.db
 				.prepare(
@@ -1344,6 +1352,7 @@ export async function markInviteRevoked(input: {
 			resourceId: input.inviteId,
 		},
 	})
+	if (!changed) throw new Error('Only a pending invite can be revoked.')
 }
 
 /**
@@ -1362,9 +1371,10 @@ export async function markInviteDeclined(input: {
 		.bind(input.inviteId)
 		.first<{ ok: number }>()
 	if (!pending) throw new Error('Only a pending invite can be declined.')
-	await runAccessBatchWithAudit({
+	const { changed } = await runAccessBatchWithAudit({
 		db: input.db,
 		audit: input.audit,
+		onlyIfChanged: true,
 		statements: [
 			input.db
 				.prepare(
@@ -1382,6 +1392,7 @@ export async function markInviteDeclined(input: {
 			targetUserId: input.declinedByUserId,
 		},
 	})
+	if (!changed) throw new Error('Only a pending invite can be declined.')
 }
 
 export async function markInviteExpired(input: {

@@ -114,12 +114,21 @@ export async function handleGuestClaimPost({
 				method: 'email_code',
 				requestIp: getRequestIp(request),
 			})
-			const setCookie =
+			const headers = new Headers()
+			const sessionCookie =
 				result.mode === 'new' ? await loginAs(result.personId) : undefined
-			return seeOther(
-				claim.guestClaimDonePath(code, result.mode, comesWith),
-				setCookie ? { 'Set-Cookie': setCookie } : undefined,
+			if (sessionCookie) headers.append('Set-Cookie', sessionCookie)
+			headers.append(
+				'Set-Cookie',
+				await claim.createGuestClaimDoneCookie({
+					env,
+					secure: isSecureRequest(request),
+					claimCode: code,
+					mode: result.mode,
+					comesWith,
+				}),
 			)
+			return seeOther(claim.guestClaimDonePath(code), headers)
 		}
 		if (action === 'merge_signed_in') {
 			const user = await readAuthenticatedAppUser(request, env)
@@ -136,7 +145,15 @@ export async function handleGuestClaimPost({
 				baseUrl,
 				method: 'signed_in_merge',
 			})
-			return seeOther(claim.guestClaimDonePath(code, result.mode, comesWith))
+			return seeOther(claim.guestClaimDonePath(code), {
+				'Set-Cookie': await claim.createGuestClaimDoneCookie({
+					env,
+					secure: isSecureRequest(request),
+					claimCode: code,
+					mode: result.mode,
+					comesWith,
+				}),
+			})
 		}
 		if (action === 'provider') {
 			const provider = field('provider')

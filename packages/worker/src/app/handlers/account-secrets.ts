@@ -1121,12 +1121,34 @@ async function exchangeOAuthToken(input: {
 		(signal) =>
 			fetch(input.tokenUrl, {
 				method: 'POST',
-				redirect: 'manual',
 				headers: exchangeRequest.headers,
 				body: exchangeRequest.body,
+				// The body carries the code, PKCE verifier and maybe client_secret;
+				// a 307/308 would resend it to an unvalidated Location.
+				redirect: 'manual',
 				signal,
 			}),
 	)
+	if (response.status >= 300 && response.status < 400) {
+		await response.body?.cancel()
+		console.warn(
+			'oauth-token-exchange-failed',
+			JSON.stringify({
+				tokenHost: safeParseHost(input.tokenUrl),
+				providerStatus: response.status,
+				providerError: 'redirect',
+			}),
+		)
+		return operationResult(
+			{
+				ok: false,
+				error:
+					'Token endpoint returned a redirect; credential-bearing requests do not follow redirects.',
+				providerStatus: response.status,
+			},
+			oauthTokenExchangeFailureHttpStatus(),
+		)
+	}
 	const text = await response.text()
 	let payload: unknown = null
 	try {
