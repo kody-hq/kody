@@ -215,6 +215,27 @@ test('addMcpServer rejects a duplicate name as McpCallerError without contacting
 	expect(repo.insertMcpServerSettingRow).not.toHaveBeenCalled()
 })
 
+test('addMcpServer refuses a private address as McpCallerError without contacting the hub', async () => {
+	repo.getMcpServerSettingRowByName.mockResolvedValue(null)
+	mockModule.hubClient.addServer.mockClear()
+	const error = await addMcpServer({
+		env,
+		userId: ownerIdFromStored('user-1'),
+		name: 'internal',
+		url: 'https://10.0.0.1/mcp',
+		baseUrl: 'https://kody.codes',
+		audit: null,
+	}).then(
+		() => null,
+		(thrown: unknown) => thrown,
+	)
+	expect(error).toBeInstanceOf(McpCallerError)
+	expect((error as Error).message).toContain(
+		'MCP client connections to private/internal addresses are not allowed.',
+	)
+	expect(mockModule.hubClient.addServer).not.toHaveBeenCalled()
+})
+
 test('addMcpServer keeps connection failures as plain Errors for Sentry', async () => {
 	repo.getMcpServerSettingRowByName.mockResolvedValue(null)
 	mockModule.hubClient.addServer.mockRejectedValueOnce(

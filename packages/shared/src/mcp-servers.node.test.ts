@@ -32,6 +32,24 @@ test('MCP server URLs require https except for loopback hosts', () => {
 	expect(validateMcpServerUrl('not a url').ok).toBe(false)
 	expect(validateMcpServerUrl('http://example.com/mcp').ok).toBe(false)
 
+	for (const url of [
+		'https://10.0.0.1/mcp',
+		'https://172.16.0.1/mcp',
+		'https://192.168.1.1/mcp',
+		'https://169.254.169.254/mcp',
+		'https://0.0.0.0/mcp',
+		'https://[fd00::1]/mcp',
+		'https://[::ffff:10.0.0.1]/mcp',
+		'https://metadata.google.internal/mcp',
+	]) {
+		expect(validateMcpServerUrl(url)).toEqual({
+			ok: false,
+			error:
+				'Server URL must not point to a private or internal address. MCP client connections to private/internal addresses are not allowed.',
+		})
+	}
+	expect(validateMcpServerUrl('https://172.32.0.1/mcp').ok).toBe(true)
+
 	expect(normalizeKnownMcpServerUrl('https://mcp.posthog.com')).toBe(
 		'https://mcp.posthog.com/mcp',
 	)
