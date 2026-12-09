@@ -59,6 +59,7 @@ test('redactErrorAgentPromptText strips bearer, jwt, keys, and query secrets', (
 test('redactErrorAgentPromptText strips Slack, AWS, and base64-alphabet credentials', () => {
 	const awsSecret = 'Ab3dEf6Gh9Ik2Lm5No8Pq1Rs4Tu7Vw0Xy/123456'
 	const lowercaseOpaque = 'k9/zq2+wm4nx7tb1yv3ce8ra5fs0gh6dj2lp9oux'
+	const unpaddedBase64 = 'aB3dE/fG7hI/jK9lM/nO1pQ/rS3tU/vW5xY/zA7bC/dE9fG'
 	const slackTokens = [
 		'xoxb-123456789012-123456789012-rtauditcanary12345678901',
 		'xoxp-1234567890-1234567890-abcdefabcdef',
@@ -68,7 +69,12 @@ test('redactErrorAgentPromptText strips Slack, AWS, and base64-alphabet credenti
 		'sk-proj-abcdefghijklmnop1234',
 		'AIzaSyA-abcdefghijklmnopqrstuvwxyz01',
 	]
-	for (const token of [...slackTokens, awsSecret, lowercaseOpaque]) {
+	for (const token of [
+		...slackTokens,
+		awsSecret,
+		lowercaseOpaque,
+		unpaddedBase64,
+	]) {
 		const redacted = redactErrorAgentPromptText(`found ${token} here`)
 		expect(redacted).toBe('found [REDACTED] here')
 	}

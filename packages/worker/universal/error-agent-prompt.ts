@@ -113,14 +113,18 @@ function hasMixedCaseAndDigit(value: string) {
 }
 
 /**
- * A `/` run is redacted only when it reads as base64 (`+` or `=` padding),
- * has the 40-char AWS secret shape, or carries a long random-looking
- * segment, so package paths and numbered source paths stay legible.
+ * A `/` run is redacted when it reads as base64: `+` or `=` padding, upper and
+ * lower case each at least a quarter of its letters (random base64 is about
+ * half and half), or a long random-looking segment. Package paths, UUID paths,
+ * and numbered source paths are mostly lowercase, so they stay legible.
  */
 function isOpaqueCredential(match: string) {
 	if (!match.includes('/')) return true
 	if (match.includes('+') || match.endsWith('=')) return true
-	if (match.length === 40 && hasMixedCaseAndDigit(match)) return true
+	const upper = match.replace(/[^A-Z]/g, '').length
+	const lower = match.replace(/[^a-z]/g, '').length
+	const letters = upper + lower
+	if (upper * 4 >= letters && lower * 4 >= letters) return true
 	return match
 		.split('/')
 		.some((segment) => segment.length >= 20 && hasMixedCaseAndDigit(segment))
