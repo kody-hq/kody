@@ -54,6 +54,10 @@ export async function verifyWebsiteTwoFactor(input: {
 			'Set-Cookie',
 			await destroyVerifySessionCookie(isSecureRequest(input.request)),
 		)
+		return {
+			...result,
+			data: { ...result.data, addAccountEnded: true as const },
+		}
 	}
 	return result
 }

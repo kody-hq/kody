@@ -176,7 +176,7 @@ async function setupTwoFactor({ seedUser = true } = {}) {
 			await post({ intent: 'confirm', code: await currentCode(row) })
 			return row
 		},
-		login(cookie?: string) {
+		login(cookie?: string, addAccount?: boolean) {
 			return runAuthHandler(
 				createAuthHandler(
 					env as unknown as Parameters<typeof createAuthHandler>[0],
@@ -187,6 +187,7 @@ async function setupTwoFactor({ seedUser = true } = {}) {
 						email: 'kody@example.com',
 						password: 'ilikecode',
 						mode: 'login',
+						...(addAccount ? { addAccount } : {}),
 					},
 					cookie,
 				),
@@ -232,7 +233,7 @@ test('password add cannot complete two-factor sign-in after its intent is gone',
 			session.stableUserId,
 		)
 	).split(';')[0]
-	const pending = await login(`${active}; ${intent}`)
+	const pending = await login(`${active}; ${intent}`, true)
 	const challenge = pending.headers
 		.getSetCookie()
 		.find((cookie) => cookie.startsWith('kody_verify='))
@@ -243,6 +244,7 @@ test('password add cannot complete two-factor sign-in after its intent is gone',
 		`${active}; ${challenge}`,
 	)
 	expect(response.status).toBe(409)
+	expect(response.data).toMatchObject({ addAccountEnded: true })
 	expect(response.headers.getSetCookie()).not.toEqual(
 		expect.arrayContaining([expect.stringMatching(/^kody_session=/)]),
 	)

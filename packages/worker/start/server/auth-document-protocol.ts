@@ -111,11 +111,14 @@ function pagePath(
 	redirectTo: string | null,
 	error: AuthFormError,
 	adding = false,
+	reauthIndex?: string | null,
 ) {
 	const params = new URLSearchParams()
 	if (redirectTo) params.set('redirectTo', redirectTo)
 	params.set('formError', error)
 	if (adding) params.set('intent', 'add-account')
+	if (adding && reauthIndex && /^\d+$/.test(reauthIndex))
+		params.set('index', reauthIndex)
 	return `${path}?${params.toString()}`
 }
 
@@ -248,15 +251,24 @@ export async function verifyDocumentPost({ request }: { request: Request }) {
 		body: { code: formString(form, 'code'), ...protectionFields(form) },
 	})
 	const cookies = result.headers.getSetCookie()
-	const data = result.data as { ok?: unknown; code?: unknown; error?: unknown }
+	const data = result.data as {
+		ok?: unknown
+		code?: unknown
+		error?: unknown
+		addAccountEnded?: unknown
+	}
 	if (result.status >= 400 || data.ok !== true) {
-		if (url.searchParams.get('intent') === 'add-account') {
+		if (
+			data.addAccountEnded === true ||
+			url.searchParams.get('intent') === 'add-account'
+		) {
 			return seeOther(
 				pagePath(
 					'/login',
 					redirectTo,
 					errorForStatus(result.status, data.error),
 					true,
+					url.searchParams.get('index'),
 				),
 				cookies,
 			)
