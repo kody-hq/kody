@@ -5,15 +5,17 @@ const { parseString } = require('set-cookie-parser')
 const secret = () => randomBytes(32).toString('base64url')
 
 function readDesktopSessionCookie(setCookies, origin) {
+	const secure = new URL(origin).protocol === 'https:'
+	const cookieName = secure ? '__Host-kody_session' : 'kody_session'
 	const cookie = setCookies
 		.map((value) => parseString(value, { decodeValues: false }))
-		.find((cookie) => cookie.name === 'kody_session')
+		.find((cookie) => cookie.name === cookieName)
 	if (
 		!cookie ||
 		!cookie.httpOnly ||
 		cookie.domain ||
 		cookie.path !== '/' ||
-		(new URL(origin).protocol === 'https:' && !cookie.secure)
+		(secure && !cookie.secure)
 	)
 		throw new Error('Invalid sign-in session.')
 	return cookie

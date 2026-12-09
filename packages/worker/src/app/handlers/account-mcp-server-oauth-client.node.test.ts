@@ -234,7 +234,7 @@ async function callApi(
 			email: people[input.person].email,
 			rememberMe: false,
 		},
-		false,
+		true,
 	)
 	const request = new Request(
 		`${origin}/@${orgSlug}/-/mcp-servers/server-acme`,

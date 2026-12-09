@@ -155,7 +155,10 @@ function inRollout(request: Request, rollout: Rollout) {
 	if (!rollout.enabled) return false
 	if (rollout.percent === null) return true
 	// Sticky for a signed-in browser; a signed-out request is bucketed alone.
-	const subject = readCookie(request, 'kody_session') ?? crypto.randomUUID()
+	const subject =
+		readCookie(request, '__Host-kody_session') ??
+		readCookie(request, 'kody_session') ??
+		crypto.randomUUID()
 	return fnv1a32(`${d1ReplicaReadsFlagKey}:${subject}`) % 100 < rollout.percent
 }
 

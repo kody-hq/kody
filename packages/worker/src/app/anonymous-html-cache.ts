@@ -31,7 +31,7 @@ export const anonymousVisibilityGatedCacheControl = 'public, max-age=60'
 
 export function requestHasSessionCookie(request: Request): boolean {
 	const cookie = request.headers.get('Cookie') ?? ''
-	return /(?:^|;\s*)(?:kody_session|(?:__Host-)?kody_(?:accounts|add_account))=/.test(
+	return /(?:^|;\s*)(?:__Host-)?kody_(?:session|accounts|add_account)=/.test(
 		cookie,
 	)
 }

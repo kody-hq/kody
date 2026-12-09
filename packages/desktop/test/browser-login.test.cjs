@@ -14,16 +14,30 @@ test('only the active website session can be imported', () => {
 		'__Host-kody_add_account',
 	].map((name) => `${name}=side; Path=/; HttpOnly; Secure`)
 	const origin = 'https://example.test'
+	const plainSession = 'kody_session=active; Path=/; HttpOnly'
 	assert.throws(
-		() => readDesktopSessionCookie(sideCookies, origin),
+		() =>
+			readDesktopSessionCookie(
+				[...sideCookies, `${plainSession}; Secure`],
+				origin,
+			),
 		/Invalid sign-in session/,
 	)
 	const cookie = readDesktopSessionCookie(
-		[...sideCookies, 'kody_session=active; Path=/; HttpOnly; Secure'],
+		[
+			...sideCookies,
+			`${plainSession}; Secure`,
+			'__Host-kody_session=active; Path=/; HttpOnly; Secure',
+		],
 		origin,
 	)
-	assert.equal(cookie.name, 'kody_session')
+	assert.equal(cookie.name, '__Host-kody_session')
 	assert.equal(cookie.value, 'active')
+	assert.equal(
+		readDesktopSessionCookie([...sideCookies, plainSession], 'http://localhost')
+			.name,
+		'kody_session',
+	)
 })
 function setup(exchange) {
 	let opened

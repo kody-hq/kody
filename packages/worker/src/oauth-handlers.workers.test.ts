@@ -462,7 +462,7 @@ async function sessionCookie(
 			email,
 			rememberMe: false,
 		},
-		false,
+		true,
 	)
 }
 
@@ -808,7 +808,8 @@ test('inline OAuth password login with 2FA challenges through /verify and strips
 	expect(
 		setCookies.some(
 			(cookie) =>
-				cookie.startsWith('kody_session=') && cookie.includes('Max-Age=0'),
+				/^(?:__Host-)?kody_session=/.test(cookie) &&
+				cookie.includes('Max-Age=0'),
 		),
 	).toBe(true)
 })
@@ -2784,7 +2785,8 @@ test('native inline 2FA reconnect resumes authorize rather than the RPC transpor
 			.getSetCookie()
 			.some(
 				(cookie) =>
-					cookie.startsWith('kody_session=') && cookie.includes('Max-Age=0'),
+					/^(?:__Host-)?kody_session=/.test(cookie) &&
+					cookie.includes('Max-Age=0'),
 			),
 	).toBe(true)
 })
