@@ -4,6 +4,7 @@ import {
 	CloudflareRestClient,
 	createCloudflareRestClient,
 } from '#mcp/cloudflare/cloudflare-rest-client.ts'
+import { isKodyOwnedBranchRef, isSessionBranchRef } from './artifacts-events.ts'
 import { createArtifactsGitHttp } from './artifacts-git-http.ts'
 import {
 	runArtifactsGitWithRetry,
@@ -1213,8 +1214,39 @@ export async function resolveArtifactSourceBranchTip(
 	repoId: string,
 	branch: string,
 ): Promise<string | null> {
+	const fullRef = `refs/heads/${branch.replace(/^refs\/heads\//u, '')}`
+	const refs = await readArtifactSourceRefs(env, repoId, fullRef)
+	return refs.find((ref) => ref.ref === fullRef)?.oid ?? null
+}
+
+export async function resolveArtifactSourceNamedRef(
+	env: Env,
+	repoId: string,
+	name: string,
+): Promise<string | null> {
+	const refs = await readArtifactSourceRefs(env, repoId)
+	const branch = name.startsWith('refs/') ? name : `refs/heads/${name}`
+	const tag = name.startsWith('refs/') ? name : `refs/tags/${name}`
+	const oid = (ref: string) => refs.find((entry) => entry.ref === ref)?.oid
+	const branchOid =
+		branch.startsWith('refs/heads/') &&
+		!isSessionBranchRef(branch) &&
+		!isKodyOwnedBranchRef(branch) &&
+		branch !== 'refs/heads/kody-source-repair'
+			? oid(branch)
+			: null
+	const tagOid =
+		tag.startsWith('refs/tags/') && !tag.endsWith('^{}') ? oid(tag) : null
+	return branchOid ?? (tagOid ? (oid(`${tag}^{}`) ?? tagOid) : null) ?? null
+}
+
+async function readArtifactSourceRefs(
+	env: Env,
+	repoId: string,
+	prefix?: string,
+) {
 	const repo = await resolveExistingArtifactSourceRepo(env, repoId)
-	if (!repo) return null
+	if (!repo) return []
 	const [info, token] = await Promise.all([
 		withDeadline(
 			{ label: 'artifacts.info', timeoutMs: outboundTimeoutMs.artifacts },
@@ -1228,12 +1260,10 @@ export async function resolveArtifactSourceBranchTip(
 			() => repo.createToken('read', 300),
 		),
 	])
-	if (!info?.remote) return null
-	const fullRef = `refs/heads/${branch.replace(/^refs\/heads\//u, '')}`
-	const refs = await listArtifactServerRefs({
+	if (!info?.remote) return []
+	return listArtifactServerRefs({
 		remote: info.remote,
 		token: token.plaintext,
-		prefix: fullRef,
+		prefix,
 	})
-	return refs.find((ref) => ref.ref === fullRef)?.oid ?? null
 }

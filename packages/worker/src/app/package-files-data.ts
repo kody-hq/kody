@@ -54,6 +54,7 @@ import {
 import { plainHighlightedCode } from '#universal/highlighted-code.ts'
 import type { ServerTimingEntry } from '#worker/server-timing.ts'
 import { resolveCachedArtifactSourceHead } from '#worker/repo/artifact-head-cache.ts'
+import { resolveArtifactSourceNamedRef } from '#worker/repo/artifacts.ts'
 import { readArtifactSourceSnapshot } from '#worker/repo/artifact-source-snapshot.ts'
 import { recordServerTiming } from '#worker/request-context.ts'
 import {
@@ -278,6 +279,7 @@ async function resolvePublicTreeCommit(input: {
 	const ref = input.ref.trim()
 	let headCommit: string | null = null
 	let defaultBranch = fallbackDefaultBranchName
+	let headLookupFailed = false
 	if (input.sourceRepoId) {
 		try {
 			const head = await resolveCachedArtifactSourceHead(
@@ -290,9 +292,13 @@ async function resolvePublicTreeCommit(input: {
 		} catch (error) {
 			reportHandledError('resolve-public-tree-commit-head-read', error)
 			headCommit = input.publishedCommit
+			headLookupFailed = true
 		}
 	}
-	if (isPublicTreeDefaultRefAlias(ref) || ref === defaultBranch) {
+	if (
+		isPublicTreeDefaultRefAlias(ref) ||
+		(!headLookupFailed && ref === defaultBranch)
+	) {
 		return {
 			commit: headCommit ?? input.publishedCommit ?? input.pinnedCommit,
 			defaultBranch,
@@ -312,6 +318,18 @@ async function resolvePublicTreeCommit(input: {
 	}
 	if (/^[0-9a-f]{7,40}$/i.test(ref)) {
 		return { commit: ref, defaultBranch }
+	}
+	if (headLookupFailed && input.sourceRepoId) {
+		try {
+			const commit = await resolveArtifactSourceNamedRef(
+				input.env,
+				input.sourceRepoId,
+				ref,
+			)
+			if (commit) return { commit, defaultBranch }
+		} catch (error) {
+			reportHandledError('resolve-public-tree-commit-named-ref-read', error)
+		}
 	}
 	return null
 }

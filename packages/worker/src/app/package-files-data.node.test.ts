@@ -23,6 +23,7 @@ import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import type * as artifactFile from '#worker/repo/artifact-file.ts'
 import type * as artifactHeadCache from '#worker/repo/artifact-head-cache.ts'
 import type * as artifactSourceSnapshot from '#worker/repo/artifact-source-snapshot.ts'
+import type * as artifacts from '#worker/repo/artifacts.ts'
 import type * as entitySources from '#worker/repo/entity-sources.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import type { AccountPackageDetail } from '#universal/loader-data.ts'
@@ -37,6 +38,8 @@ const mockModule = vi.hoisted(() => ({
 		vi.fn<typeof entitySources.getEntitySourceByEntity>(),
 	resolveArtifactSourceHead:
 		vi.fn<typeof artifactHeadCache.resolveCachedArtifactSourceHead>(),
+	resolveArtifactSourceNamedRef:
+		vi.fn<typeof artifacts.resolveArtifactSourceNamedRef>(),
 	readPublishedSourceSnapshot:
 		vi.fn<typeof publishedRuntimeArtifacts.readPublishedSourceSnapshot>(),
 	readArtifactSourceSnapshot:
@@ -94,6 +97,11 @@ vi.mock('#worker/repo/artifact-head-cache.ts', () => ({
 			typeof artifactHeadCache.resolveCachedArtifactSourceHead
 		>
 	) => mockModule.resolveArtifactSourceHead(...args),
+}))
+
+vi.mock('#worker/repo/artifacts.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof artifacts>()),
+	resolveArtifactSourceNamedRef: mockModule.resolveArtifactSourceNamedRef,
 }))
 
 vi.mock('#worker/repo/artifact-source-snapshot.ts', () => ({
@@ -529,6 +537,30 @@ test('community files and raw return not found for an unknown branch', async () 
 	expect(await loadRaw('README.md', 'missing-branch')).toEqual({
 		kind: 'not-found',
 	})
+})
+
+test('community files and raw resolve an advertised release branch without HEAD, but not missing refs', async () => {
+	publishListing({ files: null })
+	mockModule.resolveArtifactSourceHead.mockRejectedValue(
+		new Error('HEAD unavailable'),
+	)
+	mockModule.resolveArtifactSourceNamedRef.mockImplementation(
+		async (_env, _repoId, name) =>
+			name === 'release' ? 'release-commit' : null,
+	)
+	mockModule.readArtifactSourceSnapshot.mockImplementation(
+		async ({ commit }) =>
+			commit === 'release-commit'
+				? { published_commit: commit, files: { 'README.md': 'Release' } }
+				: null,
+	)
+
+	expect(await loadTree('README.md', 'release')).not.toBeNull()
+	expect(await loadRaw('README.md', 'release')).toMatchObject({ kind: 'ok' })
+	for (const name of ['missing-branch', 'main']) {
+		expect(await loadTree('README.md', name)).toBeNull()
+		expect(await loadRaw('README.md', name)).toEqual({ kind: 'not-found' })
+	}
 })
 
 test.each(['missing-branch', 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef'])(

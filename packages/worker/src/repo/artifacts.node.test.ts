@@ -32,6 +32,7 @@ const {
 	parseArtifactTokenSecret,
 	resolveArtifactDefaultBranchHead,
 	resolveArtifactSourceHead,
+	resolveArtifactSourceNamedRef,
 	resolveArtifactSourceRepo,
 	resolveExistingArtifactSourceRepo,
 } = await import('./artifacts.ts')
@@ -476,6 +477,42 @@ test('resolveArtifactDefaultBranchHead reuses a provided token and still works w
 		head('retried-oid'),
 	)
 	expect(gitMocks.listServerRefs).toHaveBeenCalledTimes(2)
+})
+
+test('named source refs resolve exactly and exclude internal branches', async () => {
+	gitMocks.listServerRefs.mockResolvedValue([
+		{ ref: 'refs/heads/release', oid: 'release-head' },
+		{ ref: 'refs/heads/sessions/current', oid: 'session-head' },
+		{ ref: 'refs/heads/kody-source-repair', oid: 'repair-head' },
+		{ ref: 'refs/tags/v1', oid: 'tag-object' },
+		{ ref: 'refs/tags/v1^{}', oid: 'tag-commit' },
+	])
+	const env = {
+		ARTIFACTS: {
+			create: vi.fn(),
+			get: vi.fn(async () =>
+				nativeRepoHandle('repo-1', {
+					info: async () => nativeRepoHandle('repo-1'),
+					createToken: async () => ({
+						id: 'read-token',
+						scope: 'read',
+						token: 'art_v2_read?expires=1760000100',
+					}),
+				}),
+			),
+		},
+	} as unknown as Env
+	for (const [name, expected] of [
+		['release', 'release-head'],
+		['v1', 'tag-commit'],
+		['rel', null],
+		['refs/heads/sessions/current', null],
+		['kody-source-repair', null],
+	] as const) {
+		await expect(
+			resolveArtifactSourceNamedRef(env, 'repo-1', name),
+		).resolves.toBe(expected)
+	}
 })
 
 test('native createToken maps token when JSRPC omits plaintext and defers to REST tokens when both are configured', async () => {
