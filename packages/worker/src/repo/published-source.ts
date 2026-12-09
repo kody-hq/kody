@@ -16,6 +16,7 @@ import {
 	ArtifactTreeRepoNotFoundError,
 	readArtifactTreeAtCommit,
 } from './artifact-file.ts'
+import { classifyArtifactsGitExhaustedFailure } from './artifacts-git-retry.ts'
 import { readArtifactSourceSnapshot } from './artifact-source-snapshot.ts'
 import { getEntitySourceById } from './entity-sources.ts'
 
@@ -24,6 +25,7 @@ export type PublishedEntitySource = {
 	files: Record<string, string>
 	/** KV snapshot `createdAt` when finalize wrote this commit; null on artifact backfill. */
 	snapshotCreatedAt: string | null
+	invalidateArtifactsBefore?: string
 }
 
 export type PublishedEntityManifest = {
@@ -69,9 +71,12 @@ async function describeMissingPublishedSnapshot(input: {
 	}
 	// Keep Artifacts remotes/hosts out of the caller-facing message; attach
 	// the recovery cause for logs/Sentry without leaking it into Open API.
+	const gitFailure = classifyArtifactsGitExhaustedFailure(input.cause)
 	const ErrorClass =
 		input.cause === undefined ||
-		input.cause instanceof ArtifactTreeRepoNotFoundError
+		input.cause instanceof ArtifactTreeRepoNotFoundError ||
+		(gitFailure.statusClass === 'missing_object' &&
+			gitFailure.httpStatus === null)
 			? PublishedSourceUnavailableError
 			: McpCallerError
 	return new ErrorClass(
@@ -163,10 +168,14 @@ export async function loadPublishedEntitySource(input: {
 		input.source ??
 		(await getEntitySourceById(input.env.APP_DB, input.sourceId))
 	if (!source || source.user_id !== input.userId) {
-		throw new Error(`Published source "${input.sourceId}" was not found.`)
+		throw new McpCallerError(
+			`Published source "${input.sourceId}" was not found.`,
+		)
 	}
 	if (input.source && input.source.id !== input.sourceId) {
-		throw new Error(`Published source "${input.sourceId}" was not found.`)
+		throw new McpCallerError(
+			`Published source "${input.sourceId}" was not found.`,
+		)
 	}
 	assertPublishedCommit(source)
 	const storedSnapshot = await loadPublishedSourceSnapshot({
@@ -195,6 +204,7 @@ export async function loadPublishedEntitySource(input: {
 		source,
 		files: freezeFiles(files),
 		snapshotCreatedAt: publishedSourceSnapshotCreatedAt(storedSnapshot),
+		invalidateArtifactsBefore: storedSnapshot?.invalidateArtifactsBefore,
 	}
 }
 
@@ -209,10 +219,14 @@ export async function loadPublishedEntityManifest(input: {
 		input.source ??
 		(await getEntitySourceById(input.env.APP_DB, input.sourceId))
 	if (!source || source.user_id !== input.userId) {
-		throw new Error(`Published source "${input.sourceId}" was not found.`)
+		throw new McpCallerError(
+			`Published source "${input.sourceId}" was not found.`,
+		)
 	}
 	if (input.source && input.source.id !== input.sourceId) {
-		throw new Error(`Published source "${input.sourceId}" was not found.`)
+		throw new McpCallerError(
+			`Published source "${input.sourceId}" was not found.`,
+		)
 	}
 	assertPublishedCommit(source)
 	const { content, recoveredFiles } = await memoizeReadPerRequest({

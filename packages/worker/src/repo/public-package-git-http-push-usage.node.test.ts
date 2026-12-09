@@ -12,11 +12,15 @@ import { expect, test, vi } from 'vitest'
 vi.mock('#worker/api-tokens/service.ts', () => ({
 	authenticateApiToken: async () => ({
 		ok: true,
-		record: { user_id: 'user-1', scopes: null },
+		record: {
+			user_id: 'user-1',
+			org_id: 'org-1',
+			org_binding: 'user',
+			scopes: null,
+		},
 	}),
 	getApiTokenIssuedAtMs: () => 0,
-	slideApiTokenExpiry: () => null,
-	touchApiToken: async () => false,
+	recordApiTokenUse: async ({ record }: { record: unknown }) => record,
 }))
 
 vi.mock('#worker/mcp-auth-user-context.ts', () => ({

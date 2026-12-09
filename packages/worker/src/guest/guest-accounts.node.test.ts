@@ -3,6 +3,7 @@ import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { handleSessionGuestClaim } from './session-guest-claim.ts'
 import {
 	createGuestAccount,
 	guestClaimCapabilityName,
@@ -25,6 +26,7 @@ import { guestErrorPayload } from './guest-errors.ts'
 import {
 	assertGuestCapabilityAllowed,
 	guestBlockedReason,
+	guestWebsiteWriteError,
 } from './guest-policy.ts'
 import {
 	buildGuestResultBlock,
@@ -33,6 +35,8 @@ import {
 } from './guest-result-block.ts'
 
 const deleteUserAccount = vi.hoisted(() => vi.fn(async () => {}))
+const loadResolvedRequestAuth = vi.hoisted(() => vi.fn())
+vi.mock('#app/request-auth-cache.ts', () => ({ loadResolvedRequestAuth }))
 vi.mock('#app/account-deletion.ts', () => ({ deleteUserAccount }))
 const scheduleUserDeletedEvent = vi.hoisted(() => vi.fn())
 vi.mock('#worker/identity/schedule-user-lifecycle-event.ts', () => ({
@@ -246,6 +250,84 @@ test('guests are blocked from credentials, orgs, invites, and public packages', 
 			claim_finish_capability: guestClaimFinishCapabilityName,
 		},
 	})
+})
+
+test.each([
+	'accessGrant',
+	'mcpServerAdd',
+	'mcpServerReconnect',
+	'mcpServerRefresh',
+])('active guest sessions cannot call %s', async (capabilityName) => {
+	const { db } = createDb()
+	const guest = await createGuest(db)
+	await expect(
+		assertGuestCapabilityAllowed({
+			env: guestEnv(db),
+			callerContext: guestCaller(
+				guest.personId,
+				new Date(Date.now() + guestFullAccessMs).toISOString(),
+			),
+			capabilityName,
+			args: {},
+		}),
+	).rejects.toMatchObject({ code: 'guest_not_allowed' })
+})
+
+test('website guest gating preserves private package edits but denies publishing and collaboration', async () => {
+	const { db } = createDb()
+	const guest = await createGuestAccount({
+		env: guestEnv(db),
+		requestIp: '203.0.113.7',
+		clientName: null,
+	})
+	if (!guest.ok) throw new Error('guest was not created')
+	const context = {
+		env: guestEnv(db),
+		baseUrl,
+		personId: guest.personId,
+		email: guest.email,
+	}
+	for (const capability of [
+		{ name: 'packageUpdate', args: { changes: { visibility: 'public' } } },
+		{ name: 'packageUpdate', args: { changes: { internet_visible: true } } },
+		{ name: 'packageCollaboratorSet' },
+		{ name: 'inviteCreate' },
+		{ name: 'inviteLinkCreate' },
+	]) {
+		await expect(
+			guestWebsiteWriteError({ ...context, capability }),
+		).resolves.toMatchObject({
+			code: 'guest_not_allowed',
+			payload: { claim_url: `${baseUrl}/claim` },
+		})
+	}
+	await expect(
+		guestWebsiteWriteError({
+			...context,
+			capability: {
+				name: 'packageUpdate',
+				args: { changes: { visibility: 'private' } },
+			},
+		}),
+	).resolves.toBeNull()
+})
+
+test('the claim button resolves only the current guest session', async () => {
+	const { db, env } = createDb()
+	const guest = await createGuest(db)
+	const other = await createGuest(db, '203.0.113.8')
+	const request = new Request(`${baseUrl}/claim?person=${other.personId}`)
+	loadResolvedRequestAuth.mockResolvedValueOnce({ user: null })
+	const anonymous = await handleSessionGuestClaim(request, env as Env)
+	expect(anonymous.status).toBe(404)
+	expect(anonymous.headers.get('Location')).toBeNull()
+	loadResolvedRequestAuth.mockResolvedValueOnce({
+		user: { email: guest.email, mcpUser: { userId: guest.personId } },
+	})
+	const response = await handleSessionGuestClaim(request, env as Env)
+	expect(response.status).toBe(302)
+	expect(response.headers.get('Cache-Control')).toBe('private, no-store')
+	expect(response.headers.get('Location')).toBe(`/claim/${guest.claimCode}`)
 })
 
 test('during the hold, writes return guest_claim_required while reads and claiming still work', async () => {

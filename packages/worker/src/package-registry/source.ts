@@ -38,7 +38,7 @@ export type LoadedPackageManifest = {
 const packageSourceCache = new PromiseLruCache<LoadedPackageSource>({
 	byteBudget: packageArtifactCacheBudget,
 })
-const packageManifestCache = new PromiseLruCache<LoadedPackageManifest>()
+const packageManifestCache = new PromiseLruCache<AuthoredPackageJson>()
 
 function deepFreeze<T>(value: T, seen = new WeakSet<object>()): T {
 	if (value && typeof value === 'object') {
@@ -90,6 +90,7 @@ function getManifestContent(input: {
 }) {
 	const manifestContent = input.files[input.source.manifest_path]
 	if (!manifestContent) {
+		// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the id comes from a stored row, not from the caller
 		throw new Error(
 			`Saved package manifest "${input.source.manifest_path}" was not found in the repo source.`,
 		)
@@ -229,6 +230,7 @@ async function flushPackageSourceRowBatch(db: D1Database) {
 		const source = rowsById.get(request.sourceId)
 		if (!source || source.user_id !== request.userId) {
 			request.reject(
+				// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the id comes from a stored row, not from the caller
 				new Error(`Saved package source "${request.sourceId}" was not found.`),
 			)
 			continue
@@ -324,6 +326,25 @@ export async function loadServingPackageSourceBySourceId(input: {
 		input,
 		commit ? (row) => toPinnedSourceView(row, commit) : toServingSourceView,
 	)
+}
+
+export async function loadUnheldPackageSourceBySourceId(input: {
+	env: Env
+	baseUrl: string
+	userId: string
+	sourceId: string
+	expectedCommit: string
+}): Promise<LoadedPackageSource> {
+	return await loadPackageSourceForView(input, (row) => {
+		const source = toUnheldSourceView(row)
+		if (
+			source.published_commit !== input.expectedCommit ||
+			source.held_commit === input.expectedCommit
+		) {
+			throw new Error('The live package snapshot changed.')
+		}
+		return source
+	})
 }
 
 async function loadPackageSourceForView(
@@ -439,37 +460,17 @@ export async function loadPackageManifestForSource(input: {
 		userId: input.userId,
 		source,
 	})
-	if (!cacheKey) {
+	const loadManifest = async () => {
 		const published = await loadPublishedEntityManifest({
 			env: input.env,
 			userId: input.userId,
 			sourceId: source.id,
 			source,
 		})
-		return Object.freeze({
-			source,
-			manifest: parsePackageManifest({
-				source,
-				content: published.content,
-			}),
-		}) as LoadedPackageManifest
+		return parsePackageManifest({ source, content: published.content })
 	}
-	return await packageManifestCache.getOrCreate({
-		cacheKey,
-		create: async () => {
-			const published = await loadPublishedEntityManifest({
-				env: input.env,
-				userId: input.userId,
-				sourceId: source.id,
-				source,
-			})
-			return Object.freeze({
-				source,
-				manifest: parsePackageManifest({
-					source,
-					content: published.content,
-				}),
-			}) as LoadedPackageManifest
-		},
-	})
+	const manifest = cacheKey
+		? await packageManifestCache.getOrCreate({ cacheKey, create: loadManifest })
+		: await loadManifest()
+	return Object.freeze({ source, manifest })
 }

@@ -3,6 +3,7 @@ import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
+import { credentialSourceUsageDryRunRefusals } from '#worker/package-transfer/credentials.ts'
 import { runPackageTransfer } from '#worker/package-transfer/run.ts'
 import {
 	orgTransferApplyInstanceId,
@@ -21,6 +22,8 @@ import {
 import {
 	ownsOrg,
 	packageTransferDetailsSchema,
+	packageTransferTimingsSchema,
+	subscriptionRepointsInput,
 } from './admin-package-transfer.ts'
 
 export const adminCredentialTransferCapability = defineDomainCapability(
@@ -41,6 +44,7 @@ export const adminCredentialTransferCapability = defineDomainCapability(
 		],
 		destructive: true,
 		inputSchema: z.object({
+			subscriptionRepoints: subscriptionRepointsInput,
 			fromOrgId: z.string().min(1).describe('Source org id (orgs.id).'),
 			toOrgId: z.string().min(1).describe('Target org id (orgs.id).'),
 			credentialIds: z
@@ -77,6 +81,7 @@ export const adminCredentialTransferCapability = defineDomainCapability(
 		}),
 		outputSchema: orgTransferOutputSchema.extend({
 			scope: packageTransferDetailsSchema,
+			timings: packageTransferTimingsSchema,
 			workflow: z
 				.object({
 					instance_id: z.string(),
@@ -149,6 +154,7 @@ export const adminCredentialTransferCapability = defineDomainCapability(
 							fromOrgId: args.fromOrgId,
 							toOrgId: args.toOrgId,
 							packageIds,
+							subscriptionRepoints: args.subscriptionRepoints,
 							credentialIds,
 							mode: 'dry-run',
 							expectedFingerprint: args.expectedFingerprint,
@@ -157,6 +163,7 @@ export const adminCredentialTransferCapability = defineDomainCapability(
 						const plannedOutput = orgTransferResultOutput(planned)
 						const base = {
 							...plannedOutput,
+							timings: planned.timings,
 							mode: 'apply' as const,
 							scope: packageTransferDetailsSchema.parse(plannedOutput.scope),
 							credential_use_scan: null,
@@ -170,6 +177,7 @@ export const adminCredentialTransferCapability = defineDomainCapability(
 							fromOrgId: args.fromOrgId,
 							toOrgId: args.toOrgId,
 							packageIds,
+							subscriptionRepoints: args.subscriptionRepoints,
 							credentialIds,
 							expectedFingerprint: args.expectedFingerprint,
 						}
@@ -194,6 +202,7 @@ export const adminCredentialTransferCapability = defineDomainCapability(
 						fromOrgId: args.fromOrgId,
 						toOrgId: args.toOrgId,
 						packageIds,
+						subscriptionRepoints: args.subscriptionRepoints,
 						credentialIds,
 						mode: args.mode,
 						expectedFingerprint: args.expectedFingerprint,
@@ -201,24 +210,20 @@ export const adminCredentialTransferCapability = defineDomainCapability(
 					})
 					const output = orgTransferResultOutput(result)
 					const usage = result.credentialUseScan
+					const scanRefusals = usage
+						? credentialSourceUsageDryRunRefusals(
+								usage,
+								result.summary.from.slug,
+								args.credentialUseCursor ?? null,
+							)
+						: []
 					return {
 						...output,
+						timings: result.timings,
+						outcome:
+							scanRefusals.length > 0 ? ('refused' as const) : output.outcome,
 						blockers: [...output.blockers, ...(usage?.blockers ?? [])],
-						// Apply refuses on these too (its gate rescans the source).
-						refusals: [
-							...output.refusals,
-							...(usage?.blockers ?? []),
-							...(usage && usage.unknown.length > 0
-								? [
-										{
-											code: 'credential_use_unknown' as const,
-											message: `Credential use is unknown for ${usage.unknown.length} package(s) that stay in the source (credential_use_scan.unknown); apply refuses until it resolves or they move in the same batch.`,
-											table: 'saved_packages',
-											subject: `${usage.unknown.length} package(s)`,
-										},
-									]
-								: []),
-						],
+						refusals: [...output.refusals, ...scanRefusals],
 						warnings: [
 							...output.warnings,
 							...(result.credentialUse?.warnings ?? []),

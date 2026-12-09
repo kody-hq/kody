@@ -15,6 +15,7 @@ import {
 	runChunkSplittingOnIsolateLimit,
 	runIsolatedArtifactRebuildWaves,
 	type IsolatedArtifactRebuildRunner,
+	type IsolatedArtifactRebuildTargetResult,
 } from './isolated-artifact-rebuild.ts'
 
 type RepoCheckResult = RepoCheckRunResult['results'][number]
@@ -52,9 +53,15 @@ export async function runPackageCheckArtifactBuild(input: {
 	/** The saved package's id, when the checked package was published before. */
 	rootPackageId?: string
 	saveStagedBundles?: true
+	signal?: AbortSignal
+	serialChunks?: boolean
+	targets?: Array<PublishedPackageArtifactBuildTarget>
+	retryStagedWrites?: true
+	verifyCredentialImports?: true
+	onUnverifiedCredentialPackages?: (packages: Array<string>) => void
 	onStagedBundle?: (
 		target: PublishedPackageArtifactBuildTarget,
-		bundle: { key: string; sha256: string },
+		bundle: NonNullable<IsolatedArtifactRebuildTargetResult['stagedBundle']>,
 	) => void
 	/**
 	 * Targets the publish rebuild would copy from the current artifact instead
@@ -74,7 +81,8 @@ export async function runPackageCheckArtifactBuild(input: {
 			? { expectedPackageScope: input.expectedPackageScope }
 			: {}),
 	})
-	const allTargets = collectPublishedPackageArtifactTargets(manifest)
+	const targets = collectPublishedPackageArtifactTargets(manifest)
+	const allTargets = input.targets ?? targets
 	if (allTargets.length === 0) {
 		return {
 			kind: 'bundle',
@@ -92,9 +100,14 @@ async function buildStagedTargets(input: {
 	baseUrl: string
 	rootPackageId?: string
 	saveStagedBundles?: true
+	signal?: AbortSignal
+	serialChunks?: boolean
+	retryStagedWrites?: true
+	verifyCredentialImports?: true
+	onUnverifiedCredentialPackages?: (packages: Array<string>) => void
 	onStagedBundle?: (
 		target: PublishedPackageArtifactBuildTarget,
-		bundle: { key: string; sha256: string },
+		bundle: NonNullable<IsolatedArtifactRebuildTargetResult['stagedBundle']>,
 	) => void
 	reuseSource?: Pick<EntitySourceRow, 'id' | 'manifest_path' | 'source_root'>
 	onReuseScanDone?: () => Promise<void>
@@ -147,23 +160,32 @@ async function buildStagedTargets(input: {
 	await input.onChunkDone?.({ done: 0, total: totalChunks })
 	await runIsolatedArtifactRebuildWaves({
 		chunks,
+		serial: input.serialChunks,
 		runChunk: (chunk) =>
 			runChunkSplittingOnIsolateLimit(
 				chunk,
-				(targets) =>
-					input.runner.buildCheck({
+				(targets) => {
+					input.signal?.throwIfAborted()
+					return input.runner.buildCheck({
 						stagingKey,
 						userId: input.userId,
 						baseUrl: input.baseUrl,
 						...(input.saveStagedBundles ? { saveStagedBundles: true } : {}),
+						...(input.verifyCredentialImports
+							? { verifyCredentialImports: true }
+							: {}),
 						...(input.rootPackageId
 							? { rootPackageId: input.rootPackageId }
 							: {}),
 						targets,
-					}),
+					})
+				},
 				refreshStaging,
 			),
-		beforeNextWave: refreshStaging,
+		beforeNextWave: () => {
+			input.signal?.throwIfAborted()
+			return refreshStaging()
+		},
 		recordChunk: (chunk, result) => {
 			doneChunks += 1
 			// Progress is best effort and must not hold up or fail the build.
@@ -178,6 +200,10 @@ async function buildStagedTargets(input: {
 			}
 			const before = failures.length
 			for (const targetResult of result.value.results) {
+				if (input.retryStagedWrites && targetResult.retryableStagedWrite) {
+					platformError ??= new Error('A staged bundle write did not finish.')
+					return true
+				}
 				if (targetResult.ok) {
 					built += 1
 					if (targetResult.stagedBundle) {
@@ -187,6 +213,10 @@ async function buildStagedTargets(input: {
 						)
 					}
 				} else {
+					if (targetResult.unverifiedCredentialPackages)
+						input.onUnverifiedCredentialPackages?.(
+							targetResult.unverifiedCredentialPackages,
+						)
 					failures.push({
 						target: targetResult.target,
 						message: targetResult.message,

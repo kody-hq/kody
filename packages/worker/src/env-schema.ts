@@ -389,6 +389,7 @@ export const EnvSchema = object({
 	// `true` only in the `kody dev` local stack: package secrets resolve to
 	// placeholders and the secret store is never read. Production leaves it unset.
 	KODY_DEV_MOCK_SECRETS: optionalNonEmptyStringSchema,
+	KODY_DEV_WAIT_FOR_JOB_COMPLETION: optionalNonEmptyStringSchema,
 	// `kody dev` opt-in simulations (only read when KODY_DEV_MOCK_SECRETS is
 	// `true`): added storage latency, a fresh isolate per request, and a clock
 	// offset. Production leaves them unset.

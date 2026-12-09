@@ -8,6 +8,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import type * as MemoryService from '#mcp/memory/service.ts'
 import type * as SecretService from '#mcp/secrets/service.ts'
+import type { RunRecord } from '#worker/run-records/types.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
@@ -434,6 +435,88 @@ test('run history needs org-wide job:read unless scoped to a granted job', async
 	})
 	await expect(
 		runGetCapability.handler({ run_id: 'run-1' }, collaborator),
+	).rejects.toBeInstanceOf(AuthorizationError)
+})
+
+test('a job:execute-only token can read the manual run it started, nothing else', async () => {
+	const { ownerId, owner } = await setup()
+	const request = owner.callerContext.request!
+	const executeOnly = {
+		...owner,
+		callerContext: {
+			...owner.callerContext,
+			request: {
+				...request,
+				credential: {
+					...request.credential,
+					scopes: ['job:execute' as const],
+				},
+			},
+		},
+	}
+	const run = (overrides: Partial<RunRecord>) => ({
+		run: {
+			id: 'run-1',
+			surface: 'job',
+			status: 'running',
+			name: `Job ${otherJobId}`,
+			packageId: null,
+			kodyId: null,
+			sourceId: null,
+			publishedCommit: null,
+			storageId: null,
+			jobId: otherJobId,
+			workflowId: null,
+			invocationId: null,
+			sessionId: null,
+			idempotencyKey: null,
+			parentRunId: null,
+			startedAt: '2026-10-12T00:00:00.000Z',
+			finishedAt: null,
+			durationMs: null,
+			errorName: null,
+			errorMessage: null,
+			errorTriage: null,
+			triageNote: null,
+			triagedAt: null,
+			triagedBy: null,
+			startedBy: {
+				userId: ownerId,
+				username: null,
+				client: 'mcp',
+				label: null,
+			},
+			metadata: { trigger: 'manual' },
+			logCount: 0,
+			...overrides,
+		} satisfies RunRecord,
+		logs: [],
+	})
+
+	mocks.getRunRecord.mockResolvedValue(run({}))
+	const got = await runGetCapability.handler({ run_id: 'run-1' }, executeOnly)
+	expect(got.run.id).toBe('run-1')
+
+	for (const denied of [
+		run({ metadata: { trigger: 'scheduled' } }),
+		run({
+			startedBy: {
+				userId: 'someone-else',
+				username: null,
+				client: 'mcp',
+				label: null,
+			},
+		}),
+		run({ startedBy: null }),
+		run({ jobId: null }),
+	]) {
+		mocks.getRunRecord.mockResolvedValue(denied)
+		await expect(
+			runGetCapability.handler({ run_id: 'run-1' }, executeOnly),
+		).rejects.toBeInstanceOf(AuthorizationError)
+	}
+	await expect(
+		runListCapability.handler({}, executeOnly),
 	).rejects.toBeInstanceOf(AuthorizationError)
 })
 

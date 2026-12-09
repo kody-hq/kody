@@ -268,6 +268,130 @@ function getAlarm(userId: string) {
 	)
 }
 
+test('claim bearer links are redacted before persisting run history', async () => {
+	const userId = uniqueUserId('guest-claim-redaction')
+	const handle = handleFor(userId, crypto.randomUUID(), { surface: 'execute' })
+	const code = 'a'.repeat(24)
+	const link = `https://kody.test/claim/${code}`
+	await finishRunRecord({
+		env,
+		handle,
+		status: 'error',
+		error: new Error(`Claim account: ${link}`),
+		logs: [{ message: link, fields: { claim_url: link } }],
+		result: { claim_url: link },
+	})
+	await runInDurableObject(
+		runLogStub(userId),
+		async (_instance: RunLog, state) => {
+			const run = state.storage.sql
+				.exec(
+					'SELECT error_message, metadata_json FROM runs WHERE id = ?',
+					handle.id,
+				)
+				.one()
+			const log = state.storage.sql
+				.exec(
+					'SELECT message, fields_json FROM run_logs WHERE run_id = ?',
+					handle.id,
+				)
+				.one()
+			expect(JSON.stringify({ run, log })).not.toContain(code)
+		},
+	)
+	const detail = await getRun(userId, handle.id)
+	expect(detail?.run.errorMessage).toBe(
+		'Claim account: https://kody.test/claim/[REDACTED]',
+	)
+	expect(detail?.logs[0]?.message).toBe('https://kody.test/claim/[REDACTED]')
+	expect(JSON.stringify(detail)).not.toContain(code)
+})
+
+test('legacy run detail redacts claim bearer links in property names', async () => {
+	const userId = uniqueUserId('legacy-claim-key')
+	const code = 'a'.repeat(24)
+	const link = `https://kody.test/claim/${code}`
+	const redacted = 'https://kody.test/claim/[REDACTED]'
+	await seedRuns(userId, [
+		{ id: 'legacy', status: 'error', startedAt: iso(Date.now()) },
+	])
+	await runInDurableObject(
+		runLogStub(userId),
+		async (_instance: RunLog, state) => {
+			const json = JSON.stringify({ nested: { [link]: 'value' } })
+			state.storage.sql.exec(
+				'UPDATE runs SET metadata_json = ? WHERE id = ?',
+				json,
+				'legacy',
+			)
+			state.storage.sql.exec(
+				`INSERT INTO run_logs (run_id, sequence, level, message, fields_json)
+				 VALUES ('legacy', 1, 'info', 'legacy log', ?)`,
+				json,
+			)
+		},
+	)
+	const detail = await getRun(userId, 'legacy')
+	expect(detail?.run.metadata).toEqual({ nested: { [redacted]: 'value' } })
+	expect(detail?.logs[0]?.fields).toEqual({ nested: { [redacted]: 'value' } })
+	expect(JSON.stringify(detail)).not.toContain(code)
+})
+
+test('run history redacts new and legacy error names containing a claim link', async () => {
+	const userId = uniqueUserId('claim-error-name')
+	const link = `https://kody.test/claim/${'a'.repeat(24)}`
+	const redacted = 'https://kody.test/claim/[REDACTED]'
+	const existing = handleFor(userId, 'current', { surface: 'execute' })
+	const native = handleFor(userId, 'native', { surface: 'execute' })
+	await finishRunRecord({
+		env,
+		handle: existing,
+		status: 'error',
+		error: { name: link, message: 'Claim account' },
+	})
+	await finishRunRecord({
+		env,
+		handle: native,
+		status: 'error',
+		error: Object.assign(new Error('Claim account'), { name: link }),
+	})
+	expect(
+		await sqlOne<{ n: number }>(
+			userId,
+			`SELECT COUNT(*) AS n FROM runs WHERE error_name = 'https://kody.test/claim/[REDACTED]'`,
+		),
+	).toEqual({ n: 2 })
+	await seedRuns(userId, [
+		{
+			id: 'legacy',
+			status: 'error',
+			startedAt: iso(Date.now()),
+			errorName: link,
+		},
+		{
+			id: 'ordinary',
+			status: 'error',
+			startedAt: iso(Date.now()),
+			errorName: 'TypeError',
+		},
+	])
+	expect((await getRun(userId, 'legacy'))?.run.errorName).toBe(redacted)
+	expect((await getRun(userId, 'ordinary'))?.run.errorName).toBe('TypeError')
+	const result = await bulkUpdateRunErrorTriage({
+		env,
+		userId,
+		filter: { errorName: redacted },
+		errorTriage: 'resolved',
+		dryRun: true,
+	})
+	if ('reason' in result) throw new Error('Run history is unavailable')
+	expect(result.matchedRunIds.toSorted()).toEqual([
+		'current',
+		'legacy',
+		'native',
+	])
+})
+
 test('write surfaces journey', async () => {
 	// --- eager begin/finish → success with log count ---
 	const userId = uniqueUserId('write-surfaces')
@@ -634,6 +758,55 @@ test('later job success soft-resolves prior open errors for only that job', asyn
 		errors: 1,
 		ignored: 1,
 		resolved: 1,
+	})
+})
+
+test('bulk triage matches legacy and current errors by their displayed redacted message', async () => {
+	const userId = uniqueUserId('bulk-claim-redaction')
+	const now = Date.now()
+	const link = 'https://kody.test/CLAIM/'
+	const displayed = `Claim account: ${link}[REDACTED]`
+	await seedRuns(userId, [
+		{
+			id: 'legacy',
+			status: 'error',
+			startedAt: iso(now - 2),
+			errorMessage: `Claim account: ${link}${'a'.repeat(24)}`,
+		},
+		{
+			id: 'current',
+			status: 'error',
+			startedAt: iso(now - 1),
+			errorMessage: displayed,
+		},
+		{
+			id: 'different',
+			status: 'error',
+			startedAt: iso(now),
+			errorMessage: `Try again: ${link}${'b'.repeat(24)}`,
+		},
+	])
+	const detail = await getRun(userId, 'legacy')
+	expect(detail?.run.errorMessage).toBe(displayed)
+	const input = {
+		env,
+		userId,
+		filter: { errorMessage: displayed },
+		errorTriage: 'resolved',
+	} as const
+	await expect(
+		bulkUpdateRunErrorTriage({ ...input, limit: 1 }),
+	).resolves.toEqual({
+		matchedRunIds: ['current'],
+		updatedCount: 1,
+		hasMore: true,
+	})
+	await expect(
+		bulkUpdateRunErrorTriage({ ...input, limit: 1 }),
+	).resolves.toEqual({
+		matchedRunIds: ['legacy'],
+		updatedCount: 1,
+		hasMore: false,
 	})
 })
 

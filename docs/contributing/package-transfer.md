@@ -1,10 +1,21 @@
 # Package transfer
 
-`adminPackageTransfer` moves selected packages from one org to another. It
-shares the [org resource transfer](./org-resource-transfer.md) engine (write
-leases, R2 backup, storage copy, job hand-off, one D1 batch, audit, post-commit
-refresh) and narrows it to the packages you name. The acting admin must own both
-orgs.
+`adminPackageTransfer` moves selected packages between orgs without changing
+their package IDs. Run a dry run, review the plan, then apply it with the
+reviewed fingerprint and poll for completion. The
+[transfer handler](../../packages/worker/src/mcp/capabilities/admin/admin-package-transfer.ts)
+requires the acting admin to own both orgs.
+
+- **Running a transfer?** Follow the [runbook](#runbook) and
+  [apply status instructions](#apply).
+- **Reviewing a plan?** Check [what moves](#what-moves-and-what-stays),
+  [enablements](#enablements), [blockers](#dry-run-blockers), and
+  [release and approval changes](#release-and-approval-review).
+- **Preparing the target?** Inventory the
+  [credentials in use](#credentials-the-packages-use) and decide
+  [which to move](#moving-credentials).
+
+## Dry-run example
 
 ```ts
 await kody.adminPackageTransfer({
@@ -12,24 +23,62 @@ await kody.adminPackageTransfer({
 	toOrgId: 'org_target',
 	packageIds: ['package-id-1', 'package-id-2'],
 	mode: 'dry-run', // then 'apply'
+	enablements: 'move', // default; use the same value on apply
 	// On apply: the fingerprint of the dry-run you reviewed.
 	expectedFingerprint: undefined,
 })
 ```
 
-The package-specific parts live in `packages/worker/src/package-transfer/`.
-Apply returns `outcome: 'started'` after plan validation. Poll
-`adminOrgTransferApplyStatus({ instanceId })` with `workflow.instance_id` before
-treating the transfer as complete.
+For staging that needs more time, start `adminPackageTransferDryRunJob` with two
+distinct org IDs and up to 16 package IDs. Poll the same capability with
+`{ instanceId }` alone, using the returned `instance_id`. Review `result` when
+the job is complete. To apply a successful plan, call `adminPackageTransfer`
+with `mode: 'apply'`, the same selection and options, the instance ID as
+`dryRunJobId`, and `result.plan.fingerprint` as `expectedFingerprint`.
+
+The planner can continue beyond the initial ten-minute window if it finished a
+staging checkpoint in the final two minutes of that window. The continuation
+ends no later than thirteen minutes after the job started, leaving two minutes
+of headroom before the earliest possible staged artifact expiry. It does not
+restart planning or change checkpoint retries or apply validation.
+
+The `builds` phase in `result.plan.timings` reports each package's build
+progress: the current step (if any), completed and total steps, and the time,
+status, and last observed error category and sanitized message for each started
+step. Step durations measure time spent waiting on the checkpoint, including
+retries or replay. If the job refuses before returning a plan, check
+`result.timings`. A planning-budget refusal also includes those diagnostics in
+its reason. Timing and progress are not part of the fingerprint.
+
+For the shared transfer engine, see
+[org resource transfer](./org-resource-transfer.md).
+
+### Use existing destination dependencies
+
+If a static dependency will stay in the source org, provide a
+`dependencyRewrites` array on the package dry run (inline or checkpointed) and
+on apply. For example:
+
+```ts
+dependencyRewrites: [{ from: '@source/helper', to: '@destination/helper' }]
+```
+
+The transfer rewrites static `kody:` imports and manifest dependency keys in
+staged releases, preserving export paths and leaving the live source unchanged
+until cutover. The replacement must already be published and serving in the
+destination; it is not moved. The dry run reports the verified mappings under
+`scope.dependency_rewrites` with the replacement IDs and serving commits. Those
+details are fingerprinted. Apply refuses a missing replacement or a changed
+plan. The destination build still has to resolve the imported exports. This does
+not rewrite dynamic invocation strings or wire credentials.
 
 ## What moves and what stays
 
 The package id stays the same. The package becomes `@<target>/<kody_id>`.
 
 Moves with the package: code and git history, published versions and artifacts,
-package storage, package jobs, webhooks, subscriptions and other enablements,
-the community listing (same id, ratings, forks), follows, and grants on the
-package, its app, and its jobs.
+package storage, package jobs, webhooks, the community listing (same id,
+ratings, forks), follows, and grants on the package, its app, and its jobs.
 
 Stays in the source org, listed in the dry run with a set or connect link in the
 target:
@@ -41,6 +90,29 @@ target:
 
 Webhook URLs and signing keep working: each endpoint's sealed URL and
 verification secrets are resealed in place for the target owner.
+
+### Enablements
+
+`enablements: 'move'` is the default. Like `adminOrgResourceTransfer`, it moves
+the selected packages' cron, subscription, and webhook enablements, preserving
+their `on`, `paused`, or `off` state. Set `enablements: 'leave'` to keep off
+cron and subscription enablements in the source org without creating any
+cross-org pins. Apply refuses if any would stay on or paused, or if any webhook
+enablement would stay, even if it is off. Webhook enablements must move with
+their endpoints to preserve disabled ingress behavior. Turn off live cron or
+subscription enablements or choose `'move'` and review a new dry run. The option
+is part of the fingerprint; use the same choice on apply.
+
+In the dry run, `scope.enablements_mode` shows the resolved option, and
+`scope.enablements` lists each package, trigger kind and name, state, enabler,
+whether the enabler is a target member, and a `move` or `stay` disposition. The
+top-level `enablements` list still shows only the rows that will move. After
+apply, follow each moved enablement's `reverify_after_apply` checklist in the
+target org: check the enabler's credential access and resolution, relevant
+approvals, and the trigger's schedule, webhook ingress, or event routing. The
+checklist names needs with stored mappings for that enablement. Use
+`scope.credential_use` for the broader source credential inventory; confirm the
+actual credential picks in the target.
 
 ## Old names
 
@@ -68,7 +140,17 @@ source org. Like a GitHub repo transfer:
   to scan the next batch. The scan is advisory and not part of the fingerprint.
 - `event_edge_broken`: a subscriber and its emitter would end up in different
   orgs, or a platform-topic subscriber would leave a first-party org for one
-  that is not. Move emitters with their subscribers.
+  that is not. Move emitters with their subscribers, or use
+  [`subscriptionRepoints`](../../packages/worker/src/package-transfer/subscription-repoints.ts)
+  on the dry run and apply to point a moving subscriber at a published topic
+  from a destination package or a package moving in the same batch.
+- `enabler_not_target_member`: add the named enabler to the target org or turn
+  off the listed trigger before applying.
+- `enablements_left_live_in_source`: `enablements: 'leave'` would leave an on or
+  paused cron or subscription enablement in the source. Turn it off or move it.
+- `webhook_enablement_left_in_source`: the webhook endpoint moves with the
+  package, so its enablement must move too, even if it is off. Use
+  `enablements: 'move'`.
 - `webhook_signing_secret_missing`: a webhook verifies with a secret that has no
   sealed snapshot and is not set in the target.
 - `package_not_in_source`: an id is not a live package of the source org.
@@ -84,7 +166,8 @@ name, with the manifest and imports rewritten for the move. In the dry run,
 `summary.package_releases` lists each package's staging result and each
 approval's `carry` or `reset` decision. A staged result includes the commit,
 content hash, target capability fingerprint, and `expires_at`. The plan
-fingerprint covers the staged content hash. See
+fingerprint covers the staged content hash but omits the staging ref and expiry.
+For failed staging, it includes the failure code but omits the detail. See
 [how staging works](#how-staging-works) for build inputs and failure details.
 
 A
@@ -118,14 +201,12 @@ refs and artifacts are cleaned up after expiry.
 
 The
 [release stager](../../packages/worker/src/package-transfer/stage-release.ts)
-uses the published source snapshot, rewrites the manifest and imports, and
-builds under the target org. It keeps the rewritten files and staged bundles for
-apply and stores the staged commit's credential needs before pushing its Git
-ref. Unavailable or unresolved needs are reported as
+builds the rewritten published source for the target org. If it cannot resolve
+or record the staged credential needs, it reports
 `staged_credential_needs_unavailable`. The
 [Git stager](../../packages/worker/src/repo/published-source-sync.ts) requires
-the default branch tip to match the published commit and pushes the renamed
-commit to a dedicated staging ref, without advancing the default branch.
+the default branch tip to match the published commit and pushes to a staging ref
+instead of advancing the default branch.
 
 ### Source branch reconciliation
 
@@ -263,50 +344,19 @@ packages that cannot be read are listed in `unknown`.
 
 Apply does not rescan inside the request. It checks the plan against
 `expectedFingerprint` (refusing `plan_drifted` right away), then starts an
-`OrgTransferApplyWorkflow` instance on `kody-platform`
-(`ORG_TRANSFER_WORKFLOWS`; the origin worker binds it cross-script, so CLI calls
-through `api.kody.codes` start and poll it too) and returns `outcome: started`
-with `workflow.instance_id`. Poll `adminOrgTransferApplyStatus({ instanceId })`
-until `status` is `complete` or `errored`. The workflow runs:
+`OrgTransferApplyWorkflow` instance and returns `outcome: started` with
+`workflow.instance_id`. Poll `adminOrgTransferApplyStatus({ instanceId })` until
+`status` is `complete` or `errored`. The
+[workflow](../../packages/worker/src/package-transfer/apply-workflow.ts) checks
+the plan again, pages the credential use scan for selective credential moves,
+and rechecks changed scan inputs and the acting admin's authorization under both
+write leases before moving resources.
 
-1. `plan`: the same plan and fingerprint check.
-2. `scan page N`: one durable step per page of the scan, following `next_cursor`
-   up to `orgTransferApplyMaxScanPages` (500 pages). Each page returns only ids,
-   findings, each package's input digest, how many came from the cache, and the
-   package the page stopped at. Dry runs and the workflow page with the same
-   scanner (`scanCredentialSourceUsage`) and the workflow drives it with
-   `driveCredentialSourceUsageScan`, the same loop synchronous apply uses. A
-   page's first package reads past the page budget (up to `leadBudgetMs` and
-   `maxReads`), so one large package always moves the cursor; a package that
-   still does not fit is `unknown` with a `too large to scan` reason that names
-   it. A page that makes no progress anyway refuses with the package, cursor and
-   reason, and says to report it rather than apply again, since a retry would
-   stall the same way.
-3. `apply`: under both write leases, recomputes every staying package's digest
-   from D1 and rescans only the ones that changed (or appeared) since their
-   page, rechecks that the admin who started it is still a site admin and Owner
-   of both orgs (`actor_not_authorized`), then moves in one D1 batch. The batch
-   writes a `package_transfers` row keyed by the instance id, even for a
-   credential-only move, so a replayed step returns that row's backup key
-   instead of mistaking someone else's move for its own.
-
-It ends refused on any use (`credential_used_in_source`), unknown package
-(`credential_use_unknown`), or unfinished scan (`credential_use_unscanned`),
-unless those packages move in the same batch, and on drift. Scan steps retry
-transient failures 3 times; the `apply` step never retries, and an errored
-instance never re-runs on its own. Workflow payloads, step outputs and results
-hold ids, cursors and digests only, never credential values.
-
-Each package's result is cached in `CREDENTIAL_USE_CACHE_KV` for
-`credentialUseCacheTtlSeconds` (24h), keyed by a digest of every D1 input the
-scan reads: the serving commit, its artifact rows and their stamps, the resolved
-dependency bundles, the package's mappings and Keys, the org's credential ids,
-names and expiry, and `credentialUseScannerVersion` (bump it when the scanner
-changes). Only resolved results are cached; unknowns are rescanned every time.
-Entries hold results only, never values. The cache only skips work inside the
-workflow's steps; a miss rescans the bundles. `kody-platform`, where the
-workflow runs, binds the same namespace as the origin worker, so unchanged
-results cached by a dry run can be reused (`scan.cached` in the status result).
+A scan refuses on use (`credential_used_in_source`), unknown package
+(`credential_use_unknown`), or unfinished scan (`credential_use_unscanned`), for
+packages staying in the source. Report a scan that cannot advance its cursor
+rather than retrying the same plan. The status result's `scan.cached` counts
+eligible cached scan results, including ones from the dry run.
 
 Package-only transfers (`adminPackageTransfer`) also apply through the workflow,
 but skip the whole-source credential scan.
@@ -329,6 +379,10 @@ capability audit. Each moved OAuth connection also records
 the target.
 
 ## Apply
+
+Apply returns `outcome: 'started'` after plan validation. Poll
+`adminOrgTransferApplyStatus({ instanceId })` with `workflow.instance_id` before
+treating the transfer as complete.
 
 Apply refuses on any clash, blocker, or fingerprint drift. Each package and job
 StorageRunner is frozen for the copy and commit. Storage calls in that window

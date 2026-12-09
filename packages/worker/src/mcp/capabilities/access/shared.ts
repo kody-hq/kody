@@ -58,6 +58,9 @@ import {
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { fileStoreRpc } from '#worker/files/client.ts'
 import { assertMemoryGrantsAllowedOnOrg } from '#mcp/memory/memory-owner.ts'
+import { getMemoryById } from '#mcp/memory/repo.ts'
+import { getEmailInboxById } from '#worker/email/repo.ts'
+import { jobsData } from '#worker/jobs/jobs-data.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
@@ -281,6 +284,69 @@ type GrantChangeContext = {
 	}
 }
 
+function grantTargetNoun(
+	resourceType: 'package' | 'app' | 'job' | 'memory' | 'email',
+) {
+	switch (resourceType) {
+		case 'package':
+			return 'Package'
+		case 'app':
+			return 'App'
+		case 'job':
+			return 'Job'
+		case 'memory':
+			return 'Memory'
+		case 'email':
+			return 'Inbox'
+		default: {
+			const exhaustive: never = resourceType
+			throw new Error(`Unhandled resource type: ${String(exhaustive)}`)
+		}
+	}
+}
+
+/**
+ * Whether the target of a new grant is live in the organization the grant is
+ * written to, so a grant never names another organization's object.
+ */
+async function orgOwnsGrantTarget(
+	env: Env,
+	orgId: OwnerId,
+	resourceType: 'package' | 'app' | 'job' | 'memory' | 'email',
+	resourceId: string,
+): Promise<boolean> {
+	switch (resourceType) {
+		case 'package':
+		case 'app':
+			return Boolean(
+				await env.APP_DB.prepare(
+					`SELECT id FROM saved_packages
+					 WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}`,
+				)
+					.bind(resourceId, orgId)
+					.first<{ id: string }>(),
+			)
+		case 'job':
+			return Boolean(
+				await jobsData(env).getJobById({ userId: orgId, jobId: resourceId }),
+			)
+		case 'memory':
+			return Boolean(await getMemoryById(env.APP_DB, orgId, resourceId))
+		case 'email':
+			return Boolean(
+				await getEmailInboxById({
+					db: env.APP_DB,
+					userId: orgId,
+					id: resourceId,
+				}),
+			)
+		default: {
+			const exhaustive: never = resourceType
+			throw new Error(`Unhandled resource type: ${String(exhaustive)}`)
+		}
+	}
+}
+
 async function grantTargetCheck(
 	ctx: GrantChangeContext,
 	orgId: OwnerId,
@@ -377,6 +443,14 @@ async function grantTargetCheck(
 		case 'job':
 		case 'memory':
 		case 'email':
+			if (
+				purpose === 'grant' &&
+				!(await orgOwnsGrantTarget(ctx.env, orgId, resourceType, resourceId))
+			) {
+				throw new McpCallerError(
+					`${grantTargetNoun(resourceType)} was not found in this organization.`,
+				)
+			}
 			return {
 				family: resourceType,
 				permission: manageAccessPermission(resourceType),

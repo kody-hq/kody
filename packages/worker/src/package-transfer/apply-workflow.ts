@@ -7,6 +7,7 @@ import {
 import type { OrgTransferFinding } from '#worker/org-transfer/findings.ts'
 import { runOrgResourceTransfer } from '#worker/org-transfer/apply.ts'
 import { defaultOrgTransferEffects } from '#worker/org-transfer/effects.ts'
+import type { EnablementTransferMode } from '#worker/org-transfer/plan.ts'
 import { isActiveSiteAdmin } from '#worker/identity/permissions-db.ts'
 import { buildSentryOptions } from '#worker/sentry-options.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
@@ -21,8 +22,29 @@ import {
 } from './credentials.ts'
 import { runPackageTransfer } from './run.ts'
 import { reconcileTransferReleases } from './reconcile-releases.ts'
+import type { SubscriptionRepoint } from './subscription-repoints.ts'
+import { McpCallerError } from '#mcp/caller-error.ts'
+import { sha256Hex } from '@kody-internal/shared/sha256.ts'
+import {
+	DeadlineExceededError,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
+import {
+	getStagedJson,
+	putStagedJson,
+} from '#worker/repo/chunked-kv-staging.ts'
+import { isolatedArtifactRebuildStagingTtlSeconds } from '#worker/repo/isolated-artifact-rebuild.ts'
+import { TransferCheckpointRefused } from './stage-release.ts'
+import type { DependencyRewrite } from './dependency-rewrites.ts'
+import { createPackageTransferTimings } from './timings.ts'
+import {
+	packageTransferPlanningWindows,
+	transferCheckpointTimeoutMinutes,
+} from './planning-windows.ts'
 
-/** Ids only: the workflow never holds a credential value. */
+const inlineCheckpointMaxBytes = 384 * 1024
+
+/** Transfer selection and review metadata; credentials are referenced by ID. */
 export type OrgTransferApplyPayload = {
 	actor: { userId: string; username: string | null }
 	baseUrl: string
@@ -30,8 +52,152 @@ export type OrgTransferApplyPayload = {
 	toOrgId: string
 	packageIds: Array<string>
 	credentialIds: Array<string>
+	subscriptionRepoints?: ReadonlyArray<SubscriptionRepoint>
+	dependencyRewrites?: ReadonlyArray<DependencyRewrite>
+	enablements?: EnablementTransferMode
 	expectedFingerprint: string
+	dryRunJobId?: string
 	wholeOrg?: { skipOrphans: boolean }
+}
+
+export type PackageTransferDryRunPayload = Omit<
+	OrgTransferApplyPayload,
+	'credentialIds' | 'expectedFingerprint' | 'wholeOrg' | 'dryRunJobId'
+> & {
+	dryRun: true
+	sourceReferenceCursor?: string
+}
+
+export async function packageTransferDryRunIdPrefix(actorId: string) {
+	return `package-dry-run-${(await sha256Hex(actorId)).slice(0, 32)}-`
+}
+
+async function runPackageTransferDryRunJob(input: {
+	env: Env
+	instanceId: string
+	payload: PackageTransferDryRunPayload
+	step: Pick<WorkflowStep, 'do'>
+	startedAt: number
+}) {
+	const { env, instanceId, payload, step } = input
+	const review = {
+		fromOrgId: payload.fromOrgId,
+		toOrgId: payload.toOrgId,
+		enablements: payload.enablements ?? 'move',
+	}
+	const windows = packageTransferPlanningWindows(
+		input.startedAt,
+		isolatedArtifactRebuildStagingTtlSeconds * 1_000,
+	)
+	const { deadline } = windows
+	const authorizationLabel = 'package_transfer.dry_run.authorize'
+	const timings = createPackageTransferTimings()
+	try {
+		const timeoutMs = deadline - Date.now()
+		const denied = await withDeadline(
+			{ label: authorizationLabel, timeoutMs },
+			() =>
+				step.do(
+					'authorize dry run',
+					{
+						timeout: `${Math.max(1, Math.ceil(timeoutMs / 1_000))} seconds`,
+						retries: { limit: 0, delay: '1 second' },
+					},
+					() => actorDenied(env, payload),
+				),
+		)
+		if (denied) throw new McpCallerError(denied.message)
+		const plan = await runPackageTransfer({
+			...payload,
+			env,
+			transferId: instanceId,
+			dryRunJobId: instanceId,
+			mode: 'dry-run',
+			background: {
+				get deadline() {
+					return windows.deadline
+				},
+				clock: windows.clock,
+				timings,
+				checkpoint: async (name, work) => {
+					const result = await step.do(
+						name,
+						{
+							timeout: `${transferCheckpointTimeoutMinutes} minutes`,
+							retries: { limit: 2, delay: '3 seconds' },
+						},
+						async () => {
+							const denial = await actorDenied(env, payload)
+							if (denial) return { refused: denial.message }
+							try {
+								const completed = JSON.stringify(await work())
+								if (
+									new TextEncoder().encode(completed).byteLength <=
+									inlineCheckpointMaxBytes
+								)
+									return { completed }
+								const digest = await sha256Hex(completed)
+								const key = `package-transfer:checkpoint:${instanceId}:${crypto.randomUUID()}`
+								await putStagedJson({
+									kv: env.BUNDLE_ARTIFACTS_KV,
+									key,
+									value: completed,
+									expirationTtl: isolatedArtifactRebuildStagingTtlSeconds,
+								})
+								return { key, digest }
+							} catch (error) {
+								if (error instanceof TransferCheckpointRefused)
+									return { refused: error.message }
+								throw error
+							}
+						},
+					)
+					if (result.refused !== undefined)
+						throw new TransferCheckpointRefused(result.refused)
+					let completed: string
+					if (result.completed !== undefined) {
+						completed = result.completed
+					} else {
+						const stored = await getStagedJson<string>({
+							kv: env.BUNDLE_ARTIFACTS_KV,
+							key: result.key,
+						})
+						if (stored === null || (await sha256Hex(stored)) !== result.digest)
+							throw new TransferCheckpointRefused(
+								'Transfer refused: an oversized staging checkpoint is missing or changed. No fingerprint was issued.',
+							)
+						completed = stored
+					}
+					const value = JSON.parse(completed)
+					windows.checkpointCompleted()
+					return value
+				},
+			},
+		})
+		return {
+			...review,
+			outcome:
+				plan.refusals.length === 0
+					? ('complete' as const)
+					: ('refused' as const),
+			reason: null,
+			plan,
+		}
+	} catch (error) {
+		const timedOut =
+			error instanceof DeadlineExceededError &&
+			error.label === authorizationLabel
+		if (!timedOut && !(error instanceof McpCallerError)) throw error
+		return {
+			...review,
+			outcome: 'refused' as const,
+			reason: timedOut
+				? 'Transfer refused: authorization did not complete within the background planning budget. No fingerprint was issued.'
+				: error.message,
+			plan: null,
+			timings: timings.report(),
+		}
+	}
 }
 
 export type OrgTransferApplyOutput = {
@@ -79,7 +245,9 @@ const completionUnavailable: OrgTransferFinding = {
 export function orgTransferWorkflows(env: Env) {
 	const binding = (
 		env as Env & {
-			ORG_TRANSFER_WORKFLOWS?: Workflow<OrgTransferApplyPayload>
+			ORG_TRANSFER_WORKFLOWS?: Workflow<
+				OrgTransferApplyPayload | PackageTransferDryRunPayload
+			>
 		}
 	).ORG_TRANSFER_WORKFLOWS
 	if (!binding) {
@@ -151,8 +319,12 @@ export async function runOrgTransferApply(input: {
 			toOrgId: payload.toOrgId,
 			packageIds: payload.packageIds,
 			credentialIds: payload.credentialIds,
+			subscriptionRepoints: payload.subscriptionRepoints,
+			dependencyRewrites: payload.dependencyRewrites,
+			enablements: payload.enablements,
 			mode: 'dry-run',
 			expectedFingerprint: payload.expectedFingerprint,
+			dryRunJobId: payload.dryRunJobId,
 			skipScans: true,
 		})
 		return {
@@ -219,8 +391,12 @@ export async function runOrgTransferApply(input: {
 			toOrgId: payload.toOrgId,
 			packageIds: payload.packageIds,
 			credentialIds: payload.credentialIds,
+			subscriptionRepoints: payload.subscriptionRepoints,
+			dependencyRewrites: payload.dependencyRewrites,
+			enablements: payload.enablements,
 			mode: 'apply',
 			expectedFingerprint: payload.expectedFingerprint,
+			dryRunJobId: payload.dryRunJobId,
 			transferId: input.instanceId,
 			applyGate: async () => {
 				// Under both write leases: the actor may have lost admin or
@@ -367,9 +543,9 @@ async function committedTransfer(env: Env, instanceId: string) {
 
 async function actorDenied(
 	env: Env,
-	payload: OrgTransferApplyPayload,
+	payload: OrgTransferApplyPayload | PackageTransferDryRunPayload,
 ): Promise<OrgTransferFinding | null> {
-	if (payload.wholeOrg) {
+	if ('wholeOrg' in payload && payload.wholeOrg) {
 		return (await isActiveSiteAdmin(env.APP_DB, payload.actor.userId))
 			? null
 			: {
@@ -403,12 +579,23 @@ async function actorDenied(
 
 class OrgTransferApplyWorkflowBase extends WorkflowEntrypoint<
 	Env,
-	OrgTransferApplyPayload
+	OrgTransferApplyPayload | PackageTransferDryRunPayload
 > {
 	override async run(
-		event: WorkflowEvent<OrgTransferApplyPayload>,
+		event: WorkflowEvent<
+			OrgTransferApplyPayload | PackageTransferDryRunPayload
+		>,
 		step: WorkflowStep,
 	) {
+		if ('dryRun' in event.payload) {
+			return await runPackageTransferDryRunJob({
+				env: this.env,
+				instanceId: event.instanceId,
+				payload: event.payload,
+				step,
+				startedAt: event.timestamp.getTime(),
+			})
+		}
 		return await runOrgTransferApply({
 			env: this.env,
 			instanceId: event.instanceId,

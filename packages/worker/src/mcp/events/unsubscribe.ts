@@ -1,5 +1,8 @@
 import { z } from 'zod'
-import { requireMcpEventsUserId, type McpEventsPrincipal } from './subscribe.ts'
+import {
+	requireMcpEventsSubscriptionScope,
+	type McpEventsPrincipal,
+} from './subscribe.ts'
 import {
 	buildMcpEventSubscriptionId,
 	deleteMcpEventSubscription,
@@ -29,7 +32,7 @@ export async function unsubscribeMcpEvent(
 	principal: McpEventsPrincipal,
 	params: McpEventsUnsubscribeParams,
 ): Promise<Record<string, never>> {
-	const userId = requireMcpEventsUserId(principal)
+	const { userId, teamOrgId } = requireMcpEventsSubscriptionScope(principal)
 	let callbackUrl: string
 	try {
 		callbackUrl = new URL(params.delivery.url).href
@@ -38,6 +41,7 @@ export async function unsubscribeMcpEvent(
 	}
 	const id = await buildMcpEventSubscriptionId({
 		userId,
+		teamOrgId,
 		oauthClientId: principal.oauthClientId,
 		profileId: principal.callerContext.request?.credential.profileId ?? null,
 		eventName: params.name,

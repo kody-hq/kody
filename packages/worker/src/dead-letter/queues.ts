@@ -75,7 +75,8 @@ export const deadLetterQueues = [
 		sourceQueue: artifactsRepoEventsQueueName,
 		replay: {
 			kind: 'unsupported',
-			reason: `The worker has no producer binding for ${artifactsRepoEventsQueueName} (Cloudflare Artifacts event subscriptions produce it). Ack the message; the next repo event re-syncs.`,
+			reason:
+				'Repo event replay is not enabled. The producer is reserved for subscription continuations.',
 		},
 	},
 	{

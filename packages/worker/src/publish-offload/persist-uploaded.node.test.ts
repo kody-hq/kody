@@ -233,6 +233,7 @@ test.each([false, true])(
 		vi.mocked(linkUploadedPackageImports).mockImplementation(async (input) => ({
 			modules: input.modules,
 			publishedArtifactDependencies: [],
+			credentialImports: [],
 			linkedBytes: linkedOverflow ? uploadedBuildPersistBatchBytes / 2 : 0,
 		}))
 		const tagged = new TextEncoder().encode('json\0{}')

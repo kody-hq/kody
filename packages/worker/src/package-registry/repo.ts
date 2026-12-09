@@ -280,6 +280,8 @@ export async function updateSavedPackage(
 		hasSkills?: boolean
 		hidden?: boolean
 		isPrivate?: boolean
+		publishingListing?: D1PreparedStatement
+		unlist?: true | string
 		isInternetVisible?: boolean
 		redirectPageToApp?: boolean
 		/** Override the stamp written to `updated_at` (defaults to now). */
@@ -289,6 +291,12 @@ export async function updateSavedPackage(
 		 * Used so a concurrent clearer cannot be overwritten by a stale writer.
 		 */
 		expectedUpdatedAt?: string
+		/** Match the live source's published and serving commit and attempt, with no held commit. */
+		expectedServingRevision?: {
+			sourceId: string
+			commit: string
+			attempt: number
+		}
 		/**
 		 * Audits visibility, internet visible, and listing changes. Required so
 		 * a new settings write path cannot skip the audit; metadata refreshes
@@ -347,16 +355,39 @@ export async function updateSavedPackage(
 
 	const expectedUpdatedAtClause =
 		input.expectedUpdatedAt === undefined ? '' : ' AND updated_at = ?'
-	const bindValues =
-		input.expectedUpdatedAt === undefined
-			? [...values, input.packageId, input.userId]
-			: [...values, input.packageId, input.userId, input.expectedUpdatedAt]
+	const listingId = typeof input.unlist === 'string' ? input.unlist : null
+	const listingClause = input.publishingListing
+		? ' AND changes() > 0'
+		: listingId
+			? ` AND EXISTS (SELECT 1 FROM community_listings
+				WHERE id = ? AND package_id = saved_packages.id
+				AND owner_user_id = saved_packages.user_id AND status = 'active'${andLiveDeletedAtSql()})`
+			: ''
+	const revision = input.expectedServingRevision
+	const expectedRevisionClause = revision
+		? ` AND EXISTS (
+			SELECT 1 FROM entity_sources s WHERE s.id = saved_packages.source_id
+				AND s.id = ? AND s.user_id = saved_packages.user_id
+				AND s.published_commit = ? AND s.serving_commit = ?
+				AND s.published_attempt = ? AND s.held_commit IS NULL${andLiveDeletedAtSql('s')}
+		)`
+		: ''
+	const bindValues = [
+		...values,
+		input.packageId,
+		input.userId,
+		...(input.expectedUpdatedAt === undefined ? [] : [input.expectedUpdatedAt]),
+		...(revision
+			? [revision.sourceId, revision.commit, revision.commit, revision.attempt]
+			: []),
+		...(listingId ? [listingId] : []),
+	]
 
 	const update = db
 		.prepare(
 			`UPDATE saved_packages
 			SET ${assignments.join(', ')}
-			WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}${expectedUpdatedAtClause}`,
+			WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}${expectedUpdatedAtClause}${expectedRevisionClause}${listingClause}`,
 		)
 		.bind(...bindValues)
 	// Visibility decides who may open the app, so it moves the org access
@@ -369,14 +400,30 @@ export async function updateSavedPackage(
 		input.audit && (changesVisibility || input.redirectPageToApp !== undefined)
 			? await readPackageSettingsForAudit(db, input)
 			: null
-	const [result] = changesVisibility
+	const results = changesVisibility
 		? await db.batch([
+				...(input.publishingListing ? [input.publishingListing] : []),
 				update,
 				bumpAccessEpochStatement(db, input.userId, {
 					onlyIfPreviousChanged: true,
 				}),
+				...(input.unlist && input.isPrivate
+					? [
+							db
+								.prepare(`DELETE FROM community_listings
+						WHERE owner_user_id = ? AND package_id = ? AND status = 'active'${andLiveDeletedAtSql()}
+						AND EXISTS (SELECT 1 FROM saved_packages WHERE id = ? AND user_id = ? AND is_private = 1${andLiveDeletedAtSql()})`)
+								.bind(
+									input.userId,
+									input.packageId,
+									input.packageId,
+									input.userId,
+								),
+						]
+					: []),
 			])
 		: [await update.run()]
+	const result = results[input.publishingListing ? 1 : 0]
 
 	const changed = (result?.meta.changes ?? 0) > 0
 	if (changed) input.onCommitted?.()
@@ -528,8 +575,12 @@ export type SavedPackageRefLookup = {
 	userId: string
 	/** Package slug (name leaf), `@scope/leaf`, or saved-package UUID. */
 	ref: string
-	/** `slug` limits matching to the name leaf, for URL path segments. */
-	match?: 'any' | 'slug'
+	/**
+	 * `slug` matches only the name leaf, for URL path segments.
+	 * `scoped-name-or-global-id` matches a scoped name in userId or an exact
+	 * ID in any org. Callers must authorize the resolved package separately.
+	 */
+	match?: 'any' | 'slug' | 'scoped-name-or-global-id'
 	/**
 	 * When no live package owns the slug, follow `package_slug_redirects` to
 	 * the package that retired it, then `package_owner_redirects` to a package
@@ -562,11 +613,9 @@ type SavedPackageRefQuery = {
 	values: Array<unknown>
 }
 
-function buildSavedPackageRefQuery(input: {
-	userId: string
-	ref: string
-	match?: 'any' | 'slug'
-}): SavedPackageRefQuery | null {
+function buildSavedPackageRefQuery(
+	input: SavedPackageRefLookup,
+): SavedPackageRefQuery | null {
 	const ref = input.ref.trim()
 	if (!ref) return null
 	const slug = ref.toLowerCase()
@@ -584,6 +633,13 @@ function buildSavedPackageRefQuery(input: {
 			where: 'saved_packages.user_id = ? AND saved_packages.name = ?',
 			orderBy: 'saved_packages.id',
 			values: [input.userId, slug],
+		}
+	}
+	if (input.match === 'scoped-name-or-global-id') {
+		return {
+			where: 'saved_packages.id = ?',
+			orderBy: 'saved_packages.id',
+			values: [ref],
 		}
 	}
 	return {
@@ -651,7 +707,13 @@ async function resolveSavedPackageRefRow(
 		.prepare(select(query.where, query.orderBy))
 		.bind(...query.values)
 		.first<Record<string, unknown>>()
-	if (live || !input.followRedirects) return live ?? null
+	if (
+		live ||
+		!input.followRedirects ||
+		input.match === 'scoped-name-or-global-id'
+	) {
+		return live ?? null
+	}
 	const packageId = await findSavedPackageIdBySlugRedirect(db, input)
 	if (!packageId) {
 		const movedId = await findSavedPackageIdByOwnerRedirect(db, input)

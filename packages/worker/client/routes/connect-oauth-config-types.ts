@@ -40,10 +40,13 @@ export type ConnectOauthConfig = {
 	tokenExchangeStyle: TokenExchangeStyle
 	scopeSeparator: string
 	extraAuthorizeParams: Record<string, string>
+	authorizeParamOverrides?: Record<string, string>
+	loginHint?: string
 	providerSetupInstructions: string | null
 	dashboardUrl: string | null
 	clientId: string
 	hasClientSecret: boolean
+	appSlug?: string
 	allowedHosts: Array<string>
 	/**
 	 * Set when connecting through a platform (built-in) OAuth app: the
@@ -89,6 +92,7 @@ export type StoredIntegrationConfig = Omit<
 	| 'accountLabel'
 > & {
 	apiBaseUrl: string | null
+	appSlug?: string
 	hasClientSecret: boolean
 	requiredHosts: Array<string>
 	usePkce?: boolean | null

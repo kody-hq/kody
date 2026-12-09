@@ -213,6 +213,7 @@ export async function writePackageCodemodBranch(input: {
 	}
 	const source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
 	if (!source || source.entity_kind !== 'package') {
+		// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- internal maintenance path with no caller to blame
 		throw new Error('Package source was not found for codemod branch writing.')
 	}
 	if (source.user_id !== input.userId) {
@@ -331,8 +332,10 @@ export async function stagePackageTransferCommit(input: {
 	repoId: string
 	publishedCommit: string
 	contentHash: string
+	credentialNeedsDigest?: string
 	files: Record<string, string>
 	editPaths: ReadonlyArray<string>
+	signal?: AbortSignal
 	beforePush?: (stage: {
 		ref: string
 		commit: string
@@ -342,6 +345,11 @@ export async function stagePackageTransferCommit(input: {
 	if (!/^[0-9a-f]{64}$/u.test(input.contentHash)) {
 		throw new Error('The staged transfer must have a SHA-256 content hash.')
 	}
+	if (
+		input.credentialNeedsDigest !== undefined &&
+		!/^[0-9a-f]{64}$/u.test(input.credentialNeedsDigest)
+	)
+		throw new Error('The staged credential needs must have a SHA-256 digest.')
 	const access = await ensureWriteAccess(input)
 	if (isSnapshotOnlyArtifactsRemote(input.env, access.remote)) {
 		throw new Error('Staging a transfer requires an Artifacts Git remote.')
@@ -379,9 +387,12 @@ export async function stagePackageTransferCommit(input: {
 		git,
 		fs: workspace.fs,
 		dir: workspace.dir,
-		message: 'Rename package for organization transfer',
+		message: input.credentialNeedsDigest
+			? `Rename package for organization transfer\n\nKody-Credential-Needs: ${input.credentialNeedsDigest}`
+			: 'Rename package for organization transfer',
 		parentCommit: input.publishedCommit,
 		author,
+		allowEmpty: input.credentialNeedsDigest !== undefined,
 	})
 	const ref = `${stagedTransferRefPrefix}${input.contentHash}`
 	await input.beforePush?.({ ref, commit, branch: access.defaultBranch })
@@ -391,6 +402,7 @@ export async function stagePackageTransferCommit(input: {
 		ref,
 		value: commit,
 	})
+	input.signal?.throwIfAborted()
 	await withDeadline(
 		{ label: 'git.push', timeoutMs: outboundTimeoutMs.git },
 		() =>
@@ -435,6 +447,7 @@ export async function writeIndependentPackageDraft(input: {
 		input.env,
 		input.sourceRepoId,
 	)
+	// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- internal maintenance path with no caller to blame
 	if (!source) throw new Error('The published source repo was not found.')
 	const [info, token] = await Promise.all([
 		withDeadline(
@@ -517,6 +530,7 @@ export async function writePackageHistoryRepairBranch(input: {
 	}
 	const source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
 	if (!source || source.entity_kind !== 'package') {
+		// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- internal maintenance path with no caller to blame
 		throw new Error('Package source was not found for history repair.')
 	}
 	if (source.user_id !== input.userId) {
@@ -622,6 +636,7 @@ export async function fastForwardPackageCodemodBranch(input: {
 }): Promise<'fast_forwarded' | 'main_moved'> {
 	const source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
 	if (!source || source.entity_kind !== 'package') {
+		// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- internal maintenance path with no caller to blame
 		throw new Error('Package source was not found for codemod branch publish.')
 	}
 	if (source.user_id !== input.userId) {
@@ -835,6 +850,7 @@ async function commitPublishedOnlyTree(input: {
 	dir: string
 	message: string
 	parentCommit: string
+	allowEmpty?: boolean
 	author?: typeof packageCodemodCommitAuthor & {
 		timestamp: number
 		timezoneOffset: number
@@ -848,7 +864,7 @@ async function commitPublishedOnlyTree(input: {
 		([, headStatus, workdirStatus, stageStatus]) =>
 			!(headStatus === 1 && workdirStatus === 1 && stageStatus === 1),
 	)
-	if (!hasChanges) {
+	if (!hasChanges && !input.allowEmpty) {
 		return input.parentCommit
 	}
 	return await input.git.commit({

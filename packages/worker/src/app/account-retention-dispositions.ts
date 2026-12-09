@@ -5,6 +5,8 @@ export type AccountRetentionDisposition =
 
 export const accountRetentionDispositions: ReadonlyArray<AccountRetentionDisposition> =
 	[
+		{ table: 'mcp_tasks', kind: 'scheduled_policy' },
+		{ table: 'mcp_tasks_revoked_grants', kind: 'scheduled_policy' },
 		{
 			table: 'mcp_memory_conversation_suppressions',
 			kind: 'scheduled_policy',

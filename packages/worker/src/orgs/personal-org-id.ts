@@ -7,6 +7,7 @@ import {
 	type PersonId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
+import { createPromiseLruCacheByBinding } from '#worker/package-registry/published-package-cache.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
 /**
@@ -52,10 +53,9 @@ export function personalOrgIdForPerson(user: {
  * (KODY-BF): sequential `credential(key)` opens on a queue consumer re-use
  * one users SELECT without caching across requests or other users.
  */
-const inflightPersonalOrgIds = new WeakMap<
-	D1Database,
-	Map<string, Promise<OwnerId>>
->()
+const inflightPersonalOrgIds = createPromiseLruCacheByBinding<OwnerId>({
+	retainSettled: false,
+})
 
 const personalOrgIdByRequest = new WeakMap<
 	RequestContext,
@@ -99,18 +99,10 @@ async function loadPersonalOrgIdForPersonInflight(
 	db: D1Database,
 	personId: PersonId,
 ): Promise<OwnerId> {
-	let inflight = inflightPersonalOrgIds.get(db)
-	if (!inflight) {
-		inflight = new Map()
-		inflightPersonalOrgIds.set(db, inflight)
-	}
-	const existing = inflight.get(personId)
-	if (existing) return existing
-	const pending = readPersonalOrgIdForPerson(db, personId).finally(() => {
-		if (inflight.get(personId) === pending) inflight.delete(personId)
+	return inflightPersonalOrgIds.for(db).getOrCreate({
+		cacheKey: personId,
+		create: () => readPersonalOrgIdForPerson(db, personId),
 	})
-	inflight.set(personId, pending)
-	return pending
 }
 
 /**
@@ -122,7 +114,7 @@ export function forgetPersonalOrgIdForPerson(
 	db: D1Database,
 	personId: PersonId,
 ) {
-	inflightPersonalOrgIds.get(db)?.delete(personId)
+	inflightPersonalOrgIds.for(db).delete(personId)
 }
 
 async function readPersonalOrgIdForPerson(

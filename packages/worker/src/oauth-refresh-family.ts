@@ -10,6 +10,7 @@ import { isCloudflareKvTransientHttpErrorMessage } from './cloudflare-kv-platfor
 import { rememberCimdLastKnownGood } from './oauth-cimd-last-known-good.ts'
 import { runWithTokenRequestClientId } from './oauth-provider-error-log.ts'
 import { runInKeyedLockChain } from './keyed-lock-chain.ts'
+import { runSingleUseAuthorizationCodeExchange } from './oauth-authorization-code-claim.ts'
 
 /**
  * MCP hosts on one machine often share a stored OAuth client but keep their
@@ -18,21 +19,23 @@ import { runInKeyedLockChain } from './keyed-lock-chain.ts'
  * refresh token and silently invalidates the sibling that already received
  * the current one (`RT1→RT2`, `RT1→RT3`, `RT2→invalid_grant`).
  *
- * Kody keeps an encrypted snapshot of the current family tokens and treats
- * reuse of the immediately previous refresh token as idempotent: return the
- * current tokens without rotating, even when the stored access token is near
- * expiry. A one-hour replay of the consumed token returns that same current
- * family while the hash still matches. Tokens outside that family do not
- * mint. Previous-token reuse and matching replay are read-only and skip the
- * isolate lock so a current-token rotation cannot invalidate a sibling that
- * still holds the previous token. Provider rotation for one user/grant pair
+ * Kody keeps an encrypted snapshot of the current family tokens, bound to the
+ * client (id plus a hash of its secret) that rotated them. Reuse of the
+ * consumed refresh token is idempotent only within a short window after the
+ * rotation and only for that same client: it returns the current tokens
+ * without rotating. Any other presentation of a consumed token (another
+ * client, no client, or after the window) is `invalid_grant` here and never
+ * reaches the provider, which would otherwise mint a fresh family from its
+ * 1-deep previous token. Tokens outside that family do not mint.
+ * Previous-token reuse is read-only and skips the isolate lock so a
+ * current-token rotation cannot invalidate a sibling that still holds the
+ * previous token. Provider rotation for one user/grant pair
  * runs one at a time in this isolate; waiters retry reuse from an in-memory
  * snapshot written on persist so they do not depend on Workers KV seeing the
  * new keys. See `docs/contributing/architecture/authentication.md`.
  */
 
-const mcpOAuthRefreshFamilyReplayTtlSeconds = 60 * 60
-const mcpOAuthRefreshFamilySnapshotTtlSeconds = 60 * 60 * 2
+const mcpOAuthRefreshFamilyReuseWindowSeconds = 120
 
 const refreshFamilySnapshotKeyPrefix =
 	'derived-cache:v1:mcp-oauth-refresh-family:'
@@ -42,18 +45,29 @@ const refreshFamilyReplayKeyPrefix =
 type RefreshFamilyActionKind =
 	| 'return-snapshot'
 	| 'return-replay'
+	| 'reject-consumed'
 	| 'pass-through'
 
 export type RefreshFamilyAction = { kind: RefreshFamilyActionKind }
 
 export type RefreshFamilyGrantIds = {
+	clientId?: string
 	currentRefreshTokenHash?: string
 	previousRefreshTokenHash?: string
+}
+
+/** Client credentials presented on a token request (`clientSecretHash` null for public clients). */
+export type RefreshFamilyClient = {
+	clientId: string
+	clientSecretHash: string | null
 }
 
 export type RefreshFamilySnapshot = {
 	userId: string
 	grantId: string
+	clientId?: string
+	clientSecretHash?: string | null
+	rotatedAt?: number
 	currentRefreshTokenHash: string
 	refreshToken: string
 	accessToken: string
@@ -64,6 +78,7 @@ export type RefreshFamilySnapshot = {
 }
 
 type StoredGrantRecord = {
+	clientId?: string
 	refreshTokenId?: string
 	previousRefreshTokenId?: string
 }
@@ -138,32 +153,75 @@ function hashesMatch(
 	)
 }
 
+function clientMayReuseFamily(input: {
+	family: RefreshFamilySnapshot
+	grant: RefreshFamilyGrantIds
+	client: RefreshFamilyClient | null
+	nowSeconds: number
+}) {
+	const { family, grant, client } = input
+	if (!client || typeof family.clientId !== 'string') return false
+	if (family.clientId !== client.clientId) return false
+	if (grant.clientId !== undefined && grant.clientId !== client.clientId) {
+		return false
+	}
+	const familySecretHash = family.clientSecretHash ?? null
+	if ((familySecretHash === null) !== (client.clientSecretHash === null)) {
+		return false
+	}
+	if (
+		familySecretHash !== null &&
+		!hashesMatch(familySecretHash, client.clientSecretHash)
+	) {
+		return false
+	}
+	if (typeof family.rotatedAt !== 'number') return false
+	const age = input.nowSeconds - family.rotatedAt
+	return age >= 0 && age <= mcpOAuthRefreshFamilyReuseWindowSeconds
+}
+
 export function decideRefreshFamilyAction(input: {
 	presentedHash: string
 	grant: RefreshFamilyGrantIds | null
 	snapshot: RefreshFamilySnapshot | null
 	replay: RefreshFamilySnapshot | null
+	client: RefreshFamilyClient | null
+	nowSeconds: number
 }): RefreshFamilyAction {
+	const { grant } = input
+	if (!grant) return { kind: 'pass-through' }
+	if (hashesMatch(input.presentedHash, grant.currentRefreshTokenHash)) {
+		return { kind: 'pass-through' }
+	}
 	const replayIsCurrentFamily =
 		input.replay !== null &&
-		input.grant !== null &&
-		input.replay.currentRefreshTokenHash === input.grant.currentRefreshTokenHash
-	if (replayIsCurrentFamily) {
+		input.replay.currentRefreshTokenHash === grant.currentRefreshTokenHash
+	const presentedIsPrevious = hashesMatch(
+		input.presentedHash,
+		grant.previousRefreshTokenHash,
+	)
+	if (!replayIsCurrentFamily && !presentedIsPrevious) {
+		return { kind: 'pass-through' }
+	}
+	const mayReuse = (family: RefreshFamilySnapshot) =>
+		clientMayReuseFamily({
+			family,
+			grant,
+			client: input.client,
+			nowSeconds: input.nowSeconds,
+		})
+	if (replayIsCurrentFamily && input.replay && mayReuse(input.replay)) {
 		return { kind: 'return-replay' }
 	}
-	if (!input.grant || !input.snapshot) {
-		return { kind: 'pass-through' }
-	}
-	const snapshotMatchesCurrent =
-		input.snapshot.currentRefreshTokenHash ===
-		input.grant.currentRefreshTokenHash
-	if (!snapshotMatchesCurrent) {
-		return { kind: 'pass-through' }
-	}
-	if (hashesMatch(input.presentedHash, input.grant.previousRefreshTokenHash)) {
+	if (
+		presentedIsPrevious &&
+		input.snapshot !== null &&
+		input.snapshot.currentRefreshTokenHash === grant.currentRefreshTokenHash &&
+		mayReuse(input.snapshot)
+	) {
 		return { kind: 'return-snapshot' }
 	}
-	return { kind: 'pass-through' }
+	return { kind: 'reject-consumed' }
 }
 
 // A lock chain, not a memo: an entrant whose request ended rejects for later
@@ -198,6 +256,7 @@ function rememberRefreshFamily(
 	refreshFamilyMemory.set(key, {
 		snapshot,
 		grant: {
+			clientId: snapshot.clientId,
 			currentRefreshTokenHash: snapshot.currentRefreshTokenHash,
 			previousRefreshTokenHash:
 				presentedHash ?? existing?.grant.previousRefreshTokenHash,
@@ -295,7 +354,7 @@ function withRefreshFamilyGrantLock<T>(
 export async function handleMcpOAuthTokenRequest(input: {
 	request: Request
 	env: Env
-	fetchProvider: (request: Request) => Promise<Response>
+	fetchProvider: (request: Request, env?: Env) => Promise<Response>
 }) {
 	const formData = await input.request
 		.clone()
@@ -316,7 +375,7 @@ async function routeMcpOAuthTokenRequest(
 	input: {
 		request: Request
 		env: Env
-		fetchProvider: (request: Request) => Promise<Response>
+		fetchProvider: (request: Request, env?: Env) => Promise<Response>
 	},
 	formData: FormData | null,
 ) {
@@ -327,6 +386,7 @@ async function routeMcpOAuthTokenRequest(
 		if (parsed) {
 			const reuseResponse = await tryRefreshFamilyReuse({
 				env: input.env,
+				request: input.request,
 				formData,
 			})
 			if (reuseResponse) {
@@ -340,6 +400,25 @@ async function routeMcpOAuthTokenRequest(
 			)
 		}
 	}
+	if (grantType === 'authorization_code' && formData) {
+		const code = readFormString(formData.get('code'))
+		return completeMcpOAuthTokenRequest(
+			{
+				...input,
+				fetchProvider: (providerRequest) =>
+					runSingleUseAuthorizationCodeExchange({
+						env: input.env,
+						code,
+						exchange: (providerEnv) =>
+							input.fetchProvider(providerRequest, providerEnv),
+						decorateRejection: (response) =>
+							addOAuthTokenCorsHeaders(response, input.request),
+					}),
+			},
+			formData,
+			grantType,
+		)
+	}
 	return completeMcpOAuthTokenRequest(input, formData, grantType)
 }
 
@@ -347,7 +426,7 @@ async function completeMcpOAuthTokenRequest(
 	input: {
 		request: Request
 		env: Env
-		fetchProvider: (request: Request) => Promise<Response>
+		fetchProvider: (request: Request, env?: Env) => Promise<Response>
 	},
 	formData: FormData | null,
 	grantType: string | null,
@@ -355,6 +434,7 @@ async function completeMcpOAuthTokenRequest(
 	if (grantType === 'refresh_token' && formData) {
 		const reuseResponse = await tryRefreshFamilyReuse({
 			env: input.env,
+			request: input.request,
 			formData,
 		})
 		if (reuseResponse) {
@@ -376,6 +456,9 @@ async function completeMcpOAuthTokenRequest(
 		await persistRefreshFamilyBestEffort({
 			env: input.env,
 			response,
+			client: formData
+				? await readPresentedClient(input.request, formData)
+				: null,
 			presentedRefreshToken:
 				grantType === 'refresh_token'
 					? readFormString(formData?.get('refresh_token'))
@@ -389,7 +472,81 @@ function readFormString(value: FormDataEntryValue | null | undefined) {
 	return typeof value === 'string' && value.length > 0 ? value : null
 }
 
-async function tryRefreshFamilyReuse(input: { env: Env; formData: FormData }) {
+function readBasicClientCredentials(header: string | null) {
+	if (!header) return { kind: 'none' } as const
+	const match = /^basic[ \t]+(\S+)\s*$/i.exec(header)
+	if (!match) {
+		return /^basic(?:[ \t]|$)/i.test(header)
+			? ({ kind: 'malformed' } as const)
+			: ({ kind: 'none' } as const)
+	}
+	try {
+		const credentials = atob(match[1] ?? '')
+		const separator = credentials.indexOf(':')
+		if (separator === -1) return { kind: 'malformed' } as const
+		const decode = (value: string) =>
+			decodeURIComponent(value.replace(/\+/g, ' '))
+		return {
+			kind: 'credentials',
+			clientId: decode(credentials.slice(0, separator)),
+			clientSecret: decode(credentials.slice(separator + 1)),
+		} as const
+	} catch {
+		return { kind: 'malformed' } as const
+	}
+}
+
+/**
+ * The client a token request authenticates as, mirroring the provider's
+ * Basic-or-body rules. Null when no client is named or the credentials are
+ * ambiguous, so refresh-family reuse is never granted on them.
+ */
+async function readPresentedClient(
+	request: Request,
+	formData: FormData,
+): Promise<RefreshFamilyClient | null> {
+	const basic = readBasicClientCredentials(request.headers.get('Authorization'))
+	if (basic.kind === 'malformed') return null
+	if (basic.kind === 'credentials') {
+		if (formData.has('client_id') || formData.has('client_secret')) return null
+		if (!basic.clientId || !basic.clientSecret) return null
+		return {
+			clientId: basic.clientId,
+			clientSecretHash: await hashOAuthToken(basic.clientSecret),
+		}
+	}
+	const clientId = readFormString(formData.get('client_id'))
+	if (!clientId) return null
+	if (!formData.has('client_secret')) {
+		return { clientId, clientSecretHash: null }
+	}
+	const clientSecret = readFormString(formData.get('client_secret'))
+	if (!clientSecret) return null
+	return { clientId, clientSecretHash: await hashOAuthToken(clientSecret) }
+}
+
+function createConsumedRefreshTokenResponse() {
+	return new Response(
+		JSON.stringify({
+			error: 'invalid_grant',
+			error_description: 'Refresh token has already been used',
+		}),
+		{
+			status: 400,
+			headers: {
+				'Content-Type': 'application/json',
+				'Cache-Control': 'no-store',
+				Pragma: 'no-cache',
+			},
+		},
+	)
+}
+
+async function tryRefreshFamilyReuse(input: {
+	env: Env
+	request: Request
+	formData: FormData
+}) {
 	const presented = readFormString(input.formData.get('refresh_token'))
 	if (!presented) return null
 	const parsed = parseOAuthRefreshToken(presented)
@@ -430,12 +587,16 @@ async function tryRefreshFamilyReuse(input: { env: Env; formData: FormData }) {
 		grant,
 		snapshot,
 		replay,
+		client: await readPresentedClient(input.request, input.formData),
+		nowSeconds: Math.floor(Date.now() / 1000),
 	})
 	switch (action.kind) {
 		case 'return-replay':
 			return replay ? createFamilyTokenResponse(replay) : null
 		case 'return-snapshot':
 			return snapshot ? createFamilyTokenResponse(snapshot) : null
+		case 'reject-consumed':
+			return createConsumedRefreshTokenResponse()
 		case 'pass-through':
 			return null
 		default: {
@@ -448,6 +609,7 @@ async function tryRefreshFamilyReuse(input: { env: Env; formData: FormData }) {
 async function persistRefreshFamilyBestEffort(input: {
 	env: Env
 	response: Response
+	client: RefreshFamilyClient | null
 	presentedRefreshToken: string | null
 }) {
 	try {
@@ -466,6 +628,7 @@ async function persistRefreshFamilyBestEffort(input: {
 async function persistRefreshFamilyFromTokenResponse(input: {
 	env: Env
 	response: Response
+	client: RefreshFamilyClient | null
 	presentedRefreshToken: string | null
 }) {
 	const body = (await input.response
@@ -488,6 +651,9 @@ async function persistRefreshFamilyFromTokenResponse(input: {
 	const snapshot: RefreshFamilySnapshot = {
 		userId: parsed.userId,
 		grantId: parsed.grantId,
+		clientId: input.client?.clientId,
+		clientSecretHash: input.client?.clientSecretHash ?? null,
+		rotatedAt: nowSeconds,
 		currentRefreshTokenHash: await hashOAuthToken(body.refresh_token),
 		refreshToken: body.refresh_token,
 		accessToken: body.access_token,
@@ -523,6 +689,7 @@ async function readGrantRefreshIds(
 	)
 	if (!grant) return null
 	return {
+		clientId: typeof grant.clientId === 'string' ? grant.clientId : undefined,
 		currentRefreshTokenHash:
 			typeof grant.refreshTokenId === 'string'
 				? grant.refreshTokenId
@@ -577,6 +744,14 @@ async function readRefreshFamilySnapshotAtKey(
 		return {
 			userId: parsed.userId,
 			grantId: parsed.grantId,
+			clientId:
+				typeof parsed.clientId === 'string' ? parsed.clientId : undefined,
+			clientSecretHash:
+				typeof parsed.clientSecretHash === 'string'
+					? parsed.clientSecretHash
+					: null,
+			rotatedAt:
+				typeof parsed.rotatedAt === 'number' ? parsed.rotatedAt : undefined,
 			currentRefreshTokenHash: parsed.currentRefreshTokenHash,
 			refreshToken: parsed.refreshToken,
 			accessToken: parsed.accessToken,
@@ -605,7 +780,7 @@ async function writeRefreshFamilySnapshot(
 	await env.BUNDLE_ARTIFACTS_KV.put(
 		mcpOAuthRefreshFamilySnapshotKey(snapshot.userId, snapshot.grantId),
 		ciphertext,
-		{ expirationTtl: mcpOAuthRefreshFamilySnapshotTtlSeconds },
+		{ expirationTtl: mcpOAuthRefreshFamilyReuseWindowSeconds },
 	)
 }
 
@@ -627,7 +802,7 @@ async function writeRefreshFamilyReplay(
 			tokenHash,
 		),
 		ciphertext,
-		{ expirationTtl: mcpOAuthRefreshFamilyReplayTtlSeconds },
+		{ expirationTtl: mcpOAuthRefreshFamilyReuseWindowSeconds },
 	)
 }
 

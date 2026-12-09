@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
+import type { JobsServiceContract } from '@kody-internal/shared/jobs/rpc.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -22,7 +23,9 @@ type ToolHandler = (input: {
 	}
 }>
 
-async function createAgent() {
+async function createAgent(
+	jobs?: Pick<JobsServiceContract, 'runJobNowFollow'>,
+) {
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, migrationsDirectory)
 	const email = 'api-tool@example.com'
@@ -37,6 +40,7 @@ async function createAgent() {
 		APP_DB: createD1FromSqlite(sqlite),
 		COOKIE_SECRET: 'test-cookie-secret',
 		...createInMemoryUserMeterEnv().env,
+		...(jobs ? { JOBS: jobs } : {}),
 	} as unknown as Env
 	const authContext = await buildMcpUserContextFromGrantProps(env, { userId })
 	const callerContext = createMcpCallerContext({
@@ -56,6 +60,27 @@ async function createAgent() {
 		handler: () => registerTool.mock.calls[0]?.[2] as ToolHandler,
 	}
 }
+
+test.each([undefined, false])(
+	'the api tool returns a job follow handle with wait: %s',
+	async (wait) => {
+		const pending = { status: 'in_progress', run_id: 'run-123' } as const
+		const runJobNowFollow = vi.fn(async () => pending)
+		const agent = await createAgent({ runJobNowFollow })
+		const result = await agent.handler()({
+			operationId: 'jobRunNow',
+			params: { id: 'job-123', ...(wait === undefined ? {} : { wait }) },
+		})
+		expect(result.isError).toBeUndefined()
+		expect(result.structuredContent).toEqual({
+			operationId: 'jobRunNow',
+			result: pending,
+		})
+		expect(runJobNowFollow).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ jobId: 'job-123', wait: false }),
+		)
+	},
+)
 
 test('the api tool registers for signed-in callers and runs operations', async () => {
 	const agent = await createAgent()

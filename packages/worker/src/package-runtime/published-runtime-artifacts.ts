@@ -1,3 +1,4 @@
+import type { StagedCredentialImport } from './module-graph-workspace.ts'
 import { base64ToBytes, bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
@@ -171,6 +172,7 @@ export type PublishedBundleArtifact = {
 	modules: WorkerLoaderModules
 	dependencies: Array<BundleArtifactDependency>
 	dynamicDependencies?: Array<BundleArtifactDynamicDependency>
+	credentialImports?: Array<StagedCredentialImport>
 	packageContext: {
 		packageId: string
 		kodyId: string
@@ -681,6 +683,7 @@ export async function readPublishedSourceSnapshot(input: {
 	env: Env
 	sourceId: string
 	publishedCommit: string | null
+	maxBytes?: number
 }) {
 	if (!input.publishedCommit) return null
 	const key = buildPublishedSourceSnapshotKvKey({
@@ -690,6 +693,7 @@ export async function readPublishedSourceSnapshot(input: {
 	const stored = await readPublishedPayloadJson(
 		getBundleArtifactsKv(input.env),
 		key,
+		input.maxBytes,
 	)
 	if (!stored || typeof stored !== 'object') return null
 	const snapshot = stored as PublishedSourceSnapshot
@@ -1023,6 +1027,7 @@ export async function readPackageAppWorkerTemplate(input: {
 	appEntry: string
 	clientEntry: string | null
 	rawApp?: Promise<unknown>
+	verify?: VerifyStoredBundleArtifact
 }): Promise<PackageAppWorkerTemplateParts> {
 	const kv = getBundleArtifactsKv(input.env)
 	const identity = {
@@ -1040,7 +1045,11 @@ export async function readPackageAppWorkerTemplate(input: {
 				)
 			: null,
 	])
-	const app = await parseStoredPublishedBundleArtifact(input.env, storedApp)
+	const app = await parseStoredPublishedBundleArtifact(
+		input.env,
+		storedApp,
+		input.verify,
+	)
 	const appMatches =
 		app?.kind === 'app' &&
 		app.sourceId === input.sourceId &&
@@ -1066,6 +1075,7 @@ export async function readPackageAppWorkerTemplate(input: {
 export async function readPublishedBundleArtifact(input: {
 	env: Env
 	kvKey: string
+	verify?: VerifyStoredBundleArtifact
 }) {
 	const kv = getBundleArtifactsKv(input.env)
 	return await parseStoredPublishedBundleArtifact(
@@ -1074,12 +1084,18 @@ export async function readPublishedBundleArtifact(input: {
 			kv,
 			stored: await readPublishedPayloadJson(kv, input.kvKey),
 		}),
+		input.verify,
 	)
 }
+
+type VerifyStoredBundleArtifact = (
+	artifact: PublishedBundleArtifact,
+) => Promise<boolean>
 
 async function parseStoredPublishedBundleArtifact(
 	env: Env,
 	stored: unknown,
+	verify?: VerifyStoredBundleArtifact,
 ): Promise<PublishedBundleArtifact | null> {
 	if (!stored || typeof stored !== 'object') return null
 	const artifact = stored as StoredPublishedBundleArtifact
@@ -1096,6 +1112,9 @@ async function parseStoredPublishedBundleArtifact(
 		mainModule: artifact.mainModule,
 		dynamicDependencies: artifact.dynamicDependencies ?? [],
 		dependencies: artifact.dependencies,
+		...(Array.isArray(artifact.credentialImports) && {
+			credentialImports: artifact.credentialImports,
+		}),
 		packageContext: artifact.packageContext
 			? {
 					...artifact.packageContext,
@@ -1112,6 +1131,7 @@ async function parseStoredPublishedBundleArtifact(
 			? {}
 			: { packageBindingRewrite: artifact.packageBindingRewrite }),
 	}
+	if (verify && !(await verify(loaded))) return null
 	// Browser bundles (`app-client`) are served byte-identical: the pre-binding
 	// repair imports the shared runtime module, which only resolves inside a
 	// Worker isolate. Only isolate-loaded kinds get the read-time repair.

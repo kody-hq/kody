@@ -297,6 +297,7 @@ export async function resolveActingAdminPerson(
 			? String(actor.userId).trim()
 			: requireMcpUser(ctx.callerContext).userId.trim()
 	if (!stableUserId) {
+		// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the signed-in account resolved upstream, so a miss here is a server invariant
 		throw new Error('Authenticated admin account was not found.')
 	}
 	const row = await ctx.env.APP_DB.prepare(
@@ -305,6 +306,7 @@ export async function resolveActingAdminPerson(
 		.bind(stableUserId)
 		.first<{ id: number; email: string; username: string }>()
 	if (!row) {
+		// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the signed-in account resolved upstream, so a miss here is a server invariant
 		throw new Error('Authenticated admin account was not found.')
 	}
 	return {

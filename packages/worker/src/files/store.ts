@@ -1,3 +1,12 @@
+import {
+	readWorkspacePresentation,
+	workspacePresentationMediaType,
+} from '#universal/workspace-presentation.ts'
+import {
+	readWorkspaceWorkbook,
+	workspaceWorkbookMediaType,
+} from '#universal/workspace-workbook.ts'
+import { isMcpCallerError, McpCallerError } from '#mcp/caller-error.ts'
 import { reportConsumerWarning } from '#worker/outbound/consumer-errors.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { FileAssetSettings } from '#universal/file-assets.ts'
@@ -16,6 +25,7 @@ import {
 	isWorkspaceContainer,
 	workspaceDirectoryMediaType,
 	readWorkspacePage,
+	workspacePageFileReferences,
 	workspacePageMediaType,
 } from '#universal/workspace-page.ts'
 import { DurableObject } from 'cloudflare:workers'
@@ -62,6 +72,7 @@ export type FileStoreRpc = Pick<
 	| 'history'
 	| 'revision'
 	| 'directoryPage'
+	| 'pageBacklinks'
 	| 'setPublicLink'
 	| 'assetSettings'
 	| 'setAssetSettings'
@@ -110,10 +121,15 @@ export class FileStore extends DurableObject<Env> {
 					ok: false as const,
 					message:
 						error instanceof Error ? error.message : 'File operation failed.',
+					caller: isMcpCallerError(error),
 				}
 			}
 		})
-		if (!result.ok) throw new Error(result.message)
+		if (!result.ok) {
+			throw result.caller
+				? new McpCallerError(result.message)
+				: new Error(result.message)
+		}
 		return result.value
 	}
 	private async scope(ownerId: OwnerId) {
@@ -128,7 +144,7 @@ export class FileStore extends DurableObject<Env> {
 	}
 	async history(ownerId: OwnerId, fileId: string, cursor?: string) {
 		await this.scope(ownerId)
-		if (!this.catalog().get(fileId)) throw new Error('File not found.')
+		if (!this.catalog().get(fileId)) throw new McpCallerError('File not found.')
 		return this.catalog().history(fileId, cursor)
 	}
 	async revision(ownerId: OwnerId, fileId: string, revisionId: string) {
@@ -252,6 +268,7 @@ export class FileStore extends DurableObject<Env> {
 			? undefined
 			: await this.ctx.storage.get<PendingObject>(`pending:${revisionId}`)
 		if (!revision && (!pending || pending.fileId !== fileId))
+			// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the id comes from a stored row, not from the caller
 			throw new Error('File revision not found.')
 		return this.provider(revision?.storageId ?? pending?.storageId)
 	}
@@ -272,7 +289,7 @@ export class FileStore extends DurableObject<Env> {
 		return this.serial(async () => {
 			await this.scope(ownerId)
 			const file = await this.metadata(ownerId, fileId)
-			if (!file || file.trashedAt) throw new Error('File not found.')
+			if (!file || file.trashedAt) throw new McpCallerError('File not found.')
 			await this.ctx.storage.put(`asset-settings:${fileId}`, settings)
 		})
 	}
@@ -286,7 +303,7 @@ export class FileStore extends DurableObject<Env> {
 		return this.serial(async () => {
 			await this.scope(ownerId)
 			const file = await this.metadata(ownerId, fileId)
-			if (!file || file.trashedAt) throw new Error('File not found.')
+			if (!file || file.trashedAt) throw new McpCallerError('File not found.')
 			if (tokenHash)
 				await this.ctx.storage.put(
 					`public:${fileId}`,
@@ -339,7 +356,7 @@ export class FileStore extends DurableObject<Env> {
 		return this.serial(async () => {
 			await this.scope(ownerId)
 			const file = this.catalog().get(fileId)
-			if (!file || file.trashedAt) throw new Error('File not found.')
+			if (!file || file.trashedAt) throw new McpCallerError('File not found.')
 			if (!file.collaboration)
 				await this.ctx.storage.transaction(async (tx) => {
 					this.catalog().put({ ...file, collaboration: true })
@@ -416,6 +433,41 @@ export class FileStore extends DurableObject<Env> {
 			.map(publicMetadata)
 			.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
 	}
+	async pageBacklinks(
+		ownerId: OwnerId,
+		targetId: string,
+		paths: Array<string>,
+		allowedIds: Array<string>,
+		cursor?: string,
+	) {
+		return this.serial(async () => {
+			await this.scope(ownerId)
+			const catalog = this.catalog()
+			const pending = catalog.pagesMissingLinks(
+				workspacePageMediaType,
+				allowedIds,
+				13,
+				cursor,
+			)
+			for (const { id, revision_id } of pending.slice(0, 12)) {
+				const file = await this.read(ownerId, id, revision_id)
+				const page = readWorkspacePage(file.content)
+				if (!page) throw new Error('A Page could not be indexed.')
+				await this.ctx.storage.transaction(async () => {
+					catalog.setPageLinks(
+						id,
+						revision_id,
+						workspacePageFileReferences(page.blocks),
+					)
+				})
+			}
+			return {
+				sourceIds: catalog.referencingPages(targetId, paths, allowedIds),
+				nextCursor: pending.length > 12 ? pending[11]!.id : null,
+			}
+		})
+	}
+
 	async metadata(ownerId: OwnerId, fileId: string) {
 		await this.scope(ownerId)
 		const file = this.catalog().get(fileId)
@@ -424,12 +476,13 @@ export class FileStore extends DurableObject<Env> {
 	async read(ownerId: OwnerId, fileId: string, revisionId?: string) {
 		await this.scope(ownerId)
 		const file = this.catalog().get(fileId)
-		if (!file?.revisionId || file.trashedAt) throw new Error('File not found.')
+		if (!file?.revisionId || file.trashedAt)
+			throw new McpCallerError('File not found.')
 		const revision = this.catalog().revision(
 			fileId,
 			revisionId ?? file.revisionId,
 		)
-		if (!revision) throw new Error('File revision not found.')
+		if (!revision) throw new McpCallerError('File revision not found.')
 		const object = await (
 			await this.objects(ownerId, revision.storageId)
 		).get(blobKey(ownerId, fileId, revision.id))
@@ -493,11 +546,21 @@ export class FileStore extends DurableObject<Env> {
 					? filePayloadSchema.parse(input.content)
 					: fileContentSchema.parse(input.content)
 			const mediaType = file?.mediaType ?? input.create?.mediaType
-			if (
-				mediaType === workspacePageMediaType &&
-				(encoding !== 'utf8' || !readWorkspacePage(content))
-			)
+			const page =
+				mediaType === workspacePageMediaType && encoding === 'utf8'
+					? readWorkspacePage(content)
+					: null
+			if (mediaType === workspacePageMediaType && !page)
 				throw new Error('Invalid workspace page contents.')
+			if (mediaType === workspacePresentationMediaType) {
+				if (encoding !== 'utf8')
+					throw new Error('Invalid presentation encoding.')
+				readWorkspacePresentation(content)
+			}
+			if (mediaType === workspaceWorkbookMediaType) {
+				if (encoding !== 'utf8') throw new Error('Invalid workbook encoding.')
+				readWorkspaceWorkbook(content)
+			}
 			if (
 				mediaType === workspaceDirectoryMediaType &&
 				(encoding !== 'utf8' || content !== '')
@@ -513,7 +576,7 @@ export class FileStore extends DurableObject<Env> {
 					parent.trashedAt ||
 					!isWorkspaceContainer(parent.mediaType)
 				)
-					throw new Error('Parent page or directory not found.')
+					throw new McpCallerError('Parent page or directory not found.')
 			}
 			let payload: Uint8Array<ArrayBuffer>
 			try {
@@ -562,7 +625,7 @@ export class FileStore extends DurableObject<Env> {
 					file.createdProfileId !== input.profileId)
 			)
 				throw new Error('This file id is already in use.')
-			if (!file && !input.create) throw new Error('File not found.')
+			if (!file && !input.create) throw new McpCallerError('File not found.')
 			if (file && file.revisionId !== input.baseRevisionId) {
 				const current = await this.read(input.ownerId, input.fileId)
 				return {
@@ -706,6 +769,12 @@ export class FileStore extends DurableObject<Env> {
 			}
 			await this.ctx.storage.transaction(async (transaction) => {
 				this.catalog().put(next)
+				if (page)
+					this.catalog().setPageLinks(
+						next.id,
+						input.writeId,
+						workspacePageFileReferences(page.blocks),
+					)
 				await transaction.delete(`pending:${input.writeId}`)
 			})
 			return {
@@ -736,7 +805,7 @@ export class FileStore extends DurableObject<Env> {
 			const files = await this.files()
 			const byId = new Map(files.map((file) => [file.id, file]))
 			const file = byId.get(input.fileId)
-			if (!file?.revisionId) throw new Error('File not found.')
+			if (!file?.revisionId) throw new McpCallerError('File not found.')
 			const fingerprint = JSON.stringify([
 				input.action,
 				input.expectedVersion,
@@ -793,7 +862,7 @@ export class FileStore extends DurableObject<Env> {
 							parent.trashedAt ||
 							!isWorkspaceContainer(parent.mediaType))
 					)
-						throw new Error('Parent page or directory not found.')
+						throw new McpCallerError('Parent page or directory not found.')
 					if (input.parentId && descendants.has(input.parentId))
 						throw new Error(
 							'This file cannot move into itself or its descendants.',

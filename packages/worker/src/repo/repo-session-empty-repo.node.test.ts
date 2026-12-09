@@ -24,11 +24,11 @@ import {
 	stubPackageSourceForOpenSession,
 } from '#worker/test-support/repo-session-do.ts'
 import {
-	isRepoRestorePathNotFoundMessage,
 	isRepoSessionEmptyPublishMessage,
 	isRepoSessionEmptyBaseMovedMessage,
 	isRepoSessionSourceBranchMismatchMessage,
 } from './repo-session-caller-error.ts'
+import { isMcpCallerError } from '#mcp/caller-error.ts'
 
 const mockIsDescendent = vi.hoisted(() => vi.fn(async () => true))
 const mockLoadLockedSavedPackage = vi.hoisted(() =>
@@ -496,9 +496,7 @@ test('rebase and restore on a still-empty repo session do not touch git history'
 	const restore = repo.restoreFiles({ ...session, paths: ['README.md'] })
 	await expect(restore).rejects.toThrow(/opened on an empty repo/)
 	const restoreError = await restore.catch((error: Error) => error)
-	expect(
-		isRepoRestorePathNotFoundMessage((restoreError as Error).message),
-	).toBe(true)
+	expect(isMcpCallerError(restoreError)).toBe(true)
 })
 
 test('publishing an empty-repo session after another writer committed asks for a new session', async () => {

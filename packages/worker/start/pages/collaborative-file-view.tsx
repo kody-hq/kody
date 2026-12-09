@@ -37,8 +37,57 @@ import { CollaborativeTextEditor } from './collaborative-text-editor.tsx'
 import { FileRoomClient } from './file-room-client.ts'
 import { actorColor } from '#universal/collaboration-color.ts'
 import { WorkspacePageEditor } from './workspace-page-editor.tsx'
-import { collaborativeContent } from '#universal/collaborative-document.ts'
-import { workspacePageMediaType } from '#universal/workspace-page.ts'
+import { WorkspacePresentationView } from './workspace-presentation-view.tsx'
+import { workspacePresentationMediaType } from '#universal/workspace-presentation.ts'
+import { WorkspaceWorkbookGrid } from './workspace-workbook-grid.tsx'
+import {
+	appendWorkbookLines,
+	insertWorkbookLines,
+	deleteWorkbookLines,
+	deleteWorkbookSheet,
+	type WorkspaceWorkbook,
+	type WorkbookDeleteLines,
+	readWorkspaceWorkbook,
+	workspaceWorkbookMediaType,
+} from '#universal/workspace-workbook.ts'
+import { saveFile } from '#start/server/files'
+import {
+	collaborativeContent,
+	updateCollaborativeWorkbookCells,
+	importCollaborativeWorkbookData,
+	pasteCollaborativeWorkbookCells,
+	moveCollaborativeWorkbookRange,
+	updateCollaborativeWorkbookCellBatches,
+	createWorkbookUndoManager,
+	updateCollaborativePresentationNote,
+	patchCollaborativePresentationSlide,
+	addCollaborativeWorkbookSheets,
+	renameCollaborativeWorkbookSheet,
+	moveCollaborativeWorkbookSheet,
+	setCollaborativeWorkbookSheetHidden,
+	setCollaborativeWorkbookGridlines,
+	setCollaborativeWorkbookSheetTabColor,
+	resizeCollaborativeWorkbookColumn,
+	resizeCollaborativeWorkbookRow,
+	addCollaborativeWorkbookNamedRange,
+	changeCollaborativeWorkbookNamedRange,
+	appendCollaborativeWorkbookLine,
+	setCollaborativeWorkbookFreeze,
+	setCollaborativeWorkbookChart,
+	setCollaborativeWorkbookPivot,
+	setCollaborativeWorkbookFilterView,
+	setCollaborativeWorkbookLineVisibility,
+	setCollaborativeWorkbookLineGroup,
+	setCollaborativeWorkbookMerges,
+	setWorkbookConditionalFormat,
+	pasteCollaborativeWorkbookConditionalFormats,
+	setWorkbookDropdown,
+	pasteCollaborativeWorkbookDropdowns,
+} from '#universal/collaborative-document.ts'
+import {
+	workspacePageMediaType,
+	type RenderPageFile,
+} from '#universal/workspace-page.ts'
 import {
 	participantOpacity,
 	type CommentAnchor,
@@ -83,15 +132,29 @@ const time = (value: number) => {
 export default function CollaborativeFileView(props: {
 	orgSlug: string
 	fileId: string
+	workbookFilterView?: string
+	workbookRange?: string
+	workbookSheet?: string
 	name: string
 	personId: string
 	mediaType: string
 	revisionId: string
 	onVersionChange?: () => void
+	onSharePresentation?: () => void
+	sheetCopyDestinations?: Array<{ id: string; label: string }>
+	onCopySheetToExistingWorkbook?: (
+		destination: string,
+		content: WorkspaceWorkbook,
+	) => Promise<void>
+	onCopyWorkbookSheet?: (
+		name: string,
+		content: WorkspaceWorkbook,
+	) => Promise<boolean>
 	canManageStorage?: boolean
 	content: string
 	files: Array<FileMetadata>
-	renderFile: (id: string) => ReactNode
+	linkFiles?: Array<FileMetadata>
+	renderFile: RenderPageFile<ReactNode>
 	loadLinkTitle?: (url: string) => Promise<string | null>
 	toolbarRef: RefObject<HTMLElement | null>
 	title?: ReactNode
@@ -120,6 +183,88 @@ function CollaborationView({
 		client.getSnapshot,
 		client.getSnapshot,
 	)
+	async function insertWorkbookLinesOnline(
+		sheetId: string,
+		axis: 'rows' | 'columns',
+		count: number,
+		beforeId?: string,
+	) {
+		const rewrite = beforeId
+			? await import('#universal/workbook-sheet-references.ts').then(
+					({ loadWorkbookLineInsertionRewriter }) =>
+						loadWorkbookLineInsertionRewriter(),
+				)
+			: undefined
+		await saveWorkbookStructure((workbook) => {
+			const change = {
+				sheet_id: sheetId,
+				axis,
+				ids: Array.from({ length: count }, () => crypto.randomUUID()),
+			}
+			if (beforeId && rewrite)
+				insertWorkbookLines(
+					workbook,
+					{ ...change, before_id: beforeId },
+					rewrite,
+				)
+			else appendWorkbookLines(workbook, change)
+		})
+	}
+
+	async function deleteWorkbookLinesOnline(change: WorkbookDeleteLines) {
+		const { loadWorkbookLineReferenceRewriter } =
+			await import('#universal/workbook-sheet-references.ts')
+		const rewrite = await loadWorkbookLineReferenceRewriter()
+		await saveWorkbookStructure((workbook) =>
+			deleteWorkbookLines(workbook, change, rewrite),
+		)
+	}
+
+	async function deleteWorkbookSheetOnline(sheetId: string) {
+		const { loadWorkbookSheetReferenceRewriter } =
+			await import('#universal/workbook-sheet-references.ts')
+		const rewrite = await loadWorkbookSheetReferenceRewriter()
+		await saveWorkbookStructure((workbook) =>
+			deleteWorkbookSheet(workbook, sheetId, rewrite),
+		)
+	}
+
+	async function saveWorkbookStructure(
+		edit: (workbook: WorkspaceWorkbook) => void,
+	) {
+		const current = client.getSnapshot()
+		if (current.status !== 'saved' || !current.snapshot)
+			throw new Error('Wait for the workbook to finish saving and try again.')
+		const workbook = readWorkspaceWorkbook(
+			collaborativeContent(client.doc, props.mediaType),
+		)
+		edit(workbook)
+		const writeId = crypto.randomUUID()
+		const cancelTracking = client.trackWorkbookRevision(writeId)
+		try {
+			const result = await saveFile({
+				data: {
+					orgSlug: props.orgSlug,
+					input: {
+						file_id: props.fileId,
+						write_id: writeId,
+						base_revision_id: current.snapshot.revisionId,
+						content: JSON.stringify(workbook),
+					},
+				},
+			})
+			if (!result.ok)
+				throw new Error(
+					result.code === 'revision_conflict'
+						? 'The workbook changed. Try the edit again.'
+						: result.message,
+				)
+		} catch (error) {
+			cancelTracking()
+			throw error
+		}
+	}
+
 	const refreshedVersion = useRef(props.revisionId)
 	const snapshotRevisionId = state.snapshot?.revisionId
 	const { revisionId: propsRevisionId, onVersionChange } = props
@@ -237,6 +382,42 @@ function CollaborationView({
 			client.doc.off('update', update)
 		}
 	}, [client, props.mediaType])
+	const [workbookHistory, setWorkbookHistory] = useState<{
+		manager: Y.UndoManager
+		canUndo: boolean
+		canRedo: boolean
+	}>()
+	function runWorkbookHistory(manager: Y.UndoManager, action: 'undo' | 'redo') {
+		manager[action]()
+		setWorkbookHistory({
+			manager,
+			canUndo: manager.canUndo(),
+			canRedo: manager.canRedo(),
+		})
+	}
+
+	useResourceLifetime(() => {
+		if (props.mediaType !== workspaceWorkbookMediaType) return () => {}
+		const manager = createWorkbookUndoManager(client.doc)
+		const update = () =>
+			setWorkbookHistory({
+				manager,
+				canUndo: manager.canUndo(),
+				canRedo: manager.canRedo(),
+			})
+		manager.on('stack-item-added', update)
+		manager.on('stack-item-popped', update)
+		manager.on('stack-cleared', update)
+		update()
+		return () => manager.destroy()
+	}, [client, props.mediaType])
+
+	const [tick, setTick] = useState(0)
+	useResourceLifetime(() => {
+		const timer = setInterval(() => setTick((n) => n + 1), 5_000)
+		return () => clearInterval(timer)
+	}, [])
+	void tick
 	// Re-render so presence ages stay current.
 	useNow(5_000)
 	const access = state.snapshot?.access
@@ -371,6 +552,9 @@ function CollaborationView({
 	const isVideo = viewerKind === 'video'
 	const isAudio = viewerKind === 'audio'
 	const isImage = viewerKind === 'image'
+	const isPresentation = props.mediaType === workspacePresentationMediaType
+	const isWorkbook = props.mediaType === workspaceWorkbookMediaType
+	const fillDocument = isPresentation || isWorkbook
 	const videoThreads = threads.filter(
 		(thread) =>
 			thread.anchor.kind === viewerKind &&
@@ -399,6 +583,23 @@ function CollaborationView({
 		if (!snapshot || props.mediaType === workspacePageMediaType)
 			return fileAnchor
 
+		const workbookCell = target.closest<HTMLElement>('[data-workbook-cell]')
+		if (isWorkbook && workbookCell) {
+			const {
+				workbookSheet,
+				workbookRow,
+				workbookColumn,
+				workbookCell: address,
+			} = workbookCell.dataset
+			if (workbookSheet && workbookRow && workbookColumn)
+				return {
+					kind: 'workbook-cell',
+					sheetId: workbookSheet,
+					rowId: workbookRow,
+					columnId: workbookColumn,
+					address,
+				}
+		}
 		const jsonRow = target.closest<HTMLElement>('[data-json-path]')
 		if (viewerKind === 'json' && jsonRow)
 			return { kind: 'json', pointer: jsonRow.dataset.jsonPath!, revisionId }
@@ -450,17 +651,26 @@ function CollaborationView({
 
 	function startComment(value: CommentAnchor) {
 		returnFocus.current =
-			(value.kind === 'video' && document.activeElement instanceof HTMLElement
-				? document.activeElement
-				: documentRoot.current?.querySelector<HTMLElement>(
-						'[aria-label="Page content"], [aria-label="Document text"]',
-					)) ?? null
+			value.kind === 'workbook-cell'
+				? (documentRoot.current?.querySelector<HTMLInputElement>(
+						`[data-workbook-sheet="${CSS.escape(value.sheetId)}"][data-workbook-row="${CSS.escape(value.rowId)}"][data-workbook-column="${CSS.escape(value.columnId)}"] input`,
+					) ?? null)
+				: ((value.kind === 'video' &&
+					document.activeElement instanceof HTMLElement
+						? document.activeElement
+						: documentRoot.current?.querySelector<HTMLElement>(
+								'[aria-label="Page content"], [aria-label="Document text"]',
+							)) ?? null)
 		setComposing(true)
 		setError('')
 		setAnchor(value)
 		setActive(null)
 		setOpen(true)
 	}
+	const [presentationJump, setPresentationJump] = useState<{
+		anchor: Extract<CommentAnchor, { kind: 'presentation' }>
+	}>()
+
 	function selectThread(thread: FileThread) {
 		setComposing(false)
 		void command({
@@ -484,6 +694,8 @@ function CollaborationView({
 				element.pause()
 				element.currentTime = seconds
 			}
+		} else if (thread.anchor.kind === 'presentation') {
+			if (!thread.outdated) setPresentationJump({ anchor: thread.anchor })
 		} else if (
 			thread.anchor.kind === 'block' ||
 			thread.anchor.kind === 'text'
@@ -794,13 +1006,15 @@ function CollaborationView({
 					gridTemplateColumns: open
 						? 'minmax(0,1fr) minmax(0,300px)'
 						: 'minmax(0,1fr) minmax(0,0px)',
-					gridTemplateRows: isImage ? 'minmax(0, 1fr)' : undefined,
+					gridTemplateRows:
+						isImage || fillDocument ? 'minmax(0, 1fr)' : undefined,
 					columnGap: open ? 24 : 0,
 					transition: `grid-template-columns ${commentsSlideMs}ms ease, column-gap ${commentsSlideMs}ms ease`,
 					'@media(prefers-reduced-motion:reduce)': { transition: 'none' },
 					alignItems: 'stretch',
 					minHeight: 0,
-					height: '100%',
+					height: fillDocument ? undefined : '100%',
+					flex: fillDocument ? 1 : undefined,
 					'@media(max-width:760px)': { gridTemplateColumns: 'minmax(0,1fr)' },
 				}}
 			>
@@ -838,10 +1052,11 @@ function CollaborationView({
 										: undefined,
 								marginInline: 'auto',
 								position: 'relative',
-								display: 'flex',
-								flexDirection: 'column',
-								gap: spacing.md,
-								...(isImage && { minHeight: 0 }),
+								...((isImage || fillDocument) && {
+									minHeight: 0,
+									display: 'flex',
+									flexDirection: 'column',
+								}),
 							}}
 						>
 							{props.title && <div>{props.title}</div>}
@@ -876,8 +1091,361 @@ function CollaborationView({
 											: undefined
 									}
 								/>
+							) : props.mediaType === workspacePresentationMediaType ? (
+								<WorkspacePresentationView
+									fileId={props.fileId}
+									onShare={props.onSharePresentation}
+									onComment={access?.comment ? startComment : undefined}
+									commentJump={presentationJump}
+									showNotes
+									onSlideEdit={
+										access?.write &&
+										(state.status === 'saved' || state.status === 'pending')
+											? (operation) =>
+													patchCollaborativePresentationSlide(
+														client.doc,
+														operation,
+													)
+											: undefined
+									}
+									onNoteChange={
+										access?.write &&
+										(state.status === 'saved' || state.status === 'pending')
+											? (slideId, fragment, text) =>
+													updateCollaborativePresentationNote(
+														client.doc,
+														slideId,
+														fragment,
+														text,
+													)
+											: undefined
+									}
+									orgSlug={props.orgSlug}
+									content={content}
+									name={props.name}
+									presenters={participants.filter(
+										(person) =>
+											person.sessionId !== client.sessionId &&
+											person.presentingSlideId,
+									)}
+									onPresent={
+										access?.write
+											? (slideId, fragment) =>
+													client.setPresentingSlide(slideId, fragment)
+											: undefined
+									}
+								/>
+							) : isWorkbook ? (
+								<WorkspaceWorkbookGrid
+									name={props.name}
+									filterViewId={props.workbookFilterView}
+									rangeLink={props.workbookRange}
+									sheetLink={props.workbookSheet}
+									onCopySheetToWorkbook={props.onCopyWorkbookSheet}
+									sheetCopyDestinations={props.sheetCopyDestinations}
+									onCopySheetToExistingWorkbook={
+										props.onCopySheetToExistingWorkbook
+									}
+									workbookHref={`/@${props.orgSlug}/-/files?file=${props.fileId}`}
+									fill
+									content={content}
+									history={
+										workbookHistory?.manager.doc === client.doc &&
+										access?.write &&
+										(state.status === 'saved' || state.status === 'pending')
+											? {
+													canUndo: workbookHistory.canUndo,
+													canRedo: workbookHistory.canRedo,
+													undo: () =>
+														runWorkbookHistory(workbookHistory.manager, 'undo'),
+													redo: () =>
+														runWorkbookHistory(workbookHistory.manager, 'redo'),
+												}
+											: undefined
+									}
+									onAddSheets={
+										access?.write &&
+										(state.status === 'saved' || state.status === 'pending')
+											? (sheets, namedRanges, afterSheetId) =>
+													addCollaborativeWorkbookSheets(
+														client.doc,
+														sheets,
+														namedRanges,
+														afterSheetId,
+													)
+											: undefined
+									}
+									onDeleteSheet={
+										access?.write && state.status === 'saved'
+											? deleteWorkbookSheetOnline
+											: undefined
+									}
+									onRenameSheet={
+										access?.write &&
+										(state.status === 'saved' || state.status === 'pending')
+											? (sheetId, name) =>
+													renameCollaborativeWorkbookSheet(
+														client.doc,
+														sheetId,
+														name,
+													)
+											: undefined
+									}
+									onMoveSheet={
+										access?.write &&
+										(state.status === 'saved' || state.status === 'pending')
+											? (move) =>
+													moveCollaborativeWorkbookSheet(client.doc, move)
+											: undefined
+									}
+									onSheetTabColor={
+										access?.write &&
+										(state.status === 'saved' || state.status === 'pending')
+											? (sheetId, color) =>
+													setCollaborativeWorkbookSheetTabColor(
+														client.doc,
+														sheetId,
+														color,
+													)
+											: undefined
+									}
+									onSheetVisibility={
+										access?.write &&
+										(state.status === 'saved' || state.status === 'pending')
+											? (sheetId, hidden) =>
+													setCollaborativeWorkbookSheetHidden(
+														client.doc,
+														sheetId,
+														hidden,
+													)
+											: undefined
+									}
+									onGridlinesChange={
+										access?.write &&
+										(state.status === 'saved' || state.status === 'pending')
+											? (sheetId, visible) =>
+													setCollaborativeWorkbookGridlines(
+														client.doc,
+														sheetId,
+														visible,
+													)
+											: undefined
+									}
+									onLineVisibility={
+										access?.write &&
+										(state.status === 'saved' || state.status === 'pending')
+											? (change) =>
+													setCollaborativeWorkbookLineVisibility(
+														client.doc,
+														change,
+													)
+											: undefined
+									}
+									onLineGroup={
+										access?.write &&
+										(state.status === 'saved' || state.status === 'pending')
+											? (change) =>
+													setCollaborativeWorkbookLineGroup(client.doc, change)
+											: undefined
+									}
+									onMergesChange={
+										access?.write &&
+										(state.status === 'saved' || state.status === 'pending')
+											? (change) =>
+													setCollaborativeWorkbookMerges(client.doc, change)
+											: undefined
+									}
+									onColumnResize={
+										access?.write &&
+										(state.status === 'saved' || state.status === 'pending')
+											? (change) =>
+													resizeCollaborativeWorkbookColumn(client.doc, change)
+											: undefined
+									}
+									onRowResize={
+										access?.write &&
+										(state.status === 'saved' || state.status === 'pending')
+											? (change) =>
+													resizeCollaborativeWorkbookRow(client.doc, change)
+											: undefined
+									}
+									onDeleteLines={
+										access?.write && state.status === 'saved'
+											? deleteWorkbookLinesOnline
+											: undefined
+									}
+									onInsertLines={
+										access?.write && state.status === 'saved'
+											? insertWorkbookLinesOnline
+											: undefined
+									}
+									onAppendLine={
+										access?.write &&
+										(state.status === 'saved' || state.status === 'pending')
+											? (sheetId, axis, count) =>
+													appendCollaborativeWorkbookLine(
+														client.doc,
+														sheetId,
+														axis,
+														count,
+													)
+											: undefined
+									}
+									onNameRange={
+										access?.write &&
+										(state.status === 'saved' || state.status === 'pending')
+											? (range) =>
+													addCollaborativeWorkbookNamedRange(client.doc, range)
+											: undefined
+									}
+									onChangeNamedRange={
+										access?.write &&
+										(state.status === 'saved' || state.status === 'pending')
+											? (name, range) =>
+													changeCollaborativeWorkbookNamedRange(
+														client.doc,
+														name,
+														range,
+													)
+											: undefined
+									}
+									onPasteDropdowns={
+										access?.write &&
+										(state.status === 'saved' || state.status === 'pending')
+											? (sheetId, rules) =>
+													pasteCollaborativeWorkbookDropdowns(
+														client.doc,
+														sheetId,
+														rules,
+													)
+											: undefined
+									}
+									onDropdownChange={
+										access?.write &&
+										(state.status === 'saved' || state.status === 'pending')
+											? (sheetId, id, rule) =>
+													setWorkbookDropdown(client.doc, sheetId, id, rule)
+											: undefined
+									}
+									onPasteConditionalFormats={
+										access?.write &&
+										(state.status === 'saved' || state.status === 'pending')
+											? (sheetId, rules) =>
+													pasteCollaborativeWorkbookConditionalFormats(
+														client.doc,
+														sheetId,
+														rules,
+													)
+											: undefined
+									}
+									onConditionalFormat={
+										access?.write &&
+										(state.status === 'saved' || state.status === 'pending')
+											? (sheetId, id, rule, placement) =>
+													setWorkbookConditionalFormat(
+														client.doc,
+														sheetId,
+														id,
+														rule,
+														placement,
+													)
+											: undefined
+									}
+									onPivotChange={
+										access?.write &&
+										(state.status === 'saved' || state.status === 'pending')
+											? (sheetId, id, pivot) =>
+													setCollaborativeWorkbookPivot(
+														client.doc,
+														sheetId,
+														id,
+														pivot,
+													)
+											: undefined
+									}
+									onFilterViewChange={
+										access?.write &&
+										(state.status === 'saved' || state.status === 'pending')
+											? (sheetId, id, view) =>
+													setCollaborativeWorkbookFilterView(
+														client.doc,
+														sheetId,
+														id,
+														view,
+													)
+											: undefined
+									}
+									onChartChange={
+										access?.write &&
+										(state.status === 'saved' || state.status === 'pending')
+											? (sheetId, chartId, chart) =>
+													setCollaborativeWorkbookChart(
+														client.doc,
+														sheetId,
+														chartId,
+														chart,
+													)
+											: undefined
+									}
+									onFreeze={
+										access?.write &&
+										(state.status === 'saved' || state.status === 'pending')
+											? (sheetId, axis, count) =>
+													setCollaborativeWorkbookFreeze(
+														client.doc,
+														sheetId,
+														axis,
+														count,
+													)
+											: undefined
+									}
+									onCellBatchesChange={
+										access?.write &&
+										(state.status === 'saved' || state.status === 'pending')
+											? (batches) =>
+													updateCollaborativeWorkbookCellBatches(
+														client.doc,
+														batches,
+													)
+											: undefined
+									}
+									onMoveRange={
+										access?.write &&
+										(state.status === 'saved' || state.status === 'pending')
+											? (data) =>
+													moveCollaborativeWorkbookRange(client.doc, data)
+											: undefined
+									}
+									onPasteRange={
+										access?.write &&
+										(state.status === 'saved' || state.status === 'pending')
+											? (data) =>
+													pasteCollaborativeWorkbookCells(client.doc, data)
+											: undefined
+									}
+									onImportData={
+										access?.write &&
+										(state.status === 'saved' || state.status === 'pending')
+											? (data) =>
+													importCollaborativeWorkbookData(client.doc, data)
+											: undefined
+									}
+									onCellsChange={
+										access?.write &&
+										(state.status === 'saved' || state.status === 'pending')
+											? (sheetId, cells) =>
+													updateCollaborativeWorkbookCells(
+														client.doc,
+														sheetId,
+														cells,
+													)
+											: undefined
+									}
+								/>
 							) : props.mediaType === workspacePageMediaType ? (
 								<WorkspacePageEditor
+									pageId={props.fileId}
+									orgSlug={props.orgSlug}
 									key={state.ready ? 'live' : 'preview'}
 									content={displayedContent}
 									collaboration={state.ready ? client : undefined}
@@ -886,13 +1454,36 @@ function CollaborationView({
 									draftAnchor={composing ? anchor : undefined}
 									onSelectThread={selectThread}
 									onChange={
+										state.ready &&
 										access?.write &&
 										!['forbidden', 'error'].includes(state.status)
 											? setContent
 											: undefined
 									}
 									files={props.files}
+									linkFiles={props.linkFiles}
 									renderFile={props.renderFile}
+									onSuggest={
+										access?.comment
+											? async (target, replacement) => {
+													const threadId = crypto.randomUUID()
+													await client.comment({
+														kind: 'suggest',
+														operationId: crypto.randomUUID(),
+														threadId,
+														commentId: crypto.randomUUID(),
+														target,
+														replacement,
+														body: '',
+													})
+													setError('')
+													setAnchor(target)
+													setActive(threadId)
+													setComposing(false)
+													setOpen(true)
+												}
+											: undefined
+									}
 									loadLinkTitle={props.loadLinkTitle}
 									onComment={access?.comment ? startComment : undefined}
 								/>
@@ -916,7 +1507,7 @@ function CollaborationView({
 								))
 							)}
 							{props.mediaType === workspacePageMediaType && props.pageChildren}
-							{access?.comment && !isVideo && (
+							{access?.comment && !isVideo && !fillDocument && (
 								<Button
 									variant="ghost"
 									size="xs"
@@ -962,6 +1553,8 @@ function CollaborationView({
 								...comments.map((comment) => comment.author),
 							]}
 							canComment={!!access?.comment}
+							canDecideSuggestions={!!access?.write}
+							showSuggestionFilter={props.mediaType === workspacePageMediaType}
 							manage={!!access?.manage}
 							notifications={state.snapshot?.notifications ?? []}
 							activeId={active}

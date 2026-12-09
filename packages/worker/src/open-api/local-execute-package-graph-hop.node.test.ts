@@ -30,8 +30,11 @@ vi.mock(
 	() => ({
 		serveLocalExecutePackageGraph: async () => ({
 			entryPackageIds: ['package_1'],
-			modules: [],
-			packageBindings: { package_1: 'binding_1' },
+			packageIds: ['package_1'],
+			response: Response.json({
+				modules: [],
+				packageBindings: { package_1: 'binding_1' },
+			}),
 			firstBundleMissingDependencyIds: mocks.firstBundleMissingDependencyIds,
 		}),
 	}),
@@ -63,12 +66,14 @@ function setup() {
 		first,
 		second,
 		get,
-		call: () =>
-			invokeApiOperation({
+		call: async () => {
+			const response = (await invokeApiOperation({
 				ctx,
 				operationId: 'localExecutePackageGraph',
 				params: { code: 'export default () => 1' },
-			}),
+			})) as Response
+			return await response.json()
+		},
 	}
 }
 

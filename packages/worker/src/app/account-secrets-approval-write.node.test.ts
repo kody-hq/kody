@@ -36,6 +36,7 @@ import {
 	findApprovalSecretOwnerOrgs,
 	findApprovalSecretsInOtherOrgs,
 } from '#app/secret-approval-other-orgs.ts'
+import { readAccountSecretValue } from '#app/account-secrets-data.ts'
 
 const now = '2026-10-30T00:00:00.000Z'
 const packageId = 'pkg-approval'
@@ -208,6 +209,12 @@ async function setup() {
 			user: { request: as.request, mcpUser: as.user } as never,
 			names,
 		})
+	const reveal = (as: typeof owner, secretId: string) =>
+		readAccountSecretValue({
+			env,
+			user: { request: as.request, mcpUser: as.user } as never,
+			secretId,
+		})
 	const dropMembership = async () =>
 		await db
 			.prepare(
@@ -227,6 +234,7 @@ async function setup() {
 		entry,
 		approve,
 		website,
+		reveal,
 	}
 }
 
@@ -507,4 +515,12 @@ test('a link without an org finds every org that holds the secret, the current o
 		{ slug: 'owneruser', displayName: null, names: ['orgApiKey'] },
 	])
 	expect(await t.ownerOrgs(t.memberAtHome(), ['missingKey'])).toEqual([])
+})
+
+test('a member who can see an org credential cannot reveal its value', async () => {
+	const t = await setup()
+	const id = await t.set('orgApiKey')
+	await t.grantMember(id, ['secret:use', 'secret:write', 'secret:delete'])
+	expect(await t.reveal(t.member(), 'user::::orgApiKey')).toBeNull()
+	expect(await t.reveal(t.owner, 'user::::orgApiKey')).toBe('orgApiKey-value')
 })

@@ -20,8 +20,29 @@ const collaborationActorSchema = z.object({
 	runId: z.string().nullable(),
 })
 export type CollaborationActor = z.infer<typeof collaborationActorSchema>
+const textAnchorSchema = z.object({
+	kind: z.literal('text'),
+	blockId: fileIdSchema.optional(),
+	start: z.string().max(2000),
+	end: z.string().max(2000),
+	quote: z.string().min(1).max(2000),
+	revisionId: fileIdSchema,
+})
+export const pageSuggestionAnchorSchema = textAnchorSchema.extend({
+	blockId: fileIdSchema,
+})
+export type PageSuggestionAnchor = z.infer<typeof pageSuggestionAnchorSchema>
+
 const commentAnchorSchema = z.discriminatedUnion('kind', [
 	z.object({ kind: z.literal('file') }),
+	z.object({
+		kind: z.literal('presentation'),
+		slideId: fileIdSchema,
+		revealId: z
+			.union([fileIdSchema, z.string().regex(/^(?:[0-9]|[1-9][0-9])$/)])
+			.optional(),
+		title: z.string().max(200).optional(),
+	}),
 	z.object({
 		kind: z.literal('video'),
 		timeMs: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
@@ -52,18 +73,22 @@ const commentAnchorSchema = z.discriminatedUnion('kind', [
 		revisionId: fileIdSchema,
 	}),
 	z.object({
+		kind: z.literal('workbook-cell'),
+		sheetId: fileIdSchema,
+		rowId: fileIdSchema,
+		columnId: fileIdSchema,
+		address: z
+			.string()
+			.max(20)
+			.regex(/^[A-Z]+[1-9]\d*$/)
+			.optional(),
+	}),
+	z.object({
 		kind: z.literal('block'),
 		blockId: fileIdSchema,
 		quote: z.string().max(2000).optional(),
 	}),
-	z.object({
-		kind: z.literal('text'),
-		blockId: fileIdSchema.optional(),
-		start: z.string().max(2000),
-		end: z.string().max(2000),
-		quote: z.string().min(1).max(2000),
-		revisionId: fileIdSchema,
-	}),
+	textAnchorSchema,
 ])
 export type CommentAnchor = z.infer<typeof commentAnchorSchema>
 export const threadSchema = z.object({
@@ -78,6 +103,12 @@ export const threadSchema = z.object({
 	resolvedBy: collaborationActorSchema.nullable(),
 	version: z.number().int().nonnegative(),
 	outdated: z.boolean(),
+	suggestion: z
+		.object({
+			replacement: z.string().max(collaborationLimits.commentBytes),
+			status: z.enum(['pending', 'accepted', 'rejected']),
+		})
+		.optional(),
 })
 export const commentSchema = z.object({
 	id: fileIdSchema,
@@ -97,6 +128,30 @@ export const commentCommandSchema = z.discriminatedUnion('kind', [
 		commentId: fileIdSchema,
 		anchor: commentAnchorSchema,
 		body: z.string().trim().min(1).max(collaborationLimits.commentBytes),
+	}),
+	z.object({
+		kind: z.literal('suggest'),
+		operationId: fileIdSchema,
+		threadId: fileIdSchema,
+		commentId: fileIdSchema,
+		target: z.union([
+			pageSuggestionAnchorSchema,
+			z.object({
+				blockId: fileIdSchema,
+				from: z.int().nonnegative(),
+				to: z.int().nonnegative(),
+				revisionId: fileIdSchema,
+			}),
+		]),
+		replacement: z.string().max(collaborationLimits.commentBytes),
+		body: z.string().trim().max(collaborationLimits.commentBytes).default(''),
+	}),
+	z.object({
+		kind: z.literal('decide-suggestion'),
+		operationId: fileIdSchema,
+		threadId: fileIdSchema,
+		expectedVersion: z.int().nonnegative(),
+		accept: z.boolean(),
 	}),
 	z.object({
 		kind: z.literal('reply'),
@@ -139,6 +194,8 @@ const presenceSchema = z.object({
 	sessionId: fileIdSchema,
 	actor: collaborationActorSchema,
 	lastSeen: z.number(),
+	presentingSlideId: fileIdSchema.optional(),
+	presentingFragment: z.number().int().min(0).max(99).optional(),
 	state: z.enum(['viewing', 'editing', 'idle', 'working']),
 	blockId: fileIdSchema.optional(),
 	selection: z
@@ -165,7 +222,11 @@ export const fileAgentPresenceSchema = presenceSchema.pick({
 export const roomClientMessageSchema = z.discriminatedUnion('type', [
 	z.object({ type: z.literal('sync'), stateVector: z.string().max(500_000) }),
 	fileLiveUpdateSchema.extend({ type: z.literal('update') }),
-	fileAgentPresenceSchema.extend({ type: z.literal('presence') }),
+	fileAgentPresenceSchema.extend({
+		type: z.literal('presence'),
+		presentingSlideId: fileIdSchema.optional(),
+		presentingFragment: z.number().int().min(0).max(99).optional(),
+	}),
 	z.object({ type: z.literal('comment'), command: commentCommandSchema }),
 ])
 export type RoomClientMessage = z.infer<typeof roomClientMessageSchema>

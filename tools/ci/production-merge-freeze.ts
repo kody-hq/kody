@@ -40,7 +40,7 @@ if (isExecutedDirectly(import.meta.url)) {
 	if (operation === 'check') {
 		if (isFrozen())
 			throw new Error(
-				'Production merges are frozen. See docs/contributing/merge-queue.md.',
+				'Production merges are frozen. See docs/contributing/rollback.md#production-freeze.',
 			)
 	} else if (
 		operation === 'set' &&

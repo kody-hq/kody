@@ -49,6 +49,7 @@ export async function readFirstArtifactFileAtCommit(input: {
 }): Promise<{ path: string; bytes: Uint8Array } | null> {
 	const repo = await resolveExistingArtifactSourceRepo(input.env, input.repoId)
 	if (!repo) {
+		// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the id comes from a stored row, not from the caller
 		throw new Error(`Artifact repo "${input.repoId}" was not found.`)
 	}
 	const info = await withDeadline(

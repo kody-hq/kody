@@ -121,6 +121,24 @@ test('unlocked approve-publish SSR offers Publish HEAD', async () => {
 	expect(html).toContain('data-testid="approve-package-publish"')
 })
 
+test('an unpublished commit pin is labeled as a pinned commit, not HEAD', async () => {
+	const html = await renderToString(
+		jsx(AccountPackageApprovePublishRoute, {
+			payload: {
+				...loaderData,
+				pendingIsDefaultHead: false,
+				package: { ...loaderData.package, lockedAt: null },
+			},
+			username: 'kodykoala',
+			kodyId: 'gmail-drafts',
+		}),
+		approvePublishHref,
+	)
+	expect(html).toContain('Publish pinned commit')
+	expect(html).toContain('Pinned commit to publish')
+	expect(html).not.toContain('Publish HEAD')
+})
+
 test('approve-publish with nothing pending uses a plain up-to-date title', async () => {
 	const html = await renderToString(
 		jsx(AccountPackageApprovePublishRoute, {

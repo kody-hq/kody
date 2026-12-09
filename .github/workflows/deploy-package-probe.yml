@@ -23,9 +23,14 @@ jobs:
         id: window
         env:
           MEASUREMENT_START: ${{ vars.DEPLOY_PROBE_MEASUREMENT_START }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
           if [[ -z "$MEASUREMENT_START" ]]; then
+            if [[ "$EVENT_NAME" == "schedule" ]]; then
+              echo "::notice::Skipping scheduled deploy package probe measurement: production variable DEPLOY_PROBE_MEASUREMENT_START is not configured."
+              exit 0
+            fi
             echo "::error::Missing production variable: DEPLOY_PROBE_MEASUREMENT_START."
             exit 1
           fi

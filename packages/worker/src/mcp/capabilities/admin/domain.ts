@@ -23,7 +23,10 @@ import { adminOrgSeatQuantityReportCapability } from './admin-org-seat-quantity-
 import { adminClientVersionReportCapability } from './admin-client-version-report.ts'
 import { adminRecapRollupReportCapability } from './admin-recap-rollup-report.ts'
 import { adminOrgResourceTransferCapability } from './admin-org-resource-transfer.ts'
-import { adminPackageTransferCapability } from './admin-package-transfer.ts'
+import {
+	adminPackageTransferCapability,
+	adminPackageTransferDryRunJobCapability,
+} from './admin-package-transfer.ts'
 import { adminPackageCopyCapability } from './admin-package-copy.ts'
 import { adminCredentialTransferCapability } from './admin-credential-transfer.ts'
 import { adminCredentialNeedsBackfillIdentifyCapability } from './admin-credential-needs-backfill-identify.ts'
@@ -50,6 +53,10 @@ import { adminIncidentAudienceResolveCapability } from './admin-incident-audienc
 import { adminIncidentEmailSendCapability } from './admin-incident-email-send.ts'
 import { adminRepoPushQueueCostCapability } from './admin-repo-push-queue-cost.ts'
 import { adminPackageAppHostMigrationOwnerNoticeCapability } from './admin-package-app-host-migration-owner-notice.ts'
+import {
+	adminCodemodStaleRunListCapability,
+	adminCodemodStaleRunRecoverCapability,
+} from './admin-codemod-stale-run.ts'
 import { adminPackageCodemodApplyCapability } from './admin-package-codemod-apply.ts'
 import { adminPackageCodemodDryRunCapability } from './admin-package-codemod-dry-run.ts'
 import { adminPackageCodemodKodyCommitReportCapability } from './admin-package-codemod-kody-commit-report.ts'
@@ -130,7 +137,10 @@ import { adminPublishedImportableArtifactBackfillCapability } from './admin-publ
 import { adminPublishedSourceSnapshotBackfillCapability } from './admin-published-source-snapshot-backfill.ts'
 import { adminPublishedCommitRefRepairCapability } from './admin-published-commit-ref-repair.ts'
 import { adminProtectedMainMigrateCapability } from './admin-protected-main-migrate.ts'
-import { adminPublishFinalizeResumeCapability } from './admin-publish-finalize-resume.ts'
+import {
+	adminAdoptPackageFinalizationCapability,
+	adminPublishFinalizeResumeCapability,
+} from './admin-publish-finalize-resume.ts'
 import { adminCredentialInventoryScanCapability } from './admin-credential-inventory-scan.ts'
 import { adminLegacyCredentialUsageCapability } from './admin-legacy-credential-usage.ts'
 import { adminCredentialPathSegmentImpactCapability } from './admin-credential-path-segment-impact.ts'
@@ -264,12 +274,15 @@ export const adminDomain = defineDomain({
 		adminPackageCodemodDryRunCapability,
 		adminPackageCodemodApplyCapability,
 		adminPackageCodemodRevertCapability,
+		adminCodemodStaleRunListCapability,
+		adminCodemodStaleRunRecoverCapability,
 		adminPackageCodemodKodyCommitReportCapability,
 		adminPackageHistoryRepairCapability,
 		adminPackageCodemodOwnerNoticeCapability,
 		adminPackageAppHostMigrationOwnerNoticeCapability,
 		adminPublishedImportableArtifactBackfillCapability,
 		adminPublishFinalizeResumeCapability,
+		adminAdoptPackageFinalizationCapability,
 		adminPreBindingArtifactRebuildCapability,
 		adminListedPackageFetchBindingScanCapability,
 		adminCredentialAttributionLogReportCapability,
@@ -368,6 +381,7 @@ export const adminDomain = defineDomain({
 		adminOrphanPackageStorageCleanupCapability,
 		adminOrgResourceTransferCapability,
 		adminPackageTransferCapability,
+		adminPackageTransferDryRunJobCapability,
 		adminPackageCopyCapability,
 		adminCredentialTransferCapability,
 		adminStaleCredentialMappingsCleanupCapability,

@@ -82,6 +82,7 @@ export function parseSessionCategoryMergedQueueMessage(
 export async function deliverSessionCategoryMerged(input: {
 	env: DeliveryEnv
 	event: SessionCategoryMergedEvent
+	deferInProgressInvocations?: boolean
 	waitUntil?: (promise: Promise<unknown>) => void
 }) {
 	return await dispatchAdminPackageSubscriptionEvent({
@@ -95,6 +96,7 @@ export async function deliverSessionCategoryMerged(input: {
 		actorTokenId: sessionCategoryMergedActorTokenId,
 		retryDiscoveryFailures: true,
 		retryInvocationInfrastructureFailures: true,
+		deferInProgressInvocations: input.deferInProgressInvocations,
 		waitUntil: input.waitUntil,
 	})
 }

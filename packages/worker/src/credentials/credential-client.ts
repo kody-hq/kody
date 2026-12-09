@@ -135,6 +135,11 @@ export type CredentialClientErrorBody = {
 	approvalUrl?: string
 	/** Seconds until a login's exchange may run again after it failed. */
 	retryAfterSeconds?: number
+	/**
+	 * Set when the profile this runs as was not granted the credential (ADR
+	 * 0092, 0104), so who it acts for can fix it with a grant or approval.
+	 */
+	profileDenied?: true
 }
 
 export class CredentialClientError extends McpCallerError {
@@ -221,7 +226,13 @@ export function toCredentialClientError(
 		return refusal('invalid_request', error.message)
 	}
 	if (error instanceof AuthorizationError) {
-		return refusal('credential_denied', error.message)
+		return refusal(
+			'credential_denied',
+			error.message,
+			error.code === 'profile_grant' || error.code === 'profile_inactive'
+				? { profileDenied: true }
+				: {},
+		)
 	}
 	return null
 }
@@ -857,6 +868,76 @@ async function resolveKey(
 	return withPackageAppIssue([...picked.values()])
 }
 
+/**
+ * `resolveKey` over what the request can use. Through a profile (ADR 0092),
+ * a credential the profile was not granted is left out of that, which would
+ * read as unbound; when the person it acts for could fill the need, the
+ * refusal says the profile's access lacks it instead. An app's profile
+ * (ADR 0104) gets its owner's fix: approve the app's access.
+ */
+async function resolveKeyThroughProfile(
+	ctx: CredentialClientContext,
+	key: string,
+	mode: 'one' | 'many',
+) {
+	const request = requireActorRequest(ctx)
+	const usable = liveUsableCredentials(
+		await listUsableCredentials({
+			env: ctx.env,
+			request,
+			packageId: ctx.packageId,
+		}),
+	)
+	try {
+		return await resolveKey(ctx, key, usable, mode)
+	} catch (error) {
+		if (
+			!request.credential.profileId ||
+			!(error instanceof CredentialClientError) ||
+			(error.body.code !== 'credential_unbound' &&
+				error.body.code !== 'credential_not_found')
+		) {
+			throw error
+		}
+		const person: RequestContext = {
+			...request,
+			credential: {
+				...request.credential,
+				profileId: null,
+				profileChain: null,
+				profileOrgId: null,
+			},
+		}
+		const personUsable = liveUsableCredentials(
+			await listUsableCredentials({
+				env: ctx.env,
+				request: person,
+				packageId: ctx.packageId,
+			}),
+		)
+		const withheld = personUsable.some(
+			(credential) => !usable.some((held) => held.id === credential.id),
+		)
+		if (!withheld) throw error
+		// Only to learn whether the person could fill it; nothing is issued.
+		const asPerson = await resolveKey(ctx, key, personUsable, mode).then(
+			() => ({ ok: true }) as const,
+			(failure: unknown) => ({ ok: false, failure }) as const,
+		)
+		if (!asPerson.ok) throw error
+		const app =
+			ctx.packageAppAuthority?.issue &&
+			'runsAs' in ctx.packageAppAuthority.issue
+		throw refusal(
+			'credential_denied',
+			app
+				? `Credential need "${key}" resolves to a credential this app's access does not include. The app acts for its publisher through its own profile, and an owner approves the access it asks for on the package approval page. Until an owner approves it, or after an owner denies it, this call fails.`
+				: `Credential need "${key}" resolves to a credential the profile this runs as was not granted. The person it acts for can grant it under Agent profiles (/account/profiles).`,
+			{ profileDenied: true },
+		)
+	}
+}
+
 async function issueClient(
 	ctx: CredentialClientContext,
 	key: string | null,
@@ -959,14 +1040,7 @@ export async function openCredentialClient(
 			})
 		}
 	}
-	const usable = liveUsableCredentials(
-		await listUsableCredentials({
-			env: ctx.env,
-			request: requireActorRequest(ctx),
-			packageId: ctx.packageId,
-		}),
-	)
-	const picked = await resolveKey(ctx, key, usable, 'one')
+	const picked = await resolveKeyThroughProfile(ctx, key, 'one')
 	return await issueClient(
 		ctx,
 		key,
@@ -986,14 +1060,7 @@ export async function openCredentialClients(
 	input: { key?: unknown },
 ): Promise<Array<OpenedCredentialClient>> {
 	const key = readText(input.key, 'A credential key')
-	const usable = liveUsableCredentials(
-		await listUsableCredentials({
-			env: ctx.env,
-			request: requireActorRequest(ctx),
-			packageId: ctx.packageId,
-		}),
-	)
-	const picked = await resolveKey(ctx, key, usable, 'many')
+	const picked = await resolveKeyThroughProfile(ctx, key, 'many')
 	return await Promise.all(
 		picked.map((one) =>
 			issueClient(

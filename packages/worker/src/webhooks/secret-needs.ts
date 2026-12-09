@@ -24,6 +24,7 @@ export class WebhookSecretNeedUnmappedError extends McpCallerError {
 	}
 }
 
+/** An endpoint mapping takes precedence even when it explicitly selects no Key. */
 export function selectWebhookSecretNeedMapping(
 	rows: ReadonlyArray<CredentialMappingRow>,
 	key: string,
@@ -79,6 +80,7 @@ type SecretLookup = {
 	key: string
 }
 
+/** Resolve only the selected credential ID; the need key is not a name fallback. */
 export async function resolveWebhookSecretNeed(
 	input: SecretLookup & { actor?: RequestContext },
 ) {

@@ -1,4 +1,18 @@
 /** @jsxImportSource @emotion/react */
+import { toast } from '#client/toast.ts'
+import { PageBacklinks } from './workspace-page-backlinks.tsx'
+import { WorkspacePageTemplateDialog } from './workspace-page-template-dialog.tsx'
+import { WorkspacePresentationView } from './workspace-presentation-view.tsx'
+import { SyncedPageBlock } from './synced-page-block.tsx'
+import { useFileRevisionObserver } from './file-revision-observer.ts'
+import { WorkspaceWorkbookGrid } from './workspace-workbook-grid.tsx'
+import { presentationSlideFromLayout } from '#universal/presentation-slide-layouts.ts'
+import { workspacePresentationMediaType } from '#universal/workspace-presentation.ts'
+import {
+	createWorkspaceWorkbook,
+	type WorkspaceWorkbook,
+	workspaceWorkbookMediaType,
+} from '#universal/workspace-workbook.ts'
 import { appHotkeys } from '../commands/hotkeys.ts'
 import { ShortcutContext } from '../commands/shortcut-context.tsx'
 import { Button } from '../components/button.tsx'
@@ -25,8 +39,11 @@ import {
 	WorkspaceEmptyPreview,
 } from './workspace-empty-folder.tsx'
 import { WorkspaceHeader } from './workspace-header.tsx'
+import {
+	WorkspaceBreadcrumbs,
+	workspaceFileAncestors,
+} from './workspace-breadcrumbs.tsx'
 import { WorkspaceStorageControls } from './workspace-storage-controls.tsx'
-import { WorkspaceBreadcrumbs } from './workspace-breadcrumbs.tsx'
 import { WorkspaceGallery } from './workspace-gallery.tsx'
 import {
 	WorkspaceFileBrowser,
@@ -46,6 +63,7 @@ import {
 } from '../components/workspace-create-menu.tsx'
 import { useWorkspaceUploads } from '../components/workspace-uploads.tsx'
 import { WorkspaceExplorerLayout } from '../components/workspace-explorer-layout.tsx'
+import { useHydrated } from '../components/use-hydrated.ts'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { detectFileMediaType, fileViewerKind } from '#universal/file-viewers.ts'
 import {
@@ -53,6 +71,7 @@ import {
 	Suspense,
 	useCallback,
 	useEffectEvent,
+	useMemo,
 	useRef,
 	useState,
 	type ReactNode,
@@ -70,6 +89,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
 	loadFilesPage,
 	saveFile,
+	importWorkspacePowerPoint,
+	appendWorkbookSheet,
 	manageWorkspaceFile,
 	readFileRevision,
 	readFileHistory,
@@ -89,8 +110,11 @@ import { getSquircleCss } from '#universal/styles/style-primitives.ts'
 import {
 	workspaceDirectoryMediaType,
 	isWorkspaceContainer,
+	pageFileLink,
+	type PageFileReference,
 	workspacePageMediaType,
 	workspacePageMarkdown,
+	workspacePagePrintDocument,
 	writeWorkspacePage,
 	readWorkspacePage,
 } from '#universal/workspace-page.ts'
@@ -99,6 +123,11 @@ import {
 	type ContextAction,
 } from '../components/context-menu-surface.tsx'
 import { FileActionDialog } from './file-action-dialog.tsx'
+const PagePrintDialog = lazy(() =>
+	import('./page-print-dialog.tsx').then(({ PagePrintDialog }) => ({
+		default: PagePrintDialog,
+	})),
+)
 const FileStorageSettings = lazy(() => import('./file-storage-settings.tsx'))
 const FilePermissionsPanel = lazy(() => import('./file-permissions-panel.tsx'))
 import { HtmlPreview } from './file-viewers/html-file-viewer.tsx'
@@ -231,7 +260,7 @@ const sourceCss = {
 export function FilesPage({
 	data,
 	initialCreating = false,
-	initialPage = false,
+	initialPage,
 	initialDirectory = false,
 	showTrash = false,
 	showPackages = false,
@@ -243,14 +272,20 @@ export function FilesPage({
 	onToggleBranch,
 	embedded = false,
 	finderActive,
+	workbookFilterView,
+	workbookRange,
+	workbookSheet,
 	onFinderSelectionChange,
 }: {
 	data: PageData
 	embedded?: boolean
 	finderActive?: string
+	workbookFilterView?: string
+	workbookRange?: string
+	workbookSheet?: string
 	onFinderSelectionChange?: (id: string | undefined) => void
 	initialCreating?: boolean
-	initialPage?: boolean
+	initialPage?: { fileId: string; blockId: string }
 	initialDirectory?: boolean
 	showTrash?: boolean
 	showPackages?: boolean
@@ -334,6 +369,7 @@ export function FilesPage({
 	)
 	const binary = selected?.file.encoding === 'base64'
 	const router = useRouter()
+	const hydrated = useHydrated()
 	const [name, setName] = useState(
 		initialPage || initialDirectory ? '' : 'Untitled.md',
 	)
@@ -350,7 +386,7 @@ export function FilesPage({
 			selected?.file.content ??
 			(initialPage
 				? writeWorkspacePage([
-						{ id: crypto.randomUUID(), kind: 'paragraph', text: '' },
+						{ id: initialPage.blockId, kind: 'paragraph', text: '' },
 					])
 				: ''),
 	)
@@ -359,7 +395,9 @@ export function FilesPage({
 	const [base, setBase] = useState(
 		selected?.file.headVersion ?? selected?.file.revisionId ?? null,
 	)
-	const [fileId] = useState(() => selected?.file.id ?? crypto.randomUUID())
+	const [fileId] = useState(
+		() => selected?.file.id ?? initialPage?.fileId ?? crypto.randomUUID(),
+	)
 	const [pendingWrite, setPendingWrite] = useState<{
 		id: string
 		content: string
@@ -371,6 +409,7 @@ export function FilesPage({
 	const uploadInput = useRef<HTMLInputElement>(null)
 	const replacementInput = useRef<HTMLInputElement>(null)
 	const [message, setMessage] = useState('')
+	const [printSource, setPrintSource] = useState<string>()
 	const [preview, setPreview] = useState(
 		fileViewerKind(
 			selected?.file.name ?? '',
@@ -402,6 +441,12 @@ export function FilesPage({
 	const explorerRows = treeRows(data.files, search.trim(), collapsed)
 	const explorerSearch = useRef<HTMLInputElement>(null)
 	const [actionsOpen, setActionsOpen] = useState(false)
+	const [templateDestination, setTemplateDestination] = useState<{
+		parentId?: string
+	}>()
+	const hasPageTemplates = data.files.some(
+		(file) => file.mediaType === workspacePageMediaType && !file.trashedAt,
+	)
 	const [contextAction, setContextAction] = useState<{
 		item: PageData['files'][number]
 		action: 'rename' | 'move' | 'trash' | 'details'
@@ -471,6 +516,117 @@ export function FilesPage({
 		})
 		await router.invalidate()
 	}
+	async function createOfficeFile(
+		kind: 'workbook' | 'presentation',
+		destination?: string,
+		copy?: { name: string; content: WorkspaceWorkbook },
+	) {
+		if (
+			savingLock.current ||
+			busy ||
+			dirty ||
+			!data.writes_enabled ||
+			!canCreateIn(destination)
+		)
+			return false
+		savingLock.current = true
+		setBusy(true)
+		setMessage('')
+		try {
+			const id = crypto.randomUUID()
+			const result = await saveFile({
+				data: {
+					orgSlug: data.orgSlug,
+					input: {
+						file_id: id,
+						write_id: crypto.randomUUID(),
+						name:
+							kind === 'workbook'
+								? (copy?.name ?? 'Untitled workbook')
+								: 'Untitled presentation',
+						media_type:
+							kind === 'workbook'
+								? workspaceWorkbookMediaType
+								: workspacePresentationMediaType,
+						parent_id: destination,
+						content: JSON.stringify(
+							kind === 'workbook'
+								? (copy?.content ?? createWorkspaceWorkbook())
+								: {
+										version: 1,
+										slides: [
+											{
+												...presentationSlideFromLayout({
+													layout: 'title',
+													title: 'Untitled presentation',
+												}),
+												title: 'Title slide',
+											},
+										],
+									},
+						),
+					},
+				},
+			})
+			if (!result.ok) throw new Error('Workbook creation failed.')
+			await router.navigate({ href: `/@${data.orgSlug}/-/files?file=${id}` })
+			return true
+		} catch {
+			setMessage('Could not create the ' + kind + '. Try again.')
+			return false
+		} finally {
+			savingLock.current = false
+			setBusy(false)
+		}
+	}
+	const copyWorkbookSheet =
+		selected &&
+		!historical &&
+		data.writes_enabled &&
+		canCreateIn(selected.file.parentId ?? undefined)
+			? (name: string, content: WorkspaceWorkbook) =>
+					createOfficeFile('workbook', selected.file.parentId ?? undefined, {
+						name,
+						content,
+					})
+			: undefined
+
+	const sheetCopyDestinations = useMemo(() => {
+		if (!selected || historical || !data.writes_enabled) return []
+		const byId = new Map(data.files.map((file) => [file.id, file]))
+		return data.files
+			.filter(
+				(file) =>
+					file.id !== selected.file.id &&
+					file.mediaType === workspaceWorkbookMediaType &&
+					file.access.write,
+			)
+			.map((file) => ({
+				id: file.id,
+				label: [
+					'Files',
+					...workspaceFileAncestors(file, byId).map(({ name }) => name),
+				].join(' / '),
+			}))
+			.sort((a, b) => a.label.localeCompare(b.label))
+	}, [data.files, data.writes_enabled, historical, selected])
+
+	async function copySheetToExistingWorkbook(
+		destination: string,
+		content: WorkspaceWorkbook,
+	) {
+		const { fileId, sheetId } = await appendWorkbookSheet({
+			data: {
+				orgSlug: data.orgSlug,
+				fileId: destination,
+				content: JSON.stringify(content),
+			},
+		})
+		await router.navigate({
+			href: `/@${data.orgSlug}/-/files?file=${fileId}&workbookSheet=${sheetId}`,
+		})
+	}
+
 	async function save(content = draft, revisionId = base) {
 		if (busy || savingLock.current || !editable) return
 		if (!binary && !fileContentSchema.safeParse(content).success) {
@@ -779,6 +935,58 @@ export function FilesPage({
 		}
 	}
 
+	async function exportWord(file: { name: string; content: string }) {
+		try {
+			const { exportPageWord } = await import('./page-word-export.ts')
+			const documentBlob = await exportPageWord(
+				file.name,
+				file.content,
+				data.files.map((item) => ({
+					id: item.id,
+					name: item.name,
+					href: new URL(fileHref(item.id), window.location.origin).href,
+					imageUrl: /^image\/(png|jpeg)$/.test(item.mediaType)
+						? fileAssetUrl(data.orgSlug, item.id, item.revisionId)
+						: undefined,
+				})),
+			)
+			const url = URL.createObjectURL(documentBlob)
+			const link = document.createElement('a')
+			link.href = url
+			link.download = file.name.replace(/\.docx$/i, '') + '.docx'
+			link.click()
+			URL.revokeObjectURL(url)
+		} catch {
+			setMessage('Could not download this page as a Word document.')
+		}
+	}
+
+	function printPage(file: { name: string; content: string }) {
+		try {
+			setPrintSource(
+				workspacePagePrintDocument(
+					file.name,
+					file.content,
+					data.files.map((item) => ({
+						id: item.id,
+						name: item.name,
+						href: new URL(fileHref(item.id), window.location.origin).href,
+						imageUrl: /^image\/(png|jpeg|gif|webp|avif|bmp)$/.test(
+							item.mediaType,
+						)
+							? new URL(
+									fileAssetUrl(data.orgSlug, item.id, item.revisionId),
+									window.location.origin,
+								).href
+							: undefined,
+					})),
+				),
+			)
+		} catch {
+			setMessage('Could not open this page for printing.')
+		}
+	}
+
 	function download() {
 		if (binary) {
 			const anchor = document.createElement('a')
@@ -814,12 +1022,290 @@ export function FilesPage({
 		((currentType !== 'image/svg+xml' && nativeKind !== 'json') ||
 			preview ||
 			!!historical)
-	const fullMediaPreview = fullHtmlPreview || binary || showFileViewer
+	const fullMediaPreview =
+		fullHtmlPreview ||
+		binary ||
+		showFileViewer ||
+		currentType === workspacePresentationMediaType ||
+		currentType === workspaceWorkbookMediaType
 	const fileHref = (id: string) => `/@${data.orgSlug}/-/files?file=${id}`
+	const canDuplicatePage = (item: {
+		mediaType: string
+		parentId?: string | null
+	}) =>
+		item.mediaType === workspacePageMediaType &&
+		data.writes_enabled &&
+		canCreateIn(item.parentId ?? undefined)
+
+	async function duplicatePage(
+		item: {
+			id: string
+			name: string
+			mediaType: string
+			parentId?: string | null
+		},
+		revisionId?: string,
+		destination = {
+			name: item.name.slice(0, 195).trimEnd() + ' copy',
+			parentId: item.parentId ?? undefined,
+		},
+	) {
+		if (
+			item.mediaType !== workspacePageMediaType ||
+			!data.writes_enabled ||
+			!canCreateIn(destination.parentId) ||
+			savingLock.current ||
+			busy ||
+			dirty
+		)
+			return false
+		savingLock.current = true
+		setBusy(true)
+		setMessage('')
+		try {
+			const { file } = await readFileRevision({
+				data: { orgSlug: data.orgSlug, fileId: item.id, revisionId },
+			})
+			if (!readWorkspacePage(file.content))
+				throw new Error('Could not read the Page content.')
+			const result = await saveFile({
+				data: {
+					orgSlug: data.orgSlug,
+					input: {
+						file_id: crypto.randomUUID(),
+						write_id: crypto.randomUUID(),
+						name: destination.name,
+						parent_id: destination.parentId,
+						media_type: workspacePageMediaType,
+						content: file.content,
+					},
+				},
+			})
+			if (!result.ok) throw new Error('Could not duplicate this Page.')
+			await router.navigate({ href: fileHref(result.file.id) })
+			return true
+		} catch (error) {
+			setMessage(
+				error instanceof Error
+					? error.message
+					: 'Could not duplicate this Page.',
+			)
+			return false
+		} finally {
+			savingLock.current = false
+			setBusy(false)
+		}
+	}
+	const openPageTemplate =
+		hasPageTemplates && !dirty && !busy
+			? (parentId?: string) => {
+					setMessage('')
+					setTemplateDestination({ parentId })
+				}
+			: undefined
+
+	const isMarkdown = (item: { name: string; mediaType: string }) =>
+		item.mediaType === 'text/markdown' ||
+		item.mediaType === 'text/x-markdown' ||
+		(item.mediaType === 'text/plain' && /\.(md|markdown)$/i.test(item.name))
+
+	const canImportAsPage = (item: {
+		name: string
+		mediaType: string
+		parentId?: string | null
+	}) =>
+		data.writes_enabled &&
+		canCreateIn(item.parentId ?? undefined) &&
+		(isMarkdown(item) || fileViewerKind(item.name, item.mediaType) === 'docx')
+
+	async function importAsPage(
+		item: {
+			id: string
+			name: string
+			mediaType: string
+			parentId?: string | null
+			revisionId?: string | null
+		},
+		revisionId = item.revisionId,
+	) {
+		if (savingLock.current || busy || dirty) return
+		savingLock.current = true
+		setBusy(true)
+		setMessage('')
+		try {
+			const response = await fetch(
+				fileAssetUrl(data.orgSlug, item.id, revisionId),
+			)
+			if (!response.ok) throw new Error('Could not read the file.')
+			const imported = isMarkdown(item)
+				? {
+						content: (
+							await import('../../universal/page-markdown-import.ts')
+						).importMarkdownPage(await response.text()),
+						title: undefined,
+						blocks: [],
+						pictures: [],
+						skippedPictures: false,
+						trackedChanges: false,
+					}
+				: await (
+						await import('./page-word-import.ts')
+					).importWordPage(await response.arrayBuffer())
+			const {
+				title,
+				content,
+				blocks,
+				pictures,
+				skippedPictures,
+				trackedChanges,
+			} = imported
+			const initialContent = pictures.length
+				? writeWorkspacePage(blocks.filter((block) => block.kind !== 'file'))
+				: content
+			const id = crypto.randomUUID()
+			const result = await saveFile({
+				data: {
+					orgSlug: data.orgSlug,
+					input: {
+						file_id: id,
+						write_id: crypto.randomUUID(),
+						media_type: workspacePageMediaType,
+						name: (
+							title ||
+							item.name.replace(/\.(docx|md|markdown)$/i, '').trim() ||
+							'Untitled page'
+						)
+							.slice(0, 200)
+							.trim(),
+						parent_id: item.parentId ?? undefined,
+						content: initialContent,
+					},
+				},
+			})
+			if (!result.ok) throw new Error('Could not create the Page.')
+			const uploaded = new Set<string>()
+			for (const picture of pictures) {
+				try {
+					const asset = await saveFile({
+						data: {
+							orgSlug: data.orgSlug,
+							input: {
+								file_id: picture.id,
+								write_id: crypto.randomUUID(),
+								parent_id: id,
+								name: picture.name,
+								media_type: picture.mediaType,
+								encoding: 'base64',
+								content: bytesToBase64(picture.bytes),
+							},
+						},
+					})
+					if (asset.ok) uploaded.add(picture.id)
+				} catch {
+					// A failed asset should not leave a broken embed in the Page.
+				}
+			}
+			let note = ''
+			if (uploaded.size) {
+				try {
+					const linked = await saveFile({
+						data: {
+							orgSlug: data.orgSlug,
+							input: {
+								file_id: id,
+								write_id: crypto.randomUUID(),
+								base_revision_id: (result.file.headVersion ??
+									result.file.revisionId)!,
+								content: writeWorkspacePage(
+									blocks.filter(
+										(block) =>
+											block.kind !== 'file' || uploaded.has(block.fileId),
+									),
+								),
+							},
+						},
+					})
+					if (!linked.ok) throw new Error('The Page changed.')
+				} catch {
+					note =
+						'The pictures were saved under the Page. Add them as blocks to show them in the document.'
+				}
+			}
+			if (!note && (skippedPictures || uploaded.size !== pictures.length))
+				note =
+					'Some pictures could not be imported. You can still find them in the original Word file.'
+			if (trackedChanges)
+				note = [
+					note,
+					'Tracked changes were applied in the Page. The original Word file keeps the review history.',
+				]
+					.filter(Boolean)
+					.join(' ')
+
+			await router.navigate({ href: fileHref(result.file.id) })
+			if (note) toast.info(note)
+		} catch (error) {
+			setMessage(
+				error instanceof Error
+					? error.message
+					: 'Could not import the file as a Page.',
+			)
+		} finally {
+			savingLock.current = false
+			setBusy(false)
+		}
+	}
+
+	const canImportPowerPoint = (item: {
+		name: string
+		mediaType: string
+		parentId?: string | null
+	}) =>
+		data.writes_enabled &&
+		canCreateIn(item.parentId ?? undefined) &&
+		fileViewerKind(item.name, item.mediaType) === 'pptx'
+	const importPowerPoint = async (
+		item: { id: string; name: string; parentId?: string | null },
+		revisionId?: string,
+	) => {
+		setBusy(true)
+		setMessage('')
+		try {
+			const result = await importWorkspacePowerPoint({
+				data: {
+					orgSlug: data.orgSlug,
+					input: {
+						source_file_id: item.id,
+						source_revision_id: revisionId,
+						file_id: crypto.randomUUID(),
+						write_id: crypto.randomUUID(),
+						name: item.name.replace(/\.pptx$/i, '').trim() || 'Presentation',
+						parent_id: item.parentId ?? undefined,
+						timeline_asset: {
+							file_id: crypto.randomUUID(),
+							write_id: crypto.randomUUID(),
+						},
+					},
+				},
+			})
+			if (!result.ok)
+				throw new Error('The presentation changed during import. Try again.')
+			await router.navigate({ href: fileHref(result.file.id) })
+		} catch (error) {
+			setMessage(
+				error instanceof Error
+					? error.message
+					: 'Could not import the PowerPoint file.',
+			)
+		} finally {
+			setBusy(false)
+		}
+	}
+
 	const assetFiles = data.files.filter(
-		(file) => !isWorkspaceContainer(file.mediaType),
+		(file) => file.mediaType !== workspaceDirectoryMediaType,
 	)
-	function renderEmbed(id: string) {
+	function renderEmbed(id: string, reference?: PageFileReference) {
 		const metadata = assetFiles.find((file) => file.id === id)
 		if (!metadata)
 			return <span css={{ color: colors.textMuted }}>File unavailable</span>
@@ -829,6 +1315,8 @@ export function FilesPage({
 				metadata={metadata}
 				initial={data.embeds.find((file) => file.id === id)}
 				href={fileHref(id)}
+				reference={reference}
+				canEditSource={metadata.access.write && data.writes_enabled}
 			/>
 		)
 	}
@@ -889,6 +1377,28 @@ export function FilesPage({
 					},
 				},
 				{
+					id: 'new-workbook',
+					label: 'New workbook',
+					disabled: locked,
+					run: async () => {
+						await createOfficeFile(
+							'workbook',
+							explorerCreationParent ?? undefined,
+						)
+					},
+				},
+				{
+					id: 'new-presentation',
+					label: 'New presentation',
+					disabled: locked,
+					run: async () => {
+						await createOfficeFile(
+							'presentation',
+							explorerCreationParent ?? undefined,
+						)
+					},
+				},
+				{
 					id: 'new-folder',
 					label: 'New folder',
 					run: () => {
@@ -943,6 +1453,30 @@ export function FilesPage({
 				},
 			},
 		]
+		if (canImportAsPage(item))
+			actions.push({
+				id: 'import-page',
+				label: 'Import as Page',
+				disabled: locked,
+				run: () => importAsPage(item),
+			})
+
+		if (canImportPowerPoint(item))
+			actions.push({
+				id: 'import-powerpoint',
+				label: 'Import as presentation',
+				disabled: locked,
+				run: () => importPowerPoint(item),
+			})
+		if (canDuplicatePage(item))
+			actions.push({
+				id: 'duplicate-page',
+				label: 'Duplicate page content',
+				disabled: locked || dirty,
+				run: async () => {
+					await duplicatePage(item)
+				},
+			})
 		if (item.mediaType === workspacePageMediaType)
 			actions.push({
 				id: 'export-markdown',
@@ -956,6 +1490,39 @@ export function FilesPage({
 						exportMarkdown(file)
 					} catch {
 						setMessage('Could not export this page. Try again.')
+					}
+				},
+			})
+		if (item.mediaType === workspacePageMediaType)
+			actions.push({
+				id: 'export-word',
+				label: 'Download Word document',
+				disabled: busy,
+				run: async () => {
+					try {
+						const { file } = await readFileRevision({
+							data: { orgSlug: data.orgSlug, fileId: item.id },
+						})
+						await exportWord(file)
+					} catch {
+						setMessage('Could not download this page as a Word document.')
+					}
+				},
+			})
+
+		if (item.mediaType === workspacePageMediaType)
+			actions.push({
+				id: 'print-page',
+				label: 'Print page',
+				disabled: busy,
+				run: async () => {
+					try {
+						const { file } = await readFileRevision({
+							data: { orgSlug: data.orgSlug, fileId: item.id },
+						})
+						printPage(file)
+					} catch {
+						setMessage('Could not open this page for printing.')
 					}
 				},
 			})
@@ -993,6 +1560,22 @@ export function FilesPage({
 						void router.navigate({
 							href: `/@${data.orgSlug}/-/files?new=page&parent=${item.id}`,
 						})
+					},
+				},
+				{
+					id: 'new-workbook',
+					label: 'New workbook',
+					disabled: locked,
+					run: async () => {
+						await createOfficeFile('workbook', item.id)
+					},
+				},
+				{
+					id: 'new-presentation',
+					label: 'New presentation',
+					disabled: locked,
+					run: async () => {
+						await createOfficeFile('presentation', item.id)
 					},
 				},
 				{
@@ -1039,9 +1622,15 @@ export function FilesPage({
 		(event) => {
 			if (
 				event.defaultPrevented ||
-				(event.target as Element).closest(
-					'[role=menu], [role=dialog], [role=listbox], [role=combobox][aria-expanded=true], [popover]:popover-open',
-				)
+				event
+					.composedPath()
+					.some(
+						(node) =>
+							node instanceof Element &&
+							node.matches(
+								'[role=menu], [role=dialog], [role=listbox], [aria-haspopup=menu][aria-expanded=true], [role=combobox][aria-expanded=true], [popover]:popover-open',
+							),
+					)
 			)
 				return
 			event.preventDefault()
@@ -1320,16 +1909,25 @@ export function FilesPage({
 									<FileGlyph mediaType={workspaceDirectoryMediaType} />
 									Files
 								</Button>
-								<WorkspaceCreateMenu
-									orgSlug={data.orgSlug}
-									parentId={explorerCreationParent}
-									canCreate={
-										data.writes_enabled &&
-										!busy &&
-										canCreateIn(explorerCreationParent)
-									}
-									onUpload={() => uploadInput.current?.click()}
-								/>
+								{canCreateIn(explorerCreationParent) && (
+									<WorkspaceCreateMenu
+										triggerId="files-create-sidebar"
+										canManageStorage={
+											data.canManageStorage && data.collaborationEnabled
+										}
+										orgSlug={data.orgSlug}
+										parentId={explorerCreationParent}
+										onCreatePageFromTemplate={
+											openPageTemplate &&
+											(() => openPageTemplate(explorerCreationParent))
+										}
+										onCreateOfficeFile={(kind) =>
+											void createOfficeFile(kind, explorerCreationParent)
+										}
+										canCreate={data.writes_enabled && !busy}
+										onUpload={() => uploadInput.current?.click()}
+									/>
+								)}
 							</div>
 							<div
 								css={{
@@ -1725,6 +2323,8 @@ export function FilesPage({
 										orgSlug={data.orgSlug}
 										canCreate={(id) => data.writes_enabled && canCreateIn(id)}
 										onDestinationChange={setBrowseDestination}
+										onCreateOfficeFile={createOfficeFile}
+										onCreatePageFromTemplate={openPageTemplate}
 										onUpload={() => uploadInput.current?.click()}
 									/>
 								)
@@ -1820,15 +2420,33 @@ export function FilesPage({
 														}
 														orgSlug={data.orgSlug}
 													/>
-													<WorkspaceCreateMenu
-														canCreate={
-															data.writes_enabled &&
-															canCreateIn(selected?.file.parentId ?? parentId)
-														}
-														orgSlug={data.orgSlug}
-														parentId={selected?.file.parentId ?? parentId}
-														onUpload={() => uploadInput.current?.click()}
-													/>
+													{canCreateIn(selected?.file.parentId ?? parentId) &&
+														data.writes_enabled && (
+															<WorkspaceCreateMenu
+																triggerId="files-create-document"
+																canCreate
+																canManageStorage={
+																	data.canManageStorage &&
+																	data.collaborationEnabled
+																}
+																orgSlug={data.orgSlug}
+																parentId={selected?.file.parentId ?? parentId}
+																onCreatePageFromTemplate={
+																	openPageTemplate &&
+																	(() =>
+																		openPageTemplate(
+																			selected?.file.parentId ?? parentId,
+																		))
+																}
+																onCreateOfficeFile={(kind) =>
+																	void createOfficeFile(
+																		kind,
+																		selected?.file.parentId ?? parentId,
+																	)
+																}
+																onUpload={() => uploadInput.current?.click()}
+															/>
+														)}
 												</>
 											)}
 											<span css={{ flex: 1 }} />
@@ -1901,6 +2519,38 @@ export function FilesPage({
 													</Button>
 													{actionsOpen && (
 														<div css={menuCss}>
+															{canImportAsPage(selected.file) && (
+																<Button
+																	variant="ghost"
+																	css={button}
+																	disabled={busy || dirty}
+																	onClick={() => {
+																		setActionsOpen(false)
+																		void importAsPage(
+																			selected.file,
+																			historical?.id,
+																		)
+																	}}
+																>
+																	Import as Page
+																</Button>
+															)}
+															{canImportPowerPoint(selected.file) && (
+																<Button
+																	variant="ghost"
+																	css={button}
+																	disabled={busy}
+																	onClick={() => {
+																		setActionsOpen(false)
+																		void importPowerPoint(
+																			selected.file,
+																			historical?.id,
+																		)
+																	}}
+																>
+																	Import as presentation
+																</Button>
+															)}
 															{binary && editable && !historical && (
 																<Button
 																	variant="secondary"
@@ -1983,6 +2633,22 @@ export function FilesPage({
 															>
 																Details &amp; permissions
 															</Button>
+															{canDuplicatePage(selected.file) && (
+																<Button
+																	variant="ghost"
+																	css={button}
+																	disabled={busy || dirty}
+																	onClick={() => {
+																		setActionsOpen(false)
+																		void duplicatePage(
+																			selected.file,
+																			historical?.id,
+																		)
+																	}}
+																>
+																	Duplicate page content
+																</Button>
+															)}
 															{isPage && (
 																<Button
 																	variant="secondary"
@@ -1997,6 +2663,36 @@ export function FilesPage({
 																	}}
 																>
 																	Export Markdown
+																</Button>
+															)}
+															{isPage && (
+																<Button
+																	variant="ghost"
+																	css={button}
+																	onClick={() => {
+																		setActionsOpen(false)
+																		void exportWord({
+																			name: selected.file.name,
+																			content: historical?.content ?? draft,
+																		})
+																	}}
+																>
+																	Download Word document
+																</Button>
+															)}
+															{isPage && (
+																<Button
+																	variant="ghost"
+																	css={button}
+																	onClick={() => {
+																		setActionsOpen(false)
+																		printPage({
+																			name: selected.file.name,
+																			content: historical?.content ?? draft,
+																		})
+																	}}
+																>
+																	Print page
 																</Button>
 															)}
 															<Button
@@ -2300,22 +2996,42 @@ export function FilesPage({
 												directory={selected.file}
 												storageControls={storageControls}
 												onDestinationChange={setBrowseDestination}
+												onCreateOfficeFile={createOfficeFile}
+												onCreatePageFromTemplate={openPageTemplate}
 												onUpload={() => uploadInput.current?.click()}
 											/>
 										) : null
+									) : collaboration && selected && !hydrated ? (
+										<LoadingIndicator label="Connecting to file" />
 									) : collaboration && selected ? (
 										<Suspense
 											fallback={<LoadingIndicator label="Connecting to file" />}
 										>
 											<CollaborativeFileView
 												key={selected.file.id}
+												workbookFilterView={workbookFilterView}
+												workbookRange={workbookRange}
+												workbookSheet={workbookSheet}
+												onCopyWorkbookSheet={copyWorkbookSheet}
+												sheetCopyDestinations={sheetCopyDestinations}
+												onCopySheetToExistingWorkbook={
+													copySheetToExistingWorkbook
+												}
 												orgSlug={data.orgSlug}
+												onSharePresentation={() => {
+													const item = data.files.find(
+														(file) => file.id === selected.file.id,
+													)
+													if (item)
+														setContextAction({ item, action: 'details' })
+												}}
 												fileId={selected.file.id}
 												personId={data.personId}
 												name={selected.file.name}
 												mediaType={currentType}
 												content={draft}
 												files={assetFiles}
+												linkFiles={data.files}
 												renderFile={renderEmbed}
 												loadLinkTitle={loadLinkTitle}
 												toolbarRef={collaborationToolbar}
@@ -2326,31 +3042,40 @@ export function FilesPage({
 													else void storageUsage.refetch()
 												}}
 												title={documentTitle}
-												pageChildren={data.files
-													.filter(
-														(file) =>
-															file.parentId === selected.file.id &&
-															!embeddedFileIds.has(file.id),
-													)
-													.map((file) => (
-														<SiteLink
-															key={file.id}
-															data-workspace-item={file.id}
-															href={fileHref(file.id)}
-															css={{
-																display: 'flex',
-																gap: spacing.sm,
-																alignItems: 'center',
-																padding: `${spacing.xs} 0`,
-															}}
-														>
-															<FileGlyph
-																mediaType={file.mediaType}
-																name={file.name}
-															/>
-															{file.name}
-														</SiteLink>
-													))}
+												pageChildren={
+													<>
+														{data.files
+															.filter(
+																(file) =>
+																	file.parentId === selected.file.id &&
+																	!embeddedFileIds.has(file.id),
+															)
+															.map((file) => (
+																<SiteLink
+																	key={file.id}
+																	data-workspace-item={file.id}
+																	href={fileHref(file.id)}
+																	css={{
+																		display: 'flex',
+																		gap: spacing.sm,
+																		alignItems: 'center',
+																		padding: `calc(${spacing.xs} * 5 / 4) 0`,
+																	}}
+																>
+																	<FileGlyph
+																		mediaType={file.mediaType}
+																		name={file.name}
+																	/>
+																	{file.name}
+																</SiteLink>
+															))}
+														<PageBacklinks
+															key={selected.file.id}
+															orgSlug={data.orgSlug}
+															fileId={selected.file.id}
+														/>
+													</>
+												}
 												renderPreview={
 													binary || showFileViewer
 														? (content) => (
@@ -2376,6 +3101,37 @@ export function FilesPage({
 												}
 											/>
 										</Suspense>
+									) : currentType === workspacePresentationMediaType ? (
+										<WorkspacePresentationView
+											showNotes
+											orgSlug={data.orgSlug}
+											name={selected?.file.name ?? name}
+											fileId={selected?.file.id}
+											dataRevision={
+												selected && historical
+													? { fileId: selected.file.id, id: historical.id }
+													: undefined
+											}
+											content={historical?.content ?? draft}
+										/>
+									) : currentType === workspaceWorkbookMediaType ? (
+										<WorkspaceWorkbookGrid
+											name={selected?.file.name ?? name}
+											filterViewId={workbookFilterView}
+											rangeLink={workbookRange}
+											sheetLink={workbookSheet}
+											onCopySheetToWorkbook={copyWorkbookSheet}
+											sheetCopyDestinations={sheetCopyDestinations}
+											onCopySheetToExistingWorkbook={
+												copySheetToExistingWorkbook
+											}
+											workbookHref={
+												selected && !historical
+													? fileHref(selected.file.id)
+													: undefined
+											}
+											content={historical?.content ?? draft}
+										/>
 									) : isPage ? (
 										<div
 											css={{
@@ -2388,6 +3144,8 @@ export function FilesPage({
 												fallback={<LoadingIndicator label="Loading page" />}
 											>
 												<WorkspacePageEditor
+													orgSlug={data.orgSlug}
+													pageId={selected?.file.id}
 													content={historical?.content ?? draft}
 													onChange={
 														editable &&
@@ -2397,6 +3155,7 @@ export function FilesPage({
 															: undefined
 													}
 													files={assetFiles}
+													linkFiles={data.files}
 													renderFile={renderEmbed}
 													loadLinkTitle={loadLinkTitle}
 												/>
@@ -2482,6 +3241,36 @@ export function FilesPage({
 					)}
 				</WorkspaceExplorerLayout>
 			</section>
+			{templateDestination && (
+				<WorkspacePageTemplateDialog
+					files={data.files}
+					busy={busy}
+					error={message}
+					onClose={() => {
+						setTemplateDestination(undefined)
+						setMessage('')
+					}}
+					onCreate={async (file, name) => {
+						if (
+							await duplicatePage(file, undefined, {
+								name,
+								parentId: templateDestination.parentId,
+							})
+						)
+							setTemplateDestination(undefined)
+					}}
+				/>
+			)}
+			{printSource && (
+				<Suspense
+					fallback={<LoadingIndicator label="Preparing print preview" />}
+				>
+					<PagePrintDialog
+						source={printSource}
+						onClose={() => setPrintSource(undefined)}
+					/>
+				</Suspense>
+			)}
 			{contextAction?.action === 'details' && (
 				<Suspense fallback={<LoadingIndicator label="Loading permissions" />}>
 					<FilePermissionsPanel
@@ -3024,6 +3813,8 @@ function WorkspaceHome({
 	directory,
 	onDestinationChange,
 	onUpload,
+	onCreateOfficeFile,
+	onCreatePageFromTemplate,
 	pageData,
 	storageControls,
 	finderActive,
@@ -3056,6 +3847,11 @@ function WorkspaceHome({
 	orgSlug: string
 	canCreate: (id?: string) => boolean
 	onUpload?: () => void
+	onCreatePageFromTemplate?: (parentId?: string) => void
+	onCreateOfficeFile?: (
+		kind: 'workbook' | 'presentation',
+		parentId?: string,
+	) => void
 	directory?: FileMetadata
 	onDestinationChange?: (id: string | undefined) => void
 }) {
@@ -3250,12 +4046,26 @@ function WorkspaceHome({
 						/>
 					)}
 					{repoBrowser?.actions}
-					<WorkspaceCreateMenu
-						canCreate={canCreate(creationParent)}
-						orgSlug={orgSlug}
-						parentId={creationParent}
-						onUpload={() => onUpload?.()}
-					/>
+					{canCreate(creationParent) && (
+						<WorkspaceCreateMenu
+							triggerId="files-create-explorer"
+							canCreate
+							canManageStorage={
+								pageData?.canManageStorage && pageData.collaborationEnabled
+							}
+							orgSlug={orgSlug}
+							parentId={creationParent}
+							onCreatePageFromTemplate={
+								onCreatePageFromTemplate &&
+								(() => onCreatePageFromTemplate(creationParent))
+							}
+							onCreateOfficeFile={
+								onCreateOfficeFile &&
+								((kind) => onCreateOfficeFile(kind, creationParent))
+							}
+							onUpload={() => onUpload?.()}
+						/>
+					)}
 
 					{view === 'list' ? (
 						<div
@@ -3683,16 +4493,26 @@ function FileEmbed({
 	initial,
 	href,
 	chrome = true,
+	reference,
+	canEditSource = false,
 }: {
 	orgSlug: string
 	metadata: FileMetadata
 	initial?: PageData['embeds'][number]
 	href: string
 	chrome?: boolean
+	reference?: PageFileReference
+	canEditSource?: boolean
 }) {
+	const { workbookRange, sourceBlockId, workbookFilterView } = reference ?? {}
+	const element = useRef<HTMLElement>(null)
 	const [active, setActive] = useState(false)
-	const element = useCallback((node: HTMLElement | null) => {
-		if (!node) return
+	const [unavailableId, setUnavailableId] = useState<string>()
+	const latestRevision = useRef<string | undefined>(undefined)
+	const accessLost = unavailableId === metadata.id
+	useResourceLifetime(() => {
+		const node = element.current
+		if (!node) return () => {}
 		const observer = new IntersectionObserver(
 			(entries) => {
 				if (entries.some((entry) => entry.isIntersecting)) {
@@ -3720,7 +4540,31 @@ function FileEmbed({
 		staleTime: 0,
 		retry: false,
 	})
-	const visible = isError ? undefined : file
+	useFileRevisionObserver({
+		orgSlug,
+		fileId: metadata.id,
+		enabled:
+			active &&
+			(metadata.mediaType === workspaceWorkbookMediaType || !!sourceBlockId),
+		onRevision: (revisionId) => {
+			latestRevision.current = revisionId
+			if (revisionId === (file?.headVersion ?? file?.revisionId)) return
+			void refetch().then(({ data }) => {
+				// An initial fetch can have started before this notification.
+				if (
+					data &&
+					latestRevision.current === revisionId &&
+					(data.headVersion ?? data.revisionId) !== revisionId
+				)
+					void refetch()
+			})
+		},
+		onUnavailable: () => {
+			latestRevision.current = undefined
+			setUnavailableId(metadata.id)
+		},
+	})
+	const visible = isError || accessLost ? undefined : file
 	return (
 		<figure
 			ref={element}
@@ -3745,7 +4589,7 @@ function FileEmbed({
 					}}
 				>
 					<SiteLink
-						href={href}
+						href={pageFileLink(href, reference)}
 						css={{
 							display: 'inline-flex',
 							alignItems: 'center',
@@ -3773,19 +4617,48 @@ function FileEmbed({
 					</SiteLink>
 				</figcaption>
 			)}
-			{!visible && !isError && isPending && (
+			{!visible && !isError && !accessLost && isPending && (
 				<LoadingIndicator label="Loading preview" />
 			)}
-			{isError && (
+			{accessLost && <WorkspaceFileStatus message="File unavailable." />}
+			{!accessLost && isError && (
 				<WorkspaceFileStatus
 					message="Could not load preview."
 					action={{ label: 'Try again', run: () => void refetch() }}
 				/>
 			)}
-			{visible &&
-			(visible.encoding === 'base64' ||
-				fileViewerKind(visible.name, visible.mediaType) === 'json' ||
-				visible.mediaType === 'image/svg+xml') ? (
+			{visible && sourceBlockId ? (
+				<SyncedPageBlock
+					content={visible.content}
+					blockId={sourceBlockId}
+					source={
+						canEditSource
+							? {
+									orgSlug,
+									fileId: visible.id,
+									revisionId:
+										visible.headVersion ?? visible.revisionId ?? undefined,
+									onSaved: () => void refetch(),
+								}
+							: undefined
+					}
+				/>
+			) : visible?.mediaType === workspaceWorkbookMediaType ? (
+				<WorkspaceWorkbookGrid
+					key={visible.id}
+					name={visible.name}
+					content={visible.content}
+					workbookHref={href}
+					embedded={chrome}
+					rangeLink={workbookRange}
+					filterViewId={workbookFilterView}
+					sheetLink={workbookRange?.split(':')[0]}
+					fill={!chrome}
+				/>
+			) : visible &&
+			  (visible.encoding === 'base64' ||
+					fileViewerKind(visible.name, visible.mediaType) === 'json' ||
+					visible.mediaType === 'image/svg+xml') ? (
 				<FileViewer
 					orgSlug={orgSlug}
 					fileId={visible.id}
@@ -3863,8 +4736,10 @@ function FilePreview({
 				<WorkspacePageEditor
 					content={content}
 					files={[]}
-					renderFile={(id) => (
-						<SiteLink href={`/@${orgSlug}/-/files?file=${id}`}>
+					renderFile={(id, reference) => (
+						<SiteLink
+							href={pageFileLink(`/@${orgSlug}/-/files?file=${id}`, reference)}
+						>
 							Open file ↗
 						</SiteLink>
 					)}

@@ -8,9 +8,8 @@ import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { mcpOAuthResourceUri } from '#worker/oauth-provider-options.ts'
 import { OrgAuthorizeError } from '#worker/orgs/authorize-error.ts'
 import {
-	getOrgBySlug,
 	listOrgsForPerson,
-	loadOrgBindingForOrg,
+	loadOrgBindingForSlug,
 	type PersonOrg,
 } from '#worker/orgs/repo.ts'
 
@@ -94,17 +93,11 @@ export async function resolveAccessibleOrgBySlug(input: {
 	if (!slug) {
 		throw new OrgAuthorizeError('Organization slug is required.')
 	}
-	const org = await getOrgBySlug(input.db, slug)
-	if (!org) {
-		throw new OrgAuthorizeError(`Organization @${slug} was not found.`)
-	}
-	const binding = await loadOrgBindingForOrg(input.db, input.userId, org.id)
+	const binding = await loadOrgBindingForSlug(input.db, input.userId, slug)
 	if (!binding) {
-		throw new OrgAuthorizeError(
-			`You do not have access to organization @${slug}.`,
-		)
+		throw new OrgAuthorizeError('Organization unavailable.')
 	}
-	return { orgId: org.id, slug: org.slug }
+	return { orgId: binding.org.id, slug }
 }
 
 /**

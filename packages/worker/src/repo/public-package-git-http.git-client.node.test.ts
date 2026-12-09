@@ -24,6 +24,9 @@ const gitProbe = spawnSync('git', ['--version'], { stdio: 'ignore' })
 const gitAvailable = gitProbe.status === 0
 
 const authenticateApiToken = vi.fn()
+const recordApiTokenUse = vi.fn(
+	async ({ record }: { record: unknown }) => record,
+)
 const resolveGitHttpTargetAccess = vi.fn()
 const resolveCommunityPackageUrl = vi.fn()
 const getCommunityListingById = vi.fn()
@@ -38,8 +41,7 @@ vi.mock('#worker/api-tokens/service.ts', () => ({
 	authenticateApiToken: (...args: Array<unknown>) =>
 		authenticateApiToken(...args),
 	getApiTokenIssuedAtMs: () => 0,
-	slideApiTokenExpiry: () => null,
-	touchApiToken: async () => false,
+	recordApiTokenUse: (input: { record: unknown }) => recordApiTokenUse(input),
 }))
 
 vi.mock('#worker/mcp-auth-user-context.ts', () => ({
@@ -233,6 +235,8 @@ function installHandlerMocks() {
 		ok: true,
 		record: {
 			user_id: 'user-1',
+			org_id: 'org-1',
+			org_binding: 'user',
 			scopes: ['package:read', 'package:write'],
 			created_at: '2026-01-01T00:00:00.000Z',
 			rotated_at: null,
@@ -573,6 +577,172 @@ test('authenticated smart-HTTP failures are git ERR packets', async () => {
 	expect(pushBody).not.toContain('artifacts.example.test')
 	expect(pushBody).not.toContain(apiToken)
 })
+
+test.each([true, false])(
+	'credentialed public snapshot fetch checks token activity (still active: %s)',
+	async (stillActive) => {
+		installHandlerMocks()
+		resolveGitHttpTargetAccess.mockResolvedValue(null)
+		publishedCommit = 'a'.repeat(40)
+		const { record } = await authenticateApiToken()
+		recordApiTokenUse.mockResolvedValueOnce(stillActive ? record : null)
+		const requestUpstream = vi.fn()
+		using _server = createMswNodeServer([
+			mswHttp.get(`${artifactsRemote}/info/refs`, async () => {
+				requestUpstream()
+				return new HttpResponse(
+					Uint8Array.from(await gittyAdvertisement(publishedCommit)),
+					{
+						headers: {
+							'Content-Type': 'application/x-git-upload-pack-advertisement',
+						},
+					},
+				)
+			}),
+		])
+		const env = envStub()
+		const waitUntil = vi.fn()
+		const response = await handlePublicPackageGitHttpRequest(
+			new Request(
+				'https://kody.codes/@kody/cloudflare.git/info/refs?service=git-upload-pack',
+				{
+					headers: {
+						Authorization: `Basic ${Buffer.from(`git:${apiToken}`).toString('base64')}`,
+					},
+				},
+			),
+			env,
+			waitUntil,
+		)
+		expect(recordApiTokenUse).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ db: env.APP_DB, record, waitUntil }),
+		)
+		expect(response!.status).toBe(stillActive ? 200 : 401)
+		if (stillActive) {
+			expect(recordApiTokenUse.mock.invocationCallOrder[0]).toBeLessThan(
+				resolveExistingArtifactSourceRepo.mock.invocationCallOrder[0]!,
+			)
+			expect(await response!.text()).toContain(
+				`${publishedCommit} refs/heads/main`,
+			)
+			expect(requestUpstream).toHaveBeenCalledOnce()
+		} else {
+			expect(await response!.text()).toContain('API token is no longer active.')
+			expect(resolveExistingArtifactSourceRepo).not.toHaveBeenCalled()
+			expect(requestUpstream).not.toHaveBeenCalled()
+		}
+	},
+)
+
+test('an authorized private Git request records token activity before looking up artifacts', async () => {
+	installHandlerMocks()
+	access.canRead = true
+	access.canWrite = false
+	const response = await handlePublicPackageGitHttpRequest(
+		new Request(
+			'https://kody.codes/@kody/cloudflare.git/info/refs?service=git-upload-pack',
+			{
+				method: 'HEAD',
+				headers: {
+					Authorization: `Basic ${Buffer.from(`git:${apiToken}`).toString('base64')}`,
+				},
+			},
+		),
+		envStub(),
+	)
+	expect(response!.status).toBe(200)
+	expect(recordApiTokenUse).toHaveBeenCalledOnce()
+	expect(recordApiTokenUse.mock.invocationCallOrder[0]).toBeLessThan(
+		resolveExistingArtifactSourceRepo.mock.invocationCallOrder[0]!,
+	)
+})
+
+test.each(['git-upload-pack', 'git-receive-pack'])(
+	'a denied %s request does not record Git token activity',
+	async (service) => {
+		installHandlerMocks()
+		const needWrite = service === 'git-receive-pack'
+		access.canRead = needWrite
+		access.canWrite = false
+		resolveCommunityPackageUrl.mockResolvedValue(null)
+		const response = await handlePublicPackageGitHttpRequest(
+			new Request(
+				`https://kody.codes/@kody/cloudflare.git/info/refs?service=${service}`,
+				{
+					headers: {
+						Authorization: `Basic ${Buffer.from(`git:${apiToken}`).toString('base64')}`,
+					},
+				},
+			),
+			envStub(),
+		)
+		if (needWrite) {
+			expect(await response!.text()).toContain(
+				'ERR You can clone this package but not push.',
+			)
+		} else {
+			expect(response!.status).toBe(404)
+		}
+		expect(recordApiTokenUse).not.toHaveBeenCalled()
+		expect(resolveExistingArtifactSourceRepo).not.toHaveBeenCalled()
+	},
+)
+
+test.each(['private', 'public fallback'])(
+	'a revoked ancestor prevents Git API token access to the %s target',
+	async (target) => {
+		installHandlerMocks()
+		access.canRead = true
+		access.canWrite = false
+		if (target === 'public fallback') {
+			resolveGitHttpTargetAccess.mockResolvedValue(null)
+		}
+		publishedCommit = 'b'.repeat(40)
+		const { record } = await authenticateApiToken()
+		authenticateApiToken.mockResolvedValue({
+			ok: true,
+			record: { ...record, org_id: 'org-1', profile_id: 'child' },
+		})
+		using sqlite = new DatabaseSync(':memory:')
+		applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
+		sqlite.exec(`
+			INSERT INTO profiles
+				(id, org_id, acting_user_id, parent_profile_id, name, depth,
+				 created_by_user_id, created_at, updated_at)
+			VALUES
+				('root', 'org-1', 'user-1', NULL, 'Root', 1,
+				 'user-1', '2026-01-01', '2026-01-01'),
+				('child', 'org-1', 'user-1', 'root', 'Child', 2,
+				 'user-1', '2026-01-01', '2026-01-01')
+		`)
+		const env = { ...envStub(), APP_DB: createD1FromSqlite(sqlite) }
+		const probe = () =>
+			handlePublicPackageGitHttpRequest(
+				new Request(
+					'https://kody.codes/@kody/cloudflare.git/info/refs?service=git-upload-pack',
+					{
+						method: 'HEAD',
+						headers: {
+							Authorization: `Basic ${Buffer.from(`git:${apiToken}`).toString('base64')}`,
+						},
+					},
+				),
+				env,
+			)
+		expect((await probe())!.status).toBe(200)
+		sqlite.exec(
+			`UPDATE profiles SET revoked_at = '2026-01-02' WHERE id = 'root'`,
+		)
+		resolveGitHttpTargetAccess.mockClear()
+		resolveCommunityPackageUrl.mockClear()
+		recordApiTokenUse.mockClear()
+
+		expect((await probe())!.status).toBe(401)
+		expect(resolveGitHttpTargetAccess).not.toHaveBeenCalled()
+		expect(resolveCommunityPackageUrl).not.toHaveBeenCalled()
+		expect(recordApiTokenUse).not.toHaveBeenCalled()
+	},
+)
 
 test('authenticated clone advertises the D1-published commit while the branch lags', async () => {
 	installHandlerMocks()

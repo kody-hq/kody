@@ -4,6 +4,9 @@
  * Published-bundle retention must treat soft-deleted entity_sources as still
  * present so restore-window artifacts are not pruned before hard purge.
  */
+import { pruneExpiredMcpTasks } from '#mcp/tasks/store.ts'
+import { pruneExpiredMcpTaskArtifacts } from '#mcp/tasks/artifact.ts'
+import { sweepExpiredMcpTaskWorkflows } from '#mcp/tasks/workflow.ts'
 import { purgeProfiles } from '#worker/profiles/store.ts'
 import { purgeExpiredJtis } from '#worker/ci-oidc/store.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -97,6 +100,20 @@ const millisecondsPerDay = 24 * 60 * 60 * 1000
  * in `retention.node.test.ts` remains a second net for discovering new tables.
  */
 const retentionPolicies: ReadonlyArray<RetentionPolicy> = [
+	{
+		table: 'mcp_tasks',
+		scope: 'per-user',
+		batchSize: retentionDefaultBatchSize,
+		description:
+			'Expired MCP task results are pruned by the hourly retention lane.',
+	},
+	{
+		table: 'mcp_tasks_revoked_grants',
+		scope: 'per-user',
+		batchSize: retentionDefaultBatchSize,
+		description:
+			'Expired fences against task issuance under revoked grants are pruned hourly.',
+	},
 	{
 		table: 'mcp_memory_conversation_suppressions',
 		scope: 'per-user',
@@ -767,7 +784,10 @@ export async function pruneUsageDailyForRetention(input: {
 }
 
 export async function pruneRetention(input: {
-	env: Pick<Env, 'APP_DB' | 'AUDIT_DB' | 'BUNDLE_ARTIFACTS_KV'>
+	env: Pick<Env, 'APP_DB' | 'AUDIT_DB' | 'BUNDLE_ARTIFACTS_KV'> &
+		Partial<
+			Pick<Env, 'RUN_LOG' | 'REPO_SESSION_BLOBS' | 'DYNAMIC_CALLABLE_WORKFLOWS'>
+		>
 	now?: Date
 	timeBudgetMs?: number
 }): Promise<RetentionPruneResult> {
@@ -827,6 +847,51 @@ export async function pruneRetention(input: {
 		done: boolean
 		run: () => Promise<boolean>
 	}> = [
+		{
+			table: 'mcp_task_artifacts',
+			done: false,
+			run: async () =>
+				input.env.REPO_SESSION_BLOBS
+					? (await pruneExpiredMcpTaskArtifacts(
+							input.env.REPO_SESSION_BLOBS,
+							now,
+							retentionDefaultBatchSize,
+						)) >= retentionDefaultBatchSize
+					: false,
+		},
+		{
+			table: 'mcp_task_workflows',
+			done: false,
+			run: async () => {
+				const { RUN_LOG, REPO_SESSION_BLOBS, DYNAMIC_CALLABLE_WORKFLOWS } =
+					input.env
+				if (!RUN_LOG || !REPO_SESSION_BLOBS || !DYNAMIC_CALLABLE_WORKFLOWS)
+					return false
+				return (
+					(await sweepExpiredMcpTaskWorkflows(
+						{
+							APP_DB: db,
+							RUN_LOG,
+							REPO_SESSION_BLOBS,
+							DYNAMIC_CALLABLE_WORKFLOWS,
+						},
+						now,
+						retentionDefaultBatchSize,
+					)) >= retentionDefaultBatchSize
+				)
+			},
+		},
+		...(['mcp_tasks', 'mcp_tasks_revoked_grants'] as const).map((table) => ({
+			table,
+			done: false,
+			run: async () =>
+				(await pruneExpiredMcpTasks(
+					db,
+					table,
+					now,
+					retentionDefaultBatchSize,
+				)) >= retentionDefaultBatchSize,
+		})),
 		countTask(
 			'mcp_memory_conversation_suppressions',
 			() => pruneMemorySuppressionsForRetention({ db, now }),

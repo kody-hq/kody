@@ -175,6 +175,12 @@ export {
 export { runWithDynamicWorkerEvaluationBudget } from '#worker/dynamic-worker-evaluation-budget.ts'
 const maxSupportedExecutorTimeoutMs = 2_147_483_647
 const dynamicWorkerMainModule = 'executor.js'
+
+export function executeBillingModules(
+	modules: WorkerLoaderModules | undefined,
+) {
+	return stripKodyRuntimeModules(removeReservedExecutorModule(modules))
+}
 const hostEvaluationDrainGraceMs = 100
 /**
  * Cloudflare hang-detects requests that only wait on timers once a dynamic
@@ -866,7 +872,7 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 				},
 				globalOutbound: input.globalOutbound,
 			}
-			const userModules = stripKodyRuntimeModules(modules)
+			const userModules = executeBillingModules(input.modules)
 			const workerId = await createStableDynamicWorkerId({
 				userId: input.gatewayProps.userId,
 				storageContext: input.gatewayProps.storageContext,

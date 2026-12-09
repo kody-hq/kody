@@ -252,6 +252,12 @@ A saved package is a repo with the package extension activated. Four concepts:
   graph collapses into one module. Hydration regenerates per-package runtime
   modules from the id encoded in the path, exactly like the shared runtime
   module.
+- The
+  [bundle dependency walk](../../packages/worker/src/package-runtime/module-graph-workspace.ts)
+  starts at the bundle entry point and follows each statically imported export
+  through the loaded package sources. An unrelated export does not add its
+  dependencies to the bundle's metadata. A package reached both directly and
+  transitively is recorded as direct.
 - The stamp routes identity but is not the security boundary. At execution,
   `packageStorage()` bucket access and stamp-aligned secret authority are
   granted only from host-controlled provenance metadata: the run's own package
@@ -590,6 +596,14 @@ unless the caller passes `allow_force: true`. When `saved_packages.locked_at` is
 set, checks still run and the result is `locked` with an approval URL;
 `published_commit` does not move until the owner promotes that commit on the
 website.
+
+When a publish sealed and noted `published_commit` but stopped before
+`serving_commit` advanced, an admin can hand it to durable finalization with
+[`adminAdoptPackageFinalization`](../../packages/worker/src/mcp/capabilities/admin/admin-publish-finalize-resume.ts).
+It takes the exact sealed and prior serving commits, defaults to a dry run
+(`would_schedule`), and refuses when either pointer moved, the seal is not
+current, the note is missing, or a different handoff is already recorded. Repeat
+with the same inputs to read the `tracked` status.
 
 Cloud rebuilds and offloaded uploads use different paths through the
 [isolated artifact runner](../../packages/worker/src/repo/isolated-artifact-rebuild.ts).

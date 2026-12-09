@@ -11,7 +11,7 @@ const mockModule = vi.hoisted(() => ({
 	inspectJobsForUser: vi.fn(),
 	listRunRecords: vi.fn(),
 	listWorkflowRunPageForUser: vi.fn(),
-	runJobNowViaManager: vi.fn(),
+	runJobNowFollowViaManager: vi.fn(),
 	updateJob: vi.fn(),
 	resolveCronJobEnablementHint: vi.fn(),
 	authorize: vi.fn(async (..._args: Array<unknown>) => undefined),
@@ -37,8 +37,8 @@ vi.mock('#worker/jobs/inspect.ts', () => ({
 }))
 
 vi.mock('#worker/jobs/manager-client.ts', () => ({
-	runJobNowViaManager: (...args: Array<unknown>) =>
-		mockModule.runJobNowViaManager(...args),
+	runJobNowFollowViaManager: (...args: Array<unknown>) =>
+		mockModule.runJobNowFollowViaManager(...args),
 }))
 
 vi.mock('#worker/package-runtime/package-workflows.ts', () => ({
@@ -148,7 +148,7 @@ test('jobUpdate and jobRunNow require authentication and jobUpdate mutates exist
 		).rejects.toThrow('Authenticated MCP user is required for this capability.')
 	}
 	expect(mockModule.updateJob).not.toHaveBeenCalled()
-	expect(mockModule.runJobNowViaManager).not.toHaveBeenCalled()
+	expect(mockModule.runJobNowFollowViaManager).not.toHaveBeenCalled()
 
 	mockModule.updateJob.mockResolvedValue(
 		job({
@@ -359,7 +359,7 @@ test('jobUpdate accepts interval and cron schedule replacements and round-trips 
 	}
 })
 
-test('jobRunNow executes jobs immediately', async () => {
+test('jobRunNow returns the execution result with wait: true', async () => {
 	const appContext = createMcpCallerContext({
 		source: { kind: 'mcp-oauth' },
 		baseUrl: 'https://example.com',
@@ -371,7 +371,9 @@ test('jobRunNow executes jobs immediately', async () => {
 			storageId: null,
 		},
 	})
-	mockModule.runJobNowViaManager.mockResolvedValueOnce({
+	mockModule.runJobNowFollowViaManager.mockResolvedValueOnce({
+		status: 'completed',
+		run_id: 'run-123',
 		job: job({
 			name: 'Immediate run',
 			publishedCommit: 'commit-123',
@@ -395,16 +397,19 @@ test('jobRunNow executes jobs immediately', async () => {
 	})
 
 	const successResult = await jobRunNowCapability.handler(
-		{ id: 'job-123' },
+		{ id: 'job-123', wait: true },
 		{ env, callerContext: appContext },
 	)
-	expect(mockModule.runJobNowViaManager).toHaveBeenCalledWith({
+	expect(mockModule.runJobNowFollowViaManager).toHaveBeenCalledWith({
 		env,
 		userId: ownerIdFromStored('user-123'),
 		jobId: 'job-123',
 		callerContext: appContext,
+		wait: true,
 	})
 	expect(successResult).toMatchObject({
+		status: 'completed',
+		run_id: 'run-123',
 		job: {
 			job_id: 'job-123',
 			name: 'Immediate run',
@@ -431,15 +436,39 @@ test('jobRunNow executes jobs immediately', async () => {
 	})
 })
 
+test('jobRunNow returns the started run id without waiting when requested', async () => {
+	const pending = { status: 'in_progress', run_id: 'run-123' }
+	mockModule.resolveCronJobEnablementHint.mockClear()
+	mockModule.runJobNowFollowViaManager.mockResolvedValueOnce(pending)
+	await expect(
+		jobRunNowCapability.handler({ id: 'job-123', wait: false }, ctx),
+	).resolves.toEqual(pending)
+	expect(mockModule.runJobNowFollowViaManager).toHaveBeenLastCalledWith(
+		expect.objectContaining({ jobId: 'job-123', wait: false }),
+	)
+	expect(mockModule.resolveCronJobEnablementHint).not.toHaveBeenCalled()
+})
+
+test('jobRunNow defaults to returning the started run id without waiting', async () => {
+	const pending = { status: 'in_progress', run_id: 'run-123' }
+	mockModule.runJobNowFollowViaManager.mockResolvedValueOnce(pending)
+	await expect(
+		jobRunNowCapability.handler({ id: 'job-123' }, ctx),
+	).resolves.toEqual(pending)
+	expect(mockModule.runJobNowFollowViaManager).toHaveBeenLastCalledWith(
+		expect.objectContaining({ jobId: 'job-123', wait: false }),
+	)
+})
+
 test('jobRunNow refuses a caller without job:execute', async () => {
-	mockModule.runJobNowViaManager.mockClear()
+	mockModule.runJobNowFollowViaManager.mockClear()
 	mockModule.authorize.mockRejectedValueOnce(
 		new Error('Missing job:execute. An org Owner can grant it.'),
 	)
 	await expect(
 		jobRunNowCapability.handler({ id: 'job-123' }, ctx),
 	).rejects.toThrow('Missing job:execute')
-	expect(mockModule.runJobNowViaManager).not.toHaveBeenCalled()
+	expect(mockModule.runJobNowFollowViaManager).not.toHaveBeenCalled()
 	mockModule.authorize.mockResolvedValue(undefined)
 })
 

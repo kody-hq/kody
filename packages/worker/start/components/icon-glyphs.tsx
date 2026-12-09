@@ -10,6 +10,16 @@ import type { IconName } from '#universal/icon-names.ts'
 export type { IconName } from '#universal/icon-names.ts'
 
 export const iconGlyphs = {
+	print: () => (
+		<path
+			fill="none"
+			stroke="currentColor"
+			strokeWidth="1.5"
+			strokeLinecap="round"
+			strokeLinejoin="round"
+			d="M7 8V4h10v4M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2M7 14h10v6H7zM17 12h1"
+		/>
+	),
 	home: () => (
 		<>
 			<path
@@ -86,6 +96,70 @@ export const iconGlyphs = {
 				strokeWidth="1.5"
 			/>
 		</>
+	),
+
+	'text-color': () => (
+		<path
+			d="M6 15L11 5L16 15M8 11H14M5 19H19"
+			stroke="currentColor"
+			strokeWidth="1.5"
+			strokeLinecap="round"
+			strokeLinejoin="round"
+		/>
+	),
+
+	'paint-roller': () => (
+		<path
+			d="M5.5 4.5h10v5h-10zM15.5 7h2a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2H12v2.5m-1.5 0h3v4h-3z"
+			stroke="currentColor"
+			strokeWidth="1.5"
+			strokeLinecap="round"
+			strokeLinejoin="round"
+		/>
+	),
+	'cell-merge': () => (
+		<path
+			d="M6.5 6h11a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-11a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2ZM7 12h4m-1.5-1.5L11 12l-1.5 1.5M17 12h-4m1.5-1.5L13 12l1.5 1.5"
+			stroke="currentColor"
+			strokeWidth="1.5"
+			strokeLinecap="round"
+			strokeLinejoin="round"
+		/>
+	),
+	'cell-borders': () => (
+		<path
+			d="M5 5H19V19H5ZM5 12H19M12 5V19"
+			stroke="currentColor"
+			strokeWidth="1.5"
+			strokeLinecap="round"
+			strokeLinejoin="round"
+		/>
+	),
+	'fill-color': () => (
+		<path
+			d="M8 5L16 13L11 18L4 11L9 6M5 11H14M18 13S16 16 16 17A2 2 0 0 0 20 17C20 16 18 13 18 13Z"
+			stroke="currentColor"
+			strokeWidth="1.5"
+			strokeLinecap="round"
+			strokeLinejoin="round"
+		/>
+	),
+	'text-wrap': () => (
+		<path
+			d="M5 6H19M5 11H16A3 3 0 0 1 16 17H12M14 15L12 17L14 19M5 17H8"
+			stroke="currentColor"
+			strokeWidth="1.5"
+			strokeLinecap="round"
+			strokeLinejoin="round"
+		/>
+	),
+	'text-align': () => (
+		<path
+			d="M5 6H19M5 10H14M5 14H19M5 18H14"
+			stroke="currentColor"
+			strokeWidth="1.5"
+			strokeLinecap="round"
+		/>
 	),
 	'view-list': () => (
 		<>
@@ -1256,6 +1330,24 @@ export const iconGlyphs = {
 				clipRule="evenodd"
 			/>
 		</>
+	),
+	filter: () => (
+		<path
+			d="M4.5 5.5h15L14 12v5.5l-4 2V12l-5.5-6.5Z"
+			stroke="currentColor"
+			strokeWidth="1.5"
+			strokeLinecap="round"
+			strokeLinejoin="round"
+		/>
+	),
+	'eye-off': () => (
+		<path
+			d="m5 5 14 14m-9-9a2.8 2.8 0 0 0 4 4m-3-7.5c3.5-.5 6.5 1.8 8.5 5.5a13 13 0 0 1-2 2.8M7.5 8c-1.2 1-2.2 2.4-3 4 2 3.5 4.6 5.5 7.5 5.5 1 0 2-.2 3-.8"
+			stroke="currentColor"
+			strokeWidth="1.5"
+			strokeLinecap="round"
+			strokeLinejoin="round"
+		/>
 	),
 	eye: () => (
 		<>

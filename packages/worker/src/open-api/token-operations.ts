@@ -20,6 +20,7 @@ import {
 	type ApiTokenOrgBinding,
 } from '#worker/api-tokens/service.ts'
 import { redeemCliCredentialBootstrap } from '#worker/api-tokens/cli-credential-bootstrap.ts'
+import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
 import type { ApiInvocationContext } from './context.ts'
 import { ApiError, invalidRequest, notFound } from './errors.ts'
 import {
@@ -32,7 +33,8 @@ import {
 	ProfileTokenError,
 	resolveProfileTokenTarget,
 } from '#worker/profiles/tokens.ts'
-import { loadProfileChain } from '#worker/profiles/store.ts'
+import { listProfileRows, loadProfileChain } from '#worker/profiles/store.ts'
+import type { AuthorizationError } from '#worker/authorization/authorize.ts'
 import {
 	createProfile,
 	requireProfilesCaller,
@@ -282,6 +284,51 @@ async function profileTokenWithin(
 	return chain.some((row) => row.id === input.callerProfileId)
 }
 
+type TokenOwnership = { org_id: string; profile_id: string | null }
+
+/**
+ * Without org-wide token:read / token:delete, a person still manages the
+ * tokens bound to their own profiles in this org: tokenCreate mints those
+ * with no org permission, so list, get, and revoke must reach them too. A
+ * scoped credential must still carry the permission; a profile-bound one gets
+ * the denial.
+ */
+async function ownProfileTokenFilter(
+	ctx: ApiInvocationContext,
+	routeDenied: AuthorizationError | undefined,
+): Promise<((token: TokenOwnership) => boolean) | null> {
+	if (!routeDenied) return null
+	const request = ctx.callerContext.request
+	const actorId = request?.actor?.userId
+	if (!request || !actorId || request.credential.profileId) throw routeDenied
+	const orgId = request.org.id
+	const profiles = await listProfileRows(ctx.env.APP_DB, {
+		orgId,
+		actingUserId: actorId,
+	})
+	const profileIds = new Set(profiles.map((row) => row.id))
+	return (token) =>
+		token.org_id === orgId &&
+		token.profile_id != null &&
+		profileIds.has(token.profile_id)
+}
+
+/** Throws `routeDenied` unless the caller may manage `tokenId` without it. */
+async function assertOwnProfileToken(
+	ctx: ApiInvocationContext,
+	tokenId: string,
+	routeDenied: AuthorizationError | undefined,
+) {
+	const filter = await ownProfileTokenFilter(ctx, routeDenied)
+	if (!filter || !routeDenied) return
+	const record = await getApiTokenRecord({
+		db: ctx.env.APP_DB,
+		userId: userIdOf(ctx),
+		tokenId,
+	})
+	if (!record || !filter(record)) throw routeDenied
+}
+
 async function rotateOrThrow(ctx: ApiInvocationContext, tokenId: string) {
 	await assertCallerMayRotate(ctx, tokenId)
 	const rotated = await rotateApiToken({
@@ -293,11 +340,17 @@ async function rotateOrThrow(ctx: ApiInvocationContext, tokenId: string) {
 	return rotated
 }
 
-async function revokeOrThrow(ctx: ApiInvocationContext, tokenId: string) {
+async function revokeOrThrow(
+	ctx: ApiInvocationContext,
+	tokenId: string,
+	reason: 'explicit_token_id' | 'explicit_current_token',
+) {
 	const revoked = await revokeApiToken({
 		db: ctx.env.APP_DB,
 		userId: userIdOf(ctx),
 		tokenId,
+		audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
+		reason,
 	})
 	if (!revoked) throw notFound(`Active API token "${tokenId}" not found.`)
 	return { id: tokenId, revoked: true as const }
@@ -368,15 +421,16 @@ export const tokenOperationDefinitions: Record<
 		inputSchema: tokenListInputSchema,
 		outputSchema: z.object({ tokens: z.array(tokenViewSchema) }),
 		readOnly: true,
-		async handler(params, ctx) {
+		narrowsOnRouteDenial: true,
+		async handler(params, ctx, options) {
 			const input = parseNativeInput(tokenListInputSchema, params)
-			return {
-				tokens: await listApiTokens({
-					db: ctx.env.APP_DB,
-					userId: userIdOf(ctx),
-					includeInactive: input.include_inactive ?? false,
-				}),
-			}
+			const filter = await ownProfileTokenFilter(ctx, options?.routeDenied)
+			const tokens = await listApiTokens({
+				db: ctx.env.APP_DB,
+				userId: userIdOf(ctx),
+				includeInactive: input.include_inactive ?? false,
+			})
+			return { tokens: filter ? tokens.filter(filter) : tokens }
 		},
 	},
 	tokenCreate: {
@@ -454,6 +508,7 @@ export const tokenOperationDefinitions: Record<
 			}
 			return mintApiToken({
 				db: ctx.env.APP_DB,
+				auditDb: ctx.env.AUDIT_DB,
 				userId: userIdOf(ctx),
 				orgId: ctx.callerContext.request?.org.id ?? userIdOf(ctx),
 				orgBinding,
@@ -504,7 +559,11 @@ export const tokenOperationDefinitions: Record<
 		readOnly: false,
 		async handler(params, ctx) {
 			parseNativeInput(emptyInputSchema, params)
-			return revokeOrThrow(ctx, requireTokenPrincipal(ctx).id)
+			return revokeOrThrow(
+				ctx,
+				requireTokenPrincipal(ctx).id,
+				'explicit_current_token',
+			)
 		},
 	},
 	tokenGet: {
@@ -513,9 +572,11 @@ export const tokenOperationDefinitions: Record<
 		inputSchema: tokenIdInputSchema,
 		outputSchema: tokenViewSchema,
 		readOnly: true,
-		async handler(params, ctx) {
+		narrowsOnRouteDenial: true,
+		async handler(params, ctx, options) {
 			const input = parseNativeInput(tokenIdInputSchema, params)
 			const tokenId = resolveTokenIdInput(input)
+			await assertOwnProfileToken(ctx, tokenId, options?.routeDenied)
 			const record = await getApiTokenRecord({
 				db: ctx.env.APP_DB,
 				userId: userIdOf(ctx),
@@ -544,9 +605,12 @@ export const tokenOperationDefinitions: Record<
 		inputSchema: tokenIdInputSchema,
 		outputSchema: tokenRevokeOutputSchema,
 		readOnly: false,
-		async handler(params, ctx) {
+		narrowsOnRouteDenial: true,
+		async handler(params, ctx, options) {
 			const input = parseNativeInput(tokenIdInputSchema, params)
-			return revokeOrThrow(ctx, resolveTokenIdInput(input))
+			const tokenId = resolveTokenIdInput(input)
+			await assertOwnProfileToken(ctx, tokenId, options?.routeDenied)
+			return revokeOrThrow(ctx, tokenId, 'explicit_token_id')
 		},
 	},
 	profileHandoff: {
@@ -680,6 +744,7 @@ export const cliCredentialBootstrapRedeemDefinition: NativeApiOperationDefinitio
 			const input = parseNativeInput(bootstrapRedeemInputSchema, params)
 			const redeemed = await redeemCliCredentialBootstrap({
 				db: ctx.env.APP_DB,
+				auditDb: ctx.env.AUDIT_DB,
 				code: input.code,
 				env: ctx.env,
 				lifetime: input.lifetime,

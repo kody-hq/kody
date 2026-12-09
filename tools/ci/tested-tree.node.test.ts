@@ -1,7 +1,8 @@
 import { expect, test } from 'vitest'
 import {
-	findTestedTreeStamp,
+	findQueuePrStamp,
 	findQueueStamp,
+	findTestedTreeStamp,
 	queueStampContext,
 	stampContext,
 	treeStampDescription,
@@ -9,6 +10,8 @@ import {
 
 const repository = 'kody-hq/kody'
 const serverUrl = 'https://github.com'
+const sha = 'a'.repeat(40)
+const before = 'b'.repeat(40)
 const head = 'h'.repeat(40)
 const key = {
 	tree: 't'.repeat(40),
@@ -20,7 +23,10 @@ const key = {
 const description = treeStampDescription(key)
 const runUrl = `${serverUrl}/${repository}/actions/runs/42`
 
-function lookup(overrides: {
+type LookupOverrides = {
+	parents?: Array<string>
+	mergedAt?: string | null
+	mergeCommitSha?: string | null
 	headRepo?: string
 	creator?: string
 	description?: string
@@ -28,17 +34,27 @@ function lookup(overrides: {
 	gate?: string | null
 	artifactExpired?: boolean
 	baseRef?: string
-}) {
-	const responses: Record<string, unknown> = {
-		[`/repos/${repository}/pulls/7`]: {
-			number: 7,
-			html_url: `${serverUrl}/${repository}/pull/7`,
-			base: { ref: overrides.baseRef ?? 'main' },
-			head: {
-				sha: head,
-				repo: { full_name: overrides.headRepo ?? repository },
-			},
+}
+
+function buildResponses(overrides: LookupOverrides) {
+	const pr = {
+		number: 7,
+		html_url: `${serverUrl}/${repository}/pull/7`,
+		merged_at:
+			overrides.mergedAt === undefined
+				? '2026-12-08T00:00:00Z'
+				: overrides.mergedAt,
+		merge_commit_sha:
+			overrides.mergeCommitSha === undefined ? sha : overrides.mergeCommitSha,
+		base: { ref: overrides.baseRef ?? 'main' },
+		head: {
+			sha: head,
+			repo: { full_name: overrides.headRepo ?? repository },
 		},
+	}
+	const responses: Record<string, unknown> = {
+		[`/repos/${repository}/commits/${sha}/pulls`]: [pr],
+		[`/repos/${repository}/pulls/7`]: pr,
 		[`/repos/${repository}/commits/${head}/statuses?per_page=100`]: [
 			{
 				context: stampContext,
@@ -75,13 +91,30 @@ function lookup(overrides: {
 				],
 			},
 	}
+	return async <T>(path: string) => responses[path] as T
+}
+
+function lookupMain(overrides: LookupOverrides = {}) {
 	return findTestedTreeStamp({
+		repository,
+		serverUrl,
+		sha,
+		parents: overrides.parents ?? [before],
+		before,
+		description,
+		tree: key.tree,
+		api: buildResponses(overrides),
+	})
+}
+
+function lookupQueuePr(overrides: LookupOverrides = {}) {
+	return findQueuePrStamp({
 		repository,
 		serverUrl,
 		queuePull: 7,
 		description,
 		tree: key.tree,
-		api: async <T>(path: string) => responses[path] as T,
+		api: buildResponses(overrides),
 	})
 }
 
@@ -95,17 +128,21 @@ test('stamp description keys on trees and CI inputs and fits a commit status', (
 	)
 })
 
-test('skips only for a trusted stamp on a successful same-repo Validate run', async () => {
-	expect(await lookup({})).toEqual({
+test('main push lookup skips only for a trusted stamp on a successful same-repo Validate run', async () => {
+	expect(await lookupMain()).toEqual({
 		skip: true,
 		prUrl: `${serverUrl}/${repository}/pull/7`,
 		runUrl,
 	})
 	// An abandoned macOS job marks the run failed even when the gate passed.
-	expect(await lookup({ run: { conclusion: 'failure' } })).toMatchObject({
+	expect(await lookupMain({ run: { conclusion: 'failure' } })).toMatchObject({
 		skip: true,
 	})
 	for (const overrides of [
+		{ parents: [before, 'c'.repeat(40)] },
+		{ parents: ['c'.repeat(40)] },
+		{ mergedAt: null },
+		{ mergeCommitSha: 'c'.repeat(40) },
 		{ headRepo: 'someone/fork' },
 		{ creator: 'kentcdodds' },
 		{ description: treeStampDescription({ ...key, tree: 'x'.repeat(40) }) },
@@ -116,11 +153,27 @@ test('skips only for a trusted stamp on a successful same-repo Validate run', as
 		{ run: { head_sha: 'z'.repeat(40) } },
 		{ baseRef: 'another-base' },
 	]) {
-		expect(await lookup(overrides)).toMatchObject({ skip: false })
+		expect(await lookupMain(overrides)).toMatchObject({ skip: false })
 	}
 })
 
-test('main accepts only a passing queue stamp and artifact for its exact tree', async () => {
+test('merge_group PR lookup reuses a matching PR stamp while the queue is active', async () => {
+	expect(await lookupQueuePr()).toEqual({
+		skip: true,
+		prUrl: `${serverUrl}/${repository}/pull/7`,
+		runUrl,
+	})
+	for (const overrides of [
+		{ headRepo: 'someone/fork' },
+		{ baseRef: 'another-base' },
+		{ artifactExpired: true },
+		{ gate: 'failure' },
+	]) {
+		expect(await lookupQueuePr(overrides)).toMatchObject({ skip: false })
+	}
+})
+
+test('queue stamp lookup accepts only a passing queue stamp and artifact for its exact tree', async () => {
 	const path = `/repos/${repository}`
 	const name = `worker-release-${key.tree}`
 	const artifact = {
@@ -171,7 +224,7 @@ test('main accepts only a passing queue stamp and artifact for its exact tree', 
 			api: async <T>(route: string) => responses[route] as T,
 		})
 	}
-	// E2E report and shadow comparison may still be running.
+	// E2E report may still be running.
 	expect(await lookupQueue()).toBe(runUrl)
 	for (const overrides of [
 		{ artifact: { expired: true } },

@@ -142,6 +142,10 @@ denied, or expired. The provider `device_code` and any client secret stay on the
 server. Public device clients need only a client ID; confidential device clients
 may also store a client secret.
 
+A saved client secret stays with its OAuth app. Re-enter it to change the app's
+browser authorization, device authorization, or token URL, or to change the
+token exchange style. Saving a different app does not copy an existing secret.
+
 Agents can drive the same backend with MCP `integrationDeviceConnectStart` /
 `integrationDeviceConnectPoll` (outputs never include token values or
 `device_code`). Prefer `/connect/oauth` for interactive browser users.
@@ -172,9 +176,10 @@ Names normalize to lowercase provider keys (letters, numbers, `.`, `_`, `-`);
 `integrationList` to distinguish accounts. Apps share credentials only when all
 app-level settings match; rotation affects every connection on that app.
 
-At `/@<slug>/-/integrations`, expand a service to disconnect or delete (confirm,
-then optional Undo). Open apps at `/@<slug>/-/integrations/apps/<app-slug>`;
-rotate under **Advanced details**. API: `integrationOauthAppList`,
+At `/@<slug>/-/integrations`, expand a service and choose **Manage connection**
+on one account to disconnect it, or delete the app (confirm, then optional
+Undo). Open apps at `/@<slug>/-/integrations/apps/<app-slug>`; rotate under
+**Advanced details**. API: `integrationOauthAppList`,
 `integrationOauthAppDelete`, `integrationOauthAppRotateCredentials`.
 
 ## Not the same as MCP OAuth

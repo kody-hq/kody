@@ -1,13 +1,20 @@
 import { createCookie } from 'remix/cookie'
 import { isSecureRequest } from '#app/auth-session.ts'
+import {
+	consumeAuthCeremonyNonce,
+	isAuthCeremonyIssuedAtFresh,
+	issueAuthCeremonyNonce,
+} from '#app/auth-ceremony-nonces.ts'
 import { parsePersonId } from '@kody-internal/shared/owner-person-ids.ts'
 
 /**
  * WebAuthn ceremony state. The challenge lives in a short-lived signed
- * cookie (Epic Stack pattern) instead of server-side storage, so no
- * cross-request state is needed on the worker.
+ * cookie (Epic Stack pattern) that also carries a signed `issuedAt` and a
+ * single-use nonce stored in D1, so verify rejects expired, replayed or
+ * already-cleared challenges server-side.
  */
 const challengeMaxAgeSeconds = 60 * 10
+const challengeMaxAgeMs = challengeMaxAgeSeconds * 1000
 
 export type WebAuthnChallenge = {
 	challenge: string
@@ -16,7 +23,11 @@ export type WebAuthnChallenge = {
 	stableUserId?: string
 }
 
-type StoredWebAuthnChallenge = WebAuthnChallenge & { v: 2 }
+type StoredWebAuthnChallenge = WebAuthnChallenge & {
+	v: 3
+	issuedAt: number
+	nonce: string
+}
 
 let challengeCookie: ReturnType<typeof createCookie> | null = null
 let challengeSecret: string | null = null
@@ -54,7 +65,10 @@ function isWebAuthnChallenge(value: unknown): value is StoredWebAuthnChallenge {
 	if (!value || typeof value !== 'object') return false
 	const record = value as Record<string, unknown>
 	return (
-		record.v === 2 &&
+		record.v === 3 &&
+		typeof record.issuedAt === 'number' &&
+		typeof record.nonce === 'string' &&
+		record.nonce.length > 0 &&
 		typeof record.challenge === 'string' &&
 		record.challenge.length > 0 &&
 		(record.webauthnUserId === undefined ||
@@ -67,9 +81,22 @@ function isWebAuthnChallenge(value: unknown): value is StoredWebAuthnChallenge {
 export async function createWebAuthnChallengeCookie(
 	data: WebAuthnChallenge,
 	secure: boolean,
+	db: D1Database,
 ) {
+	const issuedAt = Date.now()
+	const nonce = await issueAuthCeremonyNonce({
+		db,
+		purpose: 'webauthn',
+		ttlMs: challengeMaxAgeMs,
+		now: issuedAt,
+	})
 	return getChallengeCookie().serialize(
-		JSON.stringify({ ...data, v: 2 } satisfies StoredWebAuthnChallenge),
+		JSON.stringify({
+			...data,
+			v: 3,
+			issuedAt,
+			nonce,
+		} satisfies StoredWebAuthnChallenge),
 		{ secure },
 	)
 }
@@ -82,8 +109,13 @@ export async function destroyWebAuthnChallengeCookie(secure: boolean) {
 	})
 }
 
-export async function readWebAuthnChallenge(
+/**
+ * Reads the signed challenge and consumes its nonce, so each challenge
+ * verifies at most once and only within the ceremony window.
+ */
+export async function consumeWebAuthnChallenge(
 	request: Request,
+	db: D1Database,
 ): Promise<WebAuthnChallenge | null> {
 	const cookieHeader = request.headers.get('Cookie')
 	if (!cookieHeader) return null
@@ -91,20 +123,29 @@ export async function readWebAuthnChallenge(
 	const stored = await getChallengeCookie().parse(cookieHeader)
 	if (!stored || typeof stored !== 'string') return null
 
+	let parsed: unknown
 	try {
-		const parsed = JSON.parse(stored)
-		if (isWebAuthnChallenge(parsed)) {
-			return {
-				challenge: parsed.challenge,
-				webauthnUserId: parsed.webauthnUserId,
-				stableUserId: parsed.stableUserId,
-			}
-		}
+		parsed = JSON.parse(stored)
 	} catch {
 		return null
 	}
-
-	return null
+	if (!isWebAuthnChallenge(parsed)) return null
+	const now = Date.now()
+	if (!isAuthCeremonyIssuedAtFresh(parsed.issuedAt, challengeMaxAgeMs, now)) {
+		return null
+	}
+	const consumed = await consumeAuthCeremonyNonce({
+		db,
+		purpose: 'webauthn',
+		nonce: parsed.nonce,
+		now,
+	})
+	if (!consumed) return null
+	return {
+		challenge: parsed.challenge,
+		webauthnUserId: parsed.webauthnUserId,
+		stableUserId: parsed.stableUserId,
+	}
 }
 
 /**

@@ -457,3 +457,27 @@ test('isRetryableD1LockRemapError drops Open API / rebuild-exhaustion remaps (KO
 		}),
 	).toBe(true)
 })
+
+test('isRetryableD1LockSentryEvent drops aggregates of bare D1 blips only', () => {
+	const overloaded = () =>
+		new Error(
+			'D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window.',
+		)
+	const event = exceptionEvent('retention prune tables failed')
+	expect(
+		isRetryableD1LockSentryEvent(event, {
+			originalException: new AggregateError(
+				[overloaded(), new Error(d1SqliteBusy)],
+				'retention prune tables failed',
+			),
+		}),
+	).toBe(true)
+	expect(
+		isRetryableD1LockSentryEvent(event, {
+			originalException: new AggregateError(
+				[overloaded(), new Error('boom')],
+				'retention prune tables failed',
+			),
+		}),
+	).toBe(false)
+})

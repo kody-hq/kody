@@ -485,7 +485,8 @@ test('host approval view and approve persist normalized hosts for the selected s
 		expect.objectContaining({
 			name: 'cloudflareToken',
 			scope: 'user',
-			allowedHosts: ['api.cloudflare.com', 'api.github.com'],
+			allowedHosts: ['api.cloudflare.com'],
+			removedHosts: [],
 			storageContext: userStorage,
 		}),
 	)
@@ -524,15 +525,13 @@ test('host bulk approval adds every requested host to each listed secret', async
 			updates: [
 				{
 					name: 'cloudflareToken',
-					allowedHosts: [
-						'api.cloudflare.com',
-						'api.github.com',
-						'dash.cloudflare.com',
-					],
+					allowedHosts: ['api.cloudflare.com', 'dash.cloudflare.com'],
+					removedHosts: [],
 				},
 				{
 					name: 'openaiApiKey',
 					allowedHosts: ['api.cloudflare.com', 'dash.cloudflare.com'],
+					removedHosts: [],
 				},
 			],
 		}),
@@ -567,7 +566,13 @@ test('host approval rejects truncated and malformed hosts instead of writing the
 	expect(mockModule.setSecretsAllowedHosts).toHaveBeenCalledWith(
 		expect.objectContaining({
 			scope: 'user',
-			updates: [{ name: 'openaiApiKey', allowedHosts: ['hooks.slack.com'] }],
+			updates: [
+				{
+					name: 'openaiApiKey',
+					allowedHosts: ['hooks.slack.com'],
+					removedHosts: [],
+				},
+			],
 		}),
 	)
 

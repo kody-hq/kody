@@ -1,6 +1,5 @@
 /** @jsxImportSource @emotion/react */
-import type { CSSObject } from '@emotion/react'
-import { ShortcutContext } from '../commands/shortcut-context.tsx'
+import { Table } from '../components/table.tsx'
 import { appHotkeys } from '../commands/hotkeys.ts'
 import {
 	useExternalInstanceSync,
@@ -8,15 +7,25 @@ import {
 } from '../lib/primitives.ts'
 import {
 	createContext,
+	createElement,
+	useContext,
+	useCallback,
 	lazy,
 	Suspense,
-	useContext,
 	useRef,
 	useMemo,
+	useId,
 	useState,
 	type ReactNode,
 } from 'react'
-import { Node, Extension, InputRule } from '@tiptap/core'
+import { Plugin, TextSelection, type Command } from '@tiptap/pm/state'
+import {
+	Node,
+	Extension,
+	InputRule,
+	getMarkRange,
+	type Editor,
+} from '@tiptap/core'
 import {
 	EditorContent,
 	NodeViewContent,
@@ -25,59 +34,77 @@ import {
 	useEditor,
 	type NodeViewProps,
 } from '@tiptap/react'
-import { TextSelection, type Command } from '@tiptap/pm/state'
 import {
 	addColumnAfter,
 	addRowAfter,
 	deleteColumn,
 	deleteRow,
+	isInTable,
+	toggleHeaderRow,
 } from '@tiptap/pm/tables'
 import {
 	workspaceContentsNode,
 	workspaceTextAttributes,
 } from '#universal/workspace-page-document.ts'
 import {
-	WorkspaceTable,
-	WorkspaceTables,
+	WorkspaceTable as LegacyWorkspaceTable,
 	workspaceTableParts,
+	WorkspaceTables,
 	workspaceTableLimitMessage,
 } from './workspace-table.ts'
+import {
+	agentEditLayerStyle,
+	editRangeRects,
+	mountAgentEditOverlay,
+} from './file-agent-edit-overlay.ts'
+import { workspaceTableExtensions } from './workspace-page-table.ts'
+import { workspaceFileAncestors } from './workspace-breadcrumbs.tsx'
 import StarterKit from '@tiptap/starter-kit'
-import Collaboration from '@tiptap/extension-collaboration'
-import CollaborationCaret from '@tiptap/extension-collaboration-caret'
+import {
+	movePageBlocksInEditor,
+	rankedPageBinding,
+	rankedPageBindingKey,
+} from './workspace-page-binding.ts'
+import { rankedPageCarets } from './workspace-page-carets.ts'
 import { workspaceCommentMarks } from './workspace-comment-marks.ts'
 import { useHotkey } from '@tanstack/react-hotkeys'
 import { CommentSelectionToolbar } from './comment-selection-toolbar.tsx'
 import type {
 	FileThread,
 	CommentAnchor,
+	PageSuggestionAnchor,
 } from '#universal/file-collaboration.ts'
-import {
-	absolutePositionToRelativePosition,
-	relativePositionToAbsolutePosition,
-	ySyncPluginKey,
-} from '@tiptap/y-tiptap'
+import { pageEditorPositions } from './workspace-page-positions.ts'
 import type { FileRoomClient } from './file-room-client.ts'
 import {
-	agentEditLayerStyle,
-	editRangeRects,
-	mountAgentEditOverlay,
-} from './file-agent-edit-overlay.ts'
-import { actorColor } from '#universal/collaboration-color.ts'
-import { replaceCollaborativeContent } from '#universal/collaborative-document.ts'
+	createPageSuggestionAnchor,
+	replaceCollaborativeContent,
+} from '#universal/collaborative-document.ts'
 import {
 	blocksToDocument,
 	documentToBlocks,
+	moveSelectedBlocks,
 	stableBlockIdsPlugin,
 } from './workspace-document.ts'
-import type { FileMetadata } from '#universal/files.ts'
+import {
+	workbookRangeLinkSchema,
+	workspaceWorkbookMediaType,
+} from '#universal/workspace-workbook.ts'
+import { fileIdSchema, type FileMetadata } from '#universal/files.ts'
 import {
 	readWorkspacePage,
-	workspaceHeadings,
+	isPageLink,
+	isPageListKind,
+	maxPageListDepth,
+	pageLinkBlockId,
 	workspaceLinkUrl,
-	workspaceListNumbers,
 	writeWorkspacePage,
+	workspacePageHeadings,
+	workspacePageMediaType,
+	pageTextRuns,
 	type PageBlock,
+	type PageText,
+	type RenderPageFile,
 } from '#universal/workspace-page.ts'
 import {
 	ContextMenuSurface,
@@ -85,9 +112,17 @@ import {
 	type ContextAction,
 } from '../components/context-menu-surface.tsx'
 import { BlockPicker, type BlockChoice } from './block-picker.tsx'
-import { colors, typography, spacing } from '#universal/styles/tokens.ts'
+import { getFieldControlCss } from '#universal/styles/style-primitives.ts'
+import { Combobox } from '../components/combobox.tsx'
+import { ControlTooltip } from '../components/control-tooltip.tsx'
+import { ModalDialog } from '../components/modal-dialog.tsx'
+import {
+	WorkspacePageFind,
+	WorkspacePageFindExtension,
+} from './workspace-page-find.tsx'
+import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { workspaceProse } from './workspace-prose.ts'
-import { Input } from '../components/input.tsx'
+import { Textarea, Input } from '../components/input.tsx'
 import { renderIcon } from '../components/icon.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
 import { Button } from '../components/button.tsx'
@@ -106,23 +141,53 @@ const labels = {
 	paragraph: 'Text',
 	heading: 'Heading',
 	bullet: 'Bullet',
-	numbered: 'Numbered list item',
-	link: 'Link URL',
-	mermaid: 'Mermaid source',
+	ordered: 'Numbered list',
 	task: 'Checklist',
 	quote: 'Quote',
 	callout: 'Callout',
-	collapse: 'Section content',
+	numbered: 'Numbered list item',
+	link: 'Link URL',
+	mermaid: 'Mermaid source',
+	collapse: 'Collapsible block',
 	code: 'Code',
 }
-const shortcuts: Record<string, keyof typeof labels> = {
-	'# ': 'heading',
-	'- ': 'bullet',
-	'1. ': 'numbered',
-	'[] ': 'task',
-	'> ': 'quote',
-	'```': 'code',
+const inlineStyles = {
+	bold: { label: 'Bold', letter: 'B', tag: 'strong' },
+	italic: { label: 'Italic', letter: 'I', tag: 'em' },
+	underline: { label: 'Underline', letter: 'U', tag: 'u' },
+	strike: { label: 'Strikethrough', letter: 'S', tag: 's' },
+	code: { label: 'Inline code', letter: '</>', tag: 'code' },
+} as const
+
+function renderInlineText(block: PageText) {
+	return pageTextRuns(block).map(({ text, styles, href }, index) =>
+		createElement(
+			href ? 'a' : 'span',
+			{
+				key: index,
+				...(href && {
+					href,
+					target: pageLinkBlockId(href) ? '_self' : '_blank',
+					rel: 'noopener noreferrer',
+				}),
+			},
+			styles.reduce<ReactNode>(
+				(child, style) => createElement(inlineStyles[style].tag, null, child),
+				text,
+			),
+		),
+	)
 }
+
+const shortcuts: Record<string, Extract<PageBlock, { text: string }>['kind']> =
+	{
+		'# ': 'heading',
+		'- ': 'bullet',
+		'1. ': 'ordered',
+		'[] ': 'task',
+		'> ': 'quote',
+		'```': 'code',
+	}
 const control = {
 	font: 'inherit',
 	fontSize: typography.fontSize.xs,
@@ -141,38 +206,49 @@ function isolateEditorControl(event: { stopPropagation(): void }) {
 }
 function blockPlainText(block: Exclude<PageBlock, { kind: 'file' }>) {
 	if (block.kind === 'table')
-		return block.rows.map((row) => row.join('\t')).join('\n')
-	if (block.kind === 'contents') return 'Table of contents'
+		return block.rows
+			.map((row) =>
+				row
+					.map((cell) => cell.paragraphs.map(({ text }) => text).join(' '))
+					.join('\t'),
+			)
+			.join('\n')
+	if (block.kind === 'contents' || block.kind === 'toc')
+		return 'Table of contents'
 	if (block.kind === 'collapse' || block.kind === 'link')
 		return [block.title, block.text].filter(Boolean).join('\n')
 	return block.text
 }
 
-function PageContents({
-	headings,
-}: {
-	headings: ReturnType<typeof workspaceHeadings>
-}) {
-	return (
-		<nav
-			aria-label="Table of contents"
-			className="block-contents"
-			contentEditable={false}
-		>
-			{headings.length ? (
-				<ul>
-					{headings.map(({ id, text }) => (
-						<li key={id}>
-							<a href={`#block-${id}`}>{text}</a>
-						</li>
-					))}
-				</ul>
-			) : (
-				<span>No headings yet</span>
-			)}
-		</nav>
-	)
-}
+const SingleSourceBlock = Extension.create({
+	name: 'singleSourceBlock',
+	priority: 1000,
+	addKeyboardShortcuts() {
+		return {
+			Enter: () =>
+				this.editor.state.selection.$from.parent.type.name ===
+					'workspaceText' && this.editor.commands.setHardBreak(),
+		}
+	},
+	addProseMirrorPlugins() {
+		return [
+			new Plugin({
+				filterTransaction(transaction, state) {
+					if (!transaction.docChanged) return true
+					const original = state.doc.firstChild
+					const next = transaction.doc.firstChild
+					return (
+						transaction.doc.childCount === 1 &&
+						!!next &&
+						!!original &&
+						next.type === original.type &&
+						next.attrs.id === original.attrs.id
+					)
+				},
+			}),
+		]
+	},
+})
 
 function LinkCard({ title, source }: { title: string; source: string }) {
 	const url = workspaceLinkUrl(source)
@@ -202,39 +278,148 @@ export function WorkspacePageEditor({
 	content,
 	onChange,
 	files,
+	linkFiles = files,
 	renderFile,
+	pageId,
+	orgSlug,
+	embedded = false,
 	loadLinkTitle,
 	collaboration,
 	onComment,
+	onSuggest,
 	threads = noThreads,
 	onSelectThread,
 	activeThreadId,
 	draftAnchor,
 }: {
 	content: string
+	pageId?: string
+	orgSlug?: string
+	embedded?: boolean
 	threads?: Array<FileThread>
 	onSelectThread?: (thread: FileThread) => void
 	onComment?: (anchor: CommentAnchor) => void
+	onSuggest?: (
+		anchor: PageSuggestionAnchor,
+		replacement: string,
+	) => Promise<void>
 	activeThreadId?: string | null
 	draftAnchor?: CommentAnchor
 	collaboration?: FileRoomClient
 	onChange?: (value: string) => void
 	files: Array<FileMetadata>
-	renderFile: (id: string) => ReactNode
+	linkFiles?: Array<FileMetadata>
+	renderFile: RenderPageFile<ReactNode>
 	loadLinkTitle?: (url: string) => Promise<string | null>
 }) {
 	const blocks = useMemo(
 		() => readWorkspacePage(content)?.blocks ?? [],
 		[content],
 	)
-	const headings = useMemo(() => workspaceHeadings(blocks), [blocks])
-	const listNumbers = useMemo(() => workspaceListNumbers(blocks), [blocks])
 	const editable = !!onChange
 	const [focus, setFocus] = useState<{ id: string; end?: boolean } | null>(null)
 	const [picker, setPicker] = useState<PickerState | null>(null)
 	const [message, setMessage] = useState('')
+	const [findOpen, setFindOpen] = useState(false)
+	const pagePickerId = useId()
+	const headingPickerId = useId()
+	const [linkDraft, setLinkDraft] = useState<{
+		href: string
+		text?: string
+		from: number
+		to: number
+		doc: import('@tiptap/pm/model').Node
+	}>()
+	const linkEditorOpen = linkDraft !== undefined
+	const pageLinkOptions = useMemo(() => {
+		if (!linkEditorOpen || !orgSlug) return []
+		const filesById = new Map(linkFiles.map((file) => [file.id, file]))
+		return linkFiles
+			.filter(
+				(file) =>
+					file.mediaType === workspacePageMediaType &&
+					!file.trashedAt &&
+					file.id !== pageId,
+			)
+			.map((file) => {
+				const folders = workspaceFileAncestors(file, filesById).slice(0, -1)
+				return {
+					id: new URL(
+						'/@' + encodeURIComponent(orgSlug) + '/-/files?file=' + file.id,
+						window.location.origin,
+					).href,
+					label: folders.length
+						? file.name + ' · ' + folders.map(({ name }) => name).join(' / ')
+						: file.name,
+					keywords: folders.map(({ name }) => name),
+				}
+			})
+			.sort((a, b) => a.label.localeCompare(b.label))
+	}, [linkEditorOpen, orgSlug, linkFiles, pageId])
+	const [suggestion, setSuggestion] = useState<{
+		anchor: PageSuggestionAnchor
+		replacement: string
+	}>()
+	const [suggesting, setSuggesting] = useState(false)
+	const [suggestionError, setSuggestionError] = useState('')
 	const canvas = useRef<HTMLDivElement>(null)
 	const editLayer = useRef<HTMLDivElement>(null)
+	const editorSurface = useRef<HTMLDivElement>(null)
+	const [count, setCount] = useState<{
+		selected: boolean
+		words: number
+		characters: number
+	} | null>(null)
+	const followedBlockHash = useRef('')
+	const headings = workspacePageHeadings(blocks)
+
+	const [collapsedSections, setCollapsedSections] = useState<
+		ReadonlySet<string>
+	>(() => new Set())
+	const { groups, collapsible } = useMemo(() => {
+		const groups = new Map<string, string>()
+		const collapsible = new Set<string>()
+		let heading: string | undefined
+		for (const block of blocks) {
+			if (block.kind === 'heading') heading = block.id
+			else if (heading) {
+				groups.set(block.id, heading)
+				collapsible.add(heading)
+			}
+		}
+		return { groups, collapsible }
+	}, [blocks])
+	const hiddenBlocks = useMemo(
+		() =>
+			new Set(
+				[...groups].flatMap(([id, section]) =>
+					collapsedSections.has(section) ? [id] : [],
+				),
+			),
+		[groups, collapsedSections],
+	)
+
+	function toggleSection(id: string) {
+		setCollapsedSections((current) => {
+			const next = new Set(current)
+			if (!next.delete(id)) next.add(id)
+			return next
+		})
+	}
+
+	const revealSection = useCallback(
+		(id: string) => {
+			const heading = groups.get(id)
+			if (!heading) return
+			setCollapsedSections((current) => {
+				if (!current.has(heading)) return current
+				const next = new Set(current)
+				next.delete(heading)
+				return next
+			})
+		},
+		[groups],
+	)
 
 	const discussions = useRef({
 		threads,
@@ -251,6 +436,8 @@ export function WorkspacePageEditor({
 	const [commentRect, setCommentRect] = useState<DOMRect | null>(null)
 	const editor = useEditor({
 		extensions: [
+			...(embedded && editable ? [SingleSourceBlock] : []),
+			...(!collaboration && !embedded ? [WorkspaceBlockMovement] : []),
 			workspaceCommentMarks(() => discussions.current),
 			...documentExtensions.map((extension) =>
 				collaboration && extension.name === 'starterKit'
@@ -263,21 +450,40 @@ export function WorkspacePageEditor({
 			),
 			...(collaboration
 				? [
-						Collaboration.configure({ document: collaboration.doc }),
-						CollaborationCaret.configure({
-							provider: collaboration,
-							render(user) {
-								const caret = CollaborationCaret.options.render(user)
-								if (typeof user.sessionId === 'string')
-									caret.dataset.presenceSession = user.sessionId
-								return caret
-							},
-							user: {
-								name:
-									collaboration.getSnapshot().snapshot?.actor.name ?? 'Member',
-								color: actorColor(
-									collaboration.getSnapshot().snapshot?.actor.id ?? 'member',
-								),
+						Extension.create({
+							name: 'rankedPageCollaboration',
+							addProseMirrorPlugins: () => [
+								rankedPageBinding(collaboration.doc),
+								rankedPageCarets(collaboration.awareness),
+							],
+							addKeyboardShortcuts() {
+								const undo = () =>
+									rankedPageBindingKey.getState(this.editor.state)?.undo
+								const move = (direction: -1 | 1) => {
+									if (!this.editor.isEditable || embedded) return false
+									const { doc, selection } = this.editor.state
+									const from = selection.$from.index(0)
+									const to = selection.$to.index(0)
+									if (direction < 0 ? from === 0 : to >= doc.childCount - 1)
+										return false
+									const ids = Array.from(
+										{ length: to - from + 1 },
+										(_, index) => doc.child(from + index).attrs.id as string,
+									)
+									const index = direction < 0 ? from - 1 : to + 2
+									const before =
+										index < doc.childCount
+											? (doc.child(index).attrs.id as string)
+											: null
+									return movePageBlocksInEditor(this.editor.state, ids, before)
+								}
+								return {
+									'Mod-z': () => Boolean(undo()?.undo()),
+									'Mod-Shift-z': () => Boolean(undo()?.redo()),
+									'Mod-y': () => Boolean(undo()?.redo()),
+									'Alt-Shift-ArrowUp': () => move(-1),
+									'Alt-Shift-ArrowDown': () => move(1),
+								}
 							},
 						}),
 					]
@@ -287,16 +493,107 @@ export function WorkspacePageEditor({
 		immediatelyRender: false,
 		editable: !!onChange,
 		editorProps: {
+			handleDrop: (_view, _event, _slice, moved) =>
+				Boolean(collaboration && moved),
+			handleDOMEvents: {
+				dragover(_view, event) {
+					if (
+						!event.dataTransfer?.types.includes('application/x-kody-page-block')
+					)
+						return false
+					event.preventDefault()
+					return true
+				},
+				drop(view, event) {
+					const id = event.dataTransfer?.getData(
+						'application/x-kody-page-block',
+					)
+					if (!collaboration || !id) return false
+					event.preventDefault()
+					if (!view.editable || embedded) return true
+					const target =
+						event.target instanceof HTMLElement
+							? event.target.closest<HTMLElement>('[data-page-block-id]')
+							: null
+					if (!target) return true
+					const doc = view.state.doc
+					const ids: Array<string> = []
+					doc.forEach((node) => ids.push(node.attrs.id))
+					const index = ids.indexOf(target.dataset.pageBlockId ?? '')
+					if (index < 0 || !ids.includes(id)) return true
+					const bounds = target.getBoundingClientRect()
+					const after = event.clientY >= bounds.top + bounds.height / 2
+					const before = ids[index + Number(after)] ?? null
+					if (before !== id) movePageBlocksInEditor(view.state, [id], before)
+					view.focus()
+					return true
+				},
+			},
+			handlePaste(view, event) {
+				if (!view.editable) return false
+				const url = URL.parse(
+					event.clipboardData?.getData('text/plain').trim() ?? '',
+				)
+				if (
+					!url ||
+					url.origin !== location.origin ||
+					url.pathname !== location.pathname
+				)
+					return false
+				const fileId = url.searchParams.get('file')
+				const file = files.find((item) => item.id === fileId)
+				const node = view.state.schema.nodes.workspaceFile
+				if (!file || !node) return false
+				const range = workbookRangeLinkSchema.safeParse(
+					url.searchParams.get('workbookRange'),
+				)
+				const block = fileIdSchema.safeParse(
+					url.hash.startsWith('#sync-block-')
+						? url.hash.slice('#sync-block-'.length)
+						: undefined,
+				)
+				const filterView = fileIdSchema.safeParse(
+					url.searchParams.get('filterView'),
+				)
+				const reference =
+					range.success && file.mediaType === workspaceWorkbookMediaType
+						? { workbookRange: range.data }
+						: filterView.success &&
+							  file.mediaType === workspaceWorkbookMediaType
+							? { workbookFilterView: filterView.data }
+							: block.success && file.mediaType === workspacePageMediaType
+								? { sourceBlockId: block.data }
+								: undefined
+				if (!reference) return false
+				view.dispatch(
+					view.state.tr
+						.replaceSelectionWith(
+							node.create({
+								id: crypto.randomUUID(),
+								fileId: file.id,
+								...reference,
+							}),
+						)
+						.scrollIntoView(),
+				)
+				return true
+			},
 			attributes: {
 				'aria-label': 'Page content',
 				role: 'textbox',
 				'aria-multiline': 'true',
 			},
 		},
+		onSelectionUpdate: ({ editor }) => {
+			const from = editor.state.selection.$from
+			const id = from.depth ? from.node(1).attrs.id : undefined
+			if (typeof id === 'string' && hiddenBlocks.has(id)) revealSection(id)
+		},
 		onUpdate: ({ editor }) => {
 			onChange?.(writeWorkspacePage(documentToBlocks(editor.state.doc)))
 			const { $from, empty } = editor.state.selection
 			if (
+				!embedded &&
 				empty &&
 				$from.parent.type.name === 'workspaceText' &&
 				$from.parent.textContent === '/' &&
@@ -315,6 +612,127 @@ export function WorkspacePageEditor({
 			}
 		},
 	})
+
+	function showWordCount() {
+		const selection = window.getSelection()
+		const editorElement = editor?.view.dom
+		const selectedText =
+			selection?.anchorNode &&
+			selection.focusNode &&
+			editorElement?.contains(selection.anchorNode) &&
+			editorElement.contains(selection.focusNode)
+				? selection.toString()
+				: ''
+		const text =
+			selectedText ||
+			blocks
+				.flatMap((block) => {
+					if ('text' in block) return [block.text]
+					if (block.kind === 'table')
+						return block.rows.flatMap((row) =>
+							row.flatMap(({ paragraphs }) =>
+								paragraphs.map(({ text }) => text),
+							),
+						)
+					return []
+				})
+				.join('\n')
+		const words = new Intl.Segmenter(undefined, { granularity: 'word' })
+		const characters = new Intl.Segmenter()
+		setCount({
+			selected: Boolean(selectedText),
+			words: Array.from(words.segment(text)).filter((part) => part.isWordLike)
+				.length,
+			characters: Array.from(characters.segment(text.replace(/\n/g, '')))
+				.length,
+		})
+	}
+	useHotkey('Mod+Shift+C', showWordCount, {
+		target: canvas,
+		ignoreInputs: false,
+		meta: { name: 'Page word count' },
+	})
+	useHotkey('Mod+F', () => setFindOpen(true), {
+		target: canvas,
+		ignoreInputs: false,
+		enabled: !!editor,
+		meta: { name: 'Find in page' },
+	})
+	function openLinkEditor() {
+		if (!editor?.isEditable) return
+		const { doc, selection, schema } = editor.state
+		const link = schema.marks.link
+		if (
+			!(selection instanceof TextSelection) ||
+			!link ||
+			!selection.$from.parent.type.allowsMarkType(link)
+		)
+			return
+		const range = selection.empty
+			? getMarkRange(selection.$from, link)
+			: undefined
+		const href = range
+			? doc
+					.resolve(range.from)
+					.nodeAfter?.marks.find((mark) => mark.type === link)?.attrs.href
+			: editor.getAttributes('link').href
+		setLinkDraft({
+			from: range?.from ?? selection.from,
+			to: range?.to ?? selection.to,
+			href: href ?? '',
+			doc,
+			...(selection.empty && !range && { text: '' }),
+		})
+	}
+	useHotkey('Mod+K', openLinkEditor, {
+		target: editorSurface,
+		ignoreInputs: false,
+		enabled: !!editor && editable && !linkEditorOpen,
+		meta: { name: 'Insert or edit a link' },
+	})
+	useResourceLifetime(() => {
+		if (embedded || (!editor && blocks.length === 0)) return () => {}
+		function followBlockLink() {
+			const hash = window.location.hash
+			const id = pageLinkBlockId(hash)
+			if (!id) {
+				followedBlockHash.current = ''
+				return
+			}
+			if (hash === followedBlockHash.current) return
+			const block = canvas.current?.querySelector(
+				`[data-page-block-id="${CSS.escape(id)}"]`,
+			)
+			if (!block) return
+			if (hiddenBlocks.has(id)) {
+				revealSection(id)
+				return
+			}
+			followedBlockHash.current = hash
+			block.scrollIntoView({ block: 'center' })
+		}
+		const frame = requestAnimationFrame(followBlockLink)
+		window.addEventListener('hashchange', followBlockLink)
+		return () => {
+			cancelAnimationFrame(frame)
+			window.removeEventListener('hashchange', followBlockLink)
+		}
+	}, [blocks, editor, embedded, hiddenBlocks, revealSection])
+
+	useExternalInstanceSync(() => {
+		const anchor = threads?.find(
+			(thread) => thread.id === activeThreadId,
+		)?.anchor
+		const id = anchor && 'blockId' in anchor ? anchor.blockId : undefined
+		if (!id || !hiddenBlocks.has(id)) return
+		revealSection(id)
+		requestAnimationFrame(() =>
+			canvas.current
+				?.querySelector(`[data-page-block-id="${CSS.escape(id)}"]`)
+				?.scrollIntoView({ block: 'center' }),
+		)
+	}, [activeThreadId, threads, hiddenBlocks, revealSection])
+
 	useExternalInstanceSync(() => {
 		if (editor)
 			editor.view.dispatch(editor.state.tr.setMeta('comments-updated', true))
@@ -329,30 +747,50 @@ export function WorkspacePageEditor({
 			return blockId
 				? { kind: 'block', blockId, quote: block?.textContent.slice(0, 2000) }
 				: null
-		const binding = ySyncPluginKey.getState(editor.state)?.binding
-		if (!binding) return null
-		const start = absolutePositionToRelativePosition(
-				from,
-				binding.type,
-				binding.mapping,
-			),
-			end = absolutePositionToRelativePosition(
-				to,
-				binding.type,
-				binding.mapping,
-			)
+		const positions = pageEditorPositions(editor.state)
+		if (!positions) return null
+		const start = positions.encode(from)
+		const end = positions.encode(to)
 		const quote = editor.state.doc.textBetween(from, to, ' ').slice(0, 2000)
 		return start && end && quote
 			? {
 					kind: 'text',
 					blockId,
-					start: JSON.stringify(start),
-					end: JSON.stringify(end),
+					start,
+					end,
 					quote,
 					revisionId: collaboration.getSnapshot().snapshot!.revisionId,
 				}
 			: null
 	}
+	function suggestSelection() {
+		const revisionId = collaboration?.getSnapshot().snapshot?.revisionId
+		if (!editor || !collaboration || !revisionId) return
+		const { $from, $to, empty } = editor.state.selection
+		if (
+			empty ||
+			!$from.sameParent($to) ||
+			$from.parent.type.name !== 'workspaceText'
+		)
+			return
+		try {
+			const anchor = createPageSuggestionAnchor(collaboration.doc, {
+				blockId: $from.parent.attrs.id,
+				from: $from.parentOffset,
+				to: $to.parentOffset,
+				revisionId,
+			})
+			setSuggestionError('')
+			setSuggestion({ anchor, replacement: anchor.quote })
+		} catch (error) {
+			setMessage(
+				error instanceof Error
+					? error.message
+					: 'Could not use this selection.',
+			)
+		}
+	}
+
 	function commentSelection() {
 		const anchor = selectedCommentAnchor()
 		if (anchor) {
@@ -366,48 +804,7 @@ export function WorkspacePageEditor({
 		enabled: !!onComment && !!collaboration,
 	})
 	useResourceLifetime(() => {
-		const layer = editLayer.current
-		if (!editor || !collaboration || !layer) return () => {}
-		const view = editor.view
-		return mountAgentEditOverlay(
-			collaboration,
-			view.dom,
-			view.dom,
-			layer,
-			({ start, end }) => {
-				const binding = ySyncPluginKey.getState(view.state)?.binding
-				if (!binding) return []
-				const from = relativePositionToAbsolutePosition(
-					binding.doc,
-					binding.type,
-					start,
-					binding.mapping,
-				)
-				const to = relativePositionToAbsolutePosition(
-					binding.doc,
-					binding.type,
-					end,
-					binding.mapping,
-				)
-				if (
-					from === null ||
-					to === null ||
-					from < 0 ||
-					to < from ||
-					to > view.state.doc.content.size
-				)
-					return []
-				if (from === to) {
-					const { left, top, bottom } = view.coordsAtPos(from)
-					return [new DOMRect(left, top, 0, bottom - top)]
-				}
-				return editRangeRects(view.domAtPos(from, 1), view.domAtPos(to, -1))
-			},
-		)
-	}, [editor, collaboration])
-
-	useResourceLifetime(() => {
-		if (!editor || !onComment || !collaboration) return () => {}
+		if (!editor || (!editable && !(onComment && collaboration))) return () => {}
 		const update = () => {
 			const range = window.getSelection()
 			const active = document.activeElement
@@ -441,33 +838,57 @@ export function WorkspacePageEditor({
 				)
 					setCommentRect(null)
 			})
-		editor.on('selectionUpdate', update)
+		editor.on('transaction', update)
 		editor.on('blur', blur)
 		document.addEventListener('selectionchange', update)
 		window.addEventListener('scroll', update, true)
 		window.addEventListener('resize', update)
 		return () => {
-			editor.off('selectionUpdate', update)
+			editor.off('transaction', update)
 			editor.off('blur', blur)
 			document.removeEventListener('selectionchange', update)
 			window.removeEventListener('scroll', update, true)
 			window.removeEventListener('resize', update)
 		}
-	}, [editor, onComment, collaboration])
+	}, [editor, onComment, collaboration, editable])
+	useResourceLifetime(() => {
+		const layer = editLayer.current
+		if (!editor || !collaboration || !layer) return () => {}
+		const view = editor.view
+		return mountAgentEditOverlay(
+			collaboration,
+			view.dom,
+			view.dom,
+			layer,
+			({ start, end }) => {
+				const positions = pageEditorPositions(view.state)
+				if (!positions) return []
+				const from = positions.decode(JSON.stringify(start))
+				const to = positions.decode(JSON.stringify(end))
+				if (
+					from === null ||
+					to === null ||
+					from < 0 ||
+					to < from ||
+					to > view.state.doc.content.size
+				)
+					return []
+				if (from === to) {
+					const { left, top, bottom } = view.coordsAtPos(from)
+					return [new DOMRect(left, top, 0, bottom - top)]
+				}
+				return editRangeRects(view.domAtPos(from, 1), view.domAtPos(to, -1))
+			},
+		)
+	}, [editor, collaboration])
 	useExternalInstanceSync(() => {
 		editor?.setEditable(editable)
 	}, [editor, editable])
 	useExternalInstanceSync(() => {
-		if (
-			!collaboration &&
-			editor &&
-			writeWorkspacePage(documentToBlocks(editor.state.doc)) !==
-				writeWorkspacePage(blocks)
-		) {
-			editor.commands.setContent(blocksToDocument(blocks), {
-				emitUpdate: false,
-			})
-		}
+		if (collaboration || !editor) return
+		const document = editor.schema.nodeFromJSON(blocksToDocument(blocks))
+		if (!editor.state.doc.eq(document))
+			editor.commands.setContent(document, { emitUpdate: false })
 	}, [editor, blocks, collaboration])
 	useExternalInstanceSync(() => {
 		if (!focus || !editor) return
@@ -514,55 +935,61 @@ export function WorkspacePageEditor({
 			picker.mode === 'insert'
 				? crypto.randomUUID()
 				: (existing?.id ?? crypto.randomUUID())
-		const originalText = existing && 'text' in existing ? existing.text : ''
 		const text =
-			picker.mode === 'slash' ? originalText.replace(/^\//, '') : originalText
-		const textWithTitle =
-			existing?.kind === 'collapse' || existing?.kind === 'link'
-				? [existing.title, text].filter(Boolean).join('\n')
-				: text
-		let next: PageBlock
-		switch (choice.kind) {
-			case 'file':
-				next = { id, kind: 'file', fileId: choice.fileId }
-				break
-			case 'contents':
-				next = { id, kind: 'contents' }
-				break
-			case 'link':
-				next = {
-					id,
-					kind: 'link',
-					title: existing && 'title' in existing ? existing.title : '',
-					text,
-				}
-				break
-			case 'table':
-				next = {
-					id,
-					kind: 'table',
-					rows: [
-						[textWithTitle, ''],
-						['', ''],
-					],
-				}
-				break
-			case 'collapse':
-				next =
-					existing?.kind === 'collapse'
-						? existing
-						: { id, kind: 'collapse', title: '', text: textWithTitle }
-				break
-			default:
-				next = {
-					id,
-					kind: choice.kind,
-					text: textWithTitle,
-					...(existing && 'checked' in existing
-						? { checked: existing.checked }
-						: {}),
-				}
-		}
+			existing && 'text' in existing
+				? picker.mode === 'slash'
+					? existing.text.replace(/^\//, '')
+					: existing.text
+				: ''
+		const next: PageBlock =
+			choice.kind === 'file'
+				? { id, kind: 'file', fileId: choice.fileId }
+				: choice.kind === 'toc'
+					? { id, kind: 'toc' }
+					: choice.kind === 'table'
+						? {
+								id,
+								kind: 'table',
+								rows: Array.from({ length: 2 }, (_, row) =>
+									Array.from({ length: 2 }, () => ({
+										...(row === 0 && { header: true }),
+										paragraphs: [{ text: '' }],
+									})),
+								),
+							}
+						: choice.kind === 'link' || choice.kind === 'collapse'
+							? {
+									id,
+									kind: choice.kind,
+									text,
+									title: existing && 'title' in existing ? existing.title : '',
+									marks:
+										existing && 'text' in existing && existing.text === text
+											? existing.marks
+											: undefined,
+								}
+							: {
+									id,
+									kind: choice.kind,
+									text,
+
+									...(existing &&
+										'listDepth' in existing &&
+										isPageListKind(choice.kind) && {
+											listDepth: existing.listDepth,
+										}),
+									...(existing &&
+									'text' in existing &&
+									existing.text === text &&
+									existing.marks
+										? { marks: existing.marks }
+										: {}),
+									...(existing &&
+									'checked' in existing &&
+									existing.checked !== undefined
+										? { checked: existing.checked }
+										: {}),
+								}
 		if (picker.mode !== 'insert' && existing) update(next)
 		else if (blocks.length < 250)
 			change([
@@ -571,7 +998,7 @@ export function WorkspacePageEditor({
 				...blocks.slice(picker.after + 1),
 			])
 		setPicker(null)
-		if (choice.kind !== 'file' && choice.kind !== 'contents') setFocus({ id })
+		if ('text' in next) setFocus({ id })
 	}
 	function closePicker(restoreFocus = false) {
 		if (restoreFocus && picker?.id) setFocus({ id: picker.id })
@@ -582,6 +1009,7 @@ export function WorkspacePageEditor({
 		setPicker(null)
 	}
 	function actions(target: Element): Array<ContextAction> | undefined {
+		if (embedded) return
 		const id = target.closest<HTMLElement>('[data-page-block-id]')?.dataset
 			.pageBlockId
 		const index = blocks.findIndex((block) => block.id === id)
@@ -604,7 +1032,22 @@ export function WorkspacePageEditor({
 				},
 			},
 		]
-		if (block.kind !== 'file' && block.kind !== 'contents')
+		if (pageId && ('text' in block || block.kind === 'table'))
+			result.push({
+				id: 'copy-synced-block',
+				label: 'Copy synced block link',
+				run: async () => {
+					try {
+						const url = new URL(location.pathname, location.origin)
+						url.searchParams.set('file', pageId)
+						url.hash = 'sync-block-' + block.id
+						await navigator.clipboard.writeText(url.href)
+					} catch {
+						setMessage('Could not copy the link.')
+					}
+				},
+			})
+		if ('text' in block)
 			result.unshift({
 				id: 'copy',
 				label: 'Copy text',
@@ -622,7 +1065,11 @@ export function WorkspacePageEditor({
 				block.kind === 'file'
 					? (files.find((file) => file.id === block.fileId)?.name ??
 						'Attached file')
-					: blockPlainText(block).slice(0, 2000)
+					: block.kind === 'toc' || block.kind === 'contents'
+						? 'Table of contents'
+						: block.kind === 'table'
+							? 'Table'
+							: block.text.slice(0, 2000)
 			result.unshift({
 				id: 'comment',
 				label: 'Comment',
@@ -634,12 +1081,42 @@ export function WorkspacePageEditor({
 					),
 			})
 		}
-		if (!onChange) return result
 		if (
-			block.kind !== 'file' &&
-			block.kind !== 'table' &&
-			block.kind !== 'contents'
-		)
+			block.kind === 'table' &&
+			editor &&
+			onChange &&
+			target.closest('td, th')
+		) {
+			const cell = target.closest<HTMLElement>('td, th')!
+			const position = editor.view.posAtDOM(cell, 0) + 1
+			const state = editor.state.apply(
+				editor.state.tr.setSelection(
+					TextSelection.near(editor.state.doc.resolve(position)),
+				),
+			)
+			if (isInTable(state)) {
+				for (const [label, command] of [
+					['Insert row below', addRowAfter],
+					['Insert column right', addColumnAfter],
+					['Delete row', deleteRow],
+					['Delete column', deleteColumn],
+					['Toggle header row', toggleHeaderRow],
+				] as const) {
+					result.push({
+						id: label,
+						label,
+						disabled: !command(state),
+						run: () => {
+							editor.commands.setTextSelection(position)
+							command(editor.state, editor.view.dispatch)
+							editor.commands.focus()
+						},
+					})
+				}
+			}
+		}
+		if (!onChange) return result
+		if ('text' in block)
 			result.unshift({
 				id: 'turn',
 				label: 'Turn into…',
@@ -670,24 +1147,32 @@ export function WorkspacePageEditor({
 				setFocus({ id })
 			},
 		})
-		for (const [direction, offset] of [
-			['up', -1],
-			['down', 1],
-		] as const)
-			result.push({
-				id: 'move-' + direction,
-				label: 'Move ' + direction,
-				disabled: index + offset < 0 || index + offset >= blocks.length,
-				run: () => {
-					const next = [...blocks]
-					const other = next[index + offset]
-					if (other) {
-						next[index] = other
-						next[index + offset] = block
-						change(next)
-					}
-				},
-			})
+		if (!embedded) {
+			for (const [direction, offset] of [
+				['up', -1],
+				['down', 1],
+			] as const)
+				result.push({
+					id: 'move-' + direction,
+					label: 'Move ' + direction,
+					disabled: index + offset < 0 || index + offset >= blocks.length,
+					run: () => {
+						if (collaboration && editor) {
+							const before =
+								blocks[offset < 0 ? index - 1 : index + 2]?.id ?? null
+							movePageBlocksInEditor(editor.state, [block.id], before)
+							return
+						}
+						const next = [...blocks]
+						const other = next[index + offset]
+						if (other) {
+							next[index] = other
+							next[index + offset] = block
+							change(next)
+						}
+					},
+				})
+		}
 		result.push({
 			id: 'remove',
 			label: 'Remove block',
@@ -704,69 +1189,236 @@ export function WorkspacePageEditor({
 		<WorkspaceEditorContext.Provider
 			value={{
 				renderFile,
-				editable,
+				embedded,
+				editable: !!onChange,
 				openPicker: setPicker,
 				headings,
-				listNumbers,
 				loadLinkTitle,
+				collapsible,
+				collapsedSections,
+				hiddenBlocks,
+				toggleSection,
 			}}
 		>
 			<ContextMenuSurface
 				resolve={actions}
-				allowTextEditing={Boolean(onComment)}
+				allowTextEditing={(target) =>
+					Boolean(
+						onComment ||
+						(editable &&
+							target.closest(
+								'.workspace-table-scroll td, .workspace-table-scroll th',
+							)),
+					)
+				}
 			>
-				{commentRect && onComment && (
+				{commentRect && (editable || onComment) && (
 					<CommentSelectionToolbar
 						rect={commentRect}
-						onComment={commentSelection}
-					/>
+						onComment={
+							onComment && collaboration ? commentSelection : undefined
+						}
+					>
+						{editable &&
+							editor &&
+							Object.entries(inlineStyles).map(([style, item]) => (
+								<Button
+									variant="ghost"
+									key={style}
+									type="button"
+									aria-label={item.label}
+									aria-pressed={editor.isActive(style)}
+									css={{
+										...control,
+										minWidth: 28,
+										minHeight: 30,
+										'&[aria-pressed=true]': {
+											background: colors.primarySoft,
+											color: colors.primaryText,
+										},
+									}}
+									onMouseDown={(event) => event.preventDefault()}
+									onClick={() => editor.chain().focus().toggleMark(style).run()}
+								>
+									{createElement(item.tag, null, item.letter)}
+								</Button>
+							))}
+						{editable && editor && !editor.state.selection.empty && (
+							<ControlTooltip
+								trigger={
+									<Button
+										variant="ghost"
+										type="button"
+										aria-label={
+											editor.isActive('link') ? 'Edit link' : 'Add link'
+										}
+										css={{ ...control, minWidth: 28, minHeight: 30 }}
+										onMouseDown={(event) => event.preventDefault()}
+										onClick={openLinkEditor}
+									>
+										{renderIcon('link')}
+									</Button>
+								}
+							>
+								{editor.isActive('link') ? 'Edit link' : 'Add link'}
+							</ControlTooltip>
+						)}
+						{editable &&
+							!collaboration &&
+							!embedded &&
+							editor &&
+							editor.state.selection.$from.index(0) !==
+								editor.state.selection.$to.index(0) &&
+							(
+								[
+									[-1, 'up'],
+									[1, 'down'],
+								] as const
+							).map(([direction, label]) => (
+								<ControlTooltip
+									key={label}
+									trigger={
+										<Button
+											variant="ghost"
+											type="button"
+											aria-label={'Move selected blocks ' + label}
+											css={{ ...control, minWidth: 28, minHeight: 30 }}
+											disabled={!moveSelectedBlocks(direction)(editor.state)}
+											onMouseDown={(event) => event.preventDefault()}
+											onClick={() => {
+												if (
+													moveSelectedBlocks(direction)(
+														editor.state,
+														editor.view.dispatch,
+													)
+												)
+													editor.view.focus()
+											}}
+										>
+											{renderIcon(
+												label === 'up' ? 'chevron-up' : 'chevron-down',
+											)}
+										</Button>
+									}
+								>
+									{'Move selected blocks ' + label}
+								</ControlTooltip>
+							))}
+						{onSuggest &&
+							editor &&
+							!editor.state.selection.empty &&
+							editor.state.selection.$from.sameParent(
+								editor.state.selection.$to,
+							) &&
+							editor.state.selection.$from.parent.type.name ===
+								'workspaceText' && (
+								<ControlTooltip
+									trigger={
+										<Button
+											variant="ghost"
+											type="button"
+											aria-label="Suggest an edit"
+											css={{ ...control, minWidth: 28 }}
+											onMouseDown={(event) => event.preventDefault()}
+											onClick={suggestSelection}
+										>
+											{renderIcon('edit')}
+										</Button>
+									}
+								>
+									Suggest an edit
+								</ControlTooltip>
+							)}
+					</CommentSelectionToolbar>
 				)}
 				<div ref={canvas} css={documentCss}>
-					{collaboration && (
-						<div ref={editLayer} aria-hidden="true" css={agentEditLayerStyle} />
+					{findOpen && editor && (
+						<WorkspacePageFind
+							editor={editor}
+							editable={editable}
+							onRevealBlock={revealSection}
+							onClose={() => {
+								setFindOpen(false)
+								editor.commands.focus()
+							}}
+						/>
 					)}
-					<ShortcutContext id="editor" />
+					{!embedded && headings.length > 0 && (
+						<details css={{ marginBlockEnd: spacing.md }}>
+							<summary css={{ color: colors.textMuted, cursor: 'pointer' }}>
+								Outline
+							</summary>
+							<PageHeadingLinks label="Page outline" headings={headings} />
+						</details>
+					)}
 					{editor ? (
-						<EditorContent editor={editor} />
+						<>
+							<EditorContent editor={editor} ref={editorSurface} />
+							{collaboration && (
+								<div
+									ref={editLayer}
+									aria-hidden="true"
+									css={agentEditLayerStyle}
+								/>
+							)}
+						</>
 					) : (
-						blocks.map((block, index) => (
+						blocks.map((block) => (
 							<div
 								key={block.id}
-								id={block.kind === 'heading' ? `block-${block.id}` : undefined}
+								id={embedded ? undefined : 'block-' + block.id}
+								data-page-block-id={embedded ? undefined : block.id}
 								data-kind={block.kind}
+								data-list-depth={
+									isPageListKind(block.kind) && 'listDepth' in block
+										? (block.listDepth ?? 0)
+										: undefined
+								}
+								hidden={hiddenBlocks.has(block.id)}
 								className="workspace-block"
 							>
 								{block.kind === 'file' ? (
-									renderFile(block.fileId)
-								) : block.kind === 'contents' ? (
-									<PageContents headings={headings} />
+									renderFile(block.fileId, block)
+								) : block.kind === 'toc' || block.kind === 'contents' ? (
+									<PageHeadingLinks
+										label="Table of contents"
+										headings={headings}
+									/>
 								) : block.kind === 'link' ? (
 									<LinkCard title={block.title} source={block.text} />
 								) : block.kind === 'mermaid' && block.text.trim() ? (
 									<WorkspaceMermaid source={block.text} />
-								) : block.kind === 'table' ? (
-									<div className="block-table-scroll">
-										{/* oxlint-disable-next-line kody-custom/no-raw-table -- page editor tables are user content styled by the block stylesheet. */}
-										<table>
-											<tbody>
-												{block.rows.map((row, rowIndex) => {
-													const Cell = rowIndex === 0 ? 'th' : 'td'
-													return (
-														<tr key={rowIndex}>
-															{row.map((cell, column) => (
-																<Cell key={column}>{cell}</Cell>
-															))}
-														</tr>
-													)
-												})}
-											</tbody>
-										</table>
-									</div>
 								) : block.kind === 'collapse' ? (
 									<details>
 										<summary>{block.title || 'Section'}</summary>
-										<div className="block-text">{block.text}</div>
+										<div className="block-text">{renderInlineText(block)}</div>
 									</details>
+								) : block.kind === 'table' ? (
+									<div className="workspace-table-scroll">
+										<Table>
+											<tbody>
+												{block.rows.map((row, rowIndex) => (
+													<tr key={rowIndex}>
+														{row.map((cell, columnIndex) =>
+															createElement(
+																cell.header ? 'th' : 'td',
+																{
+																	key: columnIndex,
+																	colSpan: cell.colspan,
+																	rowSpan: cell.rowspan,
+																},
+																cell.paragraphs.map((paragraph, index) => (
+																	<p key={index}>
+																		{renderInlineText(paragraph)}
+																	</p>
+																)),
+															),
+														)}
+													</tr>
+												))}
+											</tbody>
+										</Table>
+									</div>
 								) : (
 									<div className="block-row">
 										{block.kind === 'task' && (
@@ -776,23 +1428,25 @@ export function WorkspacePageEditor({
 												disabled
 											/>
 										)}
+										{(block.kind === 'ordered' ||
+											block.kind === 'numbered') && (
+											<span className="block-number" aria-hidden="true" />
+										)}
 										{block.kind === 'bullet' && (
 											<span className="block-bullet" aria-hidden="true">
 												•
 											</span>
 										)}
-										{block.kind === 'numbered' && (
-											<span className="block-number">
-												{listNumbers[index]}.
-											</span>
+										{block.kind === 'heading' && (
+											<SectionToggle id={block.id} text={block.text} />
 										)}
-										<div className="block-text">{block.text}</div>
+										<div className="block-text">{renderInlineText(block)}</div>
 									</div>
 								)}
 							</div>
 						))
 					)}
-					{onChange && blocks.length < 250 && (
+					{onChange && !embedded && blocks.length < 250 && (
 						<Button
 							type="button"
 							variant="ghost"
@@ -815,13 +1469,326 @@ export function WorkspacePageEditor({
 					{picker && (
 						<BlockPicker
 							anchor={picker.anchor}
-							files={files}
-							includeFiles={picker.mode !== 'turn'}
-							includeContents={picker.mode !== 'turn'}
+							files={files.filter(
+								(file) => file.mediaType !== workspacePageMediaType,
+							)}
+							includeNonTextBlocks={picker.mode !== 'turn'}
 							onSelect={choose}
 							onClose={closePicker}
 						/>
 					)}
+					<Button
+						variant="ghost"
+						type="button"
+						css={control}
+						onClick={showWordCount}
+					>
+						Word count
+					</Button>
+					{editor && !findOpen && (
+						<Button
+							variant="ghost"
+							type="button"
+							css={control}
+							onClick={() => setFindOpen(true)}
+						>
+							Find in page
+						</Button>
+					)}
+					{count && (
+						<ModalDialog
+							label={
+								count.selected ? 'Selection word count' : 'Page word count'
+							}
+							onClose={() => setCount(null)}
+							width={320}
+						>
+							<h2 css={{ marginTop: 0 }}>
+								{count.selected ? 'Selection word count' : 'Page word count'}
+							</h2>
+							<p>{count.words.toLocaleString()} words</p>
+							<p>{count.characters.toLocaleString()} characters</p>
+							<Button
+								variant="ghost"
+								type="button"
+								css={control}
+								onClick={() => setCount(null)}
+							>
+								Done
+							</Button>
+						</ModalDialog>
+					)}
+					{linkDraft && editor && (
+						<ModalDialog
+							label={linkDraft.text === undefined ? 'Edit link' : 'Insert link'}
+							width={420}
+							onClose={() => setLinkDraft(undefined)}
+						>
+							<form
+								css={{ display: 'grid', gap: `calc(${spacing.xs} * 12 / 4)` }}
+								onSubmit={(event) => {
+									event.preventDefault()
+									let href = linkDraft.href.trim()
+									const text = linkDraft.text?.trim()
+									if (!isPageLink(href) || text === '') return
+									if (!pageLinkBlockId(href)) {
+										const target = new URL(href)
+										const current = window.location
+										if (
+											target.origin === current.origin &&
+											target.pathname === current.pathname &&
+											target.search === current.search &&
+											pageLinkBlockId(target.hash)
+										)
+											href = target.hash
+									}
+									if (editor.state.doc !== linkDraft.doc) {
+										setMessage(
+											'The Page changed. Select the text again to edit its link.',
+										)
+									} else {
+										const attrs = {
+											href,
+											target: pageLinkBlockId(href) ? '_self' : '_blank',
+										}
+										editor
+											.chain()
+											.focus()
+											.setTextSelection({
+												from: linkDraft.from,
+												to: linkDraft.to,
+											})
+											.command(({ commands }) => {
+												if (text === undefined) return commands.setLink(attrs)
+												return commands.insertContent({
+													type: 'text',
+													text,
+													marks: [{ type: 'link', attrs }],
+												})
+											})
+											.run()
+									}
+									setLinkDraft(undefined)
+								}}
+							>
+								{linkDraft.text !== undefined && (
+									<label css={{ display: 'grid', gap: spacing.xs }}>
+										Link text
+										<Input
+											css={getFieldControlCss()}
+											value={linkDraft.text}
+											onChange={(event) =>
+												setLinkDraft({ ...linkDraft, text: event.target.value })
+											}
+										/>
+									</label>
+								)}
+								<label css={{ display: 'grid', gap: spacing.xs }}>
+									Link address
+									<Input
+										type="text"
+										inputMode="url"
+										css={getFieldControlCss()}
+										value={linkDraft.href}
+										placeholder="https://example.com"
+										onChange={(event) =>
+											setLinkDraft({ ...linkDraft, href: event.target.value })
+										}
+									/>
+								</label>
+								{pageLinkOptions.length > 0 && (
+									<Combobox
+										id={pagePickerId}
+										label="Workspace Page"
+										placeholder="Search Pages"
+										options={pageLinkOptions}
+										value={linkDraft.href}
+										onChange={(href) => setLinkDraft({ ...linkDraft, href })}
+									/>
+								)}
+								{headings.length > 0 && (
+									<Combobox
+										id={headingPickerId}
+										label="Or link to a heading"
+										placeholder="Choose heading"
+										options={headings.map(({ id, text }) => ({
+											id: '#block-' + id,
+											label: text,
+										}))}
+										value={linkDraft.href}
+										onChange={(href) => {
+											if (href) setLinkDraft({ ...linkDraft, href })
+										}}
+									/>
+								)}
+								<div
+									css={{
+										display: 'flex',
+										justifyContent: 'end',
+										gap: spacing.sm,
+									}}
+								>
+									{isPageLink(linkDraft.href.trim()) && (
+										<Button
+											variant="ghost"
+											css={{ marginInlineEnd: 'auto' }}
+											href={linkDraft.href.trim()}
+											reloadDocument
+											target={
+												pageLinkBlockId(linkDraft.href.trim())
+													? '_self'
+													: '_blank'
+											}
+											onClick={() => setLinkDraft(undefined)}
+											rel="noopener noreferrer"
+										>
+											Open link
+										</Button>
+									)}
+									{editor.isActive('link') && (
+										<Button
+											variant="ghost"
+											css={control}
+											type="button"
+											onClick={() => {
+												if (editor.state.doc === linkDraft.doc)
+													editor
+														.chain()
+														.focus()
+														.setTextSelection({
+															from: linkDraft.from,
+															to: linkDraft.to,
+														})
+														.unsetLink()
+														.run()
+												else
+													setMessage(
+														'The Page changed. Select the text again to edit its link.',
+													)
+												setLinkDraft(undefined)
+											}}
+										>
+											Remove link
+										</Button>
+									)}
+									<Button
+										variant="ghost"
+										css={control}
+										type="button"
+										onClick={() => setLinkDraft(undefined)}
+									>
+										Cancel
+									</Button>
+									<Button
+										variant="primary"
+										size="sm"
+										type="submit"
+										disabled={
+											!isPageLink(linkDraft.href.trim()) ||
+											linkDraft.text?.trim() === ''
+										}
+									>
+										Save link
+									</Button>
+								</div>
+							</form>
+						</ModalDialog>
+					)}
+
+					{suggestion && onSuggest && (
+						<ModalDialog
+							label="Suggest an edit"
+							width={440}
+							onClose={() => {
+								if (!suggesting) setSuggestion(undefined)
+							}}
+						>
+							<form
+								css={{ display: 'grid', gap: `calc(${spacing.xs} * 12 / 4)` }}
+								onSubmit={async (event) => {
+									event.preventDefault()
+									if (
+										suggesting ||
+										suggestion.replacement === suggestion.anchor.quote
+									)
+										return
+									setSuggesting(true)
+									setSuggestionError('')
+									try {
+										await onSuggest(suggestion.anchor, suggestion.replacement)
+										setSuggestion(undefined)
+									} catch (error) {
+										setSuggestionError(
+											error instanceof Error
+												? error.message
+												: 'Could not suggest this edit.',
+										)
+									} finally {
+										setSuggesting(false)
+									}
+								}}
+							>
+								<h2 css={{ margin: 0 }}>Suggest an edit</h2>
+								<blockquote
+									css={{
+										margin: 0,
+										overflowWrap: 'anywhere',
+										whiteSpace: 'pre-wrap',
+										color: colors.textMuted,
+									}}
+								>
+									{suggestion.anchor.quote}
+								</blockquote>
+								<label>
+									Replacement
+									<Textarea
+										css={getFieldControlCss()}
+										value={suggestion.replacement}
+										rows={3}
+										maxLength={8000}
+										onFocus={(event) => event.currentTarget.select()}
+										onChange={(event) =>
+											setSuggestion({
+												...suggestion,
+												replacement: event.target.value,
+											})
+										}
+										disabled={suggesting}
+									/>
+								</label>
+								{suggestionError && <p role="alert">{suggestionError}</p>}
+								<div
+									css={{
+										display: 'flex',
+										gap: spacing.sm,
+										justifyContent: 'flex-end',
+									}}
+								>
+									<Button
+										type="button"
+										variant="ghost"
+										size="sm"
+										disabled={suggesting}
+										onClick={() => setSuggestion(undefined)}
+									>
+										Cancel
+									</Button>
+									<Button
+										type="submit"
+										variant="primary"
+										size="sm"
+										disabled={
+											suggesting ||
+											suggestion.replacement === suggestion.anchor.quote
+										}
+									>
+										Suggest edit
+									</Button>
+								</div>
+							</form>
+						</ModalDialog>
+					)}
+
 					{message && <p role="status">{message}</p>}
 				</div>
 			</ContextMenuSurface>
@@ -837,19 +1804,80 @@ type PickerState = {
 	trigger?: HTMLButtonElement
 }
 const WorkspaceEditorContext = createContext<{
-	renderFile: (id: string) => ReactNode
+	renderFile: RenderPageFile<ReactNode>
 	editable: boolean
-	openPicker: (picker: PickerState) => void
-	headings: ReturnType<typeof workspaceHeadings>
-	listNumbers: Array<number>
 	loadLinkTitle?: (url: string) => Promise<string | null>
+	embedded: boolean
+	openPicker: (picker: PickerState) => void
+	headings: ReturnType<typeof workspacePageHeadings>
+	collapsible: ReadonlySet<string>
+	collapsedSections: ReadonlySet<string>
+	hiddenBlocks: ReadonlySet<string>
+	toggleSection: (id: string) => void
 }>({
 	renderFile: () => null,
 	editable: false,
+	embedded: false,
 	openPicker: () => {},
 	headings: [],
-	listNumbers: [],
+	collapsible: new Set(),
+	collapsedSections: new Set(),
+	hiddenBlocks: new Set(),
+	toggleSection: () => {},
 })
+
+function PageHeadingLinks({
+	label,
+	headings,
+}: {
+	label: string
+	headings: ReturnType<typeof workspacePageHeadings>
+}) {
+	return (
+		<nav aria-label={label} contentEditable={false}>
+			{headings.length ? (
+				<ul>
+					{headings.map(({ id, text }) => (
+						<li key={id}>
+							<a href={'#block-' + id}>{text}</a>
+						</li>
+					))}
+				</ul>
+			) : (
+				<p css={{ color: colors.textMuted }}>No headings yet</p>
+			)}
+		</nav>
+	)
+}
+
+function SectionToggle({ id, text }: { id: string; text: string }) {
+	const { embedded, collapsible, collapsedSections, toggleSection } =
+		useContext(WorkspaceEditorContext)
+	if (embedded || !collapsible.has(id)) return null
+	const collapsed = collapsedSections.has(id)
+	return (
+		<Button
+			variant="ghost"
+			type="button"
+			contentEditable={false}
+			aria-expanded={!collapsed}
+			aria-label={
+				(collapsed ? 'Expand ' : 'Collapse ') + (text.trim() || 'section')
+			}
+			css={{
+				...control,
+				flexShrink: 0,
+				alignSelf: 'flex-start',
+				marginTop: `calc(${spacing.xs} * 14 / 4)`,
+			}}
+			onClick={() => toggleSection(id)}
+		>
+			{renderIcon(collapsed ? 'chevron-right' : 'chevron-down', {
+				size: '14px',
+			})}
+		</Button>
+	)
+}
 
 function WorkspaceLinkBlock({
 	node,
@@ -962,7 +1990,7 @@ function WorkspaceBlockView({
 	getPos,
 	updateAttributes,
 }: NodeViewProps) {
-	const { renderFile, editable, openPicker, headings, listNumbers } =
+	const { renderFile, editable, embedded, openPicker, headings, hiddenBlocks } =
 		useContext(WorkspaceEditorContext)
 	const pos = getPos()
 	const index =
@@ -970,25 +1998,26 @@ function WorkspaceBlockView({
 	const kind =
 		node.type.name === 'workspaceFile'
 			? 'file'
-			: node.type.name === 'workspaceTable'
-				? 'table'
-				: node.type.name === 'workspaceContents'
-					? 'contents'
+			: node.type.name === 'workspaceContents'
+				? 'toc'
+				: ['table', 'workspaceTable'].includes(node.type.name)
+					? 'table'
 					: node.attrs.kind
 	const [expanded, setExpanded] = useState(editable)
 	function editTable(command: Command) {
-		if (typeof pos !== 'number') return
+		const position = getPos()
+		if (typeof position !== 'number') return
 		const { view } = editor
 		const { $from, $to } = view.state.selection
 		if (
 			$from.depth === 0 ||
-			$from.before(1) !== pos ||
 			$to.depth === 0 ||
-			$to.before(1) !== pos
+			$from.before(1) !== position ||
+			$to.before(1) !== position
 		) {
 			view.dispatch(
 				view.state.tr.setSelection(
-					TextSelection.create(view.state.doc, pos + 3),
+					TextSelection.near(view.state.doc.resolve(position + 3)),
 				),
 			)
 		}
@@ -999,10 +2028,14 @@ function WorkspaceBlockView({
 		<NodeViewWrapper
 			className="workspace-block"
 			data-kind={kind}
-			data-page-block-id={node.attrs.id}
-			id={`block-${node.attrs.id}`}
+			data-list-depth={
+				isPageListKind(kind) ? (node.attrs.listDepth ?? 0) : undefined
+			}
+			hidden={hiddenBlocks.has(node.attrs.id)}
+			data-page-block-id={embedded ? undefined : node.attrs.id}
+			id={embedded ? undefined : `block-${node.attrs.id}`}
 		>
-			{editable && (
+			{editable && !embedded && (
 				<div
 					contentEditable={false}
 					data-block-gutter=""
@@ -1027,7 +2060,12 @@ function WorkspaceBlockView({
 					<span data-drag-handle="">
 						<ContextMenuButton
 							label={`Block ${index + 1} actions`}
-							onDragStart={() => {}}
+							onDragStart={(event) => {
+								event.dataTransfer.setData(
+									'application/x-kody-page-block',
+									node.attrs.id,
+								)
+							}}
 							css={control}
 						>
 							<span aria-hidden="true">⠿</span>
@@ -1036,9 +2074,15 @@ function WorkspaceBlockView({
 				</div>
 			)}
 			{kind === 'file' ? (
-				<div contentEditable={false}>{renderFile(node.attrs.fileId)}</div>
-			) : kind === 'contents' ? (
-				<PageContents headings={headings} />
+				<div contentEditable={false}>
+					{renderFile(node.attrs.fileId, {
+						workbookRange: node.attrs.workbookRange ?? undefined,
+						sourceBlockId: node.attrs.sourceBlockId ?? undefined,
+						workbookFilterView: node.attrs.workbookFilterView ?? undefined,
+					})}
+				</div>
+			) : kind === 'toc' ? (
+				<PageHeadingLinks label="Table of contents" headings={headings} />
 			) : kind === 'link' ? (
 				<WorkspaceLinkBlock {...{ node, editor, getPos, updateAttributes }} />
 			) : kind === 'mermaid' ? (
@@ -1059,7 +2103,7 @@ function WorkspaceBlockView({
 				</>
 			) : kind === 'table' ? (
 				<>
-					<div className="block-table-scroll">
+					<div className="workspace-table-scroll">
 						<NodeViewContent<'table'> as="table" />
 					</div>
 					{editable && (
@@ -1127,6 +2171,13 @@ function WorkspaceBlockView({
 							}
 						/>
 					)}
+					{(kind === 'ordered' || kind === 'numbered') && (
+						<span
+							contentEditable={false}
+							className="block-number"
+							aria-hidden="true"
+						/>
+					)}
 					{kind === 'bullet' && (
 						<span
 							contentEditable={false}
@@ -1136,10 +2187,8 @@ function WorkspaceBlockView({
 							•
 						</span>
 					)}
-					{kind === 'numbered' && (
-						<span contentEditable={false} className="block-number">
-							{listNumbers[index]}.
-						</span>
+					{kind === 'heading' && (
+						<SectionToggle id={node.attrs.id} text={node.textContent} />
 					)}
 					<NodeViewContent
 						className="block-text"
@@ -1155,6 +2204,79 @@ function WorkspaceBlockView({
 	)
 }
 
+function changeListDepth(editor: Editor, offset: -1 | 1) {
+	const { doc, tr } = editor.state
+	const view = editor.view
+	let selection = editor.state.selection
+	const native = view.dom.ownerDocument.getSelection()
+	if (
+		native?.anchorNode &&
+		native.focusNode &&
+		view.dom.contains(native.anchorNode) &&
+		view.dom.contains(native.focusNode)
+	) {
+		// A click followed immediately by Tab can arrive before the editor's
+		// selection-change event. Use the visible caret in that case.
+		selection = TextSelection.between(
+			doc.resolve(view.posAtDOM(native.anchorNode, native.anchorOffset)),
+			doc.resolve(view.posAtDOM(native.focusNode, native.focusOffset)),
+		)
+	}
+	const { $from, $to } = selection
+	if (
+		!editor.isEditable ||
+		!(selection instanceof TextSelection) ||
+		$from.depth !== 1 ||
+		$to.depth !== 1
+	)
+		return false
+	const start = $from.index(0)
+	let end = $to.index(0)
+	if (end > start && $to.parentOffset === 0) end--
+	const first = doc.child(start)
+	const last = doc.child(end)
+	if (!isPageListKind(first.attrs.kind) || !isPageListKind(last.attrs.kind))
+		return false
+	if (offset === 1) {
+		const previous = start > 0 ? doc.child(start - 1) : undefined
+		if (
+			!isPageListKind(previous?.attrs.kind) ||
+			(first.attrs.listDepth ?? 0) > (previous?.attrs.listDepth ?? 0)
+		)
+			return false
+	}
+	const lastDepth = last.attrs.listDepth ?? 0
+	while (end + 1 < doc.childCount) {
+		const next = doc.child(end + 1)
+		if (
+			!isPageListKind(next.attrs.kind) ||
+			(next.attrs.listDepth ?? 0) <= lastDepth
+		)
+			break
+		end++
+	}
+	for (let index = start; index <= end; index++) {
+		const node = doc.child(index)
+		const depth = (node.attrs.listDepth ?? 0) + offset
+		if (
+			!isPageListKind(node.attrs.kind) ||
+			depth < 0 ||
+			depth > maxPageListDepth
+		)
+			return false
+	}
+	if (!selection.eq(tr.selection)) tr.setSelection(selection)
+	doc.forEach((node, position, index) => {
+		if (index >= start && index <= end)
+			tr.setNodeMarkup(position, undefined, {
+				...node.attrs,
+				listDepth: (node.attrs.listDepth ?? 0) + offset || null,
+			})
+	})
+	editor.view.dispatch(tr)
+	return true
+}
+
 const WorkspaceText = Node.create({
 	name: 'workspaceText',
 	group: 'block',
@@ -1166,28 +2288,65 @@ const WorkspaceText = Node.create({
 	parseHTML() {
 		return [
 			{ tag: 'div[data-workspace-text]' },
+			{ tag: 'li > p', skip: true },
+			{ tag: 'blockquote > p', skip: true },
+			{ tag: 'pre > code', skip: true, priority: 100 },
 			{ tag: 'p', getAttrs: () => ({ kind: 'paragraph' }) },
-			{ tag: 'h1', getAttrs: () => ({ kind: 'heading' }) },
-			{ tag: 'h2', getAttrs: () => ({ kind: 'heading' }) },
-			{ tag: 'h3', getAttrs: () => ({ kind: 'heading' }) },
+			...['h1', 'h2', 'h3', 'h4', 'h5', 'h6'].map((tag) => ({
+				tag,
+				getAttrs: () => ({ kind: 'heading' }),
+			})),
 			{ tag: 'blockquote', getAttrs: () => ({ kind: 'quote' }) },
-			{ tag: 'pre', getAttrs: () => ({ kind: 'code' }) },
+			{
+				tag: 'aside[data-workspace-callout]',
+				getAttrs: () => ({ kind: 'callout' }),
+			},
+			{
+				tag: 'pre',
+				preserveWhitespace: 'full' as const,
+				getAttrs: () => ({ kind: 'code' }),
+			},
 			{
 				tag: 'li',
-				getAttrs: (element) => ({
-					kind: element.parentElement?.tagName === 'OL' ? 'numbered' : 'bullet',
-				}),
+				getAttrs: (item) => {
+					let depth = 0
+					for (
+						let parent = item.parentElement?.closest('li');
+						parent && depth < maxPageListDepth;
+						parent = parent.parentElement?.closest('li')
+					)
+						depth++
+					const checkbox = item.querySelector<HTMLInputElement>(
+						':scope > input[type="checkbox"], :scope > p > input[type="checkbox"], :scope > label > input[type="checkbox"]',
+					)
+					if (checkbox || item.getAttribute('data-type') === 'taskItem')
+						return {
+							kind: 'task',
+							listDepth: depth || null,
+							checked:
+								checkbox?.checked ??
+								item.getAttribute('data-checked') === 'true',
+						}
+					return {
+						kind: item.parentElement?.tagName === 'OL' ? 'ordered' : 'bullet',
+						listDepth: depth || null,
+					}
+				},
 			},
 		]
 	},
 	renderHTML({ HTMLAttributes }) {
-		return ['div', { 'data-workspace-text': '', ...HTMLAttributes }, 0]
+		return HTMLAttributes.kind === 'callout'
+			? ['aside', { 'data-workspace-callout': '', ...HTMLAttributes }, 0]
+			: ['div', { 'data-workspace-text': '', ...HTMLAttributes }, 0]
 	},
 	addNodeView() {
 		return ReactNodeViewRenderer(WorkspaceBlockView)
 	},
 	addKeyboardShortcuts() {
 		return {
+			Tab: () => changeListDepth(this.editor, 1),
+			'Shift-Tab': () => changeListDepth(this.editor, -1),
 			Enter: () => {
 				const { $from, empty } = this.editor.state.selection
 				const node = $from.parent
@@ -1200,16 +2359,14 @@ const WorkspaceText = Node.create({
 				)
 					return this.editor.commands.setHardBreak()
 				if (node.attrs.kind === 'link') return true
-				if (
-					empty &&
-					!node.textContent &&
-					['bullet', 'numbered', 'task'].includes(node.attrs.kind)
-				)
-					return this.editor.commands.updateAttributes('workspaceText', {
-						kind: 'paragraph',
-						checked: null,
-					})
-				const kind = ['bullet', 'numbered', 'task'].includes(node.attrs.kind)
+				if (empty && !node.textContent && isPageListKind(node.attrs.kind))
+					return this.editor.commands.updateAttributes(
+						'workspaceText',
+						node.attrs.listDepth
+							? { listDepth: node.attrs.listDepth - 1 || null }
+							: { kind: 'paragraph', checked: null, listDepth: null },
+					)
+				const kind = isPageListKind(node.attrs.kind)
 					? node.attrs.kind
 					: 'paragraph'
 				return this.editor
@@ -1219,6 +2376,7 @@ const WorkspaceText = Node.create({
 						id: null,
 						kind,
 						checked: kind === 'task' ? false : null,
+						listDepth: isPageListKind(kind) ? node.attrs.listDepth : null,
 					})
 					.run()
 			},
@@ -1255,7 +2413,13 @@ const WorkspaceFile = Node.create({
 	atom: true,
 	draggable: true,
 	addAttributes() {
-		return { id: { default: null }, fileId: { default: null } }
+		return {
+			id: { default: null },
+			fileId: { default: null },
+			workbookRange: { default: null },
+			workbookFilterView: { default: null },
+			sourceBlockId: { default: null },
+		}
 	},
 	parseHTML() {
 		return [{ tag: 'div[data-workspace-file]' }]
@@ -1279,10 +2443,24 @@ const WorkspaceContents = Node.create({
 		return [{ tag: 'div[data-workspace-contents]' }]
 	},
 	renderHTML({ HTMLAttributes }) {
-		return ['div', { ...HTMLAttributes, 'data-workspace-contents': '' }]
+		return ['div', { 'data-workspace-contents': '', ...HTMLAttributes }]
 	},
 	addNodeView() {
 		return ReactNodeViewRenderer(WorkspaceBlockView)
+	},
+})
+const WorkspaceTable = Node.create({
+	name: 'table',
+	group: 'block',
+	content: 'table_row+',
+	isolating: true,
+	addAttributes: () => ({ id: { default: null } }),
+	parseHTML: () => [{ tag: 'table' }],
+	renderHTML: ({ HTMLAttributes }) => ['table', HTMLAttributes, ['tbody', 0]],
+	addNodeView() {
+		return ReactNodeViewRenderer(WorkspaceBlockView, {
+			contentDOMElementTag: 'tbody',
+		})
 	},
 })
 const StableBlockIds = Extension.create({
@@ -1291,6 +2469,22 @@ const StableBlockIds = Extension.create({
 		return [stableBlockIdsPlugin()]
 	},
 })
+const WorkspaceBlockMovement = Extension.create({
+	name: 'workspaceBlockMovement',
+	addKeyboardShortcuts() {
+		const run = (direction: -1 | 1) => () =>
+			this.editor.isEditable &&
+			moveSelectedBlocks(direction)(
+				this.editor.state,
+				this.editor.view.dispatch,
+			)
+		return {
+			'Alt-Shift-ArrowUp': run(-1),
+			'Alt-Shift-ArrowDown': run(1),
+		}
+	},
+})
+
 const documentExtensions = [
 	StarterKit.configure({
 		paragraph: false,
@@ -1301,19 +2495,20 @@ const documentExtensions = [
 		listItem: false,
 		listKeymap: false,
 		codeBlock: false,
-		code: false,
-		bold: false,
-		italic: false,
-		strike: false,
-		underline: false,
-		link: false,
+		link: {
+			autolink: false,
+			linkOnPaste: false,
+			openOnClick: 'whenNotEditable',
+			isAllowedUri: isPageLink,
+			HTMLAttributes: { target: '_blank', rel: 'noopener noreferrer' },
+		},
 		horizontalRule: false,
 		trailingNode: false,
 	}),
 	WorkspaceText,
 	WorkspaceFile,
 	WorkspaceContents,
-	WorkspaceTable.extend({
+	LegacyWorkspaceTable.extend({
 		addNodeView() {
 			return ReactNodeViewRenderer(WorkspaceBlockView, {
 				contentDOMElementTag: 'tbody',
@@ -1322,12 +2517,59 @@ const documentExtensions = [
 	}),
 	...workspaceTableParts,
 	WorkspaceTables,
+	...workspaceTableExtensions(WorkspaceTable),
 	StableBlockIds,
+	WorkspacePageFindExtension,
 ]
-const documentCss: CSSObject = {
+const listCounters = Array.from(
+	{ length: maxPageListDepth + 1 },
+	(_, index) => 'page-list-' + index,
+)
+const resetListCounters = listCounters.map((name) => name + ' 0')
+const documentCss: import('@emotion/react').CSSObject = {
 	...workspaceProse.body,
 	position: 'relative',
-	'& .tiptap': { outline: 'none' },
+	'& a': {
+		color: colors.primary,
+		textDecoration: 'underline',
+		textUnderlineOffset: 3,
+	},
+	'& .block-table-actions': {
+		display: 'flex',
+		flexWrap: 'wrap',
+		gap: spacing.xs,
+	},
+	'& .workspace-table-scroll': { overflowX: 'auto', maxWidth: '100%' },
+	'& .workspace-table-scroll table': {
+		borderCollapse: 'collapse',
+		width: 'max-content',
+		minWidth: 'min(100%, 15rem)',
+	},
+	'& .workspace-table-scroll th, & .workspace-table-scroll td': {
+		position: 'relative',
+		border: `1px solid ${colors.border}`,
+		padding: `calc(${spacing.xs} * 5 / 4) calc(${spacing.xs} * 9 / 4)`,
+		minWidth: '6rem',
+		verticalAlign: 'top',
+	},
+	'& .workspace-table-scroll th': {
+		background: colors.borderSubtle,
+		textAlign: 'start',
+	},
+	'& .workspace-table-scroll p': { margin: 0 },
+	'& .workspace-table-scroll .selectedCell::after': {
+		content: '""',
+		position: 'absolute',
+		inset: 0,
+		pointerEvents: 'none',
+		background: colors.primarySoft,
+	},
+	'& .page-find-match': {
+		background: `color-mix(in srgb, ${colors.primary} 23%, transparent)`,
+	},
+	'& .page-find-current': {
+		background: `color-mix(in srgb, ${colors.primary} 48%, transparent)`,
+	},
 	'& .collaboration-carets__caret': {
 		borderLeft: '2px solid',
 		position: 'relative',
@@ -1345,6 +2587,7 @@ const documentCss: CSSObject = {
 		whiteSpace: 'nowrap',
 	},
 	'& .collaboration-carets__selection': { opacity: 0.25 },
+	'& .workspace-block[hidden]': { display: 'none' },
 	'& .workspace-block': {
 		position: 'relative' as const,
 		...workspaceProse.block,
@@ -1367,88 +2610,13 @@ const documentCss: CSSObject = {
 	},
 	'& [data-kind="heading"] .block-text': workspaceProse.heading,
 	'& [data-kind="quote"] .block-text': workspaceProse.quote,
-	'& [data-kind="code"] .block-text, & [data-kind="mermaid"] .block-text':
-		workspaceProse.code,
-	'& [data-kind="link"] .block-text, & [data-kind="mermaid"] .block-text': {
-		position: 'relative',
-	},
-	'& [data-kind="link"] .block-text:has(br.ProseMirror-trailingBreak:only-child)::before, & [data-kind="mermaid"] .block-text:has(br.ProseMirror-trailingBreak:only-child)::before':
-		{
-			position: 'absolute',
-			content: 'attr(data-placeholder)',
-			color: colors.textMuted,
-			pointerEvents: 'none',
-		},
-	'& .block-link-controls': {
-		display: 'flex',
-		flexWrap: 'wrap',
-		alignItems: 'baseline',
-		gap: spacing.sm,
-	},
-	'& .block-link-url': {
-		borderBottom: `1px solid ${colors.border}`,
-		marginBottom: spacing.sm,
-	},
-	'& .block-number': { minWidth: '2ch', textAlign: 'end', userSelect: 'none' },
-	'& .block-contents': {
-		borderInlineStart: `2px solid ${colors.border}`,
-		paddingInlineStart: spacing.md,
-		'& ul': { listStyle: 'none', padding: 0, margin: 0 },
-		'& a': { color: colors.primary },
-	},
-	'& .block-link-card': {
-		display: 'flex',
-		flexDirection: 'column',
-		padding: `${spacing.sm} ${spacing.md}`,
-		border: `1px solid ${colors.border}`,
-		background: colors.surface,
-		borderRadius: 8,
-		color: 'inherit',
-		textDecoration: 'none',
-		'& span': { color: colors.textMuted },
-		'&:hover strong': { textDecoration: 'underline' },
-	},
 	'& [data-kind="callout"] .block-row': {
-		border: `1px solid ${colors.border}`,
-		borderRadius: 8,
-		background: colors.surface,
-		padding: `${spacing.sm} ${spacing.md}`,
+		background: colors.primarySoft,
+		borderInlineStart: '3px solid ' + colors.primary,
+		borderRadius: 6,
+		padding: `calc(${spacing.xs} * 6 / 4) calc(${spacing.xs} * 10 / 4)`,
 	},
-	'& [data-kind="collapse"] summary': { cursor: 'pointer', fontWeight: 600 },
-	'& [data-kind="collapse"] details > :not(summary)': {
-		marginInlineStart: spacing.md,
-	},
-	'& .block-section-title': {
-		font: 'inherit',
-		color: 'inherit',
-		background: 'transparent',
-		border: 0,
-		borderBottom: `1px solid ${colors.border}`,
-		fontWeight: 'inherit',
-		maxWidth: '100%',
-	},
-	'& .block-table-scroll': {
-		overflowX: 'auto',
-		'& table': { width: '100%', borderCollapse: 'collapse' },
-		'& th, & td': {
-			border: `1px solid ${colors.border}`,
-			padding: `${spacing.xs} ${spacing.sm}`,
-			minWidth: 90,
-			textAlign: 'start',
-			verticalAlign: 'top',
-			whiteSpace: 'pre-wrap',
-			overflowWrap: 'anywhere',
-		},
-		'& tr:first-of-type > *': { background: colors.surface, fontWeight: 600 },
-	},
-	'& .block-table-actions': {
-		display: 'flex',
-		flexWrap: 'wrap',
-		gap: spacing.xs,
-	},
-	'& .selectedCell': {
-		background: `color-mix(in srgb, ${colors.primary} 12%, ${colors.surface}) !important`,
-	},
+	'& [data-kind="code"] .block-text': workspaceProse.code,
 	'& .block-gutter': {
 		position: 'absolute' as const,
 		insetInlineStart: -49,
@@ -1462,7 +2630,28 @@ const documentCss: CSSObject = {
 	'& .workspace-block:hover > .block-gutter, & .workspace-block:focus-within > .block-gutter':
 		{ opacity: 1 },
 	'& .block-gutter button': { width: 23, height: 26 },
-	'& .block-bullet': { userSelect: 'none' as const },
+	counterReset: listCounters.join(' '),
+	'& .tiptap': { outline: 'none', counterReset: listCounters.join(' ') },
+	'& .workspace-block:not([data-list-depth])': {
+		counterSet: resetListCounters.join(' '),
+	},
+	...Object.fromEntries(
+		listCounters.map((counter, depth) => [
+			'& .workspace-block[data-list-depth="' + depth + '"]',
+			{
+				marginInlineStart: depth
+					? `min(${depth * 24}px, ${depth * 4}%)`
+					: undefined,
+				counterSet: resetListCounters.slice(depth).join(' '),
+				'&:is([data-kind="ordered"], [data-kind="numbered"])': {
+					counterIncrement: counter,
+					counterSet: resetListCounters.slice(depth + 1).join(' ') || 'none',
+				},
+				'& .block-number::before': { content: 'counter(' + counter + ') "."' },
+			},
+		]),
+	),
+	'& .block-bullet, & .block-number': { userSelect: 'none' as const },
 	'& input[type="checkbox"]': { accentColor: colors.primary, flexShrink: 0 },
 	'& .workspace-comment-anchor': {
 		background: '#c4922330',

@@ -275,6 +275,7 @@ const cliFlagOptions = {
 	target: { type: 'string' },
 	'reset-storage': { type: 'boolean' },
 	'dry-run': { type: 'boolean' },
+	'no-wait': { type: 'boolean' },
 	offline: { type: 'boolean' },
 	debug: { type: 'boolean' },
 	passthrough: { type: 'string' },
@@ -459,6 +460,16 @@ export async function runCli(
 					? parsed.values['mcp-url']
 					: undefined,
 		})
+		const helpApiUrl = apiUrlFrom(
+			{
+				apiUrl:
+					typeof parsed.values['api-url'] === 'string'
+						? parsed.values['api-url']
+						: undefined,
+			},
+			process.env,
+			helpMcpUrl,
+		)
 		if (
 			parsed.values.help &&
 			(parsed.command !== 'help' || argv[0] === 'help')
@@ -469,7 +480,10 @@ export async function runCli(
 						? parsed.positionals
 						: ['help']
 					: [parsed.command, ...parsed.positionals]
-			write(buildCommandHelp(helpPath) ?? buildUsage({ mcpUrl: helpMcpUrl }))
+			write(
+				buildCommandHelp(helpPath) ??
+					buildUsage({ mcpUrl: helpMcpUrl, apiUrl: helpApiUrl }),
+			)
 			return 0
 		}
 		return await dispatch(parsed, write, writeErr, io.isTTY)
@@ -595,6 +609,12 @@ async function dispatch(
 		)
 	}
 	if (
+		parsed.values['no-wait'] === true &&
+		(parsed.command !== 'dev' || parsed.positionals[0] !== 'job')
+	) {
+		throw new Error('`--no-wait` is only used with `kody dev job`.')
+	}
+	if (
 		typeof parsed.values.passthrough === 'string' &&
 		parsed.command !== 'dev' &&
 		parsed.command !== 'execute'
@@ -644,7 +664,9 @@ async function dispatch(
 				: {}),
 		})
 			? resolveOrgSlug({
-					activeOrg: loadCredentialStore(mcpUrl)?.activeOrg,
+					activeOrg: loadCredentialStore(mcpUrl, undefined, undefined, {
+						apiUrl: earlyApiUrl,
+					})?.activeOrg,
 				})
 			: undefined)
 
@@ -653,7 +675,7 @@ async function dispatch(
 			write(
 				(parsed.positionals.length > 0
 					? buildCommandHelp(parsed.positionals)
-					: null) ?? buildUsage({ mcpUrl }),
+					: null) ?? buildUsage({ mcpUrl, apiUrl: earlyApiUrl }),
 			)
 			return 0
 		case 'context':
@@ -792,12 +814,10 @@ async function dispatch(
 				process.env,
 				mcpUrl,
 			)
-			const oauth = deleteCredentials(
-				mcpUrl,
-				undefined,
-				undefined,
-				orgFlagOnly ? { org: orgFlagOnly } : undefined,
-			)
+			const oauth = deleteCredentials(mcpUrl, undefined, undefined, {
+				...(orgFlagOnly ? { org: orgFlagOnly } : {}),
+				apiUrl,
+			})
 			// Clear the bootstrap/API token only when removing the last org login
 			// or when not targeting a specific remaining multi-org set.
 			const clearApiToken = !orgFlagOnly || oauth.remaining === 0
@@ -836,26 +856,29 @@ async function dispatch(
 				useOrg,
 			} = await import('./org.js')
 			const { listStoredOrgs } = await import('./store.js')
+			const apiUrl = earlyApiUrl
 			const action = parsed.positionals[0]
 			if (action === 'list') {
-				const orgs = listStoredOrgs(mcpUrl)
+				const orgs = listStoredOrgs(mcpUrl, undefined, undefined, { apiUrl })
 				write(json ? formatOrgListJson(orgs) : formatOrgListHuman(orgs))
 				return orgs.length === 0 ? 1 : 0
 			}
 			if (action === 'use') {
 				const slugArg = parsed.positionals[1]
 				if (slugArg) {
-					const next = useOrg(slugArg, mcpUrl)
+					const next = useOrg(slugArg, mcpUrl, undefined, undefined, { apiUrl })
 					write(`Active org is now ${next.activeOrg}.\n`)
 					return 0
 				}
-				const orgs = listStoredOrgs(mcpUrl)
+				const orgs = listStoredOrgs(mcpUrl, undefined, undefined, { apiUrl })
 				const chosen = await chooseOrgInteractively({ orgs })
-				const next = useOrg(chosen, mcpUrl)
+				const next = useOrg(chosen, mcpUrl, undefined, undefined, { apiUrl })
 				write(`Active org is now ${next.activeOrg}.\n`)
 				return 0
 			}
-			throw new Error('Usage: kody org list [--json] | kody org use [<slug>]')
+			throw new Error(
+				'Usage: kody org list [--json] [--api-url <url>] | kody org use [<slug>] [--api-url <url>]',
+			)
 		}
 		case 'status': {
 			const apiUrl = apiUrlFrom(
@@ -871,9 +894,11 @@ async function dispatch(
 			// Resolve first: adopting an old-slot token changes what the lines below
 			// show, and they must match what every command will send.
 			const inUse = resolveCliCredential({ mcpUrl, apiUrl })
-			// Status always reports the active (or pending) login — not KODY_ORG.
-			const credentials = loadCredentials(mcpUrl)
-			const orgs = listStoredOrgs(mcpUrl)
+			// Status always reports the active (or pending) login for this API host, not KODY_ORG.
+			const credentials = loadCredentials(mcpUrl, undefined, undefined, {
+				apiUrl,
+			})
+			const orgs = listStoredOrgs(mcpUrl, undefined, undefined, { apiUrl })
 			const storedApi = loadStoredApiToken(apiUrl)
 			if (!credentials && orgs.length === 0 && !storedApi) {
 				write('Not logged in.\n')
@@ -985,12 +1010,16 @@ async function dispatch(
 					'--max-lifetime-seconds',
 				),
 			})
-			const apiUrl = apiUrlFrom({
-				apiUrl:
-					typeof parsed.values['api-url'] === 'string'
-						? parsed.values['api-url']
-						: undefined,
-			})
+			const apiUrl = apiUrlFrom(
+				{
+					apiUrl:
+						typeof parsed.values['api-url'] === 'string'
+							? parsed.values['api-url']
+							: undefined,
+				},
+				process.env,
+				mcpUrl,
+			)
 			if (code && scopes) {
 				throw new Error(
 					`--scopes cannot change a bootstrap code: its scopes are fixed when it is minted. From Kody MCP, call \`${cliBootstrapMintCall(scopes, bootstrapMintLifetimeFields(lifetime))}\` and redeem the new code, or drop --code to mint with the current kody login session or API token.`,
@@ -1028,7 +1057,7 @@ async function dispatch(
 			const storedScopes = result.stored.scopes?.join(', ') || '(none)'
 			write(
 				[
-					`Saved as the CLI credential (the same slot \`kody login\` uses). Every command, including git, uses it.`,
+					`Saved as the CLI credential for ${result.stored.apiUrl} (isolated per API host). Every command targeting this API, including git, uses it.`,
 					`api: ${result.stored.apiUrl}`,
 					`token id: ${result.stored.tokenId}`,
 					`scopes: ${storedScopes}`,
@@ -2186,6 +2215,7 @@ async function dispatch(
 							jobName,
 							json,
 							allowPrivateNetwork,
+							wait: parsed.values['no-wait'] === true ? false : undefined,
 							io,
 						})
 					}

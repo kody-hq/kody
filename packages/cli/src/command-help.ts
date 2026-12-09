@@ -58,7 +58,7 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 		name: 'login',
 		summary: 'Sign in to Kody in the browser (or with a device code)',
 		usage: [
-			'kody login [--mcp-url <url>] [--org <slug>] [--no-browser | --device]',
+			'kody login [--mcp-url <url>] [--api-url <url>] [--org <slug>] [--no-browser | --device]',
 		],
 		flags: [
 			[
@@ -68,11 +68,13 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 			['--no-browser', 'Print the sign-in URL instead of opening a browser'],
 			['--device', 'Sign in with a device code (headless machines)'],
 			mcpUrlFlag,
+			apiUrlFlag,
 		],
 	},
 	{
 		name: 'logout',
-		summary: 'Remove the active org login (or one org with --org)',
+		summary:
+			'Remove the active org login for the selected API host (or one org with --org)',
 		usage: ['kody logout [--org <slug>] [--mcp-url <url>] [--api-url <url>]'],
 		flags: [
 			['--org <slug>', 'Remove only this org login'],
@@ -82,21 +84,22 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 	},
 	{
 		name: 'org',
-		summary: 'List logged-in orgs or switch the active org',
+		summary: 'List logged-in orgs or switch the active org (per API host)',
 		usage: ['kody org <command> [flags]'],
 		subcommands: [
 			{
 				name: 'list',
-				summary: 'Show logged-in orgs and mark the active one',
-				usage: ['kody org list [--json] [--mcp-url <url>]'],
-				flags: [jsonFlag, mcpUrlFlag],
+				summary:
+					'Show logged-in orgs and mark the active one for the selected API host',
+				usage: ['kody org list [--json] [--mcp-url <url>] [--api-url <url>]'],
+				flags: [jsonFlag, mcpUrlFlag, apiUrlFlag],
 			},
 			{
 				name: 'use',
 				summary:
-					'Switch the active org (interactive chooser without a slug on a TTY)',
-				usage: ['kody org use [<slug>] [--mcp-url <url>]'],
-				flags: [mcpUrlFlag],
+					'Switch the active org for the selected API host (interactive chooser without a slug on a TTY)',
+				usage: ['kody org use [<slug>] [--mcp-url <url>] [--api-url <url>]'],
+				flags: [mcpUrlFlag, apiUrlFlag],
 			},
 		],
 	},
@@ -114,7 +117,7 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 			{
 				name: 'bootstrap',
 				summary:
-					'Redeem a kody_bc_… code (or mint a narrower one with --scopes) into the saved CLI credential',
+					'Redeem a kody_bc_… code (or mint a narrower one with --scopes) into the per-API-host CLI credential',
 				usage: [
 					'kody auth bootstrap (--code <kody_bc_…> | --scopes <list>) [--lifetime short|long | --idle-ttl-seconds <n> --max-lifetime-seconds <n>]',
 					'                    [--token <token>] [--mcp-url <url>] [--api-url <url>]',
@@ -143,6 +146,30 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 					tokenFlag,
 					mcpUrlFlag,
 					apiUrlFlag,
+				],
+			},
+			{
+				name: 'oidc',
+				summary:
+					'Exchange a CI OIDC token for a short-lived agent profile token',
+				usage: [
+					'kody auth oidc --org <slug> --profile <name|prf_id> [--token-env <VAR> | --token-file <path>] [--audience <aud>]',
+				],
+				flags: [
+					orgFlag,
+					['--profile <name|prf_id>', 'Agent profile with a trust rule'],
+					[
+						'--token-env <VAR>',
+						'Read the CI OIDC token from this env var (default: GitHub Actions ID token)',
+					],
+					['--token-file <path>', 'Read the CI OIDC token from this file'],
+					['--audience <aud>', 'Token audience (default: <origin>/@<org>)'],
+					mcpUrlFlag,
+					apiUrlFlag,
+					jsonFlag,
+				],
+				notes: [
+					'In GitHub Actions, grant `permissions: id-token: write`; the CLI exchanges again on expiry.',
 				],
 			},
 			{
@@ -522,9 +549,17 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 				name: 'job',
 				summary: 'Run a job once (never schedules locally)',
 				usage: [
-					'kody dev job <name> [--target prod|mock] [--dry-run] [--json]',
+					'kody dev job <name> [--target prod|mock] [--dry-run] [--no-wait] [--json]',
 				],
-				flags: [devTargetFlag, dryRunFlag, jsonFlag],
+				flags: [
+					devTargetFlag,
+					dryRunFlag,
+					[
+						'--no-wait',
+						'Return the run ID as soon as the run starts (attached mock dev only)',
+					],
+					jsonFlag,
+				],
 			},
 			{
 				name: 'webhook',

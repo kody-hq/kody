@@ -15,7 +15,12 @@ export const orgTransferFindingCodes = [
 	'package_app_host_label_too_long',
 	// Selected-package transfer (adminPackageTransfer) blockers.
 	'package_not_in_source',
+	'enablements_left_live_in_source',
+	'webhook_enablement_left_in_source',
 	'old_org_importer',
+	'pinned_dependency_stays_in_source',
+	'dependency_rewrite_invalid',
+	'dependency_rewrite_target_unavailable',
 	'old_org_source_reference',
 	'event_edge_broken',
 	'webhook_signing_secret_missing',

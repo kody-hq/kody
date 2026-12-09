@@ -1,15 +1,29 @@
 # Manual preview testing
 
-Prefer local [control-kody](./control-kody.md) proof (`dev` / `login` /
-`request` / `browse` / `execute`). Use a PR preview only when local cannot
-exercise the change: Workers or service bindings, Durable Objects, real OAuth or
-inbound webhooks, deploy / wrangler / config, the real Artifacts namespace
-(local `packageSave` / publish use the mock), or isolated preview workers and
-mocks with a **logged-in user holding the data the change cares about**. Medium
-or high risk recaps (`extends` / `adds` in
-[`.agents/skills/visual-recap/SKILL.md`](../../.agents/skills/visual-recap/SKILL.md))
-need that proof. None of this replaces `npm run validate`; a green health/login
-smoke is not evidence for an untested flow.
+Test locally with [control-kody](./control-kody.md) first. Use a preview when
+you need deployed behavior, and exercise the changed flow as a signed-in user
+with the data it needs. A health or login smoke test does not replace that proof
+or `npm run validate`.
+
+- **Need a PR preview?** [Request it first](#when-a-preview-exists), then run
+  [one command](#one-command) and
+  [exercise the logged-in flow](#logged-in-data-and-ui-pass).
+- **Need a specific account state?** See [seed login](#seed-login),
+  [feature flags](#feature-flags-on-the-preview-seed), or
+  [authorization checks](#authorization-checks).
+- **Need site-admin access?** Use
+  [local admin coverage or a branch rehearsal](#admin-testing).
+- **Blocked?** Check [when a preview exists](#when-a-preview-exists) or
+  [find the missing preview](#if-the-script-cannot-find-a-preview).
+
+## When to use a preview
+
+Use a preview for behavior you cannot exercise locally, such as Workers or
+service bindings, Durable Objects, real OAuth or inbound webhooks, deployment
+configuration, or the real Artifacts namespace (local `packageSave` and publish
+use a mock). Medium or high risk recaps (`extends` / `adds` in
+[the visual-recap skill](../../.agents/skills/visual-recap/SKILL.md)) need proof
+of the changed flow.
 
 ## One command
 
@@ -75,15 +89,22 @@ npm run control-kody -- execute --origin <preview> --code-file .tmp/export-secre
 
 ## When a preview exists
 
-Ready-for-review PRs on this repo (not forks or drafts) get `kody-pr-<n>` plus
-`kody-pr-<n>-platform`, `-runtime`, `-jobs`, isolated app/audit/jobs D1,
-Vectorize, KV, mock workers and a seeded login; the workflow comments the URL.
-Resource names and cleanup: [preview deploys](./setup/preview-deploys.md).
+Previews are optional. Add the `preview` label to a ready-for-review PR on this
+repo (not a fork), or run the Preview workflow with `action=deploy`, `target=pr`
+and the PR number. A draft can carry the label but does not deploy until it is
+ready for review. The PR invitation recommends a preview based on the changed
+files but does not require one.
 
-`/health` `commitSha` is the run's `github.sha`, which on `pull_request` is the
-merge commit, not `headRefOid`. With no per-PR GitHub Environment, the script is
-ready when `commitSha` equals the PR head (or `--sha`) **or** is a merge commit
-with the head as a parent.
+A requested preview gets `kody-pr-<n>` plus `kody-pr-<n>-platform`, `-runtime`,
+`-jobs`, isolated app/audit/jobs D1, Vectorize, KV, mock workers and a seeded
+login; the workflow comments the URL. Resource names and cleanup:
+[preview deploys](./setup/preview-deploys.md).
+
+`/health` `commitSha` is the deployed commit. For a `pull_request` run, it is
+the PR merge commit (`github.sha`). For a manual dispatch targeting a PR, it is
+the PR head, even if the workflow was dispatched from `main`. With no per-PR
+GitHub Environment, the script accepts the PR head (or `--sha`) or a merge
+commit with that head as a parent.
 
 ## DR backup control plane
 
@@ -109,30 +130,18 @@ behavior, proof is the Node tests
 | Member (always seeded)  | `preview-member@example.com` / `ilikecode`, `preview-member` | Not in the seed's personal org: the outside account for consent, sharing and refusal checks.                                                                                                     |
 | Team org `preview-team` | label `preview-seed:team-org`                                | Seed is Owner, member is a Member on team `members`. A second org makes MCP OAuth ask, so pass `--org preview-team` (or `--org user-me`) to `control-kody execute`. Label removal keeps the org. |
 
-- **`preview-seed:first-party-packages`** label installs `cloudflare`, `github`,
-  `stripe`, `notion`, `postmark`, `jira`, `telegram` for search ranking checks:
-  cloned from `kody.codes/@kody/<name>.git`, renamed `@user-me/<name>`, saved
-  with `packageSave` once healthy, updated each push, kept after label removal.
-  List: `tools/preview-seed-first-party-packages.ts` (each must pass current
-  publish checks).
+- **`preview-seed:first-party-packages`** label installs the first-party
+  integration packages (17 packages listed in
+  `tools/preview-seed-first-party-packages.ts`) for search ranking and
+  fresh-account `packageSave` checks: cloned from `kody.codes/@kody/<name>.git`,
+  renamed `@user-me/<name>`, saved with `packageSave` once healthy, updated each
+  push, kept after label removal (each must pass current publish checks).
 - **Sign in:** the script uses `POST /auth` (Turnstile off). Member:
   `npm run control-kody -- login --origin <preview> --email preview-member@example.com --password ilikecode`.
   Browser: `/login`, Email + Password, **Sign in**; prefer
   `/login?redirectTo=%2F%40user-me%2Fyour-pkg`, or skip typing with
   `npm run control-kody -- browse --origin <preview> --path <path>` (reuses
   `.tmp/control-kody-cookie`).
-- **No admin on previews** (public credentials; `/admin` is 403). Admin-only
-  states (suspension, outbound-email pause, deletion kickoff, fleet flags) need
-  the local admin seed (`kody@example.com` / `ilikecode`) plus targeted Workers
-  or unit tests, never raw D1 writes. To smoke-test an admin capability change
-  on a real deploy, deploy the PR branch as a branch preview (`preview.yml`
-  `action=deploy target=branch preview_name=<slug>`), make a key pair, and run
-  the [migration rehearsal](./preview-migration-rehearsal.md) `seed` action,
-  then its `credentials` action with your public key (`seed` seals nothing when
-  the roster already exists). The `preview-rehearsal-credentials` artifact holds
-  the `rh-admin` site admin's sign-in and CLI token. Agents dispatch both
-  workflows as kody-bot through the `@kentcdodds/github` Kody package. PR
-  previews (`kody-pr-*`) never get an admin.
 - **Creating data:** never seed preview D1 from the VM with
   `tools/ci/preview-resources.ts` unless you are an operator with Cloudflare
   credentials. Use MCP via `control-kody execute` / `search`, the browser, or
@@ -155,14 +164,33 @@ behavior, proof is the Node tests
   authoritative
   ([package approval](../use/secrets-and-values.md#package-approval)).
 
+## Admin testing
+
+The [standard preview seed](../../.github/workflows/preview.yml) uses non-admin
+accounts (see the [`--admin` default](../../tools/seed-test-data.ts)). For
+admin-only states such as suspension or fleet flags, use the local admin seed
+(`kody@example.com` / `ilikecode`) and targeted Workers or unit tests rather
+than direct D1 writes.
+
+For a deployed admin capability smoke test, deploy your PR branch with
+`preview.yml` (`action=deploy target=branch preview_name=<slug>`). Follow the
+[rehearsal setup](./preview-migration-rehearsal.md#the-run-in-order) to make a
+key pair and seed the branch preview, then use the
+[`credentials` action and sealed artifact](./preview-migration-rehearsal.md#credentials)
+to sign in as `rh-admin` or use its CLI token. The
+[rehearsal workflow](../../.github/workflows/preview-rehearsal.yml) accepts
+branch previews and rejects PR preview names. Agents dispatch these workflows as
+kody-bot through the `@kentcdodds/github` Kody package.
+
 ## Feature flags on the preview seed
 
-Experimenter flags stay off until a PR opts in with a `preview-flag:<key>` label
-whose key is in `tools/preview-seed-flag-allowlist.ts` (currently includes
-`execution-contexts` and `mcp-events-extension`), then 🔎 Preview runs (push,
-ready for review, label change, or re-run). Unknown keys fail the seed step;
-`--enable-flag` with `--remote` refuses every wrangler env except `preview`.
-Label changes on closed PRs do not deploy.
+On a requested preview, experimenter flags stay off until a PR adds a
+`preview-flag:<key>` label whose key is in
+`tools/preview-seed-flag-allowlist.ts` (currently includes `execution-contexts`
+and `mcp-events-extension`), then 🔎 Preview runs (push, ready for review, label
+change, or re-run). Unknown keys fail the seed step; `--enable-flag` with
+`--remote` refuses every wrangler env except `preview`. Label changes on closed
+PRs do not deploy.
 
 - The label runs the matching `--enable-flag`, also for each
   `ec-e2e-<runner>@example.com` account
@@ -202,9 +230,10 @@ Never send real provider credentials.
 
 ## Authorization checks
 
-Preview is the required check for owner and member permission fixes (no
-production test accounts or post-deploy check): label `preview-seed:team-org`,
-sign in as the seed (Owner of `preview-team`), create the resource there, grant
+Preview is advised for owner and member permission fixes (no production test
+accounts or post-deploy check). For that test, add `preview-seed:team-org` and
+request the preview separately with the `preview` label or a manual dispatch.
+Sign in as the seed (Owner of `preview-team`), create the resource there, grant
 the member Use and confirm the write is refused, then grant Write and confirm it
 succeeds. Record commands and results on the PR. Fixes touching migrations or
 existing grant data also get a read-only production data check after deploy.
@@ -236,8 +265,11 @@ needs `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_OBSERVABILITY_READ_TOKEN`
 
 ## If the script cannot find a preview
 
-- **Draft PR:** previews skip drafts; mark ready, wait for 🔎 Preview, re-run.
-- **Fork PR:** skipped.
+- **Draft PR:** mark ready and request a preview.
+- **Fork PR:** forks can receive labels from someone with labeling permission,
+  but the workflow will not deploy them.
+- **Not requested:** add the `preview` label, or dispatch the Preview workflow
+  with the PR number.
 - **Still running:** default mode waits 15 minutes; watch the printed run URL.
 - **Failed:** open the run, fix, push, re-run.
 - **Stale URL after a push:** the script waits for this head's run to be
@@ -245,8 +277,9 @@ needs `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_OBSERVABILITY_READ_TOKEN`
   commit with it as parent, or `--sha`). With `--url` and no `--sha`, any
   healthy `/health` passes, so do not assume the new commit.
 
-Never `gh workflow run preview.yml` with `target=pr` to force a preview: it
-checks out the workflow ref (usually `main`). Push or mark ready instead.
+A manual `target=pr` dispatch deploys the PR head, not the workflow ref. Branch
+dispatches (`target=branch`) still deploy the selected workflow ref for
+rehearsals.
 
 ## Resource reset
 

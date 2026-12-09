@@ -9,6 +9,7 @@
  */
 
 import { credentialClientHeaderName } from '#worker/credentials/credential-client-header.ts'
+import { unavailablePackageRealtimeRuntimeSource } from '@kody-internal/shared/package-realtime-runtime-source.ts'
 import { maxGatewayFetchJsonHopBodyBytes } from '#worker/open-api/api-body-limits.ts'
 import { createCredentialClientRuntimeSource } from '#worker/mcp/execute-modules/credential-client-source.ts'
 import type { PackageAppRunLocation } from '#worker/package-app-public-url.ts'
@@ -1446,6 +1447,11 @@ export const packageSecrets = {
 	has: async () => __kodyPackageSecretsUnavailable(),
 };
 
+const __kodyUnavailableRealtime = ${unavailablePackageRealtimeRuntimeSource};
+export function __kodyCreatePackageBoundRealtime() {
+	return () => __kodyUnavailableRealtime;
+}
+
 const __kodyLocalRuntimeDefault = Object.freeze({
 	...(__kodyHostRuntimeDefault && typeof __kodyHostRuntimeDefault === "object"
 		? __kodyHostRuntimeDefault
@@ -1466,6 +1472,7 @@ const __kodyLocalRuntimeDefault = Object.freeze({
 	workflows,
 	packages,
 	events,
+	realtime: __kodyUnavailableRealtime,
 });
 export default __kodyLocalRuntimeDefault;
 export const KodyRuntime = Object.freeze({

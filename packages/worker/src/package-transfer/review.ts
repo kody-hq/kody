@@ -1,8 +1,12 @@
 import type { OrgTransferFinding } from '#worker/org-transfer/findings.ts'
+import { isInboundEmailApprovalTopic } from '#universal/credential-contracts.ts'
 import { isLiveRow, type OrgTransferPlan } from '#worker/org-transfer/plan.ts'
+import { summarizeTransferEnablement } from '#worker/org-transfer/report.ts'
 import type { OrgTransferSnapshot } from '#worker/org-transfer/snapshot.ts'
 import type { PackageCredentialUse } from './credential-use.ts'
 import type { CredentialTransferDetails } from './credentials.ts'
+import type { VerifiedDependencyRewrite } from './dependency-rewrites.ts'
+import type { VerifiedSubscriptionRepoint } from './subscription-repoints.ts'
 
 export type PackageOwnerRedirectRow = {
 	old_owner_id: string
@@ -27,7 +31,9 @@ export type PackageTransferReviewInput = {
 	packageIds: ReadonlySet<string>
 	/** `kody.emits` topics of each selected package's serving manifest. */
 	emittedTopics: ReadonlyMap<string, ReadonlyArray<string>>
-	/** Old-org packages whose published code names a moved package's specifier. */
+	/** Verified source emitter names, when identifiable from the topic. */
+	sourceEmitters?: ReadonlyMap<string, ReadonlyArray<string>>
+	subscriptionRepoints?: ReadonlyArray<VerifiedSubscriptionRepoint>
 	/** Whether each org is in FIRST_PARTY_ORG_IDS. */
 	firstParty: { from: boolean; to: boolean }
 	/** Source `credential_mappings` rows of the selected packages. */
@@ -45,6 +51,8 @@ export type PackageTransferReviewInput = {
 export type PackageTransferDetails = {
 	transfer: 'packages'
 	package_ids: Array<string>
+	enablements_mode: OrgTransferPlan['enablementMode']
+	enablements: Array<ReturnType<typeof reviewTransferEnablements>[number]>
 	redirects_added: Array<PackageTransferRedirect>
 	redirects_restored: Array<PackageTransferRedirect>
 	redirects_ended: Array<PackageTransferRedirect>
@@ -66,6 +74,8 @@ export type PackageTransferDetails = {
 	credential_use?: Array<PackageCredentialUse>
 	/** Set when the batch also moves credentials. */
 	credential_transfer?: CredentialTransferDetails
+	dependency_rewrites?: ReadonlyArray<VerifiedDependencyRewrite>
+	subscription_repoints?: ReadonlyArray<VerifiedSubscriptionRepoint>
 }
 
 function text(row: Record<string, unknown>, column: string) {
@@ -74,6 +84,59 @@ function text(row: Record<string, unknown>, column: string) {
 
 function slugOf(name: string) {
 	return name.slice(name.indexOf('/') + 1).toLowerCase()
+}
+
+function reviewTransferEnablements(
+	plan: OrgTransferPlan,
+	label: (packageId: string) => string,
+	credentialMappings: PackageTransferReviewInput['credentialMappings'],
+) {
+	const needsByEnablement = new Map<string, Set<string>>()
+	for (const mapping of credentialMappings) {
+		const id = text(mapping, 'enablement_id')
+		if (!id) continue
+		const needs = needsByEnablement.get(id) ?? new Set<string>()
+		needs.add(text(mapping, 'need_key'))
+		needsByEnablement.set(id, needs)
+	}
+	return [...plan.moves.enablements, ...plan.retainedEnablements].map((row) => {
+		const { enabler_user_id: enabler, ...summary } =
+			summarizeTransferEnablement(row, label, plan.targetMemberIds)
+		const disposition = plan.enablementMode === 'move' ? 'move' : 'stay'
+		if (disposition === 'stay') return { ...summary, enabler, disposition }
+
+		const webhook = summary.trigger_kind === 'webhook'
+		const inboundEmail =
+			summary.trigger_kind === 'subscription' &&
+			isInboundEmailApprovalTopic(summary.trigger_name)
+		return {
+			...summary,
+			enabler,
+			disposition,
+			reverify_after_apply: {
+				mapped_credential_needs: [
+					...(needsByEnablement.get(text(row, 'id')) ?? []),
+				].toSorted(),
+				credentials:
+					'As the enabler, verify target credential Use access and that enablement and package mappings or auto-resolution select the intended credentials.' +
+					(webhook ? ' Check the endpoint signing credential too.' : ''),
+				approvals:
+					'Review carried or reset package capability approvals and confirm the enabler can execute the package in the target.' +
+					(webhook
+						? ' Recheck the webhook URL and apply-destination approvals before re-enabling an off endpoint.'
+						: inboundEmail
+							? ' Recheck the inbound email sender approval before turning an off enablement back on.'
+							: ''),
+				event_routing: webhook
+					? 'Check that the webhook endpoint routes to the target package and that ingress verification works.'
+					: summary.trigger_kind === 'cron'
+						? 'Check the moved job schedule and that the trigger runs the target package.'
+						: inboundEmail
+							? 'Check that inbound email reaches the target org and matches the intended sender rule.'
+							: 'Check that the target package subscribes to the intended topic and that its emitter still delivers there, including any topic rename or repoint.',
+			},
+		}
+	})
 }
 
 /**
@@ -156,13 +219,19 @@ export function reviewPackageTransfer(input: PackageTransferReviewInput): {
 	for (const topics of input.emittedTopics.values()) {
 		for (const topic of topics) movedTopics.add(topic)
 	}
-	const fromScopePrefix = `@${from.slug}/`
 	for (const row of source.enablements) {
 		if (text(row, 'trigger_kind') !== 'subscription') continue
 		if (text(row, 'state') === 'off') continue
 		const topic = text(row, 'trigger_name')
 		const packageId = text(row, 'package_id')
 		const moved = packageIds.has(packageId)
+		if (moved && plan.enablementMode === 'leave') continue
+		if (
+			input.subscriptionRepoints?.some(
+				(row) => row.packageId === packageId && row.fromTopic === topic,
+			)
+		)
+			continue
 		if (!moved && movedTopics.has(topic)) {
 			blockers.push({
 				code: 'event_edge_broken',
@@ -172,12 +241,17 @@ export function reviewPackageTransfer(input: PackageTransferReviewInput): {
 			})
 		} else if (
 			moved &&
-			topic.startsWith(fromScopePrefix) &&
+			topic.startsWith(`@${from.slug}/`) &&
 			!movedTopics.has(topic)
 		) {
+			const emitters = input.sourceEmitters?.get(topic)
 			blockers.push({
 				code: 'event_edge_broken',
-				message: `${label(packageId)} subscribes to ${topic}, which no moved package emits; its emitter stays in @${from.slug}, so move them together.`,
+				message: `${label(packageId)} subscribes to ${topic}, which no moved package emits.${
+					emitters?.length
+						? ` Source emitter${emitters.length === 1 ? '' : 's'} staying in @${from.slug}: ${emitters.join(', ')}.`
+						: ''
+				} Repoint the subscription to the equivalent topic emitted by a package owned by @${to.slug}, or include the emitter in the transfer batch.`,
 				table: 'enablements',
 				subject: `${topic} -> ${label(packageId)}`,
 			})
@@ -390,6 +464,15 @@ export function reviewPackageTransfer(input: PackageTransferReviewInput): {
 		details: {
 			transfer: 'packages',
 			package_ids: [...packageIds].toSorted(),
+			enablements_mode: plan.enablementMode,
+			enablements: reviewTransferEnablements(
+				plan,
+				label,
+				input.credentialMappings,
+			),
+			...(input.subscriptionRepoints?.length && {
+				subscription_repoints: input.subscriptionRepoints,
+			}),
 			redirects_added: redirectsAdded,
 			redirects_restored: redirectsRestored,
 			redirects_ended: redirectsEnded,

@@ -121,7 +121,14 @@ equal to the signer subject. Use environment secrets, not source or release
 notes. Local Mac builds may use `CSC_NAME` and `APPLE_API_KEY` (a local .p8
 path), `APPLE_API_KEY_ID`, and `APPLE_API_ISSUER`.
 
-Use the workflow's `force` input to bypass the ship-input fingerprint. Re-run
+Desktop feature releases require an unreleased commit that changes a desktop
+ship path, such as shell code, assets, or `packages/desktop/package.json`, and
+has a `feat(desktop): ...` subject or squash body line. Scope lists such as
+`feat(cli,desktop): ...` also work. Fixes and bundled CLI changes ride along
+with the next desktop release. For an urgent desktop fix, add a
+`Client-Release: desktop` commit trailer. A trailer does not require a desktop
+shell change, but the ship-input fingerprint still applies. The workflow's
+`force` input bypasses the fingerprint, not the intent requirement. Re-run
 failed jobs or dispatch the same source to resume a matching draft. If the
 listed feed hash is wrong for a complete target, fix the mismatch, remove the
 draft, then dispatch again. Runner starvation retries are handled by

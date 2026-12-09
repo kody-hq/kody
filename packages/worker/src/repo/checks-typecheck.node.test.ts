@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { runRepoChecks } from './checks.ts'
+import { runPackageTypecheckForSourceTree, runRepoChecks } from './checks.ts'
 import { checkPublishedEntrypointsForRebuild } from './published-entrypoint-checks.ts'
 import { withRequiredPackageDocs } from './checks-test-docs.ts'
 
@@ -17,17 +17,33 @@ const packageTsconfig = JSON.stringify({
 	},
 })
 
+function createEsmTsconfig(
+	moduleResolution: 'nodenext' | 'node16' | 'bundler',
+) {
+	return JSON.stringify({
+		compilerOptions: {
+			module: moduleResolution === 'bundler' ? 'esnext' : moduleResolution,
+			moduleResolution,
+			strict: true,
+		},
+	})
+}
+
 function createManifest(input: {
+	type?: 'module'
 	exports?: Record<string, string | { import?: string; types?: string }>
 	jobs?: Record<string, { entry: string; schedule: Record<string, unknown> }>
+	subscriptions?: Record<string, { handler: string }>
 }) {
 	return JSON.stringify({
 		name: '@kody/typecheck-fixture',
+		type: input.type,
 		exports: input.exports ?? { '.': './src/index.ts' },
 		kody: {
 			id: 'typecheck-fixture',
 			description: 'Typecheck fixture package',
 			jobs: input.jobs,
+			subscriptions: input.subscriptions,
 		},
 	})
 }
@@ -205,6 +221,24 @@ export async function openVisitorGithub() {
 	expect(typecheck).toMatchObject({ kind: 'typecheck', ok: true })
 })
 
+test('publish typecheck treats default runtime visitor consent helpers as optional', async () => {
+	const typecheck = await runTypecheck({
+		'package.json': createManifest({}),
+		'tsconfig.json': packageTsconfig,
+		'src/index.ts': `import runtime from 'kody:runtime'
+export default function canRead(request: Request): boolean {
+  // @ts-expect-error The helper is not available in every runtime.
+  runtime.hasScope(request, 'app:read')
+  // @ts-expect-error The helper is not available in every runtime.
+  runtime.hasVisitorCredential(request, 'github')
+  return runtime.hasScope?.(request, 'app:read') === true &&
+    runtime.hasVisitorCredential?.(request, 'github') === true
+}
+`,
+	})
+	expect(typecheck).toMatchObject({ kind: 'typecheck', ok: true })
+})
+
 test('export modules with only named exports pass publish typecheck', async () => {
 	const typecheck = await runTypecheck({
 		'package.json': createManifest({
@@ -277,6 +311,63 @@ test('job bodies with a tsconfig are typechecked, not only their default-export 
 		ok: false,
 		message: "src/job.ts:2:9 Type 'string' is not assignable to type 'number'.",
 	})
+}, 60_000)
+
+test.each(['nodenext', 'node16', 'bundler'] as const)(
+	'ESM jobs and subscription handlers pass publish typecheck with %s resolution',
+	async (moduleResolution) => {
+		const typecheck = await runTypecheck({
+			'package.json': createManifest({
+				type: 'module',
+				jobs: {
+					nightly: {
+						entry: './src/job.ts',
+						schedule: { type: 'interval', every: '1h' },
+					},
+				},
+				subscriptions: {
+					'email.message.received': { handler: './src/handler.ts' },
+				},
+			}),
+			'tsconfig.json': createEsmTsconfig(moduleResolution),
+			'src/index.ts': 'export const ready = true\n',
+			'src/job.ts':
+				"import { ready } from './index.ts'\nexport default async () => ready\n",
+			'src/handler.ts':
+				"import { ready } from './index.ts'\nexport default async () => ready\n",
+		})
+		expect(typecheck).toEqual({
+			kind: 'typecheck',
+			ok: true,
+			message:
+				'No semantic diagnostics for 3 package runtime entrypoint(s) across 3 reachable source file(s).',
+		})
+	},
+	60_000,
+)
+
+test('the ESM callable harness still reports source, default export, and missing entry errors', async () => {
+	const typecheck = await runPackageTypecheckForSourceTree({
+		sourceFiles: {
+			'package.json': createManifest({ type: 'module' }),
+			'tsconfig.json': createEsmTsconfig('nodenext'),
+			'src/invalid.ts': 'export default (): number => "one"\n',
+			'src/not-callable.ts': 'export default 42\n',
+		},
+		targets: ['src/invalid.ts', 'src/not-callable.ts', 'src/missing.ts'].map(
+			(path) => ({ path, kind: 'callable', emittedEventTopics: [] }),
+		),
+	})
+	expect(typecheck.ok).toBe(false)
+	expect(typecheck.message).toMatch(
+		/src\/invalid\.ts:\d+:\d+ Type 'string' is not assignable to type 'number'/,
+	)
+	expect(typecheck.message).toMatch(
+		/src\/not-callable\.ts Argument of type 'number' is not assignable/,
+	)
+	expect(typecheck.message).toContain(
+		"src/missing.ts Cannot find module './src/missing.ts'",
+	)
 }, 60_000)
 
 test('without a tsconfig, publish discloses that exports are not typechecked', async () => {

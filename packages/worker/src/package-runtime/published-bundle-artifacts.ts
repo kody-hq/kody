@@ -23,6 +23,7 @@ import {
 	hasPublishedRuntimeArtifacts,
 	isDirectBundleDependency,
 	readPublishedBundleArtifact,
+	readPackageAppWorkerTemplate,
 	readPublishedSourceSnapshot,
 	writePublishedBundleArtifact,
 } from './published-runtime-artifacts.ts'
@@ -34,7 +35,7 @@ import {
 	publishedBundleArtifactIdentityKey,
 	type PublishedBundleArtifactIdentity,
 	type PublishedBundleArtifactRecord,
-	updatePublishedBundleArtifactRow,
+	updatePublishedBundleArtifactRowForLiveCommit,
 } from '#worker/repo/published-bundle-artifacts-repo.ts'
 import { listEntitySourcesByIds } from '#worker/repo/entity-sources.ts'
 import {
@@ -91,6 +92,20 @@ export function publishedBundleLoadIdentityKey(input: {
 	})
 }
 
+async function matchesIndexedBundle(
+	row: PublishedBundleArtifactRecord,
+	artifact: PublishedBundleArtifact,
+) {
+	// The index keeps only the newest row per target. Historical serving
+	// payloads still use the commit-keyed fallback without digest verification.
+	if (row.publishedCommit !== artifact.publishedCommit) return true
+	return (
+		row.dependenciesJson === JSON.stringify(artifact.dependencies) &&
+		(row.bundleSha256 == null ||
+			row.bundleSha256 === (await bundleArtifactSha256(artifact)))
+	)
+}
+
 async function hydratePublishedBundleArtifactRow(input: {
 	env: Env
 	row: PublishedBundleArtifactRecord
@@ -119,28 +134,16 @@ async function hydratePublishedBundleArtifactRow(input: {
 	const artifact = await readPublishedBundleArtifact({
 		env: input.env,
 		kvKey: row.kvKey,
+		verify: async (artifact) =>
+			matchesPublishedBundleArtifactIdentity({
+				artifact,
+				sourceId: row.sourceId,
+				publishedCommit: row.publishedCommit,
+				kind: input.kind,
+				artifactName: input.artifactName,
+				entryPoint: input.entryPoint,
+			}) && (await matchesIndexedBundle(input.row, artifact)),
 	})
-	if (!artifact) {
-		return {
-			row: row,
-			artifact: null,
-		}
-	}
-	if (
-		!matchesPublishedBundleArtifactIdentity({
-			artifact,
-			sourceId: row.sourceId,
-			publishedCommit: row.publishedCommit,
-			kind: input.kind,
-			artifactName: input.artifactName,
-			entryPoint: input.entryPoint,
-		})
-	) {
-		return {
-			row: row,
-			artifact: null,
-		}
-	}
 	return {
 		row: row,
 		artifact,
@@ -178,6 +181,49 @@ export async function loadPublishedBundleArtifactByIdentity(input: {
 		entryPoint,
 		commit: input.commit,
 	})
+}
+
+export async function loadPublishedPackageAppWorkerTemplate(
+	input: Omit<Parameters<typeof readPackageAppWorkerTemplate>[0], 'verify'> & {
+		userId: string
+	},
+) {
+	const parts = await readPackageAppWorkerTemplate({
+		...input,
+		verify: async (artifact) => {
+			const entryPoint = normalizeEntryPoint(input.appEntry)
+			const row = await getPublishedBundleArtifactByIdentity(input.env.APP_DB, {
+				userId: input.userId,
+				sourceId: input.sourceId,
+				artifactKind: 'app',
+				artifactName: null,
+				entryPoint,
+			})
+			return row !== null && (await matchesIndexedBundle(row, artifact))
+		},
+	})
+	if (!parts.client || !input.clientEntry) return parts
+	const entryPoint = normalizeEntryPoint(input.clientEntry)
+	const row = await getPublishedBundleArtifactByIdentity(input.env.APP_DB, {
+		userId: input.userId,
+		sourceId: input.sourceId,
+		artifactKind: 'app-client',
+		artifactName: null,
+		entryPoint,
+	})
+	if (!row) return { ...parts, client: undefined }
+	if (row.publishedCommit !== input.publishedCommit) return parts
+	// The pointer carries only the module name, not the indexed bundle.
+	const { artifact } = await hydratePublishedBundleArtifactRow({
+		env: input.env,
+		row,
+		kind: 'app-client',
+		artifactName: null,
+		entryPoint,
+	})
+	return artifact?.mainModule === parts.client.mainModule
+		? parts
+		: { ...parts, client: undefined }
 }
 
 /**
@@ -490,9 +536,11 @@ function currentPublishedSnapshot(input: {
  * bundler inputs are unchanged and captured `kody:@` dependency commits
  * still match those sources' current `published_commit`. Artifacts are
  * keyed by commit, so reuse writes the same modules under the new commit
- * key and retargets the identity row. Returns false (rebuild) when prior
+ * key and retargets the identity row if it is unchanged and the new commit
+ * is still live. Returns false (rebuild) when prior
  * artifacts or snapshots are missing, inputs changed, bundled dependency
- * snapshots are stale, or the copy fails.
+ * snapshots are stale, or the copy or guarded row update fails. Propagates
+ * cancellation via `signal`.
  */
 export async function reusePublishedPackageArtifactIfUnchanged(input: {
 	env: Env
@@ -500,6 +548,7 @@ export async function reusePublishedPackageArtifactIfUnchanged(input: {
 	sourceId: string
 	publishedCommit: string
 	target: PublishedPackageArtifactBuildTarget
+	signal?: AbortSignal
 	snapshotCache?: PublishedPackageArtifactReuseSnapshotCache
 	dependencySourceCache?: PublishedPackageArtifactDependencySourceCache
 	/** Share across a rebuild's targets so each source is parsed once. */
@@ -517,6 +566,7 @@ export async function reusePublishedPackageArtifactIfUnchanged(input: {
 	 */
 	preloaded?: LoadedPublishedBundleArtifact | null
 }) {
+	input.signal?.throwIfAborted()
 	if (!hasPublishedRuntimeArtifacts(input.env)) return false
 	const loaded = await resolvePublishedBundleArtifactForTarget({
 		env: input.env,
@@ -608,21 +658,25 @@ export async function reusePublishedPackageArtifactIfUnchanged(input: {
 			: null,
 		bundleSha256: await bundleArtifactSha256(artifact),
 	})
+	input.signal?.throwIfAborted()
 	try {
 		await writePublishedBundleArtifact({
 			env: input.env,
 			artifact,
 			kvKey,
 		})
-		const updated = await updatePublishedBundleArtifactRow(input.env.APP_DB, {
-			id: loaded.row.id,
-			...rowInput,
-		})
-		if (!updated) {
-			throw new Error('Published bundle artifact identity row was not updated.')
-		}
-		return true
+		input.signal?.throwIfAborted()
+		const updated = await updatePublishedBundleArtifactRowForLiveCommit(
+			input.env.APP_DB,
+			{
+				id: loaded.row.id,
+				prior: loaded.row,
+				...rowInput,
+			},
+		)
+		return updated
 	} catch (error) {
+		input.signal?.throwIfAborted()
 		reportHandledError('reuse-published-package-artifact-if-unchanged', error)
 		return false
 	}

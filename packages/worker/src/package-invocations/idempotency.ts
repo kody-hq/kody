@@ -65,6 +65,7 @@ export function resolveExistingInvocation(input: {
 	requestHash: string
 	idempotencyKey: string
 	paramsHash?: 'include' | 'ignore'
+	reclaimAtMs?: number
 }): PackageInvocationStoredResponse {
 	if (
 		input.paramsHash !== 'ignore' &&
@@ -85,6 +86,9 @@ export function resolveExistingInvocation(input: {
 			message:
 				'This idempotency key is already processing for the requested package export.',
 			idempotencyKey: input.idempotencyKey,
+			...(input.reclaimAtMs != null && Number.isFinite(input.reclaimAtMs)
+				? { details: { reclaimAtMs: input.reclaimAtMs } }
+				: {}),
 		})
 	}
 	if (input.record.storedResponse) {

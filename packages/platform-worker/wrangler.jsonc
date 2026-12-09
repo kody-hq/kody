@@ -334,6 +334,10 @@
 			"queues": {
 				"producers": [
 					{
+						"binding": "ARTIFACTS_REPO_EVENTS_QUEUE",
+						"queue": "kody-artifacts-repo-events",
+					},
+					{
 						"binding": "PLATFORM_FEEDBACK_DISPATCH_QUEUE",
 						"queue": "kody-platform-feedback-dispatch",
 					},
@@ -670,6 +674,10 @@
 			// See tools/ci/preview-queue-plan.ts.
 			"queues": {
 				"producers": [
+					{
+						"binding": "ARTIFACTS_REPO_EVENTS_QUEUE",
+						"queue": "kody-preview-artifacts-repo-events",
+					},
 					{
 						"binding": "PLATFORM_FEEDBACK_DISPATCH_QUEUE",
 						"queue": "kody-preview-platform-feedback-dispatch",

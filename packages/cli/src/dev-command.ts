@@ -503,12 +503,16 @@ export async function runDevFetch(input: {
 async function tryAttachedDevCall(input: {
 	target: KodyTarget
 	cwd?: string
+	requireRunningServer?: boolean
+	waitForJobCompletion?: boolean
 	steps: (
 		call: (
 			operation: string,
 			args: Record<string, unknown>,
 		) => Promise<unknown>,
+		kind: 'attached' | 'one-shot',
 	) => Promise<unknown>
+	isFailure?: (result: unknown, kind: 'attached' | 'one-shot') => boolean
 	io: DevIo
 	/** Closed once the running server handled the call (no fallback needed). */
 	closeMock?: () => Promise<void>
@@ -522,6 +526,8 @@ async function tryAttachedDevCall(input: {
 	}
 	const session = await resolveLocalKodySession({
 		manifest,
+		requireRunningServer: input.requireRunningServer,
+		waitForJobCompletion: input.waitForJobCompletion,
 		onStatus: (message) => input.io.stderr(`${message}\n`),
 	}).catch(async (error: unknown) => {
 		await input.closeMock?.()
@@ -530,7 +536,7 @@ async function tryAttachedDevCall(input: {
 	if (!session) return null
 	let first: unknown
 	try {
-		first = await input.steps(session.call)
+		first = await input.steps(session.call, session.kind)
 	} catch (error) {
 		await input.closeMock?.()
 		throw error
@@ -547,7 +553,7 @@ async function tryAttachedDevCall(input: {
 		'status' in first &&
 		typeof first.status === 'number' &&
 		first.status >= 400
-	return failed ? 1 : 0
+	return failed || input.isFailure?.(first, session.kind) ? 1 : 0
 }
 
 export async function runDevJob(input: {
@@ -557,6 +563,7 @@ export async function runDevJob(input: {
 	cwd?: string
 	json?: boolean
 	dryRun?: boolean
+	wait?: false
 	allowPrivateNetwork?: boolean
 	io: DevIo
 }): Promise<number> {
@@ -592,9 +599,15 @@ export async function runDevJob(input: {
 	const attached = await tryAttachedDevCall({
 		target: input.target,
 		cwd: input.cwd,
+		requireRunningServer: input.wait === false,
+		waitForJobCompletion: true,
 		io: input.io,
 		closeMock: input.auth.closeMock,
-		steps: async (call) => {
+		isFailure: (result, kind) => {
+			const job = result as { execution?: { ok?: boolean } } | undefined
+			return kind === 'one-shot' && job?.execution?.ok === false
+		},
+		steps: async (call, kind) => {
 			const listed = await call('jobList', {})
 			if (listed === devCallUnavailable) return listed
 			const jobs =
@@ -608,11 +621,34 @@ export async function runDevJob(input: {
 					target: input.target,
 				})
 			}
-			return await call('jobRunNow', { id: match.id })
+			const started = await call('jobRunNow', {
+				id: match.id,
+				wait: input.wait !== false,
+			})
+			if (
+				kind === 'one-shot' &&
+				(started as { status?: string } | undefined)?.status === 'in_progress'
+			) {
+				throw new StructuredCliError({
+					code: 'dev_local_call_failed',
+					message: 'Local Kody returned before the standalone job finished.',
+					target: input.target,
+				})
+			}
+			return started
 		},
 	})
 	if (attached !== null) return attached
-	// Scheduler contract: no params. Without a running kody dev this runs once.
+	if (input.wait === false) {
+		await input.auth.closeMock?.()
+		throw new StructuredCliError({
+			code: 'dev_local_call_failed',
+			message:
+				'`--no-wait` requires a running `kody dev` with `--target mock`.',
+			target: input.target,
+		})
+	}
+	// Runs without the job's params. Without a running kody dev this runs once.
 	return await runPackageModuleOnce({
 		manifest,
 		modulePath,

@@ -29,6 +29,15 @@ export class FileCatalog<T extends FileMetadata> {
 		this.storage.sql.exec(
 			`CREATE INDEX IF NOT EXISTS file_history_order ON file_history(file_id,created_at,id)`,
 		)
+		this.storage.sql.exec(
+			'CREATE TABLE IF NOT EXISTS file_page_link_heads (id TEXT PRIMARY KEY, revision_id TEXT NOT NULL)',
+		)
+		this.storage.sql.exec(
+			'CREATE TABLE IF NOT EXISTS file_page_links (source_id TEXT NOT NULL, target_id TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY(source_id,target_id,path))',
+		)
+		this.storage.sql.exec(
+			'CREATE INDEX IF NOT EXISTS file_page_links_target ON file_page_links(target_id,path,source_id)',
+		)
 		if (!(await this.storage.get('catalog-sql-v1'))) {
 			const legacy = await allStorageRows<T>(this.storage, 'file:')
 			await this.storage.transaction(async (tx) => {
@@ -169,7 +178,73 @@ export class FileCatalog<T extends FileMetadata> {
 			)
 			.one().bytes
 	}
+	setPageLinks(
+		sourceId: string,
+		revisionId: string,
+		references: Array<{ fileId: string; path: string }>,
+	) {
+		this.storage.sql.exec(
+			'DELETE FROM file_page_links WHERE source_id=?',
+			sourceId,
+		)
+		this.storage.sql.exec(
+			"INSERT INTO file_page_links(source_id,target_id,path) SELECT ?,json_extract(value,'$.fileId'),json_extract(value,'$.path') FROM json_each(?)",
+			sourceId,
+			JSON.stringify(references),
+		)
+		this.storage.sql.exec(
+			'INSERT INTO file_page_link_heads(id,revision_id) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET revision_id=excluded.revision_id',
+			sourceId,
+			revisionId,
+		)
+	}
+	pagesMissingLinks(
+		mediaType: string,
+		allowedIds: Array<string>,
+		limit: number,
+		after?: string,
+	) {
+		return this.storage.sql
+			.exec<{ id: string; revision_id: string }>(
+				`SELECT c.id,json_extract(c.data,'$.revisionId') AS revision_id
+			FROM file_catalog c LEFT JOIN file_page_link_heads h ON h.id=c.id
+			WHERE c.id>? AND c.trashed=0 AND json_extract(c.data,'$.mediaType')=?
+					AND c.id IN (SELECT value FROM json_each(?))
+				AND json_extract(c.data,'$.revisionId') IS NOT NULL
+				AND h.revision_id IS NOT json_extract(c.data,'$.revisionId')
+			ORDER BY c.id LIMIT ?`,
+				after ?? '',
+				mediaType,
+				JSON.stringify(allowedIds),
+				limit,
+			)
+			.toArray()
+	}
+	referencingPages(
+		targetId: string,
+		paths: Array<string>,
+		allowedIds: Array<string>,
+	) {
+		return this.storage.sql
+			.exec<{ source_id: string }>(
+				`SELECT DISTINCT links.source_id FROM file_page_links links
+			JOIN file_catalog c ON c.id=links.source_id
+			WHERE links.target_id=? AND links.source_id<>? AND c.trashed=0
+				AND (links.path='' OR links.path IN (SELECT value FROM json_each(?)))
+				AND links.source_id IN (SELECT value FROM json_each(?))
+			ORDER BY links.source_id`,
+				targetId,
+				targetId,
+				JSON.stringify(paths),
+				JSON.stringify(allowedIds),
+			)
+			.toArray()
+			.map(({ source_id }) => source_id)
+	}
+
 	remove(id: string) {
+		this.storage.sql.exec('DELETE FROM file_page_links WHERE source_id=?', id)
+		this.storage.sql.exec('DELETE FROM file_page_link_heads WHERE id=?', id)
 		this.storage.sql.exec('DELETE FROM file_history WHERE file_id=?', id)
 		this.storage.sql.exec('DELETE FROM file_catalog WHERE id=?', id)
 	}

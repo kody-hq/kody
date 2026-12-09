@@ -155,7 +155,10 @@ function inRollout(request: Request, rollout: Rollout) {
 	if (!rollout.enabled) return false
 	if (rollout.percent === null) return true
 	// Sticky for a signed-in browser; a signed-out request is bucketed alone.
-	const subject = readCookie(request, 'kody_session') ?? crypto.randomUUID()
+	const subject =
+		readCookie(request, '__Host-kody_session') ??
+		readCookie(request, 'kody_session') ??
+		crypto.randomUUID()
 	return fnv1a32(`${d1ReplicaReadsFlagKey}:${subject}`) % 100 < rollout.percent
 }
 
@@ -233,6 +236,22 @@ export function allowReplicaReads(request?: Request) {
 	if (state?.start && !state.wrote) state.allowed = true
 }
 
+/** Call before the request reads APP_DB when the loader intentionally writes. */
+export function pinD1ReadsToPrimary() {
+	const state = getRequestContext()?.d1ReplicaReads
+	if (!state) return
+	state.start = null
+	state.allowed = false
+}
+
+/** Compare before issuing SQL so a no-op sync does not rerun the view on primary. */
+export async function writeD1OnViewIfChanged<
+	Value extends string | boolean,
+	Result,
+>(current: Value, next: Value, write: (next: Value) => Promise<Result>) {
+	if (current !== next) return write(next)
+}
+
 type StatementMethod = 'first' | 'all' | 'run' | 'raw'
 type RoutedStatement = {
 	primary: D1PreparedStatement
@@ -251,6 +270,16 @@ const primaryScope = new AsyncLocalStorage<true>()
  */
 export function runOnD1Primary<Result>(work: () => Result): Result {
 	return primaryScope.run(true, work)
+}
+
+/**
+ * Whether a read issued now goes to the request's replica session. Reads
+ * that must see the latest write (a sign-out revocation) check this and run
+ * on the primary with {@link runOnD1Primary}.
+ */
+export function readsD1Replica() {
+	const state = getRequestContext()?.d1ReplicaReads
+	return Boolean(state?.allowed && state.start && !primaryScope.getStore())
 }
 
 class D1ReplicaReadWriteError extends Error {
@@ -515,11 +544,15 @@ export async function renderWithReplicaReads(
 		const state = getRequestContext(request)?.d1ReplicaReads
 		const replay =
 			state?.start && !isRead(request) ? (request.clone() as Request) : null
-		if (replay) shareRequestContext(request, replay)
 		const response = await renderWithPrimaryRetry(
 			request,
 			() => render(request),
-			() => render(replay ?? request),
+			() => {
+				// Request-keyed caches such as auth must start fresh on replay.
+				const attempt = replay ?? (request.clone() as Request)
+				shareRequestContext(request, attempt)
+				return render(attempt)
+			},
 		)
 		status = response.status
 		return response

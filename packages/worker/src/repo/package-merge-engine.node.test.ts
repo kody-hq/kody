@@ -376,6 +376,36 @@ test('credential changes block agent merge without publishing or attribution', a
 	expect(mockModule.notePackageAppPublishRequester).not.toHaveBeenCalled()
 })
 
+test('a retry from landed main rebuilds the candidate for the newly reviewed topic', async () => {
+	mockModule.refs.set('refs/heads/main', 'merge-1')
+	mockModule.refs.set('refs/heads/kody/merge/mr-1', 'merge-1')
+	mockModule.refs.set('refs/heads/agent/change', 'head-2')
+	mockModule.candidate = 'merge-2'
+	const result = await runPackageMergeEngine({
+		env: { APP_DB: {} } as Env,
+		request: {
+			...baseRequest,
+			expectedBaseCommit: 'merge-1',
+			expectedHeadCommit: 'head-2',
+		},
+		publish: async ({ beforeFinalize, commit }) => {
+			await beforeFinalize()
+			return {
+				status: 'published',
+				previous_commit: 'base-1',
+				published_commit: commit,
+				manifest: {} as never,
+				checks: [],
+			}
+		},
+	})
+	expect(result).toMatchObject({ status: 'merged', merged_commit: 'merge-2' })
+	expect(mockModule.createPackageMergeCandidate).toHaveBeenCalledWith(
+		expect.objectContaining({ baseCommit: 'merge-1', headCommit: 'head-2' }),
+	)
+	expect(mockModule.refs.get('refs/heads/main')).toBe('merge-2')
+})
+
 test('failed finalize can retry from the merged main commit and records merger attribution', async () => {
 	const env = { APP_DB: {} } as Env
 	const first = await runPackageMergeEngine({

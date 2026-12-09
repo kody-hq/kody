@@ -126,6 +126,7 @@ export type WorkflowProjectionUpsertInput = {
 }
 
 export type WorkflowProjectionReserveResult = {
+	/** The returned projection is an active same-commit publish, not a new reservation. */
 	skippedActivePublish?: true
 	/**
 	 * Active + creating count excluding this id so an idempotent re-reserve of
@@ -242,6 +243,7 @@ export function publishProvenanceFromIdempotencyKey(
 	}
 }
 
+/** Match publish provenance after the caller filters by workflow binding. */
 export function matchesPackagePublishProjection(
 	row: WorkflowProjectionRecord,
 	scope: PackagePublishProjectionScope,

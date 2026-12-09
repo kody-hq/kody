@@ -322,9 +322,13 @@ test.each([0, 2])(
 	},
 )
 
-test('main uses only queue verification and the advisory jobs cannot gate it', () => {
+test('main reuses matching stamps with full-suite fallback and deploy checks the freeze ref', () => {
 	const jobs = workflow.slice(workflow.indexOf('\njobs:'))
 	const gate = jobs.slice(jobs.indexOf('\n  validate:'))
+	const deploy = readFileSync(
+		new URL('../../.github/workflows/deploy.yml', import.meta.url),
+		'utf8',
+	)
 	const verificationJobs = [
 		'static',
 		'node',
@@ -352,11 +356,14 @@ test('main uses only queue verification and the advisory jobs cannot gate it', (
 	expect(gate).toContain('node tools/ci/tested-tree.ts stamp')
 	expect(gate).toContain('node tools/ci/tested-tree.ts stamp-queue')
 	expect(gate).toContain('node tools/ci/production-merge-freeze.ts check')
+	expect(deploy).toContain('node tools/ci/production-merge-freeze.ts check')
 	expect(
 		gate.slice(gate.indexOf('    needs:'), gate.indexOf('    permissions:')),
 	).not.toMatch(/e2e_report|queue_shadow/)
-	expect(jobs).toContain('node tools/ci/tested-tree.ts lookup-queue')
+	expect(jobs).toContain('node tools/ci/tested-tree.ts lookup')
 	expect(jobs).toContain('node tools/ci/tested-tree.ts lookup-pr')
+	expect(jobs).not.toContain('lookup-queue')
+	expect(jobs).not.toContain('queue_shadow')
 	expect(gate.replace(/\s+/g, ' ')).toContain(
 		'github.event.pull_request.head.repo.full_name == github.repository',
 	)

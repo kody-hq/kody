@@ -40,8 +40,8 @@ export type WebhookOidcJwtResult =
 
 /**
  * Verify the `Authorization: Bearer` JWT on a webhook delivery against the
- * declared issuer, JWKS, audience, and optional email. Fails closed: any
- * missing, malformed, or unverifiable token is a failure.
+ * declared issuer, JWKS, audience, and any subject and email pins. Fails
+ * closed: any missing, malformed, or unverifiable token is a failure.
  */
 export async function verifyWebhookOidcJwt(input: {
 	authorization: string | null

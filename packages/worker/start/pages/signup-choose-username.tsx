@@ -57,6 +57,7 @@ export function SignupChooseUsernamePage(props: {
 		return () => controller.abort()
 	}, [])
 	const [username, setUsername] = useState(props.suggestedUsername)
+	const [restartAddTo, setRestartAddTo] = useState<string | null>(null)
 	const availability = useUsernameAvailability(username, {
 		email: props.email,
 		providerUsername: props.providerUsername,
@@ -93,6 +94,7 @@ export function SignupChooseUsernamePage(props: {
 
 	async function handleSubmit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault()
+		if (restartAddTo) return
 		if (getFlow().status === 'submitting') return
 		const nextUsername = username.trim().toLowerCase()
 		if (!nextUsername) {
@@ -174,7 +176,9 @@ export function SignupChooseUsernamePage(props: {
 								: 'Unable to create your account.',
 					}).data,
 				} as Parameters<typeof flowActor.send>[0])
-				if (
+				if (payload.restartAddTo) {
+					setRestartAddTo(payload.restartAddTo)
+				} else if (
 					payload.code === 'pending_expired' ||
 					payload.code === 'pending_csrf'
 				) {
@@ -264,10 +268,15 @@ export function SignupChooseUsernamePage(props: {
 								{message}
 							</p>
 						) : null}
+						{restartAddTo ? (
+							<SiteLink href={restartAddTo}>Restart Add account</SiteLink>
+						) : null}
 
 						<Button
 							type="submit"
-							disabled={!hydrated || isSubmitting || !canSubmit}
+							disabled={
+								Boolean(restartAddTo) || !hydrated || isSubmitting || !canSubmit
+							}
 							variant="primary"
 							size="lg"
 							css={authSubmitCss}

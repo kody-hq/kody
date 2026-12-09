@@ -7,6 +7,7 @@ import {
 	replacePackageAppProfileGrants,
 } from '#worker/package-runtime/package-app-profile.ts'
 import type { RequestedProfileGrant } from '#worker/profiles/rules.ts'
+import { ensurePackageAppVisitTestSchema } from './package-app-visit-test-schema.ts'
 
 type AppScope = {
 	db: D1Database
@@ -24,6 +25,7 @@ type AppScope = {
 export async function seedPackageAppPublisherProfile(
 	input: AppScope & { credentials?: ReadonlyArray<string> },
 ) {
+	await ensurePackageAppVisitTestSchema()
 	await ensureOrgsTestSchema(input.db)
 	await recordPackageAppPublisher({
 		db: input.db,

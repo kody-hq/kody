@@ -37,7 +37,7 @@ vi.mock('#worker/package-registry/skills-index-cache.ts', () => ({
 		mocks.writeIndex(...args),
 }))
 vi.mock('#worker/package-registry/source.ts', () => ({
-	loadPackageSourceBySourceId: (...args: Array<unknown>) =>
+	loadUnheldPackageSourceBySourceId: (...args: Array<unknown>) =>
 		mocks.loadSource(...args),
 }))
 
@@ -125,6 +125,75 @@ beforeEach(() => {
 	})
 })
 
+test('held publishes do not supply current skill content or get indexed', async () => {
+	mocks.listOwn.mockResolvedValue([savedPackage()])
+	mocks.listEntitySourcesByIds.mockImplementation(
+		async (_db: unknown, ids: Array<string>) =>
+			ids.map((id) => ({
+				id,
+				published_commit: 'commit-2',
+				held_commit: 'commit-2',
+				serving_commit: 'commit-1',
+			})),
+	)
+	const catalog = await loadCallerSkillsCatalog({ env, callerContext })
+	expect(catalog[0]?.index.publishedCommit).toBe('commit-1')
+	expect(catalog[0]?.heldCommit).toBe('commit-2')
+	expect(catalog[0]?.publishPendingApproval).toBe(true)
+	expect(mocks.loadSource).toHaveBeenCalledWith(
+		expect.objectContaining({ expectedCommit: 'commit-1' }),
+	)
+	const resource = catalog[0]!.index.skills[0]!.resources[0]!
+	await readCatalogSkillResource({
+		env,
+		callerContext,
+		catalog,
+		uri: resource.uri,
+	})
+	expect(mocks.loadSource).toHaveBeenLastCalledWith(
+		expect.objectContaining({ expectedCommit: 'commit-1' }),
+	)
+	expect(mocks.writeIndex).toHaveBeenCalledWith(
+		expect.objectContaining({
+			index: expect.objectContaining({ publishedCommit: 'commit-1' }),
+		}),
+	)
+})
+
+test('serving skills stay visible when the held publish removes all skills', async () => {
+	mocks.listOwn.mockResolvedValue([
+		savedPackage({ hasApp: false, hasSkills: false }),
+	])
+	mocks.listEntitySourcesByIds.mockResolvedValue([
+		{
+			id: 'source-1',
+			published_commit: 'commit-2',
+			held_commit: 'commit-2',
+			serving_commit: 'commit-1',
+		},
+	])
+	const catalog = await loadCallerSkillsCatalog({ env, callerContext })
+	expect(catalog[0]?.index.publishedCommit).toBe('commit-1')
+	expect(catalog[0]?.index.skills).toHaveLength(1)
+})
+
+test('a superseded held commit is excluded from history without blocking restore', async () => {
+	mocks.listOwn.mockResolvedValue([savedPackage()])
+	mocks.listEntitySourcesByIds.mockImplementation(
+		async (_db: unknown, ids: Array<string>) =>
+			ids.map((id) => ({
+				id,
+				published_commit: 'commit-3',
+				held_commit: 'commit-2',
+				serving_commit: 'commit-3',
+			})),
+	)
+	const catalog = await loadCallerSkillsCatalog({ env, callerContext })
+	expect(catalog[0]?.index.publishedCommit).toBe('commit-3')
+	expect(catalog[0]?.heldCommit).toBe('commit-2')
+	expect(catalog[0]?.publishPendingApproval).toBe(false)
+})
+
 test('anonymous callers get an empty catalog without touching storage', async () => {
 	const catalog = await loadCallerSkillsCatalog({
 		env,
@@ -202,6 +271,7 @@ test('lists the caller org skills from KV indexes, skipping hidden and skill-les
 	expect(catalog.map((entry) => entry.packageId)).toEqual(['pkg-1', 'pkg-2'])
 	expect(mocks.listEntitySourcesByIds).toHaveBeenCalledWith(env.APP_DB, [
 		'source-1',
+		'source-none',
 		'source-2',
 	])
 	expect(mocks.readIndex).toHaveBeenCalledWith({
@@ -250,6 +320,7 @@ test('rebuilds and persists a missing index for packages published before the fl
 		baseUrl: 'https://kody.example',
 		userId: ownerIdFromStored('user-1'),
 		sourceId: 'source-1',
+		expectedCommit: 'commit-1',
 	})
 	expect(mocks.writeIndex).toHaveBeenCalledTimes(1)
 	expect(mocks.writeIndex.mock.calls[0]![0]).toMatchObject({

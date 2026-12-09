@@ -3,10 +3,12 @@ import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
+import { kodyPackageDependencySchema } from '#worker/package-registry/types.ts'
 import { runPackageTransfer } from '#worker/package-transfer/run.ts'
 import {
 	orgTransferApplyInstanceId,
 	orgTransferWorkflows,
+	packageTransferDryRunIdPrefix,
 } from '#worker/package-transfer/apply-workflow.ts'
 import {
 	adminMutationCapabilityAccess,
@@ -23,6 +25,35 @@ const redirectSchema = z.object({
 	old_slug: z.string(),
 	package_id: z.string(),
 })
+
+const enablementTransferModeSchema = z.enum(['move', 'leave'])
+
+const dependencyRewriteSchema = z.object({
+	from: kodyPackageDependencySchema.max(256),
+	to: kodyPackageDependencySchema.max(256),
+})
+const dependencyRewritesInput = z
+	.array(dependencyRewriteSchema)
+	.max(50)
+	.optional()
+	.describe(
+		'Rewrite static imports of source packages left behind to published, serving packages in the destination. Use the same mappings for dry run and apply.',
+	)
+
+const subscriptionRepointSchema = z.object({
+	packageId: z.string().min(1).max(128),
+	fromTopic: z.string().min(1).max(512),
+	toTopic: z.string().min(1).max(512),
+	emitterPackageId: z.string().min(1).max(128),
+})
+
+export const subscriptionRepointsInput = z
+	.array(subscriptionRepointSchema)
+	.max(50)
+	.optional()
+	.describe(
+		'Repoint declared subscriptions of moving packages to topics published by destination packages or packages moving in this batch.',
+	)
 
 const credentialUseSchema = z.object({
 	package_id: z.string(),
@@ -103,9 +134,43 @@ const credentialTransferDetailsSchema = z.object({
 	),
 })
 
+export const packageTransferTimingsSchema = z
+	.array(
+		z.object({
+			phase: z.string(),
+			package_id: z.string().optional(),
+			elapsed_ms: z.number().int().nonnegative(),
+			completed: z.boolean(),
+		}),
+	)
+	.nullable()
+	.describe(
+		'Dry-run wall time in milliseconds by phase, including each staged package and build. Excluded from the plan fingerprint.',
+	)
+
 export const packageTransferDetailsSchema = z.object({
 	transfer: z.literal('packages'),
 	package_ids: z.array(z.string()),
+	enablements_mode: enablementTransferModeSchema,
+	enablements: z.array(
+		z.object({
+			package: z.string(),
+			trigger_kind: z.string(),
+			trigger_name: z.string(),
+			state: z.string(),
+			enabler: z.string(),
+			enabler_is_target_member: z.boolean(),
+			disposition: z.enum(['move', 'stay']),
+			reverify_after_apply: z
+				.object({
+					mapped_credential_needs: z.array(z.string()),
+					credentials: z.string(),
+					approvals: z.string(),
+					event_routing: z.string(),
+				})
+				.optional(),
+		}),
+	),
 	redirects_added: z.array(redirectSchema),
 	redirects_restored: z.array(redirectSchema),
 	redirects_ended: z.array(redirectSchema),
@@ -144,6 +209,24 @@ export const packageTransferDetailsSchema = z.object({
 	credential_transfer: credentialTransferDetailsSchema
 		.optional()
 		.describe('Set when the batch also moves credentials.'),
+	dependency_rewrites: z
+		.array(
+			dependencyRewriteSchema.extend({
+				package_id: z.string(),
+				source_id: z.string(),
+				serving_commit: z.string(),
+			}),
+		)
+		.optional(),
+	subscription_repoints: z
+		.array(
+			subscriptionRepointSchema.extend({
+				subscriberCommit: z.string(),
+				emitterCommit: z.string(),
+				movingEmitter: z.boolean(),
+			}),
+		)
+		.optional(),
 })
 
 export async function ownsOrg(db: D1Database, orgId: string, userId: string) {
@@ -164,7 +247,7 @@ export const adminPackageTransferCapability = defineDomainCapability(
 		name: 'adminPackageTransfer',
 		contextRuns: 'deny',
 		description:
-			'Admin-only: move selected packages (by package id) from one org to another; the acting admin must own both orgs. Package ids stay the same; each package becomes @<target>/<kody_id>. Moves code, git history, published versions, package storage (copied under a short StorageRunner freeze; callers retry), package jobs, webhooks (URLs and signing secrets keep working; the sealed verification secret is resealed in place), subscriptions, the community listing (same id, ratings, forks) and follows. Credentials (unless moved with adminCredentialTransfer), package secrets, repos, integrations, OAuth apps, MCP servers, team and member access do not move: dry-run lists each with a set or connect link in the target. Old @<source>/<name> URLs (webhooks, git, package and listing pages, app hosts) keep serving and old kody: imports keep resolving for callers in the target org with a deprecation warning, until a package with that name is created in or moved into the source org (that ends the redirect, like GitHub). Moving a package back restores its old name. dry-run lists the credentials each package uses, directly or through imported packages (unknown when unreadable), and returns the plan, coded clashes, blockers (old-org importers, broken event edges, missing webhook signing secrets) and warnings, the redirects it adds, restores and ends, and a plan fingerprint. apply refuses on any clash or blocker or a fingerprint drift, holds both orgs\u2019 write leases, writes an R2 backup, switches ownership in one D1 batch with the redirect rows and a package_transfers record, and writes org audit events on both orgs. Audited.',
+			'Admin-only: move selected packages (by package id) from one org to another; the acting admin must own both orgs. Package ids stay the same; each package becomes @<target>/<kody_id>. Moves code, git history, published versions, package storage (copied under a short StorageRunner freeze; callers retry), package jobs, webhooks (URLs and signing secrets keep working; the sealed verification secret is resealed in place), the community listing (same id, ratings, forks) and follows. Enablements (including subscriptions) move with their states by default, like adminOrgResourceTransfer. Set enablements: "leave" to retain off non-webhook enablements in the source; apply refuses if any selected package has a webhook enablement in any state or another enablement that is on or paused. Webhook enablements must move with their endpoints. The dry run lists each enablement, its enabler and target membership, whether it moves or stays, and what to re-verify in the target after apply. Credentials (unless moved with adminCredentialTransfer), package secrets, repos, integrations, OAuth apps, MCP servers, team and member access do not move: dry-run lists each with a set or connect link in the target. Old @<source>/<name> URLs (webhooks, git, package and listing pages, app hosts) keep serving and old kody: imports keep resolving for callers in the target org with a deprecation warning, until a package with that name is created in or moved into the source org (that ends the redirect, like GitHub). Moving a package back restores its old name. dry-run lists the credentials each package uses, directly or through imported packages (unknown when unreadable), and returns the plan, coded clashes, blockers (old-org importers, broken event edges, missing webhook signing secrets) and warnings, the redirects it adds, restores and ends, and a plan fingerprint. apply refuses on any clash or blocker or a fingerprint drift, holds both orgs\u2019 write leases, writes an R2 backup, switches ownership in one D1 batch with the redirect rows and a package_transfers record, and writes org audit events on both orgs. Audited.',
 		keywords: [
 			'admin',
 			'package',
@@ -187,12 +270,26 @@ export const adminPackageTransferCapability = defineDomainCapability(
 				.describe(
 					'dry-run stages package releases without moving resources; apply starts the transfer workflow.',
 				),
+			subscriptionRepoints: subscriptionRepointsInput,
+			dependencyRewrites: dependencyRewritesInput,
+			enablements: enablementTransferModeSchema
+				.optional()
+				.describe(
+					'Defaults to move, preserving enablement states. leave keeps off non-webhook rows in the source and refuses apply if any selected enablement is a webhook, on, or paused. Use the same option for dry-run and apply.',
+				),
 			expectedFingerprint: z
 				.string()
 				.min(1)
 				.optional()
 				.describe(
 					'The fingerprint from a reviewed dry-run. apply refuses (plan_drifted) if the plan changed since.',
+				),
+			dryRunJobId: z
+				.string()
+				.min(1)
+				.optional()
+				.describe(
+					'Apply a completed async dry run. Supply the same expectedFingerprint and selection.',
 				),
 			sourceReferenceCursor: z
 				.string()
@@ -204,6 +301,7 @@ export const adminPackageTransferCapability = defineDomainCapability(
 		}),
 		outputSchema: orgTransferOutputSchema.extend({
 			scope: packageTransferDetailsSchema,
+			timings: packageTransferTimingsSchema,
 			source_reference_scan: z
 				.object({
 					scanned: z.number().int().nonnegative(),
@@ -252,6 +350,32 @@ export const adminPackageTransferCapability = defineDomainCapability(
 							'Apply needs a reviewed plan. Run a fresh dry run.',
 						)
 					}
+					if (args.dryRunJobId) {
+						if (!apply)
+							throw new McpCallerError('dryRunJobId is only valid for apply.')
+						const job = await readDryRunJob(
+							ctx.env,
+							admin.stableUserId,
+							args.dryRunJobId,
+						)
+						const plan = job.output as {
+							outcome?: string
+							enablements?: unknown
+							plan?: { fingerprint?: string }
+						} | null
+						if (
+							job.status !== 'complete' ||
+							plan?.outcome !== 'complete' ||
+							plan.plan?.fingerprint !== args.expectedFingerprint
+						)
+							throw new McpCallerError(
+								'Apply needs the fingerprint of the completed dry-run job.',
+							)
+						if (plan.enablements !== (args.enablements ?? 'move'))
+							throw new McpCallerError(
+								'Apply needs the same enablements mode as the completed dry-run job.',
+							)
+					}
 					const result = await runPackageTransfer({
 						env: ctx.env,
 						baseUrl,
@@ -259,9 +383,13 @@ export const adminPackageTransferCapability = defineDomainCapability(
 						fromOrgId: args.fromOrgId,
 						toOrgId: args.toOrgId,
 						packageIds,
+						subscriptionRepoints: args.subscriptionRepoints,
+						dependencyRewrites: args.dependencyRewrites,
+						enablements: args.enablements,
 						mode: 'dry-run',
 						skipScans: apply,
 						expectedFingerprint: args.expectedFingerprint,
+						dryRunJobId: args.dryRunJobId,
 						sourceReferenceCursor: args.sourceReferenceCursor,
 					})
 					const output = orgTransferResultOutput(result)
@@ -278,14 +406,19 @@ export const adminPackageTransferCapability = defineDomainCapability(
 								fromOrgId: args.fromOrgId,
 								toOrgId: args.toOrgId,
 								packageIds,
+								subscriptionRepoints: args.subscriptionRepoints,
+								dependencyRewrites: args.dependencyRewrites,
+								enablements: args.enablements,
 								credentialIds: [],
 								expectedFingerprint: args.expectedFingerprint!,
+								dryRunJobId: args.dryRunJobId,
 							},
 						})
 					}
 					const scan = result.sourceReferenceScan
 					return {
 						...output,
+						timings: result.timings,
 						...(apply
 							? {
 									mode: 'apply' as const,
@@ -325,6 +458,144 @@ export const adminPackageTransferCapability = defineDomainCapability(
 							: 'success',
 					successReason: (result) =>
 						`mode=${result.mode};outcome=${result.outcome};${result.failure ? `failed_step=${result.failure.failed_step};` : ''}fingerprint=${result.fingerprint};from=${result.from.id};to=${result.to.id};packages=${result.scope.package_ids.join(',')};redirects_added=${result.scope.redirects_added.length};redirects_restored=${result.scope.redirects_restored.length};redirects_ended=${result.scope.redirects_ended.length};blockers=${result.blockers.length};refusals=${result.refusals.map((finding) => finding.code).join(',')};backup=${result.backup_key ?? 'none'}`,
+				},
+			)
+		},
+	},
+)
+
+async function readDryRunJob(env: Env, actorId: string, instanceId: string) {
+	const prefix = await packageTransferDryRunIdPrefix(actorId)
+	if (
+		!instanceId.startsWith(prefix) ||
+		!/^[0-9a-f-]{36}$/.test(instanceId.slice(prefix.length))
+	)
+		throw new McpCallerError('No matching package transfer dry-run job.')
+	const workflows = orgTransferWorkflows(env)
+	const status = await (async () => {
+		try {
+			return await (await workflows.get(instanceId)).status()
+		} catch (error) {
+			if (
+				error instanceof Error &&
+				/^(?:instance\.not_found|(?:workflow )?instance (?:does not exist|not found)[.!]?)$/i.test(
+					error.message,
+				)
+			)
+				throw new McpCallerError('No matching package transfer dry-run job.')
+			throw error
+		}
+	})()
+	const orgs = z
+		.object({ fromOrgId: z.string(), toOrgId: z.string() })
+		.safeParse(status.output)
+	if (status.output != null) {
+		if (!orgs.success)
+			throw new McpCallerError('No matching package transfer dry-run job.')
+		const owned = await Promise.all([
+			ownsOrg(env.APP_DB, orgs.data.fromOrgId, actorId),
+			ownsOrg(env.APP_DB, orgs.data.toOrgId, actorId),
+		])
+		if (!owned.every(Boolean))
+			throw new McpCallerError('The acting admin must own both orgs.')
+	}
+	return status
+}
+
+export const adminPackageTransferDryRunJobCapability = defineDomainCapability(
+	capabilityDomainNames.admin,
+	{
+		...adminMutationCapabilityAccess,
+		name: 'adminPackageTransferDryRunJob',
+		contextRuns: 'deny',
+		description:
+			'Start a checkpointed package transfer dry run or poll an existing job. Never applies a transfer. Start with both org IDs and package IDs; poll with instanceId.',
+		keywords: ['admin', 'package', 'transfer', 'dry-run', 'workflow'],
+		inputSchema: z.object({
+			instanceId: z.string().min(1).optional(),
+			fromOrgId: z.string().min(1).optional(),
+			toOrgId: z.string().min(1).optional(),
+			packageIds: z.array(z.string().min(1)).min(1).max(16).optional(),
+			subscriptionRepoints: subscriptionRepointsInput,
+			dependencyRewrites: dependencyRewritesInput,
+			enablements: enablementTransferModeSchema
+				.optional()
+				.describe(
+					'Defaults to move. Use the same enablements mode for dry run and apply.',
+				),
+			sourceReferenceCursor: z.string().min(1).optional(),
+		}),
+		outputSchema: z.object({
+			instance_id: z.string(),
+			status: z.string(),
+			result: z.unknown().nullable(),
+			error: z.string().nullable(),
+		}),
+		async handler(args, ctx) {
+			const actor = await resolveActingAdminPerson(ctx)
+			return auditAdminCapabilityInvocation(
+				ctx,
+				'adminPackageTransferDryRunJob',
+				async () => {
+					const { instanceId, fromOrgId, toOrgId, packageIds } = args
+					if (instanceId) {
+						if (
+							fromOrgId ||
+							toOrgId ||
+							packageIds ||
+							args.subscriptionRepoints ||
+							args.dependencyRewrites ||
+							args.enablements ||
+							args.sourceReferenceCursor
+						)
+							throw new McpCallerError('Poll by instanceId alone.')
+						const status = await readDryRunJob(
+							ctx.env,
+							actor.stableUserId,
+							instanceId,
+						)
+						return {
+							instance_id: instanceId,
+							status: status.status,
+							result: status.output ?? null,
+							error: status.error ? 'The dry-run workflow failed.' : null,
+						}
+					}
+					if (!fromOrgId || !toOrgId || !packageIds || fromOrgId === toOrgId)
+						throw new McpCallerError(
+							'Start with two distinct org IDs and a package selection.',
+						)
+					const owned = await Promise.all([
+						ownsOrg(ctx.env.APP_DB, fromOrgId, actor.stableUserId),
+						ownsOrg(ctx.env.APP_DB, toOrgId, actor.stableUserId),
+					])
+					if (!owned.every(Boolean))
+						throw new McpCallerError('The acting admin must own both orgs.')
+					const id = `${await packageTransferDryRunIdPrefix(actor.stableUserId)}${crypto.randomUUID()}`
+					await orgTransferWorkflows(ctx.env).create({
+						id,
+						params: {
+							dryRun: true,
+							actor: { userId: actor.stableUserId, username: actor.username },
+							baseUrl: getAppBaseUrl({
+								env: ctx.env,
+								requestUrl: ctx.callerContext.baseUrl,
+							}),
+							fromOrgId,
+							toOrgId,
+							packageIds: [...new Set(packageIds)],
+							subscriptionRepoints: args.subscriptionRepoints,
+							dependencyRewrites: args.dependencyRewrites,
+							enablements: args.enablements ?? 'move',
+							sourceReferenceCursor: args.sourceReferenceCursor,
+						},
+					})
+					return {
+						instance_id: id,
+						status: 'queued',
+						result: null,
+						error: null,
+					}
 				},
 			)
 		},

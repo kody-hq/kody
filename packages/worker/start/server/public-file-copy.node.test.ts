@@ -166,3 +166,61 @@ test('unshared embeds lose the reference rather than pointing at the original ow
 		text: 'File not included in this shared copy.',
 	})
 })
+
+test('copying a deck also copies its shared timeline and remaps the pinned revision', async () => {
+	const deck = {
+		version: 1,
+		timelineFile: { fileId: asset, revisionId: revision },
+		slides: [
+			{
+				id: block,
+				title: 'Opening',
+				html: '',
+				fragments: [0, 2],
+				notes: 'Private notes',
+			},
+		],
+	}
+	const bundle = [
+		{
+			id: root,
+			mediaType: 'application/vnd.kody.presentation+json',
+			name: 'Talk',
+			revisionId: revision,
+			content: JSON.stringify(deck),
+		},
+		{
+			id: asset,
+			mediaType: 'text/html',
+			name: 'Talk timeline.html',
+			revisionId: revision,
+			encoding: 'base64',
+			content: '',
+		},
+	]
+	state.scope.mockImplementation(async (_env, _slug, _root, _token, id) => ({
+		ownerId: 'org_source',
+		files: bundle,
+		file: bundle.find((file) => file.id === id),
+	}))
+	state.read.mockImplementation(async (_owner, id) => ({
+		content: id === root ? JSON.stringify(deck) : 'PGgxPlRhbGs8L2gxPg==',
+	}))
+	const plan = await preparePublicFileCopy({ data: source })
+	expect(plan.count).toBe(2)
+	const sealed = await openPublicCopyPlan(
+		cryptoEnv,
+		'org_personal',
+		'person_viewer',
+		plan.ticket,
+	)
+	const timeline = sealed.entries.find((entry) => entry.sourceId === asset)!
+	expect(timeline.parentId).toBeUndefined()
+	await copyPublicFileStep({ data: { ticket: plan.ticket, index: 0 } })
+	const input = state.write.mock.calls[0]![1]
+	expect(JSON.parse(input.content).timelineFile).toEqual({
+		fileId: timeline.targetId,
+		revisionId: timeline.writeId,
+	})
+	expect(input.content).not.toContain('Private notes')
+})

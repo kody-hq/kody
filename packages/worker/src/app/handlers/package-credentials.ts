@@ -8,6 +8,7 @@ import {
 	MappingWriteRefused,
 	resolveMappingChanges,
 	writeMappingChanges,
+	type ResolvedMappingChange,
 } from '#worker/credentials/package-credential-mapping-changes.ts'
 import {
 	buildPackageCredentialsView,
@@ -23,6 +24,7 @@ import {
 	narrowEmailCatchAllForCaller,
 	planTriggerEnablementForCaller,
 	runNewEnablementPlans,
+	webhookReenableRefusalForCaller,
 } from '#worker/enablements/service.ts'
 import { TriggerEnablementError } from '#worker/enablements/trigger-enablement-error.ts'
 import { isMcpCallerError } from '#mcp/caller-error.ts'
@@ -67,13 +69,45 @@ async function requirePackageTriggerEnablement(input: {
 	return enablement
 }
 
-/** Reject malformed enablement actions before any mapping write runs. */
+/**
+ * Needs whose credential picks for `webhook` change when `changes` are
+ * written: a default mapping, or a mapping on this webhook URL.
+ */
+function webhookNeedKeysChangedBy(
+	changes: ReadonlyArray<ResolvedMappingChange>,
+	webhook: { name: string; instanceId?: string | null },
+) {
+	return changes
+		.filter((change) => {
+			const { target } = change
+			const applies =
+				target.type === 'default' ||
+				(target.trigger.kind === 'webhook' &&
+					target.trigger.name === webhook.name &&
+					(!target.trigger.endpointId ||
+						target.trigger.endpointId === webhook.instanceId))
+			return (
+				applies &&
+				JSON.stringify(change.credentialIds) !==
+					JSON.stringify(change.beforeCredentialIds)
+			)
+		})
+		.map((change) => change.needKey)
+}
+
+/**
+ * Reject enablement actions that would fail before any mapping write or
+ * enablement action runs, so a refused batch writes nothing. That includes a
+ * webhook whose recorded approval is stale now or would be once `changes`
+ * are written.
+ */
 async function validateEnablementActions(input: {
 	env: Env
 	scope: NonNullable<
 		Awaited<ReturnType<typeof loadPackageMappingScopeForViewer>>
 	>
 	actions: ReadonlyArray<PackageCredentialsEnablementAction>
+	changes?: ReadonlyArray<ResolvedMappingChange>
 }) {
 	const actorId = input.scope.request.actor?.userId
 	if (!actorId)
@@ -171,6 +205,19 @@ async function validateEnablementActions(input: {
 							'A webhook requires approval before its first turn-on.',
 						)
 					}
+					const refusal = await webhookReenableRefusalForCaller({
+						env: input.env,
+						baseUrl: input.scope.baseUrl,
+						request: input.scope.request,
+						savedPackage: input.scope.savedPackage,
+						name: trigger.name,
+						endpointId: trigger.instanceId,
+						changingNeedKeys: webhookNeedKeysChangedBy(
+							input.changes ?? [],
+							trigger,
+						),
+					})
+					if (refusal) throw refusal
 				}
 			}
 		}
@@ -355,6 +402,7 @@ export async function mutatePackageCredentialMappings({
 					env,
 					scope,
 					actions: enablements,
+					changes: resolved,
 				})
 			}
 			// Mapping writes before enablement mutations so a failed

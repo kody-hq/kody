@@ -70,6 +70,7 @@ class JobsHostEntrypoint
 		jobId: string
 		callerContext?: McpCallerContext | null
 		repoCheckPolicyOverride?: JobRepoCheckPolicy | null
+		onStarted?: (runId: string) => Promise<void>
 	}): Promise<RunJobNowResult> {
 		return runWithDynamicWorkerEvaluationBudget(
 			async () =>
@@ -79,6 +80,7 @@ class JobsHostEntrypoint
 					jobId: input.jobId,
 					callerContext: input.callerContext ?? null,
 					repoCheckPolicyOverride: input.repoCheckPolicyOverride ?? null,
+					onStarted: input.onStarted,
 					waitUntil: (promise) => this.ctx.waitUntil(promise),
 				}),
 		)

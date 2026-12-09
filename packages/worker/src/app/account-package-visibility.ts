@@ -106,6 +106,7 @@ export async function setAccountPackageVisibility(input: {
 					userId: ownerUserId,
 					packageId,
 					isPrivate: true,
+					unlist: true,
 					audit: optionalOrgAuditWriter(input.env, input.user.request),
 				})
 				if (!changed) {

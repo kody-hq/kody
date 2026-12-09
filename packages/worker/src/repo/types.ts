@@ -137,11 +137,15 @@ export type RepoSessionInfoResult = {
  * `published_commit` on the session says otherwise. `not_published`: returned
  * a non-ok status (`result_status`) such as `base_moved`. `pushed`: pushed
  * without promotion; the live `published_commit` did not change.
+ * `finalizing`: the source commit was recorded and artifact finalization
+ * is in progress. `finalization_failed`: it stopped with `error_message`.
  */
 export type RepoSessionLastPublish = {
 	state:
 		| 'running'
 		| 'interrupted'
+		| 'finalizing'
+		| 'finalization_failed'
 		| 'published'
 		| 'pushed'
 		| 'not_published'

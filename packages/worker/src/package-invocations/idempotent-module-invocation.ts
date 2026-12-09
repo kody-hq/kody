@@ -65,15 +65,11 @@ export const packageInvocationStaleAfterMs = 15 * 60 * 1000
  * single 30s queue retry so a failed terminal persist after a successful
  * execute is not immediately reclaimed and re-run on the next delivery.
  * Staged outcomes (`response_json` set while still `in_progress`) never
- * reclaim — see {@link canReclaimInProgressInvocation}.
+ * reclaim; see {@link inProgressInvocationReclaimAtMs}.
  */
 export const packageInvocationSameOwnerStaleAfterMs = 60_000
 const packageInvocationPollIntervalMs = 100
 const packageInvocationPollBudgetMs = 1_000
-
-function isStaleInvocation(updatedAt: string, now: Date) {
-	return Date.parse(updatedAt) <= now.getTime() - packageInvocationStaleAfterMs
-}
 
 function normalizeClaimOwner(value: string | null | undefined): string | null {
 	if (typeof value !== 'string') return null
@@ -81,33 +77,19 @@ function normalizeClaimOwner(value: string | null | undefined): string | null {
 	return trimmed.length > 0 ? trimmed : null
 }
 
-function canReclaimInProgressInvocation(input: {
+function inProgressInvocationReclaimAtMs(input: {
 	record: Pick<
 		PackageInvocationLedgerRecord,
 		'updatedAt' | 'claimOwner' | 'responseJson'
 	>
 	claimOwner: string | null
-	now?: Date
 }) {
-	// Staged execute outcome: durable fence — retries promote, never re-run.
-	if (input.record.responseJson != null) {
-		return false
-	}
-	const now = input.now ?? new Date()
-	if (isStaleInvocation(input.record.updatedAt, now)) {
-		return true
-	}
-	if (
-		input.claimOwner == null ||
-		input.record.claimOwner == null ||
-		input.claimOwner !== input.record.claimOwner
-	) {
-		return false
-	}
-	return (
-		Date.parse(input.record.updatedAt) <=
-		now.getTime() - packageInvocationSameOwnerStaleAfterMs
-	)
+	if (input.record.responseJson != null) return Number.POSITIVE_INFINITY
+	const staleAfterMs =
+		input.claimOwner != null && input.claimOwner === input.record.claimOwner
+			? packageInvocationSameOwnerStaleAfterMs
+			: packageInvocationStaleAfterMs
+	return Date.parse(input.record.updatedAt) + staleAfterMs
 }
 
 function readInvocationErrorCode(body: unknown): string | null {
@@ -246,9 +228,11 @@ export async function invokeSavedPackageModule(input: {
 		idempotencyKey: input.idempotencyKey,
 	}
 
+	const claimOwner = normalizeClaimOwner(input.claimOwner)
 	const resolveLedgerRecord = (record: PackageInvocationLedgerRecord) =>
 		resolveExistingInvocation({
 			record: toResolvableLedgerRecord(record),
+			reclaimAtMs: inProgressInvocationReclaimAtMs({ record, claimOwner }),
 			requestHash,
 			idempotencyKey: input.idempotencyKey,
 			paramsHash:
@@ -305,7 +289,6 @@ export async function invokeSavedPackageModule(input: {
 		}
 	}
 
-	const claimOwner = normalizeClaimOwner(input.claimOwner)
 	const attemptClaim = async () => {
 		const nowMs = Date.now()
 		return await claimPackageInvocationRecord({
@@ -336,6 +319,8 @@ export async function invokeSavedPackageModule(input: {
 			userId: input.actor.orgId,
 			key: ledgerKey,
 		})
+	const canReclaim = (record: PackageInvocationLedgerRecord) =>
+		inProgressInvocationReclaimAtMs({ record, claimOwner }) <= Date.now()
 	let claim: Awaited<ReturnType<typeof attemptClaim>>
 	try {
 		claim = await attemptClaim()
@@ -403,7 +388,7 @@ export async function invokeSavedPackageModule(input: {
 		while (
 			record &&
 			record.status === 'in_progress' &&
-			!canReclaimInProgressInvocation({ record, claimOwner }) &&
+			!canReclaim(record) &&
 			Date.now() < pollDeadline
 		) {
 			await new Promise((resolve) =>
@@ -433,7 +418,7 @@ export async function invokeSavedPackageModule(input: {
 		if (record.responseJson != null) {
 			return await promoteStagedInvocation(record)
 		}
-		if (!canReclaimInProgressInvocation({ record, claimOwner })) {
+		if (!canReclaim(record)) {
 			return resolveLedgerRecord(record)
 		}
 		try {

@@ -14,7 +14,7 @@ import { isExecutedDirectly } from './node-runtime.ts'
 import { callCapability } from './preview-rehearsal/cli-token.ts'
 import { openRehearsalSession } from './preview-rehearsal/kody-session.ts'
 
-/** A spread of integrations with overlapping search terms (API, issues, messages, payments, email). */
+/** First-party integration packages installed into the preview seed account so search ranking and fresh-account `packageSave` publish checks cover all of them. */
 export const previewFirstPartyPackages = [
 	'cloudflare',
 	'github',
@@ -23,6 +23,16 @@ export const previewFirstPartyPackages = [
 	'postmark',
 	'jira',
 	'telegram',
+	'dropbox',
+	'doppler',
+	'slack',
+	'linear',
+	'sentry',
+	'resend',
+	'discord',
+	'vercel',
+	'fly',
+	'x',
 ] as const
 
 export const previewFirstPartySourceOrigin = 'https://kody.codes'
@@ -95,6 +105,68 @@ function readCheckout(name: string) {
 	}
 }
 
+export type PreviewFirstPartyCheckout = {
+	commit: string
+	files: ReadonlyArray<{ path: string; content: Buffer }>
+}
+
+export async function installPreviewFirstPartyPackages(input: {
+	packages: ReadonlyArray<string>
+	scope: string
+	existingPackages: ReadonlyArray<{ package_id: string; name: string }>
+	readPackageCheckout: (name: string) => PreviewFirstPartyCheckout
+	savePackage: (args: Record<string, unknown>) => Promise<unknown>
+	log?: (message: string) => void
+}) {
+	const failures: Array<{ name: string; message: string }> = []
+	for (const name of input.packages) {
+		const scopedName = `@${input.scope}/${name}`
+		try {
+			const { commit, files } = input.readPackageCheckout(name)
+			const existing = input.existingPackages.find(
+				(entry) => entry.name === scopedName,
+			)
+			// The `api` tool, not `execute`: saving a large package can outlast
+			// the execute sandbox time limit.
+			const saved = (await input.savePackage({
+				files: scopePreviewFirstPartyFiles({
+					name,
+					scope: input.scope,
+					files,
+				}),
+				// The upstream manifests are public (`private: false`), as in production.
+				confirm_private_visibility_change: true,
+				...(existing
+					? {
+							package_id: existing.package_id,
+							confirm_destructive_overwrite: true,
+						}
+					: {}),
+			})) as { package_id?: unknown } | null
+			if (typeof saved?.package_id !== 'string') {
+				throw new Error(
+					`packageSave for ${scopedName} did not finish: ${JSON.stringify(saved)}`,
+				)
+			}
+			input.log?.(
+				`${existing ? 'Updated' : 'Installed'} ${scopedName} from @kody/${name} at ${commit.slice(0, 12)}`,
+			)
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error)
+			failures.push({ name: scopedName, message })
+			input.log?.(`Failed ${scopedName}: ${message}`)
+		}
+	}
+	if (failures.length > 0) {
+		const summary = failures
+			.map((failure) => `- ${failure.name}: ${failure.message}`)
+			.join('\n')
+		throw new Error(
+			`Failed to save ${failures.length} of ${input.packages.length} first-party packages:\n${summary}`,
+		)
+	}
+}
+
 async function main() {
 	const origin = readPreviewSeedOrigin(process.env.PREVIEW_ORIGIN)
 	const session = await openRehearsalSession(
@@ -109,36 +181,14 @@ async function main() {
 	const { packages } = await callCapability<{
 		packages: Array<{ package_id: string; name: string }>
 	}>(session, 'packageList')
-	for (const name of previewFirstPartyPackages) {
-		const scopedName = `@${previewSeedScope}/${name}`
-		const { commit, files } = readCheckout(name)
-		const existing = packages.find((entry) => entry.name === scopedName)
-		// The `api` tool, not `execute`: saving a large package can outlast
-		// the execute sandbox time limit.
-		const saved = (await session.api('packageSave', {
-			files: scopePreviewFirstPartyFiles({
-				name,
-				scope: previewSeedScope,
-				files,
-			}),
-			// The upstream manifests are public (`private: false`), as in production.
-			confirm_private_visibility_change: true,
-			...(existing
-				? {
-						package_id: existing.package_id,
-						confirm_destructive_overwrite: true,
-					}
-				: {}),
-		})) as { package_id?: unknown } | null
-		if (typeof saved?.package_id !== 'string') {
-			throw new Error(
-				`packageSave for ${scopedName} did not finish: ${JSON.stringify(saved)}`,
-			)
-		}
-		console.error(
-			`${existing ? 'Updated' : 'Installed'} ${scopedName} from @kody/${name} at ${commit.slice(0, 12)}`,
-		)
-	}
+	await installPreviewFirstPartyPackages({
+		packages: previewFirstPartyPackages,
+		scope: previewSeedScope,
+		existingPackages: packages,
+		readPackageCheckout: readCheckout,
+		savePackage: (args) => session.api('packageSave', args),
+		log: (message) => console.error(message),
+	})
 }
 
 if (isExecutedDirectly(import.meta.url)) {

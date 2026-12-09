@@ -901,6 +901,29 @@ export type CredentialSourceUsageScan = {
 	stopped_at: { package_id: string; package: string; reason: string } | null
 }
 
+export function credentialSourceUsageDryRunRefusals(
+	scan: CredentialSourceUsageScan,
+	fromSlug: string,
+	cursor: string | null,
+): Array<OrgTransferFinding> {
+	const findings = [...scan.blockers]
+	if (scan.unknown.length > 0)
+		findings.push(credentialUseUnknownFinding(scan.unknown, fromSlug))
+	if (scan.next_cursor !== null) {
+		const subject = scan.stopped_at?.package ?? scan.next_cursor
+		findings.push({
+			code: 'credential_use_unscanned',
+			table: 'saved_packages',
+			subject,
+			message:
+				scan.next_cursor === cursor
+					? `The credential-use scan made no progress at ${subject} (${scan.stopped_at?.reason ?? 'unknown reason'}). This is not a complete consumer list. Run a credential-only dry run to give the scan more time, or report the stalled cursor if that still stalls.`
+					: `The credential-use scan stopped at ${subject}. This is not a complete consumer list. Continue the dry run with credential_use_scan.next_cursor.`,
+		})
+	}
+	return findings
+}
+
 /**
  * Code in packages that stay in the source that names or auto-resolves a
  * moved credential, including through imports, a page at a time in package

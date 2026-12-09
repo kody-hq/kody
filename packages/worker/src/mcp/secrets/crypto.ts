@@ -104,10 +104,37 @@ const webhookUrlSecretPurpose = 'webhook-url-secret'
 const webhookHmacSecretPurpose = 'webhook-hmac-secret'
 /** Client-supplied `whsec_` signing secrets on mcp_event_subscriptions. */
 const mcpEventSubscriptionSecretPurpose = 'mcp-event-subscription-secret'
+const mcpTaskArtifactPurpose = 'mcp-task-artifact'
 /** Pre-registered OAuth client secrets for user-added MCP servers. */
 const mcpServerOAuthClientSecretPurpose = 'mcp-server-oauth-client-secret'
 /** Session tokens a `login` credential's exchange returned (never code-readable). */
 const loginCredentialSessionPurpose = 'login-credential-session'
+
+export function encryptMcpTaskArtifact(
+	env: Pick<Env, 'SECRET_STORE_KEY'>,
+	value: string,
+	context: string,
+) {
+	return encryptWithKey(
+		env.SECRET_STORE_KEY,
+		mcpTaskArtifactPurpose,
+		context,
+		value,
+	)
+}
+
+export function decryptMcpTaskArtifact(
+	env: Pick<Env, 'SECRET_STORE_KEY'>,
+	payload: string,
+	context: string,
+) {
+	return decryptWithKey(
+		env.SECRET_STORE_KEY,
+		mcpTaskArtifactPurpose,
+		context,
+		payload,
+	)
+}
 
 /** AAD context for a user-owned secret ciphertext. */
 export function userSecretContext(userId: OwnerId) {

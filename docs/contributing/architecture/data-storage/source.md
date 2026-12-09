@@ -124,6 +124,21 @@ number. See the
 [pointer writes](../../../../packages/worker/src/repo/entity-sources.ts) and
 [publish pointer model](../../../models/publish-pointer/PublishPointer.tla).
 
+A resumed rollback passes the restored commit and attempt to
+`refreshSavedPackageProjection`. Its saved-package update checks the same live
+source, matching published and serving commits, matching published attempt, and
+no held commit in the write itself. A mismatch is reported as superseded; see
+the
+[race test for a newer publish landing during refresh](../../../../packages/worker/src/package-registry/service.node.test.ts).
+
+For the current indexed bundle commit, the
+[`published-bundle-artifacts` reader](../../../../packages/worker/src/package-runtime/published-bundle-artifacts.ts)
+checks the payload against the identity row, including its dependencies and,
+when present, its digest. Historical serving commits use their commit-keyed
+payload without comparing against a newer row's digest. The
+[app serving tests](../../../../packages/worker/src/package-runtime/published-bundle-artifacts-serving.node.test.ts)
+cover stale writes and mismatched indexed digests.
+
 ### Reconcile cron
 
 `packages/worker/src/jobs/reconcile-artifacts-pushes.ts` is a safety net for
@@ -154,13 +169,16 @@ retries as a caller error, so it keeps its `last_error` and stays off Sentry.
 Unresolvable or changed HEADs remain pending, and the RepoSession publish path
 is spun up only when HEAD differs.
 
-The reconcile loop is idempotent: if another caller publishes the same commit
-first, the publish path returns `already_published`. Check failures and
-non-fast-forward results leave D1/KV untouched and are counted in the one-line
-metrics log, which also records batches processed and whether the time budget
-was exhausted. Once per day during the 03:00 UTC cron window, reconcile also
-widens the same keyset scan to every package source as a full-fleet backstop and
-calls `revokeStaleArtifactsTokens(...)` for checked repos to clean up expired
+The reconcile loop is idempotent. Its durable dispatch skips a HEAD that is
+already published, a HEAD with a publish run still active, and a HEAD whose last
+run failed (reconcile never replaces a failed run; an explicit publish can). If
+another caller publishes the same commit first, the publish path returns
+`already_published`. Check failures and non-fast-forward results leave D1/KV
+untouched and are counted in the one-line metrics log, which also records
+batches processed and whether the time budget was exhausted. Once per day during
+the 03:00 UTC cron window, reconcile also widens the same keyset scan to every
+package source as a full-fleet backstop and calls
+`revokeStaleArtifactsTokens(...)` for checked repos to clean up expired
 Artifacts tokens.
 
 Reconcile runs through the registry in

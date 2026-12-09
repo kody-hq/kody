@@ -468,6 +468,32 @@ test('a chunk retried after a failed write is counted once', async () => {
 	expect(chunkTotals()).toEqual({ chunks: 1, bytes: bytes.byteLength })
 })
 
+test('a transient R2 PUT error is retried within the same chunk request', async () => {
+	const sha = await sha256Hex(chunk)
+	const put = vi
+		.spyOn(bucket, 'put')
+		.mockRejectedValueOnce(
+			new Error(
+				'put: We encountered an internal error. Please try again. (10001)',
+			),
+		)
+	expect((await call('PUT', blobPath(sha), chunk)).status).toBe(200)
+	expect(put).toHaveBeenCalledTimes(2)
+	expect(put.mock.calls[1]).toEqual(put.mock.calls[0])
+	expect(chunkTotals()).toEqual({ chunks: 1, bytes: chunk.byteLength })
+})
+
+test('a persistent R2 PUT error stops after three attempts', async () => {
+	const sha = await sha256Hex(chunk)
+	const error = new Error(
+		'put: We encountered an internal error. Please try again. (10001)',
+	)
+	const put = vi.spyOn(bucket, 'put').mockRejectedValue(error)
+	await expect(call('PUT', blobPath(sha), chunk)).rejects.toBe(error)
+	expect(put).toHaveBeenCalledTimes(3)
+	expect(bucket.objects.size).toBe(0)
+})
+
 test('concurrent PUTs of the same chunk count it once', async () => {
 	const bytes = chunkOf(1)
 	const sha = await sha256Hex(bytes)

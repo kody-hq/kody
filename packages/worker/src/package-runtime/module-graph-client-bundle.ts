@@ -1,3 +1,4 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
 import {
 	getPackageAppClientExternals,
@@ -316,7 +317,7 @@ export async function buildKodyAppClientBundle(input: {
 		path: input.entryPoint,
 	})
 	if (!entryPoint) {
-		throw new Error(
+		throw new McpCallerError(
 			`${bundleLabel} entry was not found in the package source. Point package.json#kody.app.client at a .ts, .tsx, .js, or .jsx file in the repo.`,
 		)
 	}

@@ -19,6 +19,7 @@ import {
 	decodeEnvelopePayload,
 	sha256Base64Url,
 	signDetached,
+	signEcpHttpRequest,
 	signFrame,
 	type EcpFramePayload,
 	ecpHopRecordingChunkSize,
@@ -459,7 +460,16 @@ test('two-phase dispatch: accept, commit, result, then per-hop authorization end
 			...call,
 			signature: { ec: ecid, ts, n: n2, s: s2 },
 		}),
-	).toEqual({ ok: false, code: 'lease_ended' })
+	).toEqual({
+		ok: false,
+		code: 'lease_ended',
+		normalCompletion: true,
+		owner: {
+			runId: 'run_a',
+			requesterId: 'user_requester',
+			orgId: lease(ecid, 'run_a').orgId,
+		},
+	})
 	await stub.revoke({ reason: 'test' })
 	const n3 = crypto.randomUUID().replaceAll('-', '')
 	const s3 = await signDetached({
@@ -1324,7 +1334,7 @@ test('hop timing does not consume the run outcome budget', async () => {
 
 test('history keeps a failure reason and error summary for failed, cancelled and lost runs', async () => {
 	const ecid = 'ec_failures'
-	const { stub, next, send, ws } = await connect(ecid)
+	const { stub, next, send, ws, key } = await connect(ecid)
 	const commit = async (runId: string) => {
 		const dispatching = stub.dispatch({
 			request: runRequest(runId),
@@ -1351,6 +1361,7 @@ test('history keeps a failure reason and error summary for failed, cancelled and
 	await next('run.result.ack')
 	await commit('run_cancelled')
 	await stub.cancel({ runId: 'run_cancelled', reason: 'caller_cancelled' })
+	await commit('run_expired')
 	await commit('run_lost')
 	// With the daemon still connected a late alarm cancels; gone, it is lost.
 	ws.close()
@@ -1361,7 +1372,53 @@ test('history keeps a failure reason and error summary for failed, cancelled and
 			Date.now() - 60_000,
 		)
 		await instance.alarm()
+		state.storage.sql.exec(
+			`UPDATE runs SET deadline = ? WHERE run_id = 'run_expired'`,
+			Date.now() - 1,
+		)
 	})
+
+	const body = '{"path":"kody.search"}'
+	const method = 'POST'
+	const pathAndQuery = '/v1/capability-proxy'
+	const bodySha256 = await sha256Base64Url(body)
+	for (const [runId, normalCompletion] of [
+		['run_failed', true],
+		['run_cancelled', false],
+		['run_expired', false],
+		['run_lost', false],
+		['run_missing', false],
+	] as const) {
+		const signature = await signEcpHttpRequest({
+			ec: ecid,
+			method,
+			pathAndQuery,
+			body,
+			privateKey: key,
+		})
+		expect(
+			await stub.authorizeRunCall({
+				runId,
+				signature,
+				method,
+				pathAndQuery,
+				bodySha256,
+			}),
+		).toEqual({
+			ok: false,
+			code: 'lease_ended',
+			normalCompletion,
+			...(runId === 'run_missing'
+				? {}
+				: {
+						owner: {
+							runId,
+							orgId: lease(ecid, runId).orgId,
+							requesterId: 'user_requester',
+						},
+					}),
+		})
+	}
 
 	const rows = new Map(
 		(await stub.listHistory({})).rows.map((row) => [row.runId, row]),
@@ -1401,6 +1458,13 @@ test('history keeps a failure reason and error summary for failed, cancelled and
 			runId: 'run_failed',
 			requesterUserId: 'user_someone_else',
 			orgId: 'org_test',
+		}),
+	).toBeNull()
+	expect(
+		await stub.getStartedRun({
+			runId: 'run_failed',
+			requesterUserId: 'user_requester',
+			orgId: 'org_other',
 		}),
 	).toBeNull()
 }, 60_000)

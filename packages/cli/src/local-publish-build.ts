@@ -23,6 +23,7 @@ export const gitMissingMessage =
 
 /** Matches the worker's `publishOffloadLimits.uploadChunkBytes`. */
 const publishBuildChunkBytes = 4 * 1024 * 1024
+const publishBuildUploadConcurrency = 4
 
 type PublishBuiltTarget = {
 	target: {
@@ -562,7 +563,7 @@ async function ticketFetch(
 		string,
 		unknown
 	> | null
-	if (!response.ok && response.status !== 409) {
+	if (!response.ok && !(suffix === '/seal' && response.status === 409)) {
 		const message =
 			(body?.error as { message?: string } | undefined)?.message ??
 			(typeof body?.message === 'string' ? body.message : null) ??
@@ -570,6 +571,40 @@ async function ticketFetch(
 		throw new Error(`Publish build upload failed: ${message}`)
 	}
 	return { status: response.status, body: body ?? {} }
+}
+
+async function uploadPublishBuildChunks(
+	fetchFn: typeof fetch,
+	ticket: PublishBuildTicket,
+	pending: Map<string, Uint8Array>,
+) {
+	const chunks = pending.entries()
+	let failed = false
+	const upload = async () => {
+		while (!failed) {
+			const next = chunks.next()
+			if (next.done) return
+			const [sha, chunk] = next.value
+			try {
+				await ticketFetch(fetchFn, ticket, `/blobs/${sha}`, {
+					method: 'PUT',
+					headers: { 'content-type': 'application/octet-stream' },
+					body: chunk,
+				})
+			} catch (error) {
+				failed = true
+				throw error
+			}
+		}
+	}
+	const results = await Promise.allSettled(
+		Array.from(
+			{ length: Math.min(pending.size, publishBuildUploadConcurrency) },
+			upload,
+		),
+	)
+	const failure = results.find((result) => result.status === 'rejected')
+	if (failure) throw failure.reason
 }
 
 /**
@@ -628,7 +663,7 @@ export async function runLocalPublishBuild(input: {
 			? (status.body.uploaded_chunks as Array<string>)
 			: [],
 	)
-	let uploadedChunks = 0
+	const pending = new Map<string, Uint8Array>()
 	let reusedChunks = 0
 	const targets = []
 	for (const entry of built) {
@@ -641,17 +676,11 @@ export async function runLocalPublishBuild(input: {
 			for (const chunk of splitChunks(bytes)) {
 				const sha = sha256Hex(chunk)
 				chunks.push(sha)
-				if (uploaded.has(sha)) {
+				if (uploaded.has(sha) || pending.has(sha)) {
 					reusedChunks += 1
 					continue
 				}
-				await ticketFetch(fetchFn, input.ticket, `/blobs/${sha}`, {
-					method: 'PUT',
-					headers: { 'content-type': 'application/octet-stream' },
-					body: chunk,
-				})
-				uploaded.add(sha)
-				uploadedChunks += 1
+				pending.set(sha, chunk)
 			}
 			modules[modulePath] = {
 				sha256: sha256Hex(bytes),
@@ -668,6 +697,7 @@ export async function runLocalPublishBuild(input: {
 			modules,
 		})
 	}
+	await uploadPublishBuildChunks(fetchFn, input.ticket, pending)
 	const sealed = await ticketFetch(fetchFn, input.ticket, '/seal', {
 		method: 'POST',
 		headers: { 'content-type': 'application/json' },
@@ -694,7 +724,7 @@ export async function runLocalPublishBuild(input: {
 		buildId: input.ticket.buildId,
 		commit: input.ticket.commit,
 		targets: targets.length,
-		uploadedChunks,
+		uploadedChunks: pending.size,
 		reusedChunks,
 		buildMs,
 	}

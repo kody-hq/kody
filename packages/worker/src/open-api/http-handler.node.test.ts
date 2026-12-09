@@ -6,7 +6,10 @@ import { mintCliCredentialBootstrap } from '#worker/api-tokens/cli-credential-bo
 import {
 	mintApiToken,
 	apiTokenLifetimeAliases,
+	apiTokenPolicy,
+	PersonalApiTokenCapError,
 } from '#worker/api-tokens/service.ts'
+import { handleOpenApiRequest } from '#worker/open-api/http-handler.ts'
 import {
 	createOpenApiTestHarness as createApi,
 	openApiTestAppOrigin as appOrigin,
@@ -73,10 +76,107 @@ test('rejects missing, invalid, and revoked tokens with 401', async () => {
 	const revoke = await api.call('DELETE', '/v1/tokens/current', { token })
 	expect(revoke.status).toBe(200)
 	expect(revoke.body).toMatchObject({ revoked: true })
+	const audit = await api.env.AUDIT_DB.prepare(
+		`SELECT actor_user_id, credential_id, resource_id, details_json
+		 FROM org_audit_events WHERE action = 'token.api_token.revoked'`,
+	).first()
+	expect(audit).toMatchObject({
+		actor_user_id: api.userId,
+		credential_id: revoke.body.id,
+		resource_id: revoke.body.id,
+		details_json: JSON.stringify({ reason: 'explicit_current_token' }),
+	})
 	const afterRevoke = await api.call('GET', '/v1/me', { token })
 	expect(afterRevoke.status).toBe(401)
 	expect(afterRevoke.body.error?.message).toMatch(/revoked/)
 })
+
+test.each(['activity', 'reclaim'] as const)(
+	'API token authentication and cap reclaim honor the %s write winning',
+	async (winner) => {
+		const api = await createApi()
+		const now = new Date()
+		const base = {
+			db: api.db,
+			auditDb: api.env.AUDIT_DB,
+			userId: api.userId,
+			scopes: ['org:read'],
+			createdVia: 'api' as const,
+			...apiTokenLifetimeAliases.long,
+		}
+		const idle = await mintApiToken({
+			...base,
+			name: 'idle',
+			now: new Date(
+				now.getTime() - (apiTokenPolicy.reclaimIdleSeconds + 60) * 1000,
+			),
+		})
+		for (let i = 1; i < apiTokenPolicy.maxActiveTokensPerUser; i++) {
+			await mintApiToken({ ...base, name: `recent-${i}`, now })
+		}
+
+		const activityReady = Promise.withResolvers<void>()
+		const activityMayWrite = Promise.withResolvers<void>()
+		const prepare = api.db.prepare.bind(api.db)
+		vi.spyOn(api.db, 'prepare').mockImplementation((sql) => {
+			const statement = prepare(sql)
+			if (sql.includes('SET expires_at = ?, last_used_at = ?')) {
+				const bind = statement.bind.bind(statement)
+				vi.spyOn(statement, 'bind').mockImplementation((...params) => {
+					const bound = bind(...params)
+					const run = bound.run.bind(bound)
+					vi.spyOn(bound, 'run').mockImplementation(async () => {
+						activityReady.resolve()
+						await activityMayWrite.promise
+						return run()
+					})
+					return bound
+				})
+			}
+			return statement
+		})
+		const reclaimReady = Promise.withResolvers<void>()
+		const reclaimMayWrite = Promise.withResolvers<void>()
+		const batch = api.db.batch.bind(api.db)
+		vi.spyOn(api.db, 'batch').mockImplementationOnce(async (statements) => {
+			reclaimReady.resolve()
+			await reclaimMayWrite.promise
+			return batch(statements)
+		})
+		const mint = mintApiToken({ ...base, name: 'replacement', now }).then(
+			(token) => ({ token }),
+			(error: unknown) => ({ error }),
+		)
+		await reclaimReady.promise
+		const request = handleOpenApiRequest({
+			request: new Request('https://api.kody.test/v1/me', {
+				headers: { Authorization: `Bearer ${idle.token}` },
+			}),
+			env: api.env,
+			appOrigin,
+			waitUntil: () => {},
+		})
+		try {
+			await activityReady.promise
+			if (winner === 'activity') {
+				activityMayWrite.resolve()
+				expect((await request).status).toBe(200)
+				reclaimMayWrite.resolve()
+				expect(await mint).toEqual({
+					error: expect.any(PersonalApiTokenCapError),
+				})
+			} else {
+				reclaimMayWrite.resolve()
+				expect(await mint).toMatchObject({ token: { status: 'active' } })
+				activityMayWrite.resolve()
+				expect((await request).status).toBe(401)
+			}
+		} finally {
+			activityMayWrite.resolve()
+			reclaimMayWrite.resolve()
+		}
+	},
+)
 
 test('records legacy and current CLI metadata from authenticated Open API requests', async () => {
 	const api = await createApi()
@@ -148,6 +248,38 @@ test('bootstrap redeem returns the minting session org as login_org', async () =
 		org_binding: 'user',
 		login_org: { slug: 'bootstrap-team' },
 	})
+})
+
+test('bootstrap redeem returns actionable conflict at the personal token cap', async () => {
+	const api = await createApi()
+	await api.mint(['org:read'])
+	api.sqlite
+		.prepare(
+			`WITH RECURSIVE cap(n) AS (
+			SELECT 1 UNION ALL SELECT n + 1 FROM cap WHERE n < 499
+		)
+		INSERT INTO api_tokens (
+			id, user_id, org_id, org_binding, name, token_hash, scopes_json,
+			idle_ttl_seconds, expires_at, max_expires_at, created_via, created_at, updated_at
+		)
+		SELECT 'fixture-' || cap.n, user_id, org_id, org_binding, name,
+			'fixture-hash-' || cap.n, scopes_json, idle_ttl_seconds, expires_at,
+			max_expires_at, created_via, created_at, updated_at
+		FROM api_tokens CROSS JOIN cap LIMIT 499`,
+		)
+		.run()
+	const minted = await mintCliCredentialBootstrap({
+		db: api.db,
+		userId: ownerIdFromStored(api.userId),
+		lifetime: 'short',
+	})
+	const response = await api.call('POST', '/v1/tokens/bootstrap/redeem', {
+		body: { code: minted.bootstrap_code },
+	})
+	expect(response.status).toBe(409)
+	expect(JSON.stringify(response.body)).toMatch(
+		/500 active API token cap.*Revoke an old token/u,
+	)
 })
 
 test('runs capability operations under the token scope and slides expiry', async () => {

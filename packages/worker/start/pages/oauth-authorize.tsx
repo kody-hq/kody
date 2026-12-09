@@ -104,6 +104,32 @@ import {
 import { Input } from '../components/input.tsx'
 type OAuthAuthorizeStatus = 'idle' | 'loading' | 'ready' | 'error'
 
+type OAuthAuthorizeClient = Extract<
+	OAuthAuthorizeLoaderData,
+	{ ok: true }
+>['client']
+
+function oauthAuthorizeClientVerificationText(client: OAuthAuthorizeClient) {
+	switch (client.verification) {
+		case 'kody':
+			return { verification: client.verification, text: 'Official Kody app.' }
+		case 'domain':
+			return {
+				verification: client.verification,
+				text: `App details published by ${client.host ?? 'its developer'}. Only approve if you trust that site.`,
+			}
+		case 'unverified':
+			return {
+				verification: client.verification,
+				text: 'Unverified app: Kody has not checked who made it, and it chose its own name. Only approve if you started this connection yourself.',
+			}
+		default: {
+			const exhaustive: never = client.verification
+			return exhaustive
+		}
+	}
+}
+
 function oauthAuthorizeAccessLead(
 	status: OAuthAuthorizeStatus,
 	clientLabel: string,
@@ -616,6 +642,8 @@ export function OAuthAuthorizeRoute({
 		try {
 			const body = new URLSearchParams()
 			body.set('decision', decision)
+			if (data.expectedActor !== undefined)
+				body.set('expectedActor', data.expectedActor)
 			if (decision === 'approve' && form) {
 				const formData = new FormData(form)
 				const org = String(formData.get('org') ?? '').trim()
@@ -778,10 +806,10 @@ export function OAuthAuthorizeRoute({
 		await submitDecision('approve', event.currentTarget)
 	}
 
-	const clientLabel =
-		info?.client?.name === '@kodycodes/cli'
-			? 'Kody CLI'
-			: (info?.client?.name ?? 'Unknown client')
+	const clientLabel = info?.client?.name ?? 'Unknown client'
+	const clientVerification = info?.client
+		? oauthAuthorizeClientVerificationText(info.client)
+		: null
 	const scopes = info?.scopes ?? []
 	const sessionEmail = session?.email ?? ''
 	const sessionDisplayName = getSessionDisplayName(session)
@@ -856,6 +884,14 @@ export function OAuthAuthorizeRoute({
 	return (
 		<section css={pageCss}>
 			<OAuthAuthorizeConnectionHeader clientLabel={clientLabel} />
+			{clientVerification ? (
+				<Alert
+					data-testid="oauth-authorize-client-verification"
+					data-verification={clientVerification.verification}
+				>
+					{clientVerification.text}
+				</Alert>
+			) : null}
 			{accessLead && status !== 'ready' ? (
 				<p css={{ ...pageDescriptionCss, textAlign: 'center' }}>{accessLead}</p>
 			) : null}
@@ -1006,6 +1042,13 @@ export function OAuthAuthorizeRoute({
 						name="decision"
 						value={oauthAuthorizeConsentDecision}
 					/>
+					{info?.expectedActor !== undefined ? (
+						<input
+							type="hidden"
+							name="expectedActor"
+							value={info.expectedActor}
+						/>
+					) : null}
 					<AuthorizeOrgField
 						orgs={info?.orgs ?? []}
 						selectedOrgSlug={displayedOrgSlug}

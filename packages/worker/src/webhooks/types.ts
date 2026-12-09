@@ -39,10 +39,10 @@ export type WebhookEndpointRecord = {
 	webhookName: string
 	urlSecretHash: string
 	urlSecretEncrypted: string | null
-	/** Package-owned HMAC signing material (not listed in user secrets). */
+	/** Endpoint HMAC: minted for package-owned signing or copied from the mapped Key. */
 	hmacSecretEncrypted: string | null
 	/**
-	 * Last-seen `verification.secretName` identity. Null when the webhook
+	 * Last-seen `verification.secretName` need key. Null when the webhook
 	 * uses package-owned HMAC (no secretName) or has never reconciled.
 	 */
 	hmacSecretName: string | null
@@ -54,7 +54,7 @@ export type WebhookEndpointRecord = {
 	hmacVerificationSecretEncrypted: string | null
 	previousUrlSecretHash: string | null
 	previousUrlSecretExpiresAt: string | null
-	/** Previous `verification.secretName` during the signing-secret grace. */
+	/** Previous signing need key during the signing-secret grace. */
 	previousHmacSecretName: string | null
 	previousHmacCredentialId?: string | null
 	/** Previous signing value ciphertext during the signing-secret grace. */
@@ -75,7 +75,7 @@ export type WebhookEndpointRecord = {
  * about the same window. The first POST on the new URL that is accepted for
  * dispatch retires the previous secret earlier.
  *
- * Signing-secret rotation (`verification.secretName` rename or value change)
+ * Signing-secret rotation (mapped credential or value change)
  * uses the same window so provider retries that still sign with the old key
  * keep verifying.
  */

@@ -515,7 +515,7 @@ async function decideServingAdvance(input: {
 }
 
 /** Return whether every capability in a candidate is covered by an approval. */
-export function capabilitySetWithinApproval(
+function capabilitySetWithinApproval(
 	capabilitySet: CapabilitySet,
 	approval: PackageCapabilityApprovalRecord,
 ) {

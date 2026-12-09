@@ -38,8 +38,8 @@ Read `https://api.github.com/users/<login>/events/public` with
 - A shared function takes optional `sinceId` and returns `{ shipped, message }`.
 - The callable export reads and advances the newest event ID in
   `packageStorage()`.
-- A no-argument digest wrapper calls the export and uses notify-self `emailSend`
-  only when `shipped.length > 0`.
+- A digest wrapper (the job entry, which needs no `params`) calls the export and
+  uses notify-self `emailSend` only when `shipped.length > 0`.
 - Point `kody.jobs` at the wrapper, with `"enabled": false` until the smoke
   test. Declare the `github` need in `kody.credentials` and map it to the saved
   token.

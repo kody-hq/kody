@@ -23,7 +23,7 @@ function assertNever(value: never): never {
 /** Cloudflare Queues rejects a retry delay above 12 hours. */
 const maxRetryDelaySeconds = 12 * 60 * 60
 
-function retryDelaySeconds(delaySeconds: number) {
+export function clampQueueRetryDelaySeconds(delaySeconds: number) {
 	if (!Number.isFinite(delaySeconds) || delaySeconds < 0) return 0
 	return Math.min(Math.ceil(delaySeconds), maxRetryDelaySeconds)
 }
@@ -38,7 +38,7 @@ function applyDisposition(
 			return
 		case 'retry':
 			message.retry({
-				delaySeconds: retryDelaySeconds(disposition.delaySeconds),
+				delaySeconds: clampQueueRetryDelaySeconds(disposition.delaySeconds),
 			})
 			return
 		default:

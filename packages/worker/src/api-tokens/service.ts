@@ -15,6 +15,14 @@ import {
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import {
+	commitOrgAuditOutbox,
+	orgAuditOutboxInsertStatement,
+	planOrgAuditOutbox,
+	runAppDbBatchWithOrgAudit,
+	type OrgAuditWriter,
+} from '#worker/orgs/org-audit.ts'
 import {
 	apiTokenScopeIncludes,
 	normalizeApiTokenScopes,
@@ -30,6 +38,7 @@ export const apiTokenPolicy = {
 	/** ADR 0056: absolute lifetime at most 3 months. */
 	maxMaxLifetimeSeconds: 90 * 24 * 60 * 60,
 	maxActiveTokensPerUser: 500,
+	reclaimIdleSeconds: 24 * 60 * 60,
 	/**
 	 * Profile-bound tokens (ADR 0092) are a separate pool, so a burst of
 	 * sub-agent handoffs never reclaims the person's own tokens.
@@ -354,12 +363,6 @@ async function pruneInactiveApiTokens(input: {
 
 type ApiTokenPool = 'person' | 'profile'
 
-function apiTokenPoolSql(pool: ApiTokenPool) {
-	return pool === 'profile'
-		? ' AND profile_id IS NOT NULL'
-		: ' AND profile_id IS NULL'
-}
-
 function apiTokenPoolCap(pool: ApiTokenPool) {
 	return pool === 'profile'
 		? apiTokenPolicy.maxActiveProfileTokensPerUser
@@ -376,109 +379,139 @@ async function countActiveApiTokens(input: {
 		.prepare(
 			`SELECT COUNT(*) AS count
 			FROM api_tokens
-			WHERE user_id = ?
-				AND revoked_at IS NULL
-				AND expires_at > ?${apiTokenPoolSql(input.pool)}${andLiveDeletedAtSql()}`,
+			WHERE ${activeTokenSql(input.pool)}${andLiveDeletedAtSql()}`,
 		)
-		.bind(input.userId, input.now.toISOString())
+		.bind(
+			...activeTokenBindings(input.pool, input.userId, input.now.toISOString()),
+		)
 		.first<{ count: number }>()
 	return Number(row?.count ?? 0)
 }
 
-/**
- * Remaining life until the token stops working: time until the stored
- * `expires_at` (already the sooner of the sliding idle window and
- * `max_expires_at`). Prefer `expires_at` over recomputing from
- * last_used_at/created_at so rotation and touch stay accurate for reclaim.
- */
-function apiTokenRemainingLifeMs(
-	record: Pick<ApiTokenRecord, 'expires_at'>,
-	now: Date,
-) {
-	return Date.parse(record.expires_at) - now.getTime()
-}
-
-async function listActiveApiTokenRecords(input: {
-	db: D1Database
-	userId: string
-	now: Date
-	pool: ApiTokenPool
-}) {
-	const rows = await input.db
-		.prepare(
-			`SELECT *
-			FROM api_tokens
-			WHERE user_id = ?
-				AND revoked_at IS NULL
-				AND expires_at > ?${apiTokenPoolSql(input.pool)}${andLiveDeletedAtSql()}
-			ORDER BY created_at ASC, id ASC`,
+export class PersonalApiTokenCapError extends McpCallerError {
+	constructor() {
+		super(
+			`This account has reached the ${apiTokenPolicy.maxActiveTokensPerUser} active API token cap. Not enough tokens idle for more than 24 hours can be reclaimed. Revoke an old token in Account > API tokens or with kody api tokenRevoke --params '{"token_id":"<id>"}', then retry.`,
 		)
-		.bind(input.userId, input.now.toISOString())
-		.all<Record<string, unknown>>()
-	return (rows.results ?? []).map(mapRow)
+	}
 }
 
-/**
- * When the account is at or over the active-token cap, revoke active tokens
- * with the least remaining life until `activeCount + slotsNeeded <= max`.
- * Never revokes ids in `excludeTokenIds` (caller + just-minted). Optionally
- * only considers tokens created strictly before `onlyCreatedBefore` so a
- * concurrent sibling mint is not revoked by post-insert healing. Applies to
- * every mint via `mintApiToken`.
- */
-async function reclaimApiTokenSlots(input: {
+const lastTokenActivitySql =
+	'MAX(COALESCE(last_used_at, created_at), COALESCE(rotated_at, created_at))'
+
+const profileTokenStatusSql = `(
+		WITH RECURSIVE chain(id, parent_profile_id, expires_at) AS (
+			SELECT id, parent_profile_id, expires_at FROM profiles
+			WHERE id = api_tokens.profile_id AND org_id = api_tokens.org_id AND revoked_at IS NULL
+			UNION
+			SELECT p.id, p.parent_profile_id, p.expires_at
+			FROM profiles p JOIN chain ON p.id = chain.parent_profile_id
+			WHERE p.org_id = api_tokens.org_id AND p.revoked_at IS NULL
+		)
+		SELECT CASE
+			WHEN NOT EXISTS (SELECT 1 FROM chain WHERE parent_profile_id IS NULL) THEN 'revoked'
+			WHEN EXISTS (SELECT 1 FROM chain WHERE expires_at <= ?) THEN 'expired'
+			ELSE 'active'
+		END
+	)`
+
+function activeTokenSql(pool: ApiTokenPool) {
+	const active = 'user_id = ? AND revoked_at IS NULL AND expires_at > ?'
+	if (pool === 'person') return `${active} AND profile_id IS NULL`
+	return `${active} AND profile_id IS NOT NULL AND ${profileTokenStatusSql} = 'active'`
+}
+
+function activeTokenBindings(pool: ApiTokenPool, userId: string, now: string) {
+	return pool === 'profile' ? [userId, now, now] : [userId, now]
+}
+
+async function mintByReclaimingIdleTokens(input: {
 	db: D1Database
+	auditDb?: D1Database
 	userId: string
-	now: Date
 	pool: ApiTokenPool
-	excludeTokenIds?: ReadonlyArray<string>
-	/** ISO timestamp: only reclaim rows with created_at strictly earlier. */
-	onlyCreatedBefore?: string
-	slotsNeeded: number
+	now: Date
+	newTokenId: string
+	excludeTokenId?: string
+	persist: (
+		reclaim: {
+			ids: Array<string>
+			cutoff: string
+		},
+		statements: Array<D1PreparedStatement>,
+	) => Promise<boolean>
 }) {
-	const excluded = new Set(
-		(input.excludeTokenIds ?? []).filter((id) => typeof id === 'string' && id),
-	)
-	let activeCount = await countActiveApiTokens(input)
-	const cap = apiTokenPoolCap(input.pool)
-	while (activeCount + input.slotsNeeded > cap) {
-		const active = await listActiveApiTokenRecords(input)
-		const candidates = active
-			.filter((record) => {
-				if (excluded.has(record.id)) return false
-				if (
-					input.onlyCreatedBefore &&
-					!(record.created_at < input.onlyCreatedBefore)
-				) {
-					return false
-				}
-				return true
-			})
-			.sort((left, right) => {
-				const lifeDiff =
-					apiTokenRemainingLifeMs(left, input.now) -
-					apiTokenRemainingLifeMs(right, input.now)
-				if (lifeDiff !== 0) return lifeDiff
-				return left.id.localeCompare(right.id)
-			})
-		const victim = candidates[0]
-		if (!victim) {
-			// Soft overshoot from concurrent sibling mints; next mint heals.
-			if (input.onlyCreatedBefore && input.slotsNeeded === 0) return
-			throw new McpCallerError(
-				input.pool === 'profile'
-					? `This account already has ${cap} active profile tokens and none can be reclaimed (protected tokens cannot be revoked). Revoke one before minting another.`
-					: `This account already has ${cap} active API tokens and none can be reclaimed (protected tokens cannot be revoked). Revoke one before minting another.`,
-			)
-		}
-		await revokeApiToken({
-			db: input.db,
-			userId: input.userId,
-			tokenId: victim.id,
-			now: input.now,
-		})
-		activeCount = await countActiveApiTokens(input)
+	const { db, userId, now, pool } = input
+	const nowIso = now.toISOString()
+	const cutoff = addSeconds(
+		now,
+		-apiTokenPolicy.reclaimIdleSeconds,
+	).toISOString()
+	const cap = apiTokenPoolCap(pool)
+	const needed = (await countActiveApiTokens(input)) - cap + 1
+	if (needed <= 0) return 'unavailable'
+	const { results: victims } = await db
+		.prepare(
+			`SELECT id, org_id FROM api_tokens
+			WHERE ${activeTokenSql(pool)}
+				AND ${lastTokenActivitySql} < ? AND id <> ?${andLiveDeletedAtSql()}
+			ORDER BY ${lastTokenActivitySql}, id
+			LIMIT ?`,
+		)
+		.bind(
+			...activeTokenBindings(pool, userId, nowIso),
+			cutoff,
+			input.excludeTokenId ?? '',
+			needed,
+		)
+		.all<{ id: string; org_id: string }>()
+	if (victims.length !== needed) return 'unavailable'
+	if (!input.auditDb) throw new Error('Missing AUDIT_DB for API token reclaim.')
+	const writer = {
+		appDb: db,
+		db: input.auditDb,
+		actorUserId: null,
+		actorUsername: null,
+		credentialKind: null,
+		credentialId: null,
 	}
+	const auditPlans = victims.map((victim) =>
+		planOrgAuditOutbox(writer, {
+			orgId: victim.org_id,
+			action: 'token.api_token.reclaimed',
+			resourceType: 'api_token',
+			resourceId: victim.id,
+			targetUserId: userId,
+			details: {
+				reason:
+					pool === 'person'
+						? 'personal_token_cap_idle'
+						: 'profile_token_cap_idle',
+				revoker: 'platform',
+				cap,
+			},
+		}),
+	)
+	const inserted = await input.persist(
+		{ ids: victims.map(({ id }) => id), cutoff },
+		victims.flatMap((victim, index) => [
+			db
+				.prepare(
+					`UPDATE api_tokens SET revoked_at = ?, updated_at = ?
+				 WHERE id = ?${andLiveDeletedAtSql()}
+				   AND EXISTS (SELECT 1 FROM api_tokens WHERE id = ?${andLiveDeletedAtSql()})`,
+				)
+				.bind(nowIso, nowIso, victim.id, input.newTokenId),
+			orgAuditOutboxInsertStatement(db, auditPlans[index]!, {
+				onlyIfChanged: true,
+			}),
+		]),
+	)
+	if (!inserted) return 'retry'
+	for (const plan of auditPlans) {
+		await commitOrgAuditOutbox(writer, plan)
+	}
+	return 'minted'
 }
 
 /**
@@ -495,6 +528,8 @@ export type ApiTokenMintParent = {
 
 export async function mintApiToken(input: {
 	db: D1Database
+	bootstrapCodeId?: string
+	auditDb?: D1Database
 	userId: string
 	/**
 	 * Org this token is bound to when `orgBinding` is `org`. Defaults to the
@@ -593,19 +628,12 @@ export async function mintApiToken(input: {
 	const maxExpiresAt = new Date(maxExpiresAtMs).toISOString()
 
 	await pruneInactiveApiTokens({ db: input.db, userId: input.userId, now })
-	const protectedIds = input.excludeTokenId ? [input.excludeTokenId] : []
 	const pool: ApiTokenPool = profileId ? 'profile' : 'person'
-	await reclaimApiTokenSlots({
-		db: input.db,
-		userId: input.userId,
-		now,
-		pool,
-		excludeTokenIds: protectedIds,
-		slotsNeeded: 1,
-	})
 	const tokenId = generateApiTokenId()
 	const secret = generateApiTokenSecret()
 	const nowIso = now.toISOString()
+	const bootstrapAvailableSql =
+		'SELECT 1 FROM cli_credential_bootstrap_codes WHERE id = ? AND consumed_at IS NULL AND expires_at > ?'
 	const record: ApiTokenRecord = {
 		id: tokenId,
 		user_id: input.userId,
@@ -625,9 +653,10 @@ export async function mintApiToken(input: {
 		revoked_at: null,
 		profile_id: profileId,
 	}
-	await input.db
-		.prepare(
-			`INSERT INTO api_tokens (
+	const insert = (reclaim?: { ids: Array<string>; cutoff: string }) =>
+		input.db
+			.prepare(
+				`INSERT INTO api_tokens (
 				id,
 				user_id,
 				org_id,
@@ -642,36 +671,93 @@ export async function mintApiToken(input: {
 				created_at,
 				updated_at,
 				profile_id
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+			WHERE (SELECT COUNT(*) FROM api_tokens WHERE ${activeTokenSql(pool)}${andLiveDeletedAtSql()}) ${reclaim ? '= ?' : '< ?'}
+			${
+				reclaim
+					? `AND (SELECT COUNT(*) FROM api_tokens WHERE ${activeTokenSql(pool)}${andLiveDeletedAtSql()}
+						AND id IN (SELECT value FROM json_each(?)) AND ${lastTokenActivitySql} < ?) = ?`
+					: ''
+			}
+			${input.bootstrapCodeId ? `AND EXISTS (${bootstrapAvailableSql})` : ''}`,
+			)
+			.bind(
+				record.id,
+				record.user_id,
+				record.org_id,
+				record.org_binding,
+				record.name,
+				record.token_hash,
+				JSON.stringify(record.scopes),
+				record.idle_ttl_seconds,
+				record.expires_at,
+				record.max_expires_at,
+				record.created_via,
+				record.created_at,
+				record.updated_at,
+				record.profile_id,
+				...activeTokenBindings(pool, input.userId, nowIso),
+				apiTokenPoolCap(pool) + (reclaim ? reclaim.ids.length - 1 : 0),
+				...(reclaim
+					? [
+							...activeTokenBindings(pool, input.userId, nowIso),
+							JSON.stringify(reclaim.ids),
+							reclaim.cutoff,
+							reclaim.ids.length,
+						]
+					: []),
+				...(input.bootstrapCodeId ? [input.bootstrapCodeId, nowIso] : []),
+			)
+	const persist = async (
+		reclaim?: { ids: Array<string>; cutoff: string },
+		statements: Array<D1PreparedStatement> = [],
+	) => {
+		const mint = insert(reclaim)
+		if (!input.bootstrapCodeId && !reclaim)
+			return Boolean((await mint.run()).meta.changes)
+		const [inserted] = await input.db.batch([
+			mint,
+			...(input.bootstrapCodeId
+				? [
+						input.db
+							.prepare(
+								`UPDATE cli_credential_bootstrap_codes SET consumed_at = ?
+					 WHERE id = ? AND changes() = 1`,
+							)
+							.bind(nowIso, input.bootstrapCodeId),
+					]
+				: []),
+			...statements,
+		])
+		return Boolean(inserted?.meta.changes)
+	}
+	let inserted = await persist()
+	for (let attempts = 0; !inserted && attempts < 2; attempts++) {
+		const result = await mintByReclaimingIdleTokens({
+			...input,
+			now,
+			pool,
+			newTokenId: tokenId,
+			persist,
+		})
+		inserted = result === 'minted' || (await persist())
+		if (result === 'unavailable') break
+	}
+	if (!inserted) {
+		if (
+			input.bootstrapCodeId &&
+			!(await input.db
+				.prepare(bootstrapAvailableSql)
+				.bind(input.bootstrapCodeId, nowIso)
+				.first())
+		) {
+			throw new McpCallerError('CLI bootstrap code was already redeemed.')
+		}
+		if (pool === 'person') throw new PersonalApiTokenCapError()
+		throw new McpCallerError(
+			`This account has reached the ${apiTokenPoolCap(pool)} active profile token cap. Not enough tokens idle for more than 24 hours can be reclaimed. Revoke an old profile token before minting another.`,
 		)
-		.bind(
-			record.id,
-			record.user_id,
-			record.org_id,
-			record.org_binding,
-			record.name,
-			record.token_hash,
-			JSON.stringify(record.scopes),
-			record.idle_ttl_seconds,
-			record.expires_at,
-			record.max_expires_at,
-			record.created_via,
-			record.created_at,
-			record.updated_at,
-			record.profile_id,
-		)
-		.run()
-	// Heal concurrent mint races that both reclaimed the same victim. Only
-	// reclaim older rows so a sibling mint created in the same race is kept.
-	await reclaimApiTokenSlots({
-		db: input.db,
-		userId: input.userId,
-		now,
-		pool,
-		excludeTokenIds: [...protectedIds, record.id],
-		onlyCreatedBefore: record.created_at,
-		slotsNeeded: 0,
-	})
+	}
 	return {
 		...toApiTokenView(record, now),
 		token: formatApiToken({ tokenId, secret }),
@@ -702,20 +788,25 @@ export async function listApiTokens(input: {
 	const now = input.now ?? new Date()
 	const rows = await input.db
 		.prepare(
-			`SELECT *
+			`SELECT *, CASE WHEN profile_id IS NOT NULL THEN ${profileTokenStatusSql} END AS profile_status
 			FROM api_tokens
 			WHERE user_id = ?${andLiveDeletedAtSql()}
 			ORDER BY created_at DESC, id ASC`,
 		)
-		.bind(input.userId)
+		.bind(now.toISOString(), input.userId)
 		.all<Record<string, unknown>>()
 	return (rows.results ?? [])
-		.map(mapRow)
-		.filter(
-			(record) =>
-				input.includeInactive || getApiTokenStatus(record, now) === 'active',
-		)
-		.map((record) => toApiTokenView(record, now))
+		.map((row) => {
+			const view = toApiTokenView(mapRow(row), now)
+			const profileStatus = row['profile_status']
+			if (
+				view.status === 'active' &&
+				(profileStatus === 'revoked' || profileStatus === 'expired')
+			)
+				view.status = profileStatus
+			return view
+		})
+		.filter((view) => input.includeInactive || view.status === 'active')
 }
 
 export async function revokeApiToken(input: {
@@ -723,16 +814,37 @@ export async function revokeApiToken(input: {
 	userId: string
 	tokenId: string
 	now?: Date
+	audit?: OrgAuditWriter
+	reason?: 'explicit_token_id' | 'explicit_current_token'
 }) {
 	const nowIso = (input.now ?? new Date()).toISOString()
-	const result = await input.db
+	const statement = input.db
 		.prepare(
 			`UPDATE api_tokens
 			SET revoked_at = ?, updated_at = ?
 			WHERE id = ? AND user_id = ? AND revoked_at IS NULL${andLiveDeletedAtSql()}`,
 		)
 		.bind(nowIso, nowIso, input.tokenId, input.userId)
-		.run()
+	if (input.audit) {
+		const record = await getApiTokenRecord(input)
+		if (!record || record.revoked_at) return false
+		const { changed } = await runAppDbBatchWithOrgAudit({
+			appDb: input.db,
+			audit: input.audit,
+			statements: [statement],
+			onlyIfChanged: true,
+			event: {
+				orgId: record.org_id,
+				action: 'token.api_token.revoked',
+				resourceType: 'api_token',
+				resourceId: record.id,
+				targetUserId: record.user_id,
+				details: { reason: input.reason ?? 'explicit_token_id' },
+			},
+		})
+		return changed
+	}
+	const result = await statement.run()
 	return (result.meta.changes ?? 0) > 0
 }
 
@@ -860,6 +972,7 @@ export function slideApiTokenExpiry(
 		1000
 	if (
 		record.last_used_at !== null &&
+		now.getTime() - Date.parse(record.last_used_at) < debounceMs &&
 		Date.parse(expiresAt) - Date.parse(record.expires_at) < debounceMs
 	) {
 		return null
@@ -871,17 +984,68 @@ export function slideApiTokenExpiry(
 export async function touchApiToken(input: {
 	db: D1Database
 	record: ApiTokenRecord
+	now?: Date
 }) {
 	const usedAt = input.record.last_used_at ?? new Date().toISOString()
 	const result = await input.db
 		.prepare(
 			`UPDATE api_tokens
 			SET expires_at = ?, last_used_at = ?
-			WHERE id = ? AND revoked_at IS NULL AND expires_at > ?${andLiveDeletedAtSql()}`,
+			WHERE id = ? AND token_hash = ? AND revoked_at IS NULL
+				AND expires_at > COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+				AND (last_used_at IS NULL OR last_used_at < ?)${andLiveDeletedAtSql()}`,
 		)
-		.bind(input.record.expires_at, usedAt, input.record.id, usedAt)
+		.bind(
+			input.record.expires_at,
+			usedAt,
+			input.record.id,
+			input.record.token_hash,
+			input.now?.toISOString() ?? null,
+			usedAt,
+		)
 		.run()
 	return (result.meta.changes ?? 0) > 0
+}
+
+export async function recordApiTokenUse(input: {
+	db: D1Database
+	record: ApiTokenRecord
+	waitUntil?: (promise: Promise<unknown>) => void
+	deferredErrorLabel: string
+}): Promise<ApiTokenRecord | null> {
+	const { db, record } = input
+	const now = new Date()
+	const slid = slideApiTokenExpiry(record, now)
+	if (!slid) return record
+	const activityAt = Math.max(
+		Date.parse(record.last_used_at ?? record.created_at),
+		Date.parse(record.rotated_at ?? record.created_at),
+	)
+	const touch = touchApiToken({ db, record: slid })
+	// Only activity already recorded inside the protection window can defer.
+	if (activityAt > now.getTime() - apiTokenPolicy.reclaimIdleSeconds * 1000) {
+		const deferred = touch.catch((error: unknown) =>
+			reportHandledError(input.deferredErrorLabel, error),
+		)
+		if (input.waitUntil) input.waitUntil(deferred)
+		else void deferred
+		return slid
+	}
+	if (await touch) return slid
+	const current = await getApiTokenRecord({
+		db,
+		userId: record.user_id,
+		tokenId: record.id,
+	})
+	if (
+		current?.token_hash === record.token_hash &&
+		getApiTokenStatus(current) === 'active' &&
+		current.last_used_at !== null &&
+		current.last_used_at >= now.toISOString()
+	) {
+		return current
+	}
+	return null
 }
 
 /** When a token was issued, for password-change lockout. */
@@ -901,8 +1065,8 @@ export function apiTokenIdleTtlDescription() {
 		`(up to ${apiTokenPolicy.maxMaxLifetimeSeconds}). Each successful ` +
 		`request slides expires_at forward, never past max_expires_at. ` +
 		`At most ${apiTokenPolicy.maxActiveTokensPerUser} active tokens per ` +
-		`account; a new mint reclaims the active token(s) with the least ` +
-		`remaining life (sooner of idle deadline and absolute expiry), never ` +
-		`the caller's own token.`
+		`account in each token pool. A mint at the cap may reclaim the least ` +
+		`recently active tokens only after more than 24 hours of inactivity, ` +
+		`never the caller's own token. If too few qualify, the mint is refused.`
 	)
 }

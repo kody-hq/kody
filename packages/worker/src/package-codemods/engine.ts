@@ -23,7 +23,12 @@ import {
 	resolveArtifactSourceHead,
 } from '#worker/repo/artifacts.ts'
 import {
+	getStagedJson,
+	putStagedJson,
+} from '#worker/repo/chunked-kv-staging.ts'
+import {
 	createSnapshotFilesWorkspace,
+	repoCheckKinds,
 	runRepoChecks,
 	type RepoCheckRunResult,
 } from '#worker/repo/checks.ts'
@@ -499,6 +504,7 @@ async function reconcileRunFilters(
 		if (changed > 0) return { ...current, filtersJson: input.requestedJson }
 		const reloaded = await getPackageCodemodRunById(db, current.id)
 		if (!reloaded) {
+			// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- reads back a row this request just wrote, so a miss is a server failure
 			throw new Error(`Package codemod run "${current.id}" was not found.`)
 		}
 		current = reloaded
@@ -1069,6 +1075,19 @@ export async function publishCodemodBranchCommit(input: {
 	)
 }
 
+function codemodPublishFailure(
+	prefix: string,
+	result: Awaited<ReturnType<typeof publishCodemodBranchCommit>>,
+) {
+	const kinds =
+		result.status === 'checks_failed'
+			? repoCheckKinds.filter((kind) =>
+					result.failed_checks.some((check) => check.kind === kind),
+				)
+			: []
+	return `${prefix} returned ${result.status}${kinds.length ? ` (${kinds.join(', ')})` : ''}.`
+}
+
 /**
  * A codemod commit can be live with its publish unfinished: the publish moved
  * published_commit, then died before the credential needs and the publish
@@ -1100,7 +1119,7 @@ async function finishLandedCodemodPublish(input: {
 		) {
 			return null
 		}
-		return `Finishing the landed publish returned ${result.status}.`
+		return codemodPublishFailure('Finishing the landed publish', result)
 	} catch (error) {
 		reportHandledError('finish-landed-codemod-publish', error)
 		return getErrorMessage(error)
@@ -1318,11 +1337,12 @@ async function processPackageForMode(input: {
 				beforeCommit: publishedCommit,
 				files: loaded.files,
 			}
-			await input.env.BUNDLE_ARTIFACTS_KV.put(
-				revertSnapshotKey,
-				JSON.stringify(snapshot),
-				{ expirationTtl: revertSnapshotTtlSeconds },
-			)
+			await putStagedJson({
+				kv: input.env.BUNDLE_ARTIFACTS_KV,
+				key: revertSnapshotKey,
+				value: snapshot,
+				expirationTtl: revertSnapshotTtlSeconds,
+			})
 
 			const locked = isSavedPackageLocked(input.savedPackage.lockedAt)
 			const branch = codemodBranchName(input.codemod.id)
@@ -1432,7 +1452,7 @@ async function processPackageForMode(input: {
 							: null
 					if (!afterCommit) {
 						throw new Error(
-							`Codemod branch publish returned ${published.status}.`,
+							codemodPublishFailure('Codemod branch publish', published),
 						)
 					}
 				} else {
@@ -1466,7 +1486,7 @@ async function processPackageForMode(input: {
 							: null
 					if (!afterCommit) {
 						throw new Error(
-							`Codemod branch publish returned ${published.status}.`,
+							codemodPublishFailure('Codemod branch publish', published),
 						)
 					}
 					const fastForward = await fastForwardPackageCodemodBranch({
@@ -1705,8 +1725,17 @@ async function processRevertPackage(input: {
 			userId: priorItem.userId,
 			itemId: priorItem.id,
 		})
-	const raw = await input.env.BUNDLE_ARTIFACTS_KV.get(snapshotKey)
-	if (raw == null) {
+	const kv = input.env.BUNDLE_ARTIFACTS_KV
+	let snapshot = await getStagedJson<CodemodRevertSnapshot>({
+		kv,
+		key: snapshotKey,
+	})
+	// Remove after 2027-03-08 or 90 days after rollout, whichever is later.
+	if (!snapshot) {
+		const legacy = await kv.get<CodemodRevertSnapshot>(snapshotKey, 'json')
+		if (typeof legacy?.codemodId === 'string') snapshot = legacy
+	}
+	if (!snapshot) {
 		return emptyItemResult({
 			itemId,
 			userId: priorItem.userId,
@@ -1717,7 +1746,6 @@ async function processRevertPackage(input: {
 			error: `Missing revert snapshot for item "${priorItem.id}".`,
 		})
 	}
-	const snapshot = JSON.parse(raw) as CodemodRevertSnapshot
 	if (
 		snapshot.userId !== priorItem.userId ||
 		snapshot.packageId !== priorItem.packageId
@@ -1873,6 +1901,7 @@ async function processRevertPackage(input: {
 				credentialNeedsApproved: true,
 				requirePackageDocs: false,
 				enforceCredentialStamp: false,
+				enforceAppCapabilities: false,
 				requestedByUserId: priorItem.userId,
 			}),
 	)
@@ -1881,7 +1910,7 @@ async function processRevertPackage(input: {
 			? published.published_commit
 			: null
 	if (!afterCommit) {
-		throw new Error(`Codemod revert publish returned ${published.status}.`)
+		throw new Error(codemodPublishFailure('Codemod revert publish', published))
 	}
 	await openKodyPackageMergeRequest({
 		env: input.env,

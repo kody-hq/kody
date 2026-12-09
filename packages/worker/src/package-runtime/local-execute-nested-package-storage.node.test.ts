@@ -308,6 +308,54 @@ function installRegistry(
 	)
 }
 
+test('an esbuild-bundled local require records the dependency helper imports', async () => {
+	installRegistry(new Map())
+	const original =
+		mockModule.loadPackageSourceBySourceId.getMockImplementation()!
+	mockModule.loadPackageSourceBySourceId.mockImplementation(
+		async (input: { sourceId: string }) => {
+			const loaded = await original(input)
+			if (input.sourceId !== shadesPackage.sourceId) return loaded
+			return {
+				...loaded,
+				files: {
+					...loaded.files,
+					[shadesPackage.entryPoint]:
+						"export default () => require('./helper.js').value",
+					'src/helper.js':
+						"import forecast from 'kody:@acme/forecast/history'; export const value = forecast",
+				},
+			}
+		},
+	)
+	const bundle = await buildKodyImportableModuleBundle({
+		env,
+		baseUrl,
+		userId,
+		sourceFiles: {
+			'package.json': JSON.stringify({
+				name: '@acme/root',
+				exports: { '.': './index.js' },
+				kody: { description: 'Fixture' },
+			}),
+			'index.js': "export { default } from 'kody:@acme/shades/plan-day'",
+		},
+		entryPoint: 'index.js',
+		recordCredentialImports: true,
+	})
+	expect(bundle.modules['bundle.js']).toContain('helper.js')
+	expect(bundle.credentialImports).toContainEqual(
+		expect.objectContaining({
+			importer: 'kody:@acme/shades/plan-day',
+			specifier: 'kody:@acme/forecast/history',
+			pin: expect.objectContaining({
+				sourceId: forecastPackage.sourceId,
+				publishedCommit: 'commit-1',
+			}),
+		}),
+	)
+})
+
 /**
  * Mirrors the `@kodycodes/cli` workerd host: a `kody:runtime` module whose
  * calls hop to CapabilityProxy, a shared runtime ALS entered with the host

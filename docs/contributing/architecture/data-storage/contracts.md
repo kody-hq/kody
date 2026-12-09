@@ -221,12 +221,11 @@ app-owned keys in it. App-owned `BUNDLE_ARTIFACTS_KV` keys are:
   `(builtIn ∪ added) − removed`. `removed` cannot unreserve system-email locals
   or `kody`-prefixed built-in names. New username claims match that set
   case-insensitively by exact token or hyphen/underscore-stripped equality;
-  compact substrings apply only to KV-added tokens and built-in brand/system
-  roots (see [Security](../../security.md)). When the key is missing or
-  unreadable, signup-facing checks fail closed to the code-defined built-in
-  list. Admins manage it from `/admin/reserved-usernames` and the
-  `adminReservedUsernameList` / `adminReservedUsernameAdd` /
-  `adminReservedUsernameRemove` capabilities.
+  compact substrings apply only to built-in brand/system roots (see
+  [Security](../../security.md)). When the key is missing or unreadable,
+  signup-facing checks fail closed to the code-defined built-in list. Admins
+  manage it from `/admin/reserved-usernames` and the `adminReservedUsernameList`
+  / `adminReservedUsernameAdd` / `adminReservedUsernameRemove` capabilities.
 
 Account deletion derives these keys from D1 rows and package ids before deleting
 D1 projections.

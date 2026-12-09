@@ -13,6 +13,8 @@ type ChunkManifest = {
 	byteLength: number
 }
 
+export class PublishedPayloadLimitError extends Error {}
+
 function chunkManifest(value: unknown): ChunkManifest | null {
 	if (!value || typeof value !== 'object') return null
 	const manifest = value as Partial<ChunkManifest>
@@ -235,10 +237,56 @@ async function openChunks(
 	)
 }
 
+/** Read inline or chunked JSON, with an optional byte limit before parsing the payload. */
 export async function readPublishedPayloadJson<T = unknown>(
 	kv: KVNamespace,
 	key: string,
+	maxBytes?: number,
 ): Promise<T | null> {
+	if (maxBytes !== undefined) {
+		if (typeof kv.getWithMetadata !== 'function') {
+			const inline = await kv.get(key, 'arrayBuffer')
+			if (!inline) return null
+			if (inline.byteLength > maxBytes)
+				throw new PublishedPayloadLimitError(
+					'Published payload exceeds the read budget.',
+				)
+			const stored = JSON.parse(new TextDecoder().decode(inline))
+			const manifest = chunkManifest(stored)
+			if (!manifest) return stored as T
+			if (manifest.byteLength > maxBytes)
+				throw new PublishedPayloadLimitError(
+					'Published payload exceeds the read budget.',
+				)
+			return (await new Response(
+				await openChunks(kv, key, manifest),
+			).json()) as T
+		}
+		const stream = await readPublishedPayloadStream(kv, key)
+		if (!stream) return null
+		const reader = stream.getReader()
+		const decoder = new TextDecoder()
+		const parts: Array<string> = []
+		let bytes = 0
+		try {
+			for (;;) {
+				const part = await reader.read()
+				if (part.done) break
+				bytes += part.value.byteLength
+				if (bytes > maxBytes) {
+					await reader.cancel()
+					throw new PublishedPayloadLimitError(
+						'Published payload exceeds the read budget.',
+					)
+				}
+				parts.push(decoder.decode(part.value, { stream: true }))
+			}
+			parts.push(decoder.decode())
+			return JSON.parse(parts.join('')) as T
+		} finally {
+			reader.releaseLock()
+		}
+	}
 	const stored = await kv.get(key, 'json')
 	const manifest = chunkManifest(stored)
 	return manifest

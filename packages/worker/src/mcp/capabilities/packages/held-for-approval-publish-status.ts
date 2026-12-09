@@ -1,9 +1,11 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { z } from 'zod'
 import { buildPackageCapabilityApprovalUrl } from '#worker/package-capabilities/capability-approval-url.ts'
 import {
 	loadHeldForApproval,
 	type HeldForApproval,
 } from '#worker/package-capabilities/held-for-approval.ts'
+import { loadPackageAppProfileReview } from '#worker/package-runtime/package-app-profile.ts'
 
 export const heldForApprovalStatusDescription =
 	'The new commit is built but not live. This internet-visible app now asks for more capabilities than the approved version, so everyone, members and the owner included, stays on serving_commit until the owner approves at approval_url. Approving moves everyone to held_commit. Test the new version with local dev or a dev check. Different from locked and approval_required, which pause a publish before it starts.'
@@ -76,4 +78,46 @@ export async function loadHeldForApprovalPublishStatus(input: {
 		ownerScope: input.ownerScope,
 		kodyId: input.kodyId,
 	})
+}
+
+export const appAccessApprovalNoticeSchema = z
+	.string()
+	.nullable()
+	.optional()
+	.describe(
+		"Set when a private app's static scan was uncertain: the version is live, but the access it asks for beyond what it already has waits for an owner at the linked page. Until then, calls that need that access fail with an error (credential_denied for a credential).",
+	)
+
+/**
+ * What to tell the publisher when a private app's new access waits for an
+ * owner after an uncertain scan (ADR 0104), or null when nothing waits.
+ */
+export async function loadAppAccessApprovalNotice(input: {
+	env: Env
+	baseUrl: string
+	ownerUserId: string
+	ownerScope: string
+	packageId: string
+	kodyId: string
+}): Promise<string | null> {
+	let review: Awaited<ReturnType<typeof loadPackageAppProfileReview>>
+	try {
+		review = await loadPackageAppProfileReview({
+			db: input.env.APP_DB,
+			orgId: input.ownerUserId,
+			packageId: input.packageId,
+		})
+	} catch (error) {
+		// The notice is best-effort: never fail a publish after persistence.
+		reportHandledError('package-publish-app-access-approval-notice', error)
+		return null
+	}
+	if (review?.status !== 'pending') return null
+	const approvalUrl = buildPackageCapabilityApprovalUrl({
+		baseUrl: input.baseUrl,
+		username: input.ownerScope,
+		kodyId: input.kodyId,
+	})
+	const why = review.reasons.length > 0 ? ` ${review.reasons.join(' ')}` : ''
+	return `Published, but this app's new access waits for an owner: Kody could not check statically what it calls.${why} Until an owner approves at ${approvalUrl}, the app's calls that need more access than it already has fail with an error.`
 }

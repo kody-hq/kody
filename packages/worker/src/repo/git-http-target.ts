@@ -1,4 +1,5 @@
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
+import type { RequestCredential } from '@kody-internal/shared/request-context.ts'
 import { viewerCanReadSavedPackage } from '#worker/app/package-viewer-access.ts'
 import {
 	checkOrgWide,
@@ -69,7 +70,7 @@ export function parseGitCredentialRepoPath(path: string): {
  * `package:write` (write-only tokens may push without clone). Returns null
  * when the caller cannot access for `needWrite`.
  *
- * Git auth is **user-wide across orgs** (ADR 0070 / `guide:auth_setup_git`):
+ * User-bound Git auth is **user-wide across orgs** (ADR 0070):
  * there is no `?org=` on the git URL and the login org must not gate access.
  * Authz binds to the **resource owner's** org via membership or a live grant
  * (`loadOrgBindingForOrg(viewer, resourceOwnerId)`), plus the token's scopes.
@@ -82,6 +83,11 @@ export async function resolveGitHttpTargetAccess(input: {
 	ownerHandle: string
 	repoName: string
 	scopes: ReadonlyArray<ApiTokenScope> | null
+	tokenOrgId?: string | null
+	profile?: Pick<
+		RequestCredential,
+		'profileId' | 'profileChain' | 'profileOrgId'
+	>
 	needWrite: boolean
 }): Promise<ResolvedGitHttpTarget | null> {
 	const hasReadScope = apiTokenScopesAllow(input.scopes, 'package:read')
@@ -124,10 +130,8 @@ export async function resolveGitHttpTargetAccess(input: {
 	}
 	if (packagePage?.kind === 'package' && packagePage.savedPackage) {
 		const access = await loadScopedPackageAccess({
-			env: input.env,
-			viewer: input.viewer,
+			...input,
 			ownerId: packagePage.userId,
-			scopes: input.scopes,
 		})
 		const resource = packageResource({
 			id: packagePage.savedPackage.id,
@@ -200,10 +204,8 @@ export async function resolveGitHttpTargetAccess(input: {
 	})
 	if (!userRepo) return null
 	const access = await loadScopedPackageAccess({
-		env: input.env,
-		viewer: input.viewer,
+		...input,
 		ownerId: identity.ownerId,
-		scopes: input.scopes,
 	})
 	// Plain repos require org-wide package:read/write (same as repoGetGitRemote).
 	// A single-package grant must not open every plain repo under the owner.
@@ -244,14 +246,16 @@ function apiTokenScopesAllow(
 	return apiTokenScopeIncludes(scopes, required)
 }
 
-async function loadScopedPackageAccess(input: {
-	env: Env
-	viewer: Pick<McpUserContext, 'userId' | 'username'>
-	/** Resource owner org id (`@owner` of the git URL), never the login org. */
-	ownerId: string
-	scopes: ReadonlyArray<ApiTokenScope> | null
-}): Promise<EffectivePermissions | null> {
-	// Bind to the resource owner's org — not token.org_id / MCP login org.
+async function loadScopedPackageAccess(
+	input: Pick<
+		Parameters<typeof resolveGitHttpTargetAccess>[0],
+		'env' | 'viewer' | 'scopes' | 'tokenOrgId' | 'profile'
+	> & {
+		/** Resource owner org id (`@owner` of the git URL), never the login org. */
+		ownerId: string
+	},
+): Promise<EffectivePermissions | null> {
+	if (input.tokenOrgId && input.tokenOrgId !== input.ownerId) return null
 	const binding = await loadOrgBindingForOrg(
 		input.env.APP_DB,
 		input.viewer.userId,
@@ -265,6 +269,7 @@ async function loadScopedPackageAccess(input: {
 			source: { kind: 'api-token', tokenId: 'git-http' },
 			orgBinding: binding,
 			scopes: input.scopes,
+			...input.profile,
 		}),
 	})
 }

@@ -144,8 +144,10 @@ Only a SHA-256 hash is stored; the value is returned once on mint or rotate.
   `expires_at` (debounced), never past `max_expires_at`.
 - **Minting:** the first token comes from the MCP `api` tool (`tokenCreate`,
   `x-kody-permission: none`). A token can mint only scopes it holds and never
-  outlive itself. Max 500 active per account; a full pool revokes the tokens
-  with least remaining life (never the caller).
+  outlive itself. Max 500 active per account in each pool (personal and
+  profile). A mint at the cap reclaims the least recently active tokens idle for
+  more than 24 hours (never the caller), audited as `token.api_token.reclaimed`;
+  if too few qualify, the mint is refused.
 - **CLI bootstrap (ADR 0056):** `cliCredentialBootstrap` (capability and
   `POST /v1/tokens/bootstrap`) returns one-shot `kody_bc_…` plus a `cli_command`
   with lifetime flags for older CLIs. `POST /v1/tokens/bootstrap/redeem` is
@@ -227,13 +229,19 @@ Order: bearer (401), then for `kody_at_` only `org:execute` via `authorize` (403
 - Inline `code` sits just under the 5 MiB JSON limit (publish's 10 MiB per file
   is Artifacts git). Larger modules and `kody dev` bundles pass `imports` alone
   and origin synthesizes the entry.
-- Builds never run in the API isolate: cached unsigned by import identity,
-  misses built in a throwaway `RepoSession` isolate
-  (`package-runtime/isolated-local-execute-package-graph.ts`) that returns the
-  gzipped graph. Isolate limits give `400 package_graph_resource_limit`; over 32
-  MiB of module text or 30 MiB gzipped gives `400 package_graph_too_large`
-  (size, limit, largest modules in `details`). A graph whose static relative
-  imports are not all present is `500 internal_error`.
+- For package imports, the API computes the cache key from the direct imports'
+  serving commits and artifact identities. A throwaway
+  [`RepoSession` isolate](../../../packages/worker/src/package-runtime/isolated-local-execute-package-graph.ts)
+  reads the cached unsigned graph or builds it, signs it for the caller, and
+  serializes the JSON response. The API forwards the response body as a stream.
+  Gzip is used for the unsigned graph cache, not the RPC response. On a cache
+  hit with a matching `knownRevision`, the response marks the graph unchanged
+  and returns only the refreshed primary runtime module.
+- Isolate limits give `400 package_graph_resource_limit`; over 32 MiB of module
+  text or 30 MiB for the gzipped unsigned graph gives
+  `400 package_graph_too_large` (size, limits, largest modules in `details`). A
+  graph whose static relative imports are not all present is
+  `500 internal_error`.
 
 **Runtime hops** (secrets and OAuth tokens never enter local workerd):
 

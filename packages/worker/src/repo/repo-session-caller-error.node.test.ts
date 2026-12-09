@@ -10,7 +10,6 @@ import {
 	isGitPushNotFastForwardError,
 	isGitPushNotFastForwardMessage,
 	isRawWorkspaceEisdirMessage,
-	isRepoRestorePathNotFoundMessage,
 	isRepoSearchEmptyPatternMessage,
 	isRepoSessionApplyPatchCallerMessage,
 	isRepoSessionDirectoryTargetCallerMessage,
@@ -254,21 +253,13 @@ test('toRepoSessionRebaseCallerError maps only conflict errors', () => {
 	).toBeNull()
 })
 
-test('empty-publish and restore-path matchers match their caller phrases only', () => {
+test('empty-publish matcher matches its caller phrase only', () => {
 	expect(
 		isRepoSessionEmptyPublishMessage(
 			buildRepoSessionEmptyPublishMessage('session-1'),
 		),
 	).toBe(true)
 	expect(isRepoSessionEmptyPublishMessage('Publish failed: no files.')).toBe(
-		false,
-	)
-	expect(
-		isRepoRestorePathNotFoundMessage(
-			'Path "src/index.ts" was not found at commit abc123.',
-		),
-	).toBe(true)
-	expect(isRepoRestorePathNotFoundMessage('Source "abc" was not found.')).toBe(
 		false,
 	)
 })

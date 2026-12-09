@@ -4,6 +4,7 @@ import {
 	CloudflareRestClient,
 	createCloudflareRestClient,
 } from '#mcp/cloudflare/cloudflare-rest-client.ts'
+import { isKodyOwnedBranchRef, isSessionBranchRef } from './artifacts-events.ts'
 import { createArtifactsGitHttp } from './artifacts-git-http.ts'
 import {
 	runArtifactsGitWithRetry,
@@ -273,6 +274,7 @@ async function getNativeRepoOrThrow(native: Artifacts, name: string) {
 	} catch (error) {
 		const code = artifactsBindingErrorCode(error)
 		if (code === 'NOT_FOUND') {
+			// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the id comes from a stored row, not from the caller
 			throw new Error(`Artifacts repo "${name}" was not found.`, {
 				cause: error,
 			})
@@ -923,6 +925,7 @@ export async function listArtifactServerRefs(input: {
 	remote: string
 	token: string
 	prefix?: string
+	peelTags?: boolean
 }) {
 	// Embed credentials in the URL so the first info/refs request is
 	// authenticated. onAuth only runs after 401; Artifacts can fail earlier.
@@ -942,6 +945,7 @@ export async function listArtifactServerRefs(input: {
 			http: createArtifactsGitHttp(),
 			url,
 			prefix: input.prefix,
+			...(input.peelTags && { peelTags: true }),
 			symrefs: true,
 			protocolVersion: 1,
 		}),
@@ -1212,8 +1216,41 @@ export async function resolveArtifactSourceBranchTip(
 	repoId: string,
 	branch: string,
 ): Promise<string | null> {
+	const fullRef = `refs/heads/${branch.replace(/^refs\/heads\//u, '')}`
+	const refs = await readArtifactSourceRefs(env, repoId, { prefix: fullRef })
+	return refs.find((ref) => ref.ref === fullRef)?.oid ?? null
+}
+
+export async function resolveArtifactSourceNamedRef(
+	env: Env,
+	repoId: string,
+	name: string,
+): Promise<string | null> {
+	const refs = await readArtifactSourceRefs(env, repoId, { peelTags: true })
+	const branch = name.startsWith('refs/') ? name : `refs/heads/${name}`
+	const tag = name.startsWith('refs/') ? name : `refs/tags/${name}`
+	const oid = (ref: string) => refs.find((entry) => entry.ref === ref)?.oid
+	const branchOid =
+		branch.startsWith('refs/heads/') &&
+		!isSessionBranchRef(branch) &&
+		!isKodyOwnedBranchRef(branch) &&
+		branch !== 'refs/heads/kody-source-repair'
+			? oid(branch)
+			: null
+	const tagRef =
+		tag.startsWith('refs/tags/') && !tag.endsWith('^{}')
+			? refs.find((entry) => entry.ref === tag)
+			: undefined
+	return branchOid ?? tagRef?.peeled ?? tagRef?.oid ?? null
+}
+
+async function readArtifactSourceRefs(
+	env: Env,
+	repoId: string,
+	options?: { prefix?: string; peelTags?: boolean },
+) {
 	const repo = await resolveExistingArtifactSourceRepo(env, repoId)
-	if (!repo) return null
+	if (!repo) return []
 	const [info, token] = await Promise.all([
 		withDeadline(
 			{ label: 'artifacts.info', timeoutMs: outboundTimeoutMs.artifacts },
@@ -1227,12 +1264,10 @@ export async function resolveArtifactSourceBranchTip(
 			() => repo.createToken('read', 300),
 		),
 	])
-	if (!info?.remote) return null
-	const fullRef = `refs/heads/${branch.replace(/^refs\/heads\//u, '')}`
-	const refs = await listArtifactServerRefs({
+	if (!info?.remote) return []
+	return listArtifactServerRefs({
 		remote: info.remote,
 		token: token.plaintext,
-		prefix: fullRef,
+		...options,
 	})
-	return refs.find((ref) => ref.ref === fullRef)?.oid ?? null
 }

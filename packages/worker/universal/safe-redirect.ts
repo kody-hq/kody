@@ -30,6 +30,20 @@ export function normalizeRedirectTo(value: string | null | undefined) {
 	return value
 }
 
+export function oauthAuthorizeRequiresFreshAuth(
+	redirectTo: string | null | undefined,
+): boolean {
+	const normalized = normalizeRedirectTo(redirectTo)
+	if (!normalized) return false
+	const { pathname, searchParams } = new URL(normalized, 'https://kody.invalid')
+	if (pathname !== '/oauth/authorize' && pathname !== '/oauth/authorize/')
+		return false
+	return (
+		searchParams.has('max_age') ||
+		(searchParams.get('prompt')?.split(/\s+/).includes('login') ?? false)
+	)
+}
+
 /**
  * After authentication, sanitize an authorize resume so the new session can
  * reach consent: drop `login` from OIDC `prompt`, and drop `id_token_hint`

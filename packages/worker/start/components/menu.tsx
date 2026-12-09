@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { Menu as BaseMenu } from '@base-ui/react/menu'
-import type { ComponentProps, ReactNode } from 'react'
+import { useId, type ComponentProps, type ReactNode } from 'react'
+import { HotkeysProvider } from '@tanstack/react-hotkeys'
 import { colors, transitions, spacing } from '#universal/styles/tokens.ts'
 import {
 	overlayItemCss,
@@ -18,9 +19,22 @@ export type MenuActions = BaseMenu.Root.Actions
  */
 export function Menu({
 	modal = false,
+	onOpenChange,
 	...props
 }: ComponentProps<typeof BaseMenu.Root>) {
-	return <BaseMenu.Root modal={modal} {...props} />
+	return (
+		<BaseMenu.Root
+			modal={modal}
+			{...props}
+			onOpenChange={(open, details) => {
+				// Escape belongs to the menu that closes, even when its focus
+				// is restored before an enclosing shortcut sees the event.
+				if (!open && details.reason === 'escape-key')
+					details.event.preventDefault()
+				onOpenChange?.(open, details)
+			}}
+		/>
+	)
 }
 
 /**
@@ -43,6 +57,7 @@ export type MenuContentProps = Omit<
 	/** Portal target; defaults to the document body. */
 	container?: ComponentProps<typeof BaseMenu.Portal>['container']
 	children: ReactNode
+	scopeHotkeys?: boolean
 }
 
 /** The floating panel: portal, positioning, and light dismiss. */
@@ -52,9 +67,11 @@ export function MenuContent({
 	sideOffset = 4,
 	anchor,
 	container,
+	scopeHotkeys = false,
 	children,
 	...props
 }: MenuContentProps) {
+	const scope = useId()
 	return (
 		<BaseMenu.Portal container={container}>
 			<BaseMenu.Positioner
@@ -64,7 +81,25 @@ export function MenuContent({
 				anchor={anchor}
 				css={overlayPositionerCss}
 			>
-				<BaseMenu.Popup css={menuPopupCss} {...props}>
+				<BaseMenu.Popup
+					css={menuPopupCss}
+					{...props}
+					render={
+						scopeHotkeys
+							? (elementProps, { open }) => (
+									<div {...elementProps}>
+										<HotkeysProvider
+											scope={'menu-' + scope}
+											exclusive
+											enabled={open}
+										>
+											{children}
+										</HotkeysProvider>
+									</div>
+								)
+							: props.render
+					}
+				>
 					{children}
 				</BaseMenu.Popup>
 			</BaseMenu.Positioner>
@@ -140,14 +175,20 @@ export function MenuGroup({
 	label,
 	children,
 	...props
-}: ComponentProps<typeof BaseMenu.Group> & { label: ReactNode }) {
+}: ComponentProps<typeof BaseMenu.Group> & { label?: ReactNode }) {
 	return (
 		<BaseMenu.Group {...props}>
-			<BaseMenu.GroupLabel css={groupLabelCss}>{label}</BaseMenu.GroupLabel>
+			{label != null && (
+				<BaseMenu.GroupLabel css={groupLabelCss}>{label}</BaseMenu.GroupLabel>
+			)}
 			{children}
 		</BaseMenu.Group>
 	)
 }
+
+export const MenuRadioGroup = BaseMenu.RadioGroup
+export const MenuRadioItem = BaseMenu.RadioItem
+export const MenuRadioItemIndicator = BaseMenu.RadioItemIndicator
 
 const menuPopupCss = {
 	...overlayPopupCss,

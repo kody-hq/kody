@@ -4,6 +4,7 @@ import type { JobManagerDebugState } from '@kody-internal/shared/jobs/manager-de
 import type {
 	JobsServiceContract,
 	JobsHostContract,
+	RunJobNowFollowInput,
 } from '@kody-internal/shared/jobs/rpc.ts'
 import type {
 	JobCountBySourceId,
@@ -339,6 +340,13 @@ export class JobsService
 					callerContext: input.callerContext ?? null,
 					repoCheckPolicyOverride: input.repoCheckPolicyOverride ?? null,
 				}),
+		)
+	}
+
+	async runJobNowFollow(input: RunJobNowFollowInput) {
+		return withDeadline(
+			{ label: 'job_manager.run_now_follow', timeoutMs: runNowTimeoutMs },
+			() => jobManagerStub(this.env, input.userId).runNowFollow(input),
 		)
 	}
 

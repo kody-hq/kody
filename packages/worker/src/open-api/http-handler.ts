@@ -40,6 +40,13 @@ import {
 	usageAttributionFieldsFromRequest,
 } from '#worker/usage/record-usage.ts'
 import { authenticateApiRequest } from './authenticate.ts'
+import {
+	emitHopDiagnostic,
+	hopDiagnosticHeader,
+	newHopDiagnosticId,
+	type HopDiagnosticBinding,
+} from '#worker/execution-contexts/hop-diagnostic.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { recordClientVersion } from '#worker/usage/client-version-telemetry.ts'
 import { getRequestIp } from '#worker/audit-log.ts'
 import {
@@ -65,11 +72,11 @@ import {
 	toApiError,
 } from './errors.ts'
 import {
-	authorizeSurface,
 	type SurfacePermission,
 	surfacePermissionList,
 } from '#worker/authorization/authorize.ts'
 import {
+	authorizeApiRoute,
 	capabilityProxyObservationEntityId,
 	invokeApiOperation,
 	isCapabilityProxyOperation,
@@ -264,6 +271,7 @@ async function handleOperation(input: {
 	waitUntil: (promise: Promise<unknown>) => void
 	loopbackExports?: Cloudflare.Exports
 	serverTiming: Array<ServerTimingEntry>
+	onHopDiagnostic: (binding: HopDiagnosticBinding) => void
 }) {
 	const match = matchApiRoute(input.request.method, input.url.pathname)
 	switch (match.kind) {
@@ -355,6 +363,7 @@ async function handleOperation(input: {
 		const redeemInput = parseNativeInput(bootstrapRedeemInputSchema, params)
 		const redeemed = await redeemCliCredentialBootstrap({
 			db: input.env.APP_DB,
+			auditDb: input.env.AUDIT_DB,
 			code: redeemInput.code,
 			env: input.env,
 			...(redeemInput.lifetime === undefined
@@ -465,8 +474,9 @@ async function handleOperation(input: {
 	// after params are accepted.
 	try {
 		await pushServerTiming(serverTiming, 'authorize', () =>
-			authorizeSurface(
+			authorizeApiRoute(
 				{ env: ctx.env, request: ctx.callerContext.request },
+				matchedOperation,
 				resolved.permission,
 			),
 		)
@@ -525,13 +535,22 @@ async function handleOperation(input: {
 				ctx,
 			}),
 		)
-	const respond = (result: unknown) =>
-		json(result, {
-			headers: {
-				...deprecatedForwardHeaders(matchedOperation),
-				'Server-Timing': formatServerTimingHeader(serverTiming),
-			},
-		})
+	const respond = (result: unknown) => {
+		const headers = {
+			...deprecatedForwardHeaders(matchedOperation),
+			'Server-Timing': formatServerTimingHeader(serverTiming),
+		}
+		if (
+			matchedOperation.operationId === 'localExecutePackageGraph' &&
+			result instanceof Response
+		) {
+			const response = new Response(result.body, result)
+			response.headers.set('Server-Timing', headers['Server-Timing'])
+			response.headers.set('Cache-Control', 'no-store')
+			return response
+		}
+		return json(result, { headers })
+	}
 	const writes =
 		operationNeedsAccountWriteLease(resolved) &&
 		!isReadOnlyCapabilityProxyCall(
@@ -682,6 +701,22 @@ export async function handleOpenApiRequest(input: {
 }): Promise<Response> {
 	const url = new URL(input.request.url)
 	const serverTiming: Array<ServerTimingEntry> = []
+	let hop: { binding: HopDiagnosticBinding; hopId: string } | undefined
+	const onHopDiagnostic = (binding: HopDiagnosticBinding) => {
+		hop = { binding, hopId: newHopDiagnosticId(binding.owner.runId) }
+	}
+	const finishHop = (response: Response) => {
+		if (!hop) return response
+		const { binding, hopId } = hop
+		const correlated = new Response(response.body, response)
+		correlated.headers.set(hopDiagnosticHeader, hopId)
+		input.waitUntil(
+			emitHopDiagnostic(input.env, binding, hopId, response.status).catch(
+				(error: unknown) => reportHandledError('emit-hop-diagnostic', error),
+			),
+		)
+		return correlated
+	}
 	try {
 		if (url.pathname === openApiDocumentPath) {
 			if (input.request.method !== 'GET' && input.request.method !== 'HEAD') {
@@ -727,7 +762,13 @@ export async function handleOpenApiRequest(input: {
 		if (isLocalExecutePackageWasmRoute(url.pathname)) {
 			return await handleLocalExecutePackageWasmRoute({ ...input, url })
 		}
-		return await handleOperation({ ...input, url, serverTiming })
+		const response = await handleOperation({
+			...input,
+			url,
+			serverTiming,
+			onHopDiagnostic,
+		})
+		return finishHop(response)
 	} catch (error) {
 		const apiError = toApiError(error)
 		reportApiServerError({
@@ -752,6 +793,6 @@ export async function handleOpenApiRequest(input: {
 					: 'Server-Timing'
 			apiError.headers[header] = formatServerTimingHeader(serverTiming)
 		}
-		return apiErrorResponse(apiError)
+		return finishHop(apiErrorResponse(apiError))
 	}
 }

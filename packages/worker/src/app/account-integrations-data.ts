@@ -2,6 +2,9 @@ import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import {
 	AuthorizationError,
 	authorizeOrgWide,
+	listScopeIncludes,
+	loadResourceListScope,
+	type ResourceListScope,
 } from '#worker/authorization/authorize.ts'
 import type {
 	AccountIntegrationListItem,
@@ -38,8 +41,12 @@ import {
 	attachCatalogLogoPath,
 	listPlatformProviderMarks,
 } from '#worker/integrations/provider-marks.ts'
-import type { JoinedIntegration } from '#worker/integrations/types.ts'
-import { getOauthAppClientSecretCiphertext } from '#worker/integrations/repo.ts'
+import type {
+	JoinedIntegration,
+	UserOauthApp,
+	UserOauthAppWithConnectionCount,
+} from '#worker/integrations/types.ts'
+import { getOauthAppBySlug } from '#worker/integrations/repo.ts'
 import {
 	listSavedPackagesByIds,
 	listSavedPackagesByUserId,
@@ -181,12 +188,10 @@ export function toAppOnlyIntegrationRecord(
 	requestedName: string,
 ): AccountIntegrationRecord {
 	const providerKey =
-		canonicalIntegrationName(requestedName) ||
-		canonicalIntegrationName(prefill.slug) ||
-		prefill.slug
+		canonicalIntegrationName(requestedName) || prefill.slug || prefill.provider
 	return {
 		name: providerKey,
-		appSlug: prefill.slug,
+		appSlug: prefill.slug ?? '',
 		provider: prefill.provider,
 		appLabel: prefill.label,
 		accountLabel: null,
@@ -219,11 +224,13 @@ export function toAppOnlyIntegrationRecord(
 					extraAuthorizeParams: prefill.extraAuthorizeParams ?? {},
 				}
 			: null,
-		...buildUserOauthAppLogoPaths({
-			slug: prefill.slug,
-			logoKey: prefill.logoKey,
-			logoSource: prefill.logoSource,
-		}),
+		...(prefill.slug
+			? buildUserOauthAppLogoPaths({
+					slug: prefill.slug,
+					logoKey: prefill.logoKey,
+					logoSource: prefill.logoSource,
+				})
+			: {}),
 		createdAt: prefill.createdAt,
 		updatedAt: prefill.updatedAt,
 	}
@@ -237,7 +244,7 @@ function connectionRef(entry: JoinedIntegration) {
 }
 
 function buildUserOauthAppRecords(
-	apps: Awaited<ReturnType<typeof listOauthApps>>,
+	apps: ReadonlyArray<UserOauthApp | UserOauthAppWithConnectionCount>,
 	joined: Awaited<ReturnType<typeof listJoinedIntegrations>>,
 ): Array<AccountOauthAppRecord> {
 	const connectionsByAppSlug = new Map<
@@ -302,7 +309,7 @@ function buildPlatformOauthAppRecords(
 }
 
 function buildOauthAppRecords(
-	apps: Awaited<ReturnType<typeof listOauthApps>>,
+	apps: ReadonlyArray<UserOauthApp | UserOauthAppWithConnectionCount>,
 	joined: Awaited<ReturnType<typeof listJoinedIntegrations>>,
 ): Array<AccountOauthAppRecord> {
 	return [
@@ -315,6 +322,51 @@ function buildOauthAppRecords(
 	})
 }
 
+/** Connections and MCP servers the caller may see: the `integrationList` scope. */
+function loadIntegrationReadScope(env: Env, user: AuthenticatedUser) {
+	return loadResourceListScope(
+		{ env, request: user.request },
+		'integration:read',
+		'credential',
+	)
+}
+
+/** Packages the caller may read, for usage pickers and approval labels. */
+function loadPackageReadScope(env: Env, user: AuthenticatedUser) {
+	return loadResourceListScope(
+		{ env, request: user.request },
+		'package:read',
+		'package',
+	)
+}
+
+function filterReadableConnections<T extends JoinedIntegration>(
+	joined: ReadonlyArray<T>,
+	scope: ResourceListScope,
+): Array<T> {
+	return joined.filter((entry) =>
+		listScopeIncludes(scope, entry.connection.credentialId),
+	)
+}
+
+async function canReadConnection(
+	env: Env,
+	user: AuthenticatedUser,
+	joined: JoinedIntegration,
+) {
+	const scope = await loadIntegrationReadScope(env, user)
+	return listScopeIncludes(scope, joined.connection.credentialId)
+}
+
+async function canReadIntegrationsOrgWide(env: Env, user: AuthenticatedUser) {
+	return authorizeOrgWide({ env, request: user.request }, 'integration:read')
+		.then(() => true)
+		.catch((error: unknown) => {
+			if (error instanceof AuthorizationError) return false
+			throw error
+		})
+}
+
 export async function loadIntegrationPackageOptions(
 	env: Env,
 	user: AuthenticatedUser,
@@ -324,13 +376,18 @@ export async function loadIntegrationPackageOptions(
 		request: user.request,
 		user: user.mcpUser,
 	})
-	const packages = packageId
-		? await listSavedPackagesByIds(env.APP_DB, {
-				userId,
-				packageIds: [packageId],
-			})
-		: await listSavedPackagesByUserId(env.APP_DB, { userId })
-	return packages.map(({ id, kodyId }) => ({ id, kodyId }))
+	const [packages, scope] = await Promise.all([
+		packageId
+			? listSavedPackagesByIds(env.APP_DB, {
+					userId,
+					packageIds: [packageId],
+				})
+			: listSavedPackagesByUserId(env.APP_DB, { userId }),
+		loadPackageReadScope(env, user),
+	])
+	return packages
+		.filter(({ id }) => listScopeIncludes(scope, id))
+		.map(({ id, kodyId }) => ({ id, kodyId }))
 }
 
 export async function loadAccountIntegrationsData(
@@ -364,32 +421,50 @@ export async function loadAccountIntegrationsData(
 		request: user.request,
 		user: user.mcpUser,
 	})
+	// The built-in catalog sees every connection: a name an unreadable
+	// connection holds cannot be connected again, so it is not offered.
 	const reads = {
 		joined: listJoinedIntegrations({ env, userId }),
 		marks: listPlatformProviderMarks({ db: env.APP_DB }),
 	}
 	const approvalName = options?.approvalName?.trim() ?? ''
 	const approvalPackageId = options?.approvalPackageId?.trim() ?? ''
-	const [joined, apps, savedPackages, marks, platformCatalog, canWriteShared] =
-		await Promise.all([
-			reads.joined,
-			listOauthApps({ env, userId }),
-			options?.includeSavedPackages !== false
-				? loadIntegrationPackageOptions(env, user)
-				: approvalName && approvalPackageId
-					? loadIntegrationPackageOptions(env, user, approvalPackageId)
-					: [],
-			reads.marks,
-			options?.includePlatformCatalog === false
-				? []
-				: loadPlatformIntegrationCatalog({ env, userId, reads }),
-			authorizeOrgWide({ env, request: user.request }, 'integration:write')
-				.then(() => true)
-				.catch((error: unknown) => {
-					if (error instanceof AuthorizationError) return false
-					throw error
-				}),
-		])
+	const [
+		joined,
+		allApps,
+		savedPackages,
+		marks,
+		platformCatalog,
+		canWriteShared,
+		canReadAllApps,
+	] = await Promise.all([
+		Promise.all([reads.joined, loadIntegrationReadScope(env, user)]).then(
+			([all, scope]) => filterReadableConnections(all, scope),
+		),
+		listOauthApps({ env, userId }),
+		options?.includeSavedPackages !== false
+			? loadIntegrationPackageOptions(env, user)
+			: approvalName && approvalPackageId
+				? loadIntegrationPackageOptions(env, user, approvalPackageId)
+				: [],
+		reads.marks,
+		options?.includePlatformCatalog === false
+			? []
+			: loadPlatformIntegrationCatalog({ env, userId, reads }),
+		authorizeOrgWide({ env, request: user.request }, 'integration:write')
+			.then(() => true)
+			.catch((error: unknown) => {
+				if (error instanceof AuthorizationError) return false
+				throw error
+			}),
+		canReadIntegrationsOrgWide(env, user),
+	])
+	// Members connect their own account through org apps, so every app stays
+	// listed; without org-wide read, its connections and count are only the
+	// connections the caller can read.
+	const apps = canReadAllApps
+		? allApps
+		: allApps.map(({ connectionCount: _count, ...app }) => app)
 	const integrations = joined
 		.map((entry) =>
 			attachCatalogLogoPath(toAccountIntegrationRecord(entry), marks),
@@ -404,7 +479,7 @@ export async function loadAccountIntegrationsData(
 		db: env.APP_DB,
 		env,
 		userId,
-		apps,
+		apps: allApps,
 		waitUntil: options?.waitUntil,
 	})
 
@@ -460,11 +535,12 @@ export async function loadAccountOauthAppBySlug(
 	})
 	const app = await getOauthApp({ env, userId, slug })
 	if (!app) return null
-	const [joined, marks] = await Promise.all([
+	const [joined, scope, marks] = await Promise.all([
 		listJoinedIntegrations({ env, userId }),
+		loadIntegrationReadScope(env, user),
 		listPlatformProviderMarks({ db: env.APP_DB }),
 	])
-	const connections = joined
+	const connections = filterReadableConnections(joined, scope)
 		.filter((entry) => entry.lane === 'user' && entry.app.slug === app.slug)
 		.map(({ connection }) => ({
 			name: connection.name,
@@ -522,6 +598,9 @@ async function resolveAccountIntegrationByName(
 		name,
 	})
 	if (joined) {
+		// A connection the caller cannot read stays hidden; it also must not
+		// fall through to a "new connection" prefill under its name.
+		if (!(await canReadConnection(env, user, joined))) return null
 		const record = toAccountIntegrationRecord(joined)
 		if (
 			joined.lane === 'platform' &&
@@ -549,10 +628,17 @@ async function resolveAccountIntegrationByName(
 		if (app) {
 			return toAppOnlyIntegrationRecord(oauthAppToSetupPrefill(app), name)
 		}
-		const siblings = await listJoinedIntegrations({
-			env,
-			userId: ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
-		})
+		const [allSiblings, scope] = await Promise.all([
+			listJoinedIntegrations({
+				env,
+				userId: ownerIdFromCaller({
+					request: user.request,
+					user: user.mcpUser,
+				}),
+			}),
+			loadIntegrationReadScope(env, user),
+		])
+		const siblings = filterReadableConnections(allSiblings, scope)
 		const platformSibling = siblings.find(
 			(entry): entry is Extract<JoinedIntegration, { lane: 'platform' }> =>
 				entry.lane === 'platform' && entry.app.slug === options.appSlug,
@@ -605,7 +691,7 @@ export async function loadExistingConnectionSummary(
 		userId: ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
 		name,
 	})
-	if (!joined) return null
+	if (!joined || !(await canReadConnection(env, user, joined))) return null
 	const connected = Boolean(joined.connection.connectedAt)
 	if (joined.lane === 'platform') {
 		return {
@@ -632,7 +718,7 @@ export async function loadExistingConnectionSummary(
 }
 
 /**
- * True when the user-lane app already stores a client-secret ciphertext
+ * True when the user-lane app already stores a client secret
  * the connect page can reuse.
  */
 export async function hasStoredConnectClientSecret(
@@ -644,10 +730,10 @@ export async function hasStoredConnectClientSecret(
 	void name
 	if (record?.hasClientSecret) return true
 	if (!record?.appSlug || record.platform) return false
-	const storedCiphertext = await getOauthAppClientSecretCiphertext({
+	const app = await getOauthAppBySlug({
 		db: env.APP_DB,
 		userId: ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
 		slug: record.appSlug,
 	})
-	return Boolean(storedCiphertext)
+	return app?.hasClientSecret ?? false
 }

@@ -21,7 +21,9 @@ import {
 	readParsedAuthSession,
 	type ParsedAuthSession,
 } from '#app/auth-session.ts'
+import { prepareRevokedAuthSessionLookup } from '#app/auth-session-revocation.ts'
 import { createDb, usersTable } from '#worker/db.ts'
+import { readsD1Replica, runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import {
 	parseUserRolesAndPermissionRows,
 	type PermissionRow,
@@ -104,18 +106,43 @@ function d1ResultRows<T>(result: D1Result<T> | undefined): Array<T> {
 async function loadUserAndRoles(
 	env: Env,
 	stableUserId: string,
+	sessionId: string,
 ): Promise<{
 	userRecord: AuthUserRow | null
 	roles: Array<RoleName>
 	permissions: Array<PermissionString>
+	sessionRevoked: boolean
 }> {
+	const revocationLookup = prepareRevokedAuthSessionLookup(env.APP_DB, {
+		personId: stableUserId,
+		sessionId,
+	})
+	// A sign-out writes the primary; a lagging replica would still accept a
+	// copied cookie, so on replica reads the revocation check reads the primary.
+	// It is awaited outside the batch's fallback: a failed read fails closed
+	// instead of discarding the user and role rows.
+	const primaryRevocation = readsD1Replica()
+		? runOnD1Primary(() => revocationLookup.first())
+		: null
+	// Awaited below; this only stops an early rejection from going unhandled.
+	primaryRevocation?.catch(() => {})
+	let loaded: {
+		userRecord: AuthUserRow | null
+		roles: Array<RoleName>
+		permissions: Array<PermissionString>
+		revokedOnReplica: boolean
+	}
 	try {
-		const [userResult, rolesResult] = await env.APP_DB.batch([
+		const [userResult, rolesResult, revokedResult] = await env.APP_DB.batch([
 			env.APP_DB.prepare(authUserLookupSql).bind(stableUserId),
 			env.APP_DB.prepare(authRolesLookupSql).bind(stableUserId),
+			...(primaryRevocation ? [] : [revocationLookup]),
 		])
 		const userRecord =
 			d1ResultRows<AuthUserRow>(userResult as D1Result<AuthUserRow>)[0] ?? null
+		const revokedOnReplica = primaryRevocation
+			? false
+			: d1ResultRows(revokedResult).length > 0
 		let roles: Array<RoleName> = []
 		let permissions: Array<PermissionString> = []
 		try {
@@ -125,7 +152,7 @@ async function loadUserAndRoles(
 		} catch (error) {
 			console.error('Failed to load roles for authenticated user:', error)
 		}
-		return { userRecord, roles, permissions }
+		loaded = { userRecord, roles, permissions, revokedOnReplica }
 	} catch (error) {
 		console.error('Failed to load roles for authenticated user:', error)
 		const db = createDb(env.APP_DB)
@@ -135,14 +162,28 @@ async function loadUserAndRoles(
 		// findOne is unfiltered; refuse soft-deleted people the same way the
 		// primary live SQL path does when the batch lookup fails.
 		if (userRecord?.deleted_at) {
-			return { userRecord: null, roles: [], permissions: [] }
+			return {
+				userRecord: null,
+				roles: [],
+				permissions: [],
+				sessionRevoked: false,
+			}
 		}
+		// Fail closed: if the revocation read throws, the request errors.
+		const revoked = await (primaryRevocation ??
+			runOnD1Primary(() => revocationLookup.first()))
 		return {
 			userRecord,
 			roles: [],
 			permissions: [],
+			sessionRevoked: revoked != null,
 		}
 	}
+	const { revokedOnReplica, ...rest } = loaded
+	const sessionRevoked = primaryRevocation
+		? (await primaryRevocation) != null
+		: revokedOnReplica
+	return { ...rest, sessionRevoked }
 }
 
 async function resolveRequestAuth(
@@ -157,9 +198,10 @@ async function resolveRequestAuth(
 			user: null,
 		}
 	}
-	const { session, issuedAt, setCookie } = parsedSession
+	const { session, issuedAt, sessionId, setCookie } = parsedSession
 
 	if (
+		!sessionId ||
 		isAuthSessionExpired({
 			issuedAt,
 			rememberMe: session.rememberMe,
@@ -172,12 +214,10 @@ async function resolveRequestAuth(
 		}
 	}
 
-	const { userRecord, roles, permissions } = await loadUserAndRoles(
-		env,
-		session.stableUserId,
-	)
+	const { userRecord, roles, permissions, sessionRevoked } =
+		await loadUserAndRoles(env, session.stableUserId, sessionId)
 
-	if (!userRecord || userRecord.deleted_at) {
+	if (!userRecord || userRecord.deleted_at || sessionRevoked) {
 		return {
 			sessionUserId: session.stableUserId,
 			setCookie: await destroyAuthCookie(isSecureRequest(request)),
@@ -310,7 +350,7 @@ export function loadResolvedRequestAuth(
 
 /**
  * The parsed `kody_session` only when `resolveRequestAuth` accepts it (not
- * expired, live users row, not revoked by a password change). Use this, not
+ * expired, live users row, not signed out, not revoked by a password change). Use this, not
  * `readParsedAuthSession`, wherever the cookie's identity authorizes an action.
  * A rejected cookie returns `parsed: null` and a `setCookie` that clears it.
  */

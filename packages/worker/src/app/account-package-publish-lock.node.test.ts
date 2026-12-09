@@ -18,11 +18,13 @@ const mockModule = vi.hoisted(() => ({
 		hasApp: boolean
 		hidden: boolean
 		isPrivate: boolean
+		isInternetVisible: boolean
 		lockedAt: string | null
 		createdAt: string
 		updatedAt: string
 	},
 	setSavedPackageLockedAt: vi.fn(),
+	guestWebsiteWriteError: vi.fn(),
 	runProtectedMainMigrationForPackage: vi.fn(),
 	reloadAccountPackagesAfterWrite: vi.fn(),
 	getEntitySourceById: vi.fn(),
@@ -37,6 +39,10 @@ const mockModule = vi.hoisted(() => ({
 	readArtifactTreeAtCommit: vi.fn(
 		async (_input: { commit: string }): Promise<Record<string, string>> => ({}),
 	),
+}))
+
+vi.mock('#worker/guest/guest-policy.ts', () => ({
+	guestWebsiteWriteError: mockModule.guestWebsiteWriteError,
 }))
 
 vi.mock('#app/account-package-write-access.ts', () => ({
@@ -167,7 +173,12 @@ function sourceRow(publishedCommit: string) {
 	}
 }
 
-function act(input: { action: string; packageId: string; commit?: string }) {
+function act(input: {
+	action: string
+	packageId: string
+	commit?: string
+	target?: 'head' | 'pinned'
+}) {
 	const context = {
 		env,
 		request: new Request('https://example.com/_serverFn/package', {
@@ -181,6 +192,7 @@ function act(input: { action: string; packageId: string; commit?: string }) {
 	return approveAccountPackagePublish({
 		...context,
 		commit: input.commit ?? '',
+		target: input.target,
 	})
 }
 
@@ -202,6 +214,42 @@ async function loadApproveOk(commit?: string) {
 	if (!loaded.ok) throw new Error('expected loader success')
 	return loaded
 }
+
+test('guest publish approval allows private promotion but blocks public exposure', async () => {
+	const input = {
+		action: 'approve-publish',
+		packageId: 'pkg-1',
+		commit: fullCommit,
+	}
+	mockModule.guestWebsiteWriteError.mockClear()
+	mockModule.publishFromExternalRef.mockClear().mockResolvedValueOnce({
+		status: 'already_published',
+		published_commit: fullCommit,
+	})
+	mockModule.getEntitySourceById.mockResolvedValueOnce(sourceRow(fullCommit))
+	mockModule.writablePackage = { ...unlockedPackage, isPrivate: true }
+	expect((await act(input)).status).toBe(200)
+	expect(mockModule.guestWebsiteWriteError).not.toHaveBeenCalled()
+	expect(mockModule.publishFromExternalRef).toHaveBeenCalledTimes(1)
+
+	for (const exposure of [
+		{ isPrivate: false, isInternetVisible: false },
+		{ isPrivate: true, isInternetVisible: true },
+	]) {
+		mockModule.writablePackage = { ...unlockedPackage, ...exposure }
+		mockModule.guestWebsiteWriteError.mockResolvedValueOnce(
+			new Error('Claim account'),
+		)
+		expect((await act(input)).status).toBe(403)
+		expect(mockModule.guestWebsiteWriteError).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				capability: { name: 'packagePublishExternalPush' },
+			}),
+		)
+	}
+	expect(mockModule.publishFromExternalRef).toHaveBeenCalledTimes(1)
+	mockModule.publishFromExternalRef.mockClear()
+})
 
 test('website lock migrates protected main and locked packages use merge requests', async () => {
 	mockModule.reloadAccountPackagesAfterWrite.mockRejectedValue(
@@ -411,6 +459,24 @@ test('approve-publish mutation rejects a short commit SHA', async () => {
 	expect(response?.status).toBe(400)
 	expect(response?.data).toMatchObject({ ok: false })
 	expect(response?.data.error).toContain('full commit SHA')
+	expect(mockModule.publishFromExternalRef).not.toHaveBeenCalled()
+})
+
+test('approve-publish rejects stale HEAD review before dispatching the publish', async () => {
+	mockModule.writablePackage = unlockedPackage
+	mockModule.getEntitySourceById.mockResolvedValue(sourceRow(fullCommit))
+	mockModule.resolveArtifactSourceHead.mockResolvedValue({
+		commit: 'b'.repeat(40),
+	})
+	mockModule.publishFromExternalRef.mockClear()
+	const response = await act({
+		action: 'approve-publish',
+		packageId: 'pkg-1',
+		commit: fullCommit,
+		target: 'head',
+	})
+	expect(response?.status).toBe(409)
+	expect(response?.data.error).toContain('HEAD changed')
 	expect(mockModule.publishFromExternalRef).not.toHaveBeenCalled()
 })
 

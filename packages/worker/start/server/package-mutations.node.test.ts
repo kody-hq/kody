@@ -110,7 +110,7 @@ test('named package operations keep the original request and domain error status
 test('native operation validators reject missing identity and strip action dispatch fields', async () => {
 	expect(() =>
 		operations.approvePackagePublish({
-			data: { packageId: '', commit: 'abc' },
+			data: { packageId: '', commit: 'abc', target: 'head' },
 		}),
 	).toThrow()
 	const data = {

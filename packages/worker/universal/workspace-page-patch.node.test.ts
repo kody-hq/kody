@@ -68,7 +68,7 @@ test('block errors list valid block kinds, or the fields of the given kind', () 
 	])
 	expect(kind).toContain('Set "kind" to a valid block kind.')
 	expect(kind).toContain('table {id, kind, rows}')
-	expect(kind).toContain('collapse {id, kind, title, text}')
+	expect(kind).toContain('collapse {id, kind, title, text, marks?}')
 	expect(kind).toContain('at operations[0].block.kind')
 	expect(
 		patchErrors([
@@ -78,7 +78,7 @@ test('block errors list valid block kinds, or the fields of the given kind', () 
 			},
 		]),
 	).toContain(
-		'Use "text" instead of "content". Fields for the "collapse" block: id, kind, title, text.',
+		'Use "text" instead of "content". Fields for the "collapse" block: id, kind, title, text, marks?.',
 	)
 	expect(
 		patchErrors([
@@ -105,7 +105,7 @@ test('the shape summary and examples come from the patch schema', () => {
 		'Operations: insert {kind, after_id, block};',
 	)
 	expect(pagePatchShapeSummary).toContain(
-		'paragraph|heading|bullet|numbered|task|quote|callout|code|mermaid {id, kind, text, checked?}',
+		'paragraph|heading|bullet|ordered|numbered|task|quote|callout|code|mermaid {id, kind, text, marks?, checked?, listDepth?}',
 	)
 	const operations = z.toJSONSchema(pagePatchSchema).properties?.operations
 	const examples = (operations as { examples?: Array<Array<{ kind: string }>> })

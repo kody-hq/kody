@@ -336,6 +336,38 @@ test('stages an immutable ref without writing the published branch', async () =>
 	expect(onPrePush({ remoteRef: { oid: 'different-release' } })).toBe(false)
 })
 
+test('binds verified credential needs to the staged commit even without a tree change', async () => {
+	mocks.git.statusMatrix.mockResolvedValueOnce([])
+	mocks.git.readCommit.mockResolvedValueOnce({
+		commit: { committer: { timestamp: 1234 } },
+	})
+	mocks.git.commit.mockResolvedValueOnce(transferCommit)
+	mocks.listArtifactServerRefs
+		.mockResolvedValueOnce([
+			{ ref: 'refs/heads/main', oid: 'commit-published' },
+		])
+		.mockResolvedValueOnce([{ ref: stagedRef, oid: transferCommit }])
+	const credentialNeedsDigest = 'b'.repeat(64)
+	await expect(
+		stagePackageTransferCommit({
+			env,
+			repoId: 'repo-1',
+			publishedCommit: 'commit-published',
+			contentHash,
+			credentialNeedsDigest,
+			files: {},
+			editPaths: [],
+		}),
+	).resolves.toMatchObject({ commit: transferCommit })
+	expect(mocks.git.commit).toHaveBeenCalledExactlyOnceWith(
+		expect.objectContaining({
+			message: `Rename package for organization transfer\n\nKody-Credential-Needs: ${credentialNeedsDigest}`,
+			author: expect.objectContaining({ timestamp: 1234 }),
+			committer: expect.objectContaining({ timestamp: 1234 }),
+		}),
+	)
+})
+
 test('reconciles the staged ref to main once and accepts an idempotent replay', async () => {
 	mocks.listArtifactServerRefs
 		.mockResolvedValueOnce([

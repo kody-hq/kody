@@ -1,33 +1,19 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 /**
- * `POST /v1/local-execute/package-graph` without risking the API isolate.
+ * Serve imported package graphs outside the API isolate.
  *
- * A graph build loads every imported package's published artifacts (or its
- * source) and rewrites them, which takes hundreds of MB for a large private
- * package. Built inside `KodyApi`, one such build reset the shared isolate and
- * every other in-flight request with it (execution-context `execute` 503s,
- * 2026-11-13). Now:
- *
- * 1. The API isolate resolves each direct import to its package id and
- *    serving commit (D1 reads, permission-checked) and hashes them with the
- *    org, base URL, and worker version into a content-addressed cache key.
- * 2. A cached unsigned graph is signed for the caller and returned. A new
- *    commit on any imported package changes the key, so it misses.
- * 3. On a miss the build runs in a throwaway `REPO_SESSION` Durable Object.
- *    A build that exceeds the isolate's memory or CPU limits fails only its
- *    own request, with an error that names the packages.
- * 4. The isolate answers with the graph gzipped, the bytes the cache
- *    stores. Durable Object RPC caps one value at 32 MiB, so the isolate
- *    refuses a graph whose gzipped bytes would not fit.
- * 5. The API isolate stores the gzipped graph under the key. KV caches a
- *    missing key where it was read, so a write from the Durable Object's
- *    location stayed invisible to the next reads here for up to a minute.
+ * 1. The API resolves direct imports and keys the graph on their serving
+ *    commits and artifact rows, plus the org, base URL, and worker version.
+ * 2. A throwaway `REPO_SESSION` Durable Object reads or builds the unsigned
+ *    graph, checks the served-size limit, signs it, and serializes the response.
+ * 3. The API forwards the JSON response body from RPC as a stream.
  */
 import {
 	automationInternalSpecifierMarker,
 	type AutomationInternalHandler,
 } from '#worker/execution-contexts/automation-settings.ts'
 import { resolvePackageAppRunLocations } from '#worker/package-app-public-url.ts'
+import { getPackageAppBaseUrl } from '#worker/app-base-url.ts'
 import { loadPackageWasmDeniedSha256s } from './package-wasm-denylist.ts'
 import { errorCauseChainIncludes } from '@kody-internal/shared/error-message.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -42,6 +28,12 @@ import { loadPackageSourceRowForUser } from '#worker/package-registry/source.ts'
 import { listPublishedBundleArtifactsBySourceId } from '#worker/repo/published-bundle-artifacts-repo.ts'
 import { servingCommitForSource } from '#worker/repo/serving-commit.ts'
 import { isDurableObjectIsolateResourceLimitResetMessage } from '#worker/sentry-options.ts'
+import { isSandboxMemoryLimitError } from '#worker/mcp/sandbox-cpu-limit.ts'
+import {
+	assertNativeOutputMatchesSchema,
+	shouldCheckNativeOutput,
+} from '#worker/open-api/native-output-check.ts'
+import { localExecutePackageGraphOutputSchema } from './local-execute-package-graph-output.ts'
 import {
 	buildUnsignedLocalExecutePackageGraph,
 	collectLocalExecutePackageGraphImports,
@@ -61,21 +53,32 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 
-/** Bump when the unsigned graph shape changes. */
-const cacheKeyVersion = 'v4'
+/** Bump when the unsigned graph or its cache envelope changes. */
+const cacheKeyVersion = 'v5'
 const cacheKeyPrefix = `local-execute-package-graph:${cacheKeyVersion}:`
 const cacheTtlSeconds = 7 * 24 * 60 * 60
-/** KV values cap at 25 MiB; leave headroom for the JSON envelope. */
+/** KV values cap at 25 MiB; leave headroom for the size metadata. */
 const maxCachedGraphBytes = 20 * 1024 * 1024
 /**
- * Most module text one graph serves. The API isolate decodes, signs, and
- * serializes the whole graph, so it briefly holds about three copies in the
- * 128 MB isolate every other API request shares.
+ * Most module text one graph serves. A graph can take several times its
+ * UTF-8 byte size to decode and serialize, so keep those copies out of the
+ * shared API isolate rather than reducing the supported graph size.
  */
 export const maxServedGraphBytes = 32 * 1024 * 1024
 /** Headroom below the 32 MiB Durable Object RPC value cap. */
 const maxGzippedGraphBytes = 30 * 1024 * 1024
 const largestModulesListed = 5
+const maxCacheHeaderBytes = 64 * 1024
+const cacheHeaderLengthBytes = 4
+const graphSizeSchema = z.object({
+	byteSize: z.number().int().nonnegative(),
+	largestModules: z
+		.array(
+			z.object({ name: z.string(), byteSize: z.number().int().nonnegative() }),
+		)
+		.max(largestModulesListed),
+})
+type PackageGraphSize = z.infer<typeof graphSizeSchema>
 
 const unsignedGraphSchema = z.object({
 	modules: z.array(
@@ -113,8 +116,7 @@ export type IsolatedLocalExecutePackageGraphRequest = {
 	internalAutomationHandler?: AutomationInternalHandler | null
 }
 
-export type IsolatedLocalExecutePackageGraphOutcome =
-	| { ok: true; gzippedGraph: ArrayBuffer }
+type IsolatedPackageGraphFailure =
 	| {
 			ok: false
 			kind: 'graph'
@@ -128,17 +130,44 @@ export type IsolatedLocalExecutePackageGraphOutcome =
 			error: ConstructorParameters<typeof AuthorizationError>[0]
 	  }
 
-type IsolatedLocalExecutePackageGraphStub = {
-	buildIsolatedLocalExecutePackageGraph(
-		input: IsolatedLocalExecutePackageGraphRequest,
-	): Promise<IsolatedLocalExecutePackageGraphOutcome>
+export type IsolatedLocalExecutePackageGraphOutcome =
+	| { ok: true; gzippedGraph: ArrayBuffer }
+	| IsolatedPackageGraphFailure
+
+type PackageGraphCache = {
+	key: string
+	revision: string
+	packageIds: Array<string>
 }
 
+export type IsolatedLocalExecutePackageGraphServeRequest =
+	IsolatedLocalExecutePackageGraphRequest & {
+		actorUserId: string | null
+		imports: Array<string>
+		cache: PackageGraphCache | null
+		knownRevision?: string
+		validateOutput: boolean
+		packageAppBaseUrl: string | null
+	}
+
+type ServedPackageGraph = Pick<
+	LocalExecutePackageGraph,
+	'entryPackageIds' | 'firstBundleMissingDependencyIds'
+> & {
+	response: Response
+	packageIds: Array<string>
+	firstWasmModuleName?: string
+}
+
+export type IsolatedLocalExecutePackageGraphServeOutcome =
+	| { ok: true; served: ServedPackageGraph }
+	| IsolatedPackageGraphFailure
+
 /**
- * Serve a signed package graph for `code`: from the cache when every direct
- * import's serving commit matches a stored build, else from a build in a
- * throwaway isolate. Call inside the request's permission scope
- * (`runWithRequestPermissions`) so direct imports are access-checked here.
+ * Serve a signed package graph for `code`. A throwaway isolate handles both
+ * cache hits and builds for code with package imports. Call inside the
+ * request's permission scope (`runWithRequestPermissions`) so direct imports
+ * are access-checked here.
  */
 export async function serveLocalExecutePackageGraph(input: {
 	env: Env
@@ -150,16 +179,19 @@ export async function serveLocalExecutePackageGraph(input: {
 	internalAutomationHandler?: AutomationInternalHandler | null
 	/** Revision the client already holds; see {@link LocalExecutePackageGraphResponse}. */
 	knownRevision?: string
-}): Promise<LocalExecutePackageGraphResponse> {
+}): Promise<ServedPackageGraph> {
 	const { env } = input
 	const subject = { org: input.userId, actor: input.actorUserId }
 	const imports = await collectLocalExecutePackageGraphImports(input.code)
 	if (imports.length === 0) {
-		return await signLocalExecutePackageGraph({
-			env,
-			graph: emptyUnsignedLocalExecutePackageGraph,
-			subject,
-		})
+		return packageGraphResponse(
+			await signLocalExecutePackageGraph({
+				env,
+				graph: emptyUnsignedLocalExecutePackageGraph,
+				subject,
+			}),
+			shouldCheckNativeOutput(env),
+		)
 	}
 	for (const specifier of imports) {
 		if (
@@ -173,62 +205,50 @@ export async function serveLocalExecutePackageGraph(input: {
 		}
 	}
 
-	const cache = await resolvePackageGraphCacheKey({
-		env,
-		baseUrl: input.baseUrl,
-		userId: input.userId,
-		imports,
-	})
-	if (cache) {
-		const cached = await readCachedPackageGraph(env, cache.key)
-		if (cached) {
-			console.info('local-execute package graph cache hit', {
-				userId: input.userId,
-				imports: imports.length,
-				modules: cached.modules.length,
-			})
-			const signed = await signAllowedPackageGraph(
-				env,
-				input.baseUrl,
-				cached,
-				subject,
+	try {
+		const { env, ...request } = input
+		const cache = await resolvePackageGraphCacheKey({
+			...request,
+			env,
+			imports,
+		})
+		const stub = env.REPO_SESSION.get(
+			env.REPO_SESSION.idFromName(
+				`isolated-package-graph-${input.userId}-${crypto.randomUUID()}`,
+			),
+		)
+		const outcome = await withDeadline(
+			{
+				label: 'stub.serve_isolated_local_execute_package_graph',
+				timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+			},
+			() =>
+				stub.serveIsolatedLocalExecutePackageGraph({
+					...request,
+					imports,
+					cache,
+					validateOutput: shouldCheckNativeOutput(env),
+					packageAppBaseUrl: getPackageAppBaseUrl({ env }),
+				}),
+		)
+		if (outcome.ok) return outcome.served
+		if (outcome.kind === 'authorization')
+			throw new AuthorizationError(outcome.error)
+		throw new LocalExecutePackageGraphError(
+			outcome.code,
+			outcome.message,
+			outcome.details ? { details: outcome.details } : undefined,
+		)
+	} catch (error) {
+		if (isPackageGraphResourceLimitError(error)) {
+			throw new LocalExecutePackageGraphError(
+				'package_graph_resource_limit',
+				packageGraphResourceLimitMessage(imports),
+				{ cause: error },
 			)
-			if (input.knownRevision !== cache.revision) {
-				return { ...signed, revision: cache.revision }
-			}
-			return {
-				...signed,
-				modules: signed.modules.filter(
-					(module) => module.name === cached.primaryRuntimePath,
-				),
-				revision: cache.revision,
-				unchanged: true,
-			}
 		}
+		throw error
 	}
-
-	console.info('local-execute package graph cache miss', {
-		userId: input.userId,
-		imports: imports.length,
-		cacheable: cache != null,
-	})
-	const { graph, gzippedGraph } = await buildInThrowawayIsolate(env, {
-		userId: input.userId,
-		baseUrl: input.baseUrl,
-		code: input.code,
-		request: input.request,
-		...(input.internalAutomationHandler
-			? { internalAutomationHandler: input.internalAutomationHandler }
-			: {}),
-	})
-	if (cache) await cachePackageGraph(env, cache, graph, gzippedGraph)
-	const signed = await signAllowedPackageGraph(
-		env,
-		input.baseUrl,
-		graph,
-		subject,
-	)
-	return cache ? { ...signed, revision: cache.revision } : signed
 }
 
 /**
@@ -241,10 +261,35 @@ export type LocalExecutePackageGraphResponse = LocalExecutePackageGraph & {
 	unchanged?: true
 }
 
+function packageGraphResponse(
+	graph: LocalExecutePackageGraphResponse,
+	validateOutput: boolean,
+): ServedPackageGraph {
+	const { entryPackageIds, firstBundleMissingDependencyIds, ...body } = graph
+	if (validateOutput) {
+		assertNativeOutputMatchesSchema({
+			operationId: 'localExecutePackageGraph',
+			outputSchema: localExecutePackageGraphOutputSchema,
+			result: body,
+		})
+	}
+	const firstWasmModuleName = body.modules.find((module) => module.wasm)?.name
+	return {
+		response: Response.json(body),
+		packageIds: Object.keys(body.packageBindings),
+		entryPackageIds,
+		...(firstBundleMissingDependencyIds
+			? { firstBundleMissingDependencyIds }
+			: {}),
+		...(firstWasmModuleName === undefined ? {} : { firstWasmModuleName }),
+	}
+}
+
 /** Checks the denylist on every request, cached graph or not, then signs. */
 async function signAllowedPackageGraph(
 	env: Env,
 	baseUrl: string,
+	packageAppBaseUrl: string | null,
 	graph: UnsignedLocalExecutePackageGraph,
 	subject: { org: string; actor: string | null },
 ) {
@@ -264,7 +309,7 @@ async function signAllowedPackageGraph(
 	// Resolved per request, not cached: a rename, fork, or custom domain moves
 	// the app without changing the graph.
 	const packageApps = await resolvePackageAppRunLocations({
-		env,
+		env: { APP_DB: env.APP_DB, PACKAGE_APP_BASE_URL: packageAppBaseUrl },
 		baseUrl,
 		packageIds: graph.graphPackageIds,
 	})
@@ -290,11 +335,7 @@ async function resolvePackageGraphCacheKey(input: {
 	baseUrl: string
 	userId: OwnerId
 	imports: ReadonlyArray<string>
-}): Promise<{
-	key: string
-	revision: string
-	packageIds: Array<string>
-} | null> {
+}): Promise<PackageGraphCache | null> {
 	const parts: Array<
 		[string, string, string, string, Array<[string, string, string]>]
 	> = []
@@ -363,18 +404,44 @@ async function resolvePackageGraphCacheKey(input: {
 	}
 }
 
-async function readCachedPackageGraph(env: Env, key: string) {
+async function readCachedPackageGraph(
+	env: Env,
+	key: string,
+	imports: Array<string>,
+) {
 	const bytes = await env.BUNDLE_ARTIFACTS_KV.get(key, 'arrayBuffer')
-	if (bytes == null) return null
-	const stored = await gunzipJson(bytes).catch((error: unknown) => {
+	if (!bytes || bytes.byteLength <= cacheHeaderLengthBytes) return null
+	const headerLength = new DataView(bytes).getUint32(0)
+	const bodyOffset = cacheHeaderLengthBytes + headerLength
+	if (headerLength > maxCacheHeaderBytes || bodyOffset >= bytes.byteLength)
+		return null
+	try {
+		const metadata = graphSizeSchema.safeParse(
+			JSON.parse(
+				new TextDecoder().decode(
+					new Uint8Array(bytes, cacheHeaderLengthBytes, headerLength),
+				),
+			),
+		)
+		if (!metadata.success) return null
+		const gzippedByteSize = bytes.byteLength - bodyOffset
+		assertGraphSizeWithinServedLimit(imports, metadata.data, gzippedByteSize)
+		const parsed = unsignedGraphSchema.safeParse(
+			await gunzipJson(new Uint8Array(bytes, bodyOffset)),
+		)
+		return parsed.success ? parsed.data : null
+	} catch (error) {
+		if (
+			error instanceof LocalExecutePackageGraphError ||
+			isPackageGraphResourceLimitError(error)
+		)
+			throw error
 		reportHandledError('read-cached-package-graph-decode', error)
 		return null
-	})
-	const parsed = unsignedGraphSchema.safeParse(stored)
-	return parsed.success ? parsed.data : null
+	}
 }
 
-async function gunzipJson(bytes: ArrayBuffer): Promise<unknown> {
+async function gunzipJson(bytes: Uint8Array<ArrayBuffer>): Promise<unknown> {
 	return await new Response(
 		new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')),
 	).json()
@@ -387,62 +454,6 @@ async function gzipPackageGraph(graph: UnsignedLocalExecutePackageGraph) {
 			.stream()
 			.pipeThrough(new CompressionStream('gzip')),
 	).arrayBuffer()
-}
-
-async function buildInThrowawayIsolate(
-	env: Env,
-	request: IsolatedLocalExecutePackageGraphRequest,
-): Promise<{
-	graph: UnsignedLocalExecutePackageGraph
-	gzippedGraph: ArrayBuffer
-}> {
-	// A fresh, org-namespaced id per build puts it in its own isolate, never
-	// the API isolate. The instance never touches its storage.
-	const stub = env.REPO_SESSION.get(
-		env.REPO_SESSION.idFromName(
-			`isolated-package-graph-${request.userId}-${crypto.randomUUID()}`,
-		),
-	) as unknown as IsolatedLocalExecutePackageGraphStub
-	let outcome: IsolatedLocalExecutePackageGraphOutcome
-	try {
-		outcome = await withDeadline(
-			{
-				label: 'stub.build_isolated_local_execute_package_graph',
-				timeoutMs: outboundTimeoutMs.durableObjectLongWork,
-			},
-			() => stub.buildIsolatedLocalExecutePackageGraph(request),
-		)
-	} catch (error) {
-		if (
-			errorCauseChainIncludes(
-				error,
-				isDurableObjectIsolateResourceLimitResetMessage,
-			)
-		) {
-			throw new LocalExecutePackageGraphError(
-				'package_graph_resource_limit',
-				packageGraphResourceLimitMessage(
-					await collectLocalExecutePackageGraphImports(request.code),
-				),
-				{ cause: error },
-			)
-		}
-		throw error
-	}
-	if (outcome.ok) {
-		return {
-			graph: unsignedGraphSchema.parse(await gunzipJson(outcome.gzippedGraph)),
-			gzippedGraph: outcome.gzippedGraph,
-		}
-	}
-	if (outcome.kind === 'authorization') {
-		throw new AuthorizationError(outcome.error)
-	}
-	throw new LocalExecutePackageGraphError(
-		outcome.code,
-		outcome.message,
-		outcome.details ? { details: outcome.details } : undefined,
-	)
 }
 
 function packageNamesForImports(imports: ReadonlyArray<string>) {
@@ -488,19 +499,38 @@ export function assertPackageGraphWithinServedLimit(
 	sizes: Array<PackageGraphModuleSize>,
 	gzippedByteSize?: number,
 ) {
-	const byteSize = sizes.reduce((total, module) => total + module.byteSize, 0)
+	assertGraphSizeWithinServedLimit(
+		graph.imports,
+		summarizeModuleSizes(sizes),
+		gzippedByteSize,
+	)
+}
+
+function summarizeModuleSizes(
+	sizes: Array<PackageGraphModuleSize>,
+): PackageGraphSize {
+	return {
+		byteSize: sizes.reduce((total, module) => total + module.byteSize, 0),
+		largestModules: [...sizes]
+			.sort((left, right) => right.byteSize - left.byteSize)
+			.slice(0, largestModulesListed),
+	}
+}
+
+function assertGraphSizeWithinServedLimit(
+	imports: ReadonlyArray<string>,
+	{ byteSize, largestModules }: PackageGraphSize,
+	gzippedByteSize?: number,
+) {
 	if (
 		byteSize <= maxServedGraphBytes &&
 		(gzippedByteSize ?? 0) <= maxGzippedGraphBytes
 	) {
 		return
 	}
-	const largestModules = [...sizes]
-		.sort((left, right) => right.byteSize - left.byteSize)
-		.slice(0, largestModulesListed)
 	throw new LocalExecutePackageGraphError(
 		'package_graph_too_large',
-		`The local execute package graph for ${packageNamesForImports(graph.imports).join(', ')} ` +
+		`The local execute package graph for ${packageNamesForImports(imports).join(', ')} ` +
 			`is ${formatMiB(byteSize)} of module text` +
 			(gzippedByteSize === undefined
 				? ''
@@ -530,7 +560,7 @@ export function assertPackageGraphWithinServedLimit(
 function packageGraphResourceLimitMessage(imports: ReadonlyArray<string>) {
 	const packageNames = packageNamesForImports(imports)
 	return (
-		`Building the local execute package graph for ${packageNames.join(', ')} ` +
+		`Preparing the local execute package graph for ${packageNames.join(', ')} ` +
 		"exceeded the isolated package graph builder's memory or CPU limits, " +
 		'so only this request failed. ' +
 		"The build loads each imported package's published modules, so its " +
@@ -542,6 +572,16 @@ function packageGraphResourceLimitMessage(imports: ReadonlyArray<string>) {
 	)
 }
 
+function isPackageGraphResourceLimitError(error: unknown) {
+	return (
+		isSandboxMemoryLimitError(error) ||
+		errorCauseChainIncludes(
+			error,
+			isDurableObjectIsolateResourceLimitResetMessage,
+		)
+	)
+}
+
 /**
  * The isolate side of {@link serveLocalExecutePackageGraph}: build the
  * unsigned graph under the caller's permissions. Runs in `RepoSession`.
@@ -550,31 +590,101 @@ export async function runIsolatedLocalExecutePackageGraphBuild(
 	env: Env,
 	request: IsolatedLocalExecutePackageGraphRequest,
 ): Promise<IsolatedLocalExecutePackageGraphOutcome> {
-	let gzippedGraph: ArrayBuffer
-	try {
-		const graph = await runWithRequestPermissions(
-			{ env, request: request.request },
-			() =>
-				buildUnsignedLocalExecutePackageGraph({
-					env,
-					baseUrl: request.baseUrl,
-					userId: request.userId,
-					code: request.code,
-					...(request.internalAutomationHandler
-						? { internalAutomationHandler: request.internalAutomationHandler }
-						: {}),
-				}),
-		)
-		// Check module text before gzip so an oversized graph is named, not
-		// lost to an isolate reset while it serializes.
-		const moduleSizes = measurePackageGraphModules(graph)
-		assertPackageGraphWithinServedLimit(graph, moduleSizes)
-		gzippedGraph = await gzipPackageGraph(graph)
-		assertPackageGraphWithinServedLimit(
+	return captureGraphFailure(async () => {
+		const { gzippedGraph } = await buildSizedUnsignedGraph(env, request)
+		return { ok: true, gzippedGraph }
+	})
+}
+
+async function buildSizedUnsignedGraph(
+	env: Env,
+	request: IsolatedLocalExecutePackageGraphRequest,
+) {
+	const graph = await runWithRequestPermissions(
+		{ env, request: request.request },
+		() =>
+			buildUnsignedLocalExecutePackageGraph({
+				env,
+				baseUrl: request.baseUrl,
+				userId: request.userId,
+				code: request.code,
+				...(request.internalAutomationHandler
+					? { internalAutomationHandler: request.internalAutomationHandler }
+					: {}),
+			}),
+	)
+	// Check module text before gzip so an oversized graph is named, not
+	// lost to an isolate reset while it serializes.
+	const size = summarizeModuleSizes(measurePackageGraphModules(graph))
+	assertGraphSizeWithinServedLimit(graph.imports, size)
+	const gzippedGraph = await gzipPackageGraph(graph)
+	assertGraphSizeWithinServedLimit(graph.imports, size, gzippedGraph.byteLength)
+	return { graph, size, gzippedGraph }
+}
+
+export async function runIsolatedLocalExecutePackageGraphServe(
+	env: Env,
+	input: IsolatedLocalExecutePackageGraphServeRequest,
+): Promise<IsolatedLocalExecutePackageGraphServeOutcome> {
+	return captureGraphFailure(async () => {
+		const { userId, actorUserId, imports, baseUrl, cache } = input
+		let graph = cache
+			? await readCachedPackageGraph(env, cache.key, imports)
+			: null
+		const hit = graph !== null
+		if (graph) {
+			console.info('local-execute package graph cache hit', {
+				userId,
+				imports: imports.length,
+				modules: graph.modules.length,
+			})
+		} else {
+			console.info('local-execute package graph cache miss', {
+				userId,
+				imports: imports.length,
+				cacheable: cache != null,
+			})
+			const built = await buildSizedUnsignedGraph(env, input)
+			graph = built.graph
+			if (cache) await cachePackageGraph(env, cache, built)
+		}
+		const signed = await signAllowedPackageGraph(
+			env,
+			baseUrl,
+			input.packageAppBaseUrl,
 			graph,
-			moduleSizes,
-			gzippedGraph.byteLength,
+			{
+				org: userId,
+				actor: actorUserId,
+			},
 		)
+		const unchanged = hit && cache && input.knownRevision === cache.revision
+		return {
+			ok: true,
+			served: packageGraphResponse(
+				{
+					...signed,
+					...(cache ? { revision: cache.revision } : {}),
+					...(unchanged
+						? {
+								unchanged: true,
+								modules: signed.modules.filter(
+									(module) => module.name === graph.primaryRuntimePath,
+								),
+							}
+						: {}),
+				},
+				input.validateOutput,
+			),
+		}
+	})
+}
+
+async function captureGraphFailure<T>(
+	run: () => Promise<T>,
+): Promise<T | IsolatedPackageGraphFailure> {
+	try {
+		return await run()
 	} catch (error) {
 		if (error instanceof LocalExecutePackageGraphError) {
 			return {
@@ -601,14 +711,16 @@ export async function runIsolatedLocalExecutePackageGraphBuild(
 		}
 		throw error
 	}
-	return { ok: true, gzippedGraph }
 }
 
 async function cachePackageGraph(
 	env: Env,
 	cache: { key: string; packageIds: Array<string> },
-	graph: UnsignedLocalExecutePackageGraph,
-	value: ArrayBuffer,
+	{
+		graph,
+		gzippedGraph,
+		size,
+	}: Awaited<ReturnType<typeof buildSizedUnsignedGraph>>,
 ) {
 	// A package resolved live beyond the keyed ones (a nested import with no
 	// pinned artifact) can change without changing the key.
@@ -616,12 +728,21 @@ async function cachePackageGraph(
 	if (!graph.resolvedPackageIds.every((packageId) => keyed.has(packageId))) {
 		return
 	}
-	if (value.byteLength > maxCachedGraphBytes) return
+	if (gzippedGraph.byteLength > maxCachedGraphBytes) return
+	const header = new TextEncoder().encode(JSON.stringify(size))
+	if (header.byteLength > maxCacheHeaderBytes) return
+	const headerLength = new ArrayBuffer(cacheHeaderLengthBytes)
+	new DataView(headerLength).setUint32(0, header.byteLength)
 	try {
-		await env.BUNDLE_ARTIFACTS_KV.put(cache.key, value, {
-			expirationTtl: cacheTtlSeconds,
-		})
+		await env.BUNDLE_ARTIFACTS_KV.put(
+			cache.key,
+			new Blob([headerLength, header, gzippedGraph]).stream(),
+			{
+				expirationTtl: cacheTtlSeconds,
+			},
+		)
 	} catch (error) {
+		if (isPackageGraphResourceLimitError(error)) throw error
 		console.warn('local-execute package graph cache write failed', {
 			error: error instanceof Error ? error.message : String(error),
 		})

@@ -4,7 +4,9 @@ import {
 	webauthnAuthenticationOptions,
 	webauthnAuthenticationVerify,
 	webauthnRegistrationOptions,
+	webauthnRegistrationVerify,
 } from '#worker/identity/webauthn-operations.ts'
+import { passkeyRegistrationRateLimitConfig } from '#app/rate-limit.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { provisionPersonalOrgForSqliteUser } from '#worker/test-support/personal-org-seed.ts'
@@ -236,6 +238,32 @@ test('registration options require authentication and exclude existing credentia
 	)
 })
 
+test('registration options and verify are rate limited per account', async () => {
+	const { env, seedUser } = setup()
+	await seedUser(1, 'one')
+	const cookie = await userOneCookie()
+	const url = new URL('http://example.com/webauthn/registration')
+	const request = () =>
+		new Request(url, { method: 'POST', headers: { Cookie: cookie } })
+	const options = () =>
+		webauthnRegistrationOptions({ env, request: request(), url, body: {} })
+	const verify = () =>
+		webauthnRegistrationVerify({ env, request: request(), url, body: {} })
+
+	for (let i = 0; i < passkeyRegistrationRateLimitConfig.maxRequests; i++) {
+		expect((await options()).status).toBe(200)
+		expect((await verify()).status).toBe(400)
+	}
+	for (const response of [await options(), await verify()]) {
+		expect(response.status).toBe(429)
+		expect(response.headers.get('Retry-After')).toBe(
+			String(passkeyRegistrationRateLimitConfig.windowSeconds),
+		)
+		expect(await Promise.resolve(response.data)).toMatchObject({ ok: false })
+		expect(response.headers.get('Set-Cookie')).toBeNull()
+	}
+})
+
 test('authentication issues challenge options and rejects unknown passkeys', async () => {
 	const env = setup().env
 	const url = new URL('http://example.com/webauthn/authentication')
@@ -265,6 +293,20 @@ test('authentication issues challenge options and rejects unknown passkeys', asy
 	})
 	expect(response.status).toBe(401)
 	expect(await Promise.resolve(response.data)).toMatchObject({ ok: false })
+
+	const replay = await webauthnAuthenticationVerify({
+		env,
+		request: new Request(url, { headers: { Cookie: challengeCookie } }),
+		url,
+		body: {
+			response: { id: 'unknown-passkey', rawId: 'unknown-passkey' } as never,
+		},
+	})
+	expect(replay.status).toBe(400)
+	expect(await Promise.resolve(replay.data)).toMatchObject({
+		ok: false,
+		error: 'Sign-in session expired. Please try again.',
+	})
 })
 
 test.each([

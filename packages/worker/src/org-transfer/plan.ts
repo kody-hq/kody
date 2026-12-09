@@ -61,11 +61,16 @@ export type OrgTransferLogoCopy = {
 	toKey: string
 }
 
+export type EnablementTransferMode = 'move' | 'leave'
+
 export type OrgTransferPlan = {
 	from: OrgTransferOrg
 	to: OrgTransferOrg
 	/** Rows re-pointed to the target owner, by table. */
 	moves: Record<OrgTransferMovedTable, Array<OrgTransferRow>>
+	enablementMode: EnablementTransferMode
+	/** Source enablements retained in leave mode, including rows that block apply. */
+	retainedEnablements: Array<OrgTransferRow>
 	/** Source bucket id → existing target bucket id (same scope and binding). */
 	bucketMerges: {
 		secret_buckets: Map<string, string>
@@ -171,6 +176,7 @@ function rewriteOwnerLogoKey(input: {
  */
 export function planOrgTransfer(
 	snapshot: OrgTransferSnapshot,
+	enablementMode: EnablementTransferMode = 'move',
 ): OrgTransferPlan {
 	const { source, target, from, to } = snapshot
 	const moves = Object.fromEntries(
@@ -748,15 +754,39 @@ export function planOrgTransfer(
 	}
 
 	// Enablements and grants (org-keyed).
+	const retainedEnablements: Array<OrgTransferRow> = []
 	for (const row of source.enablements) {
-		if (!packageIds.has(text(row, 'package_id'))) continue
+		const packageId = text(row, 'package_id')
+		if (!packageIds.has(packageId)) continue
+		const triggerKind = text(row, 'trigger_kind')
+		const trigger = `${triggerKind}:${text(row, 'trigger_name')}`
+		const subject = `${packageLabel(packageId)} ${trigger}`
+		const live = text(row, 'state') !== 'off'
+		if (enablementMode === 'leave') {
+			retainedEnablements.push(row)
+			if (triggerKind === 'webhook') {
+				blockers.push({
+					code: 'webhook_enablement_left_in_source',
+					message: `The webhook endpoint for ${subject} moves with the package, so its enablement must move too. Use enablements: 'move'.`,
+					table: 'enablements',
+					subject,
+				})
+			} else if (live) {
+				blockers.push({
+					code: 'enablements_left_live_in_source',
+					message: `Enablement ${subject} is ${text(row, 'state')} in the source org. Turn it off or use enablements: 'move' before applying.`,
+					table: 'enablements',
+					subject,
+				})
+			}
+			continue
+		}
 		moves.enablements.push(row)
 		const enabler = text(row, 'enabler_user_id')
-		if (text(row, 'state') !== 'off' && !snapshot.targetMembers.has(enabler)) {
-			const subject = `${packageLabel(text(row, 'package_id'))} ${text(row, 'trigger_kind')}:${text(row, 'trigger_name')}`
+		if (live && !snapshot.targetMembers.has(enabler)) {
 			blockers.push({
 				code: 'enabler_not_target_member',
-				message: `Enablement ${text(row, 'trigger_kind')}:${text(row, 'trigger_name')} of ${packageLabel(text(row, 'package_id'))} is enabled by ${enabler}, who is not a member of @${to.slug}.`,
+				message: `Enablement ${subject} is enabled by ${enabler}, who is not a member of @${to.slug}. Before apply, add ${enabler} to @${to.slug} or turn the enablement off.`,
 				table: 'enablements',
 				subject,
 			})
@@ -887,6 +917,8 @@ export function planOrgTransfer(
 		from,
 		to,
 		moves,
+		enablementMode,
+		retainedEnablements,
 		bucketMerges,
 		bucketBindings,
 		derivedDeletes: {

@@ -24,7 +24,11 @@ import {
 } from '#worker/oauth-grants.ts'
 import { jobAuditActions, recordJobAudit } from '#worker/jobs/job-audit.ts'
 import { jobsData } from '#worker/jobs/jobs-data.ts'
-import { optionalOrgAuditWriter } from '#worker/orgs/org-audit.ts'
+import {
+	optionalOrgAuditWriter,
+	type OrgAuditWriter,
+} from '#worker/orgs/org-audit.ts'
+import { revokeApiTokensForOrgLifecycle } from '#worker/api-tokens/revoke-for-org-lifecycle.ts'
 import { wipePinnedConnectionsForMember } from '#worker/integrations/pinned-connections.ts'
 import { syncJobManagerAlarm } from '#worker/jobs/manager-client.ts'
 
@@ -41,6 +45,7 @@ export type OffboardingResult = {
 	grantsSoftDeleted: number
 	budgetsSoftDeleted: number
 	accessEpochBumped: boolean
+	revokedInvites: number
 	revokedOAuthGrants: number
 	revokedApiTokens: number
 	revokedCliBootstrapCodes: number
@@ -93,6 +98,7 @@ export async function revokeOAuthGrantsForOrg(input: {
 	helpers: OAuthGrantHelpers
 	memberUserId: string
 	orgId: OwnerId
+	appDb?: D1Database
 }): Promise<number> {
 	const grants = await listUserOAuthGrants(input.helpers, input.memberUserId)
 	const matches = grants.filter(
@@ -100,7 +106,12 @@ export async function revokeOAuthGrantsForOrg(input: {
 	)
 	let revoked = 0
 	for (const grant of matches) {
-		await revokeOAuthGrant(input.helpers, grant.id, input.memberUserId)
+		await revokeOAuthGrant(
+			input.helpers,
+			grant.id,
+			input.memberUserId,
+			input.appDb,
+		)
 		revoked += 1
 	}
 	return revoked
@@ -160,6 +171,7 @@ async function softDeleteMembershipGraph(input: {
 	grantsSoftDeleted: number
 	budgetsSoftDeleted: number
 	accessEpochBumped: boolean
+	revokedInvites: number
 }> {
 	// One D1 batch (one transaction): the tombstone, the dependent cleanups
 	// and the access_epoch bump commit together, so no reader can observe the
@@ -176,7 +188,7 @@ async function softDeleteMembershipGraph(input: {
 		input.memberUserId,
 		...tombstonedAt,
 	]
-	const [membership, teamMembers, grants, budgets, epoch] =
+	const [membership, teamMembers, grants, budgets, revokedInvites, epoch] =
 		await input.appDb.batch([
 			input.appDb
 				.prepare(
@@ -239,6 +251,25 @@ async function softDeleteMembershipGraph(input: {
 					input.memberUserId,
 					...tombstonedMembershipBindings,
 				),
+			// A pending invite addressed to the removed person would let them
+			// rejoin (or regain grants) without a new invitation.
+			input.appDb
+				.prepare(
+					`UPDATE invites
+			 SET status = 'revoked'
+			 WHERE org_id = ?
+			   AND status = 'pending'
+			   AND EXISTS (
+			     SELECT 1 FROM users u
+			     WHERE u.stable_user_id = ?
+			       AND (
+			         lower(COALESCE(invites.invitee_email, '')) = lower(u.email)
+			         OR lower(COALESCE(invites.invitee_username, '')) = lower(u.username)
+			       )
+			   )
+			   AND ${tombstonedMembershipSql}`,
+				)
+				.bind(input.orgId, input.memberUserId, ...tombstonedMembershipBindings),
 			input.appDb
 				.prepare(
 					`UPDATE orgs
@@ -272,6 +303,7 @@ async function softDeleteMembershipGraph(input: {
 		grantsSoftDeleted: grants?.meta.changes ?? 0,
 		budgetsSoftDeleted: budgets?.meta.changes ?? 0,
 		accessEpochBumped: (epoch?.meta.changes ?? 0) > 0,
+		revokedInvites: revokedInvites?.meta.changes ?? 0,
 	}
 }
 
@@ -337,6 +369,7 @@ async function disconnectOwnLoginIntegrations(input: {
 
 async function revokeOrgBoundCredentials(input: {
 	appDb: D1Database
+	audit: OrgAuditWriter | null
 	orgId: OwnerId
 	memberUserId: string
 	nowIso: string
@@ -352,30 +385,25 @@ async function revokeOrgBoundCredentials(input: {
 			helpers: input.oauthHelpers,
 			memberUserId: input.memberUserId,
 			orgId: input.orgId,
+			appDb: input.appDb,
 		})
 	}
 
 	// P4 stamps org_id on api_tokens and bootstrap codes. Revoke credentials
 	// bound to this org for the removed member (personal org id == user id
 	// still matches via org_id = memberUserId).
-	let revokedApiTokens = 0
 	let revokedCliBootstrapCodes = 0
 	// Only org-bound tokens are revoked on leave. User-owned tokens
 	// (`org_binding = 'user'`) stay; membership/grant checks deny the left org
 	// on the next request.
-	const tokenResult = await input.appDb
-		.prepare(
-			`UPDATE api_tokens
-			 SET revoked_at = ?, updated_at = ?
-			 WHERE user_id = ?
-			   AND org_binding = 'org'
-			   AND COALESCE(org_id, user_id) = ?
-			   AND revoked_at IS NULL
-			   AND deleted_at IS NULL`,
-		)
-		.bind(input.nowIso, input.nowIso, input.memberUserId, input.orgId)
-		.run()
-	revokedApiTokens = tokenResult.meta.changes ?? 0
+	const revokedApiTokens = await revokeApiTokensForOrgLifecycle({
+		appDb: input.appDb,
+		audit: input.audit,
+		orgId: input.orgId,
+		memberUserId: input.memberUserId,
+		at: input.nowIso,
+		reason: 'member_offboarded',
+	})
 
 	const bootstrap = await input.appDb
 		.prepare(
@@ -487,6 +515,7 @@ async function applyJobDispositions(input: {
 export async function offboardOrgMember(input: {
 	appDb: D1Database
 	env: Env
+	audit?: OrgAuditWriter
 	orgId: OwnerId
 	memberUserId: string
 	/** When true, jobs keep running and Owners are expected to decide later. */
@@ -545,6 +574,7 @@ export async function offboardOrgMember(input: {
 
 	const credentials = await revokeOrgBoundCredentials({
 		appDb: input.appDb,
+		audit: input.audit ?? optionalOrgAuditWriter(input.env, null),
 		orgId: input.orgId,
 		memberUserId: input.memberUserId,
 		nowIso,

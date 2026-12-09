@@ -31,6 +31,7 @@ import {
 } from '#worker/app/package-viewer-access.ts'
 import { listHeldForApprovalPackages } from '#worker/package-capabilities/held-for-approval.ts'
 import { loadPackageAppRunsAs } from '#worker/package-runtime/package-app-authority.ts'
+import { listPackageAppProfileReviews } from '#worker/package-runtime/package-app-profile.ts'
 import { listJoinedIntegrations } from '#worker/integrations/service.ts'
 import { jobsData } from '#worker/jobs/jobs-data.ts'
 import { listEnablementsForOrg } from '#worker/enablements/repo.ts'
@@ -55,6 +56,16 @@ import {
 
 import { getOrgById, loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import {
+	checkOrgWide,
+	checkPermission,
+	computeEffectivePermissions,
+	listScopeIncludes,
+	packageResource,
+	resourceListScope,
+	type EffectivePermissions,
+} from '#worker/authorization/authorize.ts'
+import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 export type DeriveWaitingUser = {
 	userId: number
 	stableUserId: OwnerId
@@ -65,6 +76,12 @@ export type DeriveWaitingUser = {
 	email: string
 	username: string
 	emailVerified: boolean
+	/**
+	 * The caller's request, so credential scopes and profiles narrow what
+	 * Waiting shows. Without one (or for another org) the person's own org
+	 * binding decides.
+	 */
+	request?: RequestContext | null
 }
 
 type WaitingEnv = Env & {
@@ -98,6 +115,7 @@ export async function deriveWaitingItemsForStableUser(input: {
 	personId: PersonId
 	orgId?: OwnerId | null
 	email: string
+	request?: RequestContext | null
 	now?: Date
 	waitUntil?: (promise: Promise<unknown>) => void
 }): Promise<Array<WaitingItem>> {
@@ -134,6 +152,7 @@ export async function deriveWaitingItemsForStableUser(input: {
 				email: input.email,
 				username: userRow.username,
 				emailVerified: Boolean(userRow.email_verified_at),
+				request: input.request ?? null,
 			},
 			orgSlug,
 			now: input.now,
@@ -161,18 +180,82 @@ function checkFirstJob(count: Promise<number>) {
 	)
 }
 
+/**
+ * What the viewer may do in the org Waiting reads. Every org-owned signal is
+ * filtered by it, so Waiting never shows more than the Credentials, Packages,
+ * Activity, or Usage pages would. Fails closed to no access.
+ */
+async function loadWaitingViewerAccess(
+	env: Env,
+	user: DeriveWaitingUser,
+): Promise<EffectivePermissions | null> {
+	try {
+		if (user.request && user.request.org.id === user.stableUserId) {
+			return await computeEffectivePermissions({ env, request: user.request })
+		}
+		const resolved = await loadSavedPackageViewerAccess({
+			env,
+			viewer: { userId: user.personId, username: user.username },
+			ownerId: user.stableUserId,
+		})
+		return resolved?.access ?? null
+	} catch (error) {
+		reportHandledError('waiting-viewer-access-read', error)
+		return null
+	}
+}
+
+function credentialVisibility(
+	access: EffectivePermissions | null,
+	permission: 'integration:read' | 'secret:use',
+) {
+	if (!access) return () => false
+	const scope = resourceListScope(access, permission, 'credential')
+	return (credentialId: string | null | undefined) =>
+		Boolean(credentialId) && listScopeIncludes(scope, credentialId!)
+}
+
+function packageAllowed(
+	access: EffectivePermissions | null,
+	permission: 'package:read' | 'package:publish',
+	orgId: string,
+	packageId: string,
+) {
+	return (
+		access !== null &&
+		checkPermission(
+			access,
+			permission,
+			packageResource({ id: packageId, userId: orgId }),
+		).allowed
+	)
+}
+
 export async function collectWaitingStatus(input: {
 	env: Env
 	user: DeriveWaitingUser
 	now?: Date
+	access?: Promise<EffectivePermissions | null>
 }) {
 	const { env, user } = input
 	const now = input.now ?? new Date()
+	const access = await (input.access ?? loadWaitingViewerAccess(env, user))
+	// Run history is Activity's org-wide `job:read`; plan usage is the Usage
+	// page's `billing:read`.
+	const mayReadJobs =
+		access !== null && checkOrgWide(access, 'job:read').allowed
+	const mayReadUsage =
+		access !== null && checkPermission(access, 'billing:read').allowed
+	if (!mayReadJobs && !mayReadUsage) {
+		return { errorRate: null, entitlementCaps: [], firstJob: null }
+	}
 	const scheduledJobCount = readScheduledJobCount(env, user.stableUserId)
 	const [errorRate, entitlementCaps, firstJob] = await Promise.all([
-		collectErrorRate(env, user.stableUserId, now),
-		collectEntitlementCaps(env, user, now, scheduledJobCount),
-		checkFirstJob(scheduledJobCount),
+		mayReadJobs ? collectErrorRate(env, user.stableUserId, now) : null,
+		mayReadUsage
+			? collectEntitlementCaps(env, user, now, scheduledJobCount)
+			: [],
+		mayReadJobs ? checkFirstJob(scheduledJobCount) : null,
 	])
 	return {
 		errorRate,
@@ -215,11 +298,24 @@ export async function collectWaitingSignals(input: {
 }): Promise<WaitingSignals> {
 	const now = input.now ?? new Date()
 	const { env, user } = input
+	const accessRead = loadWaitingViewerAccess(env, user)
 
-	const packagesRead = probe(() =>
-		listSavedPackagesByUserId(env.APP_DB, {
-			userId: user.stableUserId,
-		}),
+	const packagesRead = Promise.all([
+		probe(() =>
+			listSavedPackagesByUserId(env.APP_DB, {
+				userId: user.stableUserId,
+			}),
+		),
+		accessRead,
+	]).then(([packages, access]): typeof packages =>
+		packages.ok
+			? {
+					ok: true,
+					value: packages.value.filter((pkg) =>
+						packageAllowed(access, 'package:read', user.stableUserId, pkg.id),
+					),
+				}
+			: packages,
 	)
 	const ownedAppsRead = packagesRead.then(async (packages) => {
 		const apps = packages.ok ? packages.value.filter((pkg) => pkg.hasApp) : []
@@ -239,7 +335,7 @@ export async function collectWaitingSignals(input: {
 	const statusRead =
 		input.includeStatus === false
 			? { errorRate: null, entitlementCaps: [], firstJob: null }
-			: collectWaitingStatus({ env, user, now })
+			: collectWaitingStatus({ env, user, now, access: accessRead })
 
 	const [
 		hasMcpClient,
@@ -248,6 +344,7 @@ export async function collectWaitingSignals(input: {
 		secretsProbe,
 		packagesProbe,
 		mergeRequestsProbe,
+		appAccessApprovalsProbe,
 		pendingEmailChange,
 		status,
 		activationStamps,
@@ -263,19 +360,56 @@ export async function collectWaitingSignals(input: {
 		input.includeOnboarding === false
 			? false
 			: userHasMcpOAuthGrants(env, user.actorStableUserId ?? user.stableUserId),
-		collectMcpServerSignals(env, user.stableUserId, input.waitUntil),
-		probe(() => listJoinedIntegrations({ env, userId: user.stableUserId })),
-		probe(() =>
-			listSecrets({
-				env,
-				userId: user.stableUserId,
-				scope: 'user',
-			}),
-		),
+		Promise.all([
+			collectMcpServerSignals(env, user.stableUserId, input.waitUntil),
+			accessRead,
+		]).then(([servers, access]) => {
+			const visible = credentialVisibility(access, 'integration:read')
+			return servers.filter((server) => visible(server.id))
+		}),
+		Promise.all([
+			probe(() => listJoinedIntegrations({ env, userId: user.stableUserId })),
+			accessRead,
+		]).then(([integrations, access]): typeof integrations => {
+			if (!integrations.ok) return integrations
+			const visible = credentialVisibility(access, 'integration:read')
+			return {
+				ok: true,
+				value: integrations.value.filter((joined) =>
+					visible(joined.connection.credentialId),
+				),
+			}
+		}),
+		Promise.all([
+			probe(() =>
+				listSecrets({
+					env,
+					userId: user.stableUserId,
+					scope: 'user',
+				}),
+			),
+			accessRead,
+		]).then(([secrets, access]): typeof secrets => {
+			if (!secrets.ok) return secrets
+			const visible = credentialVisibility(access, 'secret:use')
+			return {
+				ok: true,
+				value: secrets.value.filter((secret) => visible(secret.credentialId)),
+			}
+		}),
 		packagesRead,
 		packagesRead.then((packages) =>
 			probe(() =>
 				collectMergeRequestSignals({
+					env,
+					user,
+					packages: packages.ok ? packages.value : [],
+				}),
+			),
+		),
+		packagesRead.then((packages) =>
+			probe(() =>
+				collectAppAccessApprovalSignals({
 					env,
 					user,
 					packages: packages.ok ? packages.value : [],
@@ -307,11 +441,20 @@ export async function collectWaitingSignals(input: {
 				orgId: user.stableUserId,
 			}),
 		),
-		packagesRead.then((packages) =>
+		Promise.all([packagesRead, accessRead]).then(([packages, access]) =>
 			probe(() =>
 				listHeldForApprovalPackages(
 					env.APP_DB,
-					packages.ok ? packages.value : [],
+					packages.ok
+						? packages.value.filter((pkg) =>
+								packageAllowed(
+									access,
+									'package:publish',
+									user.stableUserId,
+									pkg.id,
+								),
+							)
+						: [],
 				),
 			),
 		),
@@ -376,6 +519,9 @@ export async function collectWaitingSignals(input: {
 			? expiredUserSecrets(secretsProbe.value)
 			: [],
 		mergeRequests: mergeRequestsProbe.ok ? mergeRequestsProbe.value : [],
+		appAccessApprovals: appAccessApprovalsProbe.ok
+			? appAccessApprovalsProbe.value
+			: [],
 		heldPublishes: heldPublishesProbe.ok
 			? heldPublishesProbe.value.map((held) => ({
 					id: held.packageId,
@@ -705,6 +851,50 @@ export async function collectMergeRequestSignals(input: {
 			kodyId: pkg.kodyId,
 			count: counts.get(pkg.id) ?? 0,
 		}))
+}
+
+/**
+ * Private apps whose access waits for an owner (ADR 0104), only on packages
+ * the viewer may approve (`package:publish`, the same check as approving).
+ */
+async function collectAppAccessApprovalSignals(input: {
+	env: Env
+	user: Pick<DeriveWaitingUser, 'stableUserId' | 'personId' | 'username'>
+	packages: ReadonlyArray<{
+		id: string
+		name: string
+		kodyId: string
+		hasApp: boolean
+		isInternetVisible: boolean
+	}>
+}) {
+	const { env, user } = input
+	const apps = input.packages.filter(
+		(pkg) => pkg.hasApp && !pkg.isInternetVisible,
+	)
+	if (apps.length === 0) return []
+	const reviews = await listPackageAppProfileReviews({
+		db: env.APP_DB,
+		orgId: user.stableUserId,
+		packageIds: apps.map((pkg) => pkg.id),
+	})
+	const pending = apps.filter(
+		(pkg) => reviews.get(pkg.id)?.status === 'pending',
+	)
+	if (pending.length === 0) return []
+	const access = await loadSavedPackageViewerAccess({
+		env,
+		viewer: { userId: user.personId, username: user.username },
+		ownerId: user.stableUserId,
+	})
+	return pending
+		.filter((pkg) =>
+			savedPackageViewerAllows(access, 'package:publish', {
+				ownerId: user.stableUserId,
+				packageId: pkg.id,
+			}),
+		)
+		.map((pkg) => ({ id: pkg.id, name: pkg.name, kodyId: pkg.kodyId }))
 }
 
 type ActivationStampRow = {

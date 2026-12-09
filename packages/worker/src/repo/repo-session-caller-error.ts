@@ -2,10 +2,9 @@ import type { RepoSessionStatus } from './repo-session-state.ts'
 
 /**
  * Session-state preconditions from RepoSession DO `getSessionState`: the id
- * does not resolve for this user (agents pass placeholders such as `none` or
- * stale ids, KODY-CLOUDFLARE-5V) or the session is no longer `active`
- * (KODY-9B, KODY-JZ). The DO throws these as `McpCallerError`, whose name
- * survives RPC, so every surface answers 4xx and keeps them out of Sentry.
+ * does not resolve for this user or the session is no longer `active`.
+ * The DO throws these as `McpCallerError`; MCP observability recognizes
+ * that error name across RPC.
  */
 export function buildRepoSessionInactiveMessage(
 	sessionId: string,
@@ -493,13 +492,4 @@ export function isRepoSessionSourceBranchMismatchMessage(message: string) {
 	return (
 		message.startsWith('Source "') && message.includes('" is published from "')
 	)
-}
-
-/**
- * Stable phrase from RepoSession DO `restoreFiles` when a requested path does
- * not exist at the restore commit (agents guess paths or restore files they
- * just created). Caller-correctable, so it stays out of Sentry.
- */
-export function isRepoRestorePathNotFoundMessage(message: string) {
-	return message.startsWith('Path "') && message.includes('" was not found at ')
 }

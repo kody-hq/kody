@@ -1,8 +1,12 @@
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
-import type { RequestContext } from '@kody-internal/shared/request-context.ts'
+import type {
+	RequestContext,
+	RequestCredential,
+} from '@kody-internal/shared/request-context.ts'
 import {
+	canReadPrivatePlainRepos,
 	checkPermission,
 	computeEffectivePermissions,
 	type EffectivePermissions,
@@ -31,6 +35,7 @@ export async function viewerCanReadSavedPackage(input: {
 	viewer: Pick<McpUserContext, 'userId' | 'username'> | null
 	ownerId: string
 	packageId: string
+	viewerToken?: PackageSourceViewerToken
 }): Promise<boolean> {
 	return savedPackageViewerAllows(
 		await loadSavedPackageViewerAccess(input),
@@ -56,9 +61,30 @@ export async function viewerCanManageSavedPackage(input: {
 	)
 }
 
+/**
+ * Whether a signed-in viewer may read the private plain repos (`user_repos`)
+ * owned by `ownerId`: source files, README assets, and icons on
+ * `/@owner/<repo>`. Plain repos have no per-repo grants, so this is org-wide
+ * `package:read` in the owning org ({@link canReadPrivatePlainRepos}), not
+ * membership.
+ */
+export async function viewerCanReadPrivatePlainRepos(input: {
+	env: Env
+	viewer: Pick<McpUserContext, 'userId' | 'username'> | null
+	ownerId: string
+}): Promise<boolean> {
+	const resolved = await loadSavedPackageViewerAccess(input)
+	return resolved ? canReadPrivatePlainRepos(resolved.access) : false
+}
+
 export type SavedPackageViewerAccess = {
 	access: EffectivePermissions
 	binding: OrgBinding
+}
+
+export type PackageSourceViewerToken = {
+	credential: RequestCredential
+	fixedOrgId: string | null
 }
 
 /**
@@ -71,8 +97,11 @@ export async function loadSavedPackageViewerAccess(input: {
 	env: Env
 	viewer: Pick<McpUserContext, 'userId' | 'username'> | null
 	ownerId: string
+	viewerToken?: PackageSourceViewerToken
 }): Promise<SavedPackageViewerAccess | null> {
 	if (!input.viewer) return null
+	const { credential, fixedOrgId } = input.viewerToken ?? {}
+	if (fixedOrgId && fixedOrgId !== input.ownerId) return null
 	const binding = await loadOrgBindingForOrg(
 		input.env.APP_DB,
 		input.viewer.userId,
@@ -83,8 +112,14 @@ export async function loadSavedPackageViewerAccess(input: {
 		env: input.env,
 		request: deriveRequestContext({
 			user: input.viewer,
-			source: { kind: 'session' },
+			source: credential
+				? { kind: 'api-token', tokenId: credential.id ?? '' }
+				: { kind: 'session' },
 			orgBinding: binding,
+			scopes: credential?.scopes,
+			profileId: credential?.profileId,
+			profileChain: credential?.profileChain,
+			profileOrgId: credential?.profileOrgId ?? credential?.orgId,
 		}),
 	})
 	return { access, binding }

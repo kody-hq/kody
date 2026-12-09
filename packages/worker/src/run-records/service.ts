@@ -1,4 +1,5 @@
 import { timeBindingCalls } from '#worker/binding-round-trip-timing.ts'
+import { redactGuestClaimLinks } from '#universal/guest-claim-link.ts'
 import type { SkillReadEvent } from '#universal/skill-metrics.ts'
 import {
 	buildWorkspaceRunCharts,
@@ -136,7 +137,7 @@ function truncateUtf8(value: string, maxBytes: number) {
 }
 
 function serializeJson(value: unknown, maxBytes = runRecordMaxJsonBytes) {
-	const json = JSON.stringify(toJsonSafeValue(value))
+	const json = redactGuestClaimLinks(JSON.stringify(toJsonSafeValue(value)))
 	if (textEncoder.encode(json).length <= maxBytes) return json
 	let preview = truncateUtf8(json, Math.max(0, maxBytes - 128))
 	let wrapped = JSON.stringify({
@@ -184,8 +185,11 @@ function getErrorFields(error: unknown) {
 	if (!error) return { errorName: null, errorMessage: null }
 	if (error instanceof Error) {
 		return {
-			errorName: error.name,
-			errorMessage: truncateUtf8(error.message, runRecordMaxTextBytes),
+			errorName: redactGuestClaimLinks(error.name),
+			errorMessage: truncateUtf8(
+				redactGuestClaimLinks(error.message),
+				runRecordMaxTextBytes,
+			),
 		}
 	}
 	if (typeof error === 'object' && error !== null) {
@@ -194,14 +198,21 @@ function getErrorFields(error: unknown) {
 		if (typeof message === 'string') {
 			const name = record['name']
 			return {
-				errorName: typeof name === 'string' ? name : 'Error',
-				errorMessage: truncateUtf8(message, runRecordMaxTextBytes),
+				errorName:
+					typeof name === 'string' ? redactGuestClaimLinks(name) : 'Error',
+				errorMessage: truncateUtf8(
+					redactGuestClaimLinks(message),
+					runRecordMaxTextBytes,
+				),
 			}
 		}
 	}
 	return {
 		errorName: 'Unknown',
-		errorMessage: truncateUtf8(String(error), runRecordMaxTextBytes),
+		errorMessage: truncateUtf8(
+			redactGuestClaimLinks(String(error)),
+			runRecordMaxTextBytes,
+		),
 	}
 }
 
@@ -235,14 +246,20 @@ function normalizeLogs(
 				return {
 					sequence: index,
 					level: split.level,
-					message: truncateUtf8(split.message, runRecordMaxTextBytes),
+					message: truncateUtf8(
+						redactGuestClaimLinks(split.message),
+						runRecordMaxTextBytes,
+					),
 					fieldsJson: null,
 				}
 			}
 			return {
 				sequence: index,
 				level: entry.level ?? 'log',
-				message: truncateUtf8(String(entry.message), runRecordMaxTextBytes),
+				message: truncateUtf8(
+					redactGuestClaimLinks(String(entry.message)),
+					runRecordMaxTextBytes,
+				),
 				fieldsJson: entry.fields == null ? null : serializeJson(entry.fields),
 			}
 		})
@@ -772,6 +789,7 @@ export async function finishRunRecord(input: {
 	 * subscribers, e.g. a durable workflow step attempt the engine retries.
 	 */
 	skipErrorSubscriptions?: boolean
+	onlyIfRunning?: boolean
 }): Promise<boolean> {
 	const handle = input.handle
 	if (!handle) return false
@@ -822,6 +840,7 @@ export async function finishRunRecord(input: {
 					}).finishRun({
 						run,
 						logs: normalizeLogs(input.logs),
+						...(input.onlyIfRunning && { onlyIfRunning: true }),
 					}),
 			)
 			// Scheduled late finishes may be fenced (`wrote: false`); do not
@@ -2015,6 +2034,39 @@ export async function findCompetingPackagePublishes(input: {
 				env: input.env,
 				userId: input.userId,
 			}).findCompetingPackagePublishes(input.scope),
+	)
+}
+
+export async function reserveMcpTaskWorkflowSlot(input: {
+	env: Env
+	userId: OwnerId
+	id: string
+	expiresAt: number
+}) {
+	return await withDeadline(
+		{
+			label: 'run_log.reserve_mcp_task_workflow_slot',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			runLogRpc(input).reserveMcpTaskWorkflowSlot({
+				id: input.id,
+				expiresAt: input.expiresAt,
+			}),
+	)
+}
+
+export async function releaseMcpTaskWorkflowSlot(input: {
+	env: Pick<Env, 'RUN_LOG'>
+	userId: OwnerId
+	id: string
+}) {
+	await withDeadline(
+		{
+			label: 'run_log.release_mcp_task_workflow_slot',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() => runLogRpc(input).releaseMcpTaskWorkflowSlot({ id: input.id }),
 	)
 }
 

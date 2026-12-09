@@ -1,3 +1,4 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -57,7 +58,7 @@ export const integrationOauthAppRotateCredentialsCapability =
 				slug: args.slug,
 			})
 			if (!existing) {
-				throw new Error(
+				throw new McpCallerError(
 					`OAuth app "${args.slug.trim()}" was not found for this user.`,
 				)
 			}

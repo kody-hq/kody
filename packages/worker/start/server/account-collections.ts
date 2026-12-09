@@ -167,6 +167,27 @@ async function jobsScope(orgSlug: string, returnTo: string) {
 	return { env: bindings, user }
 }
 
+type JobsScope = Awaited<ReturnType<typeof jobsScope>>
+
+async function authorizeJobRead(scope: JobsScope, jobId: string) {
+	const { authorize, orgResource } =
+		await import('#worker/authorization/authorize.ts')
+	const request = scope.user.request
+	await authorize(
+		{ env: scope.env, request },
+		'job:read',
+		orgResource(request, 'job', jobId),
+	)
+}
+
+async function scopedJobsFor(orgSlug: string, jobId: string) {
+	const pathname =
+		routes.orgJobs.href({ orgSlug }) + `/${encodeURIComponent(jobId)}`
+	const scope = await jobsScope(orgSlug, pathname)
+	await authorizeJobRead(scope, jobId)
+	return scope
+}
+
 export const loadJobsPage = createServerFn({ method: 'GET' })
 	.validator(
 		jobsOrgInput.extend({
@@ -176,23 +197,36 @@ export const loadJobsPage = createServerFn({ method: 'GET' })
 	)
 	.handler(async ({ data }) => {
 		const pathname = routes.orgJobs.href({ orgSlug: data.orgSlug })
-		const [scope, { loadAccountJobList }, { loadDocumentHead }] =
-			await Promise.all([
-				jobsScope(
-					data.orgSlug,
-					data.jobId
-						? pathname + `/${encodeURIComponent(data.jobId)}`
-						: pathname,
-				),
-				import('../../src/app/account-jobs-data.ts'),
-				import('./document-head.ts'),
-			])
+		const [
+			scope,
+			{ loadAccountJobList },
+			{ loadDocumentHead },
+			{ loadResourceListScope },
+		] = await Promise.all([
+			jobsScope(
+				data.orgSlug,
+				data.jobId ? pathname + `/${encodeURIComponent(data.jobId)}` : pathname,
+			),
+			import('../../src/app/account-jobs-data.ts'),
+			import('./document-head.ts'),
+			import('#worker/authorization/authorize.ts'),
+		])
+		const [listScope] = await Promise.all([
+			loadResourceListScope(
+				{ env: scope.env, request: scope.user.request },
+				'job:read',
+				'job',
+			),
+			data.jobId ? authorizeJobRead(scope, data.jobId) : null,
+		])
+		const payload = await loadAccountJobList({
+			...scope,
+			page: data.page,
+			jobId: data.jobId,
+			...(listScope.kind === 'granted' ? { visibleJobIds: listScope.ids } : {}),
+		})
 		return {
-			payload: await loadAccountJobList({
-				...scope,
-				page: data.page,
-				jobId: data.jobId,
-			}),
+			payload,
 			head: loadDocumentHead('orgJobs', pathname),
 		}
 	})
@@ -200,11 +234,8 @@ export const loadJobsPage = createServerFn({ method: 'GET' })
 export const loadJobDetail = createServerFn({ method: 'GET' })
 	.validator(jobsOrgInput.extend({ jobId: z.string().trim().min(1) }))
 	.handler(async ({ data }) => {
-		const pathname =
-			routes.orgJobs.href({ orgSlug: data.orgSlug }) +
-			`/${encodeURIComponent(data.jobId)}`
 		const [scope, { loadAccountJobDetail }] = await Promise.all([
-			jobsScope(data.orgSlug, pathname),
+			scopedJobsFor(data.orgSlug, data.jobId),
 			import('../../src/app/account-jobs-data.ts'),
 		])
 		return loadAccountJobDetail({ ...scope, jobId: data.jobId })
@@ -213,11 +244,8 @@ export const loadJobDetail = createServerFn({ method: 'GET' })
 export const loadJobRecentRuns = createServerFn({ method: 'GET' })
 	.validator(jobsOrgInput.extend({ jobId: z.string().trim().min(1) }))
 	.handler(async ({ data }) => {
-		const pathname =
-			routes.orgJobs.href({ orgSlug: data.orgSlug }) +
-			`/${encodeURIComponent(data.jobId)}`
 		const [scope, { loadAccountJobRecentRuns }] = await Promise.all([
-			jobsScope(data.orgSlug, pathname),
+			scopedJobsFor(data.orgSlug, data.jobId),
 			import('../../src/app/account-jobs-data.ts'),
 		])
 		return loadAccountJobRecentRuns({ ...scope, jobId: data.jobId })
@@ -226,11 +254,8 @@ export const loadJobRecentRuns = createServerFn({ method: 'GET' })
 export const loadJobParams = createServerFn({ method: 'GET' })
 	.validator(jobsOrgInput.extend({ jobId: z.string().trim().min(1) }))
 	.handler(async ({ data }) => {
-		const pathname =
-			routes.orgJobs.href({ orgSlug: data.orgSlug }) +
-			`/${encodeURIComponent(data.jobId)}`
 		const [scope, { loadAccountJobParams }] = await Promise.all([
-			jobsScope(data.orgSlug, pathname),
+			scopedJobsFor(data.orgSlug, data.jobId),
 			import('../../src/app/account-jobs-data.ts'),
 		])
 		const result = await loadAccountJobParams({ ...scope, jobId: data.jobId })
@@ -248,6 +273,9 @@ async function workflowsScope(orgSlug: string, returnTo: string) {
 		section: 'workflows',
 		returnTo,
 	})
+	const { authorizeOrgWide } =
+		await import('#worker/authorization/authorize.ts')
+	await authorizeOrgWide({ env: bindings, request: user.request }, 'job:read')
 	return { env: bindings, user }
 }
 
@@ -930,10 +958,12 @@ export const loadSecretProvidersPage = createServerFn({ method: 'GET' })
 			{ loadScopedCollection },
 			{ loadAccountSecretProvidersData },
 			{ loadDocumentHead },
+			{ canReadOrgSecretProviders },
 		] = await Promise.all([
 			import('./collection-context.ts'),
 			import('../../src/app/account-secret-providers-data.ts'),
 			import('./document-head.ts'),
+			import('../../src/app/secret-provider-access.ts'),
 		])
 		const pathname =
 			routes.orgSecretProviders.href({ orgSlug: data.orgSlug }) +
@@ -949,6 +979,13 @@ export const loadSecretProvidersPage = createServerFn({ method: 'GET' })
 			section: 'secret-providers',
 			returnTo: pathname + search,
 		})
+		if (
+			!(await canReadOrgSecretProviders({
+				env: bindings,
+				request: user.request,
+			}))
+		)
+			throw notFound()
 		const payload = await loadAccountSecretProvidersData({
 			env: bindings,
 			userId: ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
@@ -977,12 +1014,23 @@ export const loadSecretProviderBindingOptions = createServerFn({
 		}),
 	)
 	.handler(async ({ data }) => {
-		const { loadScopedCollection } = await import('./collection-context.ts')
+		const [{ loadScopedCollection }, { canReadOrgSecretProviders }] =
+			await Promise.all([
+				import('./collection-context.ts'),
+				import('../../src/app/secret-provider-access.ts'),
+			])
 		const { bindings, user } = await loadScopedCollection({
 			orgSlug: data.orgSlug,
 			section: 'secret-providers',
 			returnTo: routes.orgSecretProviders.href(data),
 		})
+		if (
+			!(await canReadOrgSecretProviders({
+				env: bindings,
+				request: user.request,
+			}))
+		)
+			throw notFound()
 		const userId = ownerIdFromCaller({
 			request: user.request,
 			user: user.mcpUser,
@@ -1050,24 +1098,17 @@ export const loadMcpServersPage = createServerFn({ method: 'GET' })
 export const loadMcpServerUsagePackages = createServerFn({ method: 'GET' })
 	.validator(z.object({ orgSlug: z.string().regex(/^[a-zA-Z0-9_-]+$/) }))
 	.handler(async ({ data }) => {
-		const [{ loadScopedCollection }, { listSavedPackagesByUserId }] =
+		const [{ loadScopedCollection }, { loadIntegrationPackageOptions }] =
 			await Promise.all([
 				import('./collection-context.ts'),
-				import('#worker/package-registry/repo.ts'),
+				import('../../src/app/account-integrations-data.ts'),
 			])
 		const { bindings, user } = await loadScopedCollection({
 			orgSlug: data.orgSlug,
 			section: 'mcp-servers',
 			returnTo: routes.orgMcpServers.href(data),
 		})
-		const userId = ownerIdFromCaller({
-			request: user.request,
-			user: user.mcpUser,
-		})
-		const packages = await listSavedPackagesByUserId(bindings.APP_DB, {
-			userId,
-		})
-		return packages.map(({ id, kodyId }) => ({ id, kodyId }))
+		return loadIntegrationPackageOptions(bindings, user)
 	})
 
 export const loadIntegrationsPage = createServerFn({ method: 'GET' })
@@ -1076,6 +1117,7 @@ export const loadIntegrationsPage = createServerFn({ method: 'GET' })
 			orgSlug: z.string().regex(/^[a-zA-Z0-9_-]+$/),
 			integrationName: z.string().optional(),
 			appSlug: z.string().optional(),
+			builtIn: z.boolean().optional(),
 			approve: z.boolean().optional(),
 			name: z.string().optional(),
 			packageId: z.string().optional(),
@@ -1096,7 +1138,7 @@ export const loadIntegrationsPage = createServerFn({ method: 'GET' })
 		const pathname =
 			routes.orgIntegrations.href({ orgSlug: data.orgSlug }) +
 			(data.appSlug
-				? `/apps/${encodeURIComponent(data.appSlug)}`
+				? `/${data.builtIn ? 'built-in' : 'apps'}/${encodeURIComponent(data.appSlug)}`
 				: data.approve
 					? '/approve'
 					: data.integrationName

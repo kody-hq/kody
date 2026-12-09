@@ -114,7 +114,13 @@ beforeEach(async () => {
 		],
 	}
 	state.catalog.mockResolvedValue([
-		{ ownerUserId: 'org', sourceId: 'source', packageId: 'pkg', index: latest },
+		{
+			ownerUserId: 'org',
+			sourceId: 'source',
+			packageId: 'pkg',
+			index: latest,
+			publishPendingApproval: false,
+		},
 	])
 	state.indexes.mockResolvedValue([old, latest])
 	state.snapshot.mockImplementation(async ({ publishedCommit }) => ({
@@ -137,6 +143,7 @@ beforeEach(async () => {
 test('compares archived published files and binds reads to the signed-in org', async () => {
 	const result = await loadSkillHistory({ data })
 	expect(result.versions.map((entry) => entry.commit)).toEqual(['new', 'old'])
+	expect(result.publishPendingApproval).toBe(false)
 	expect(result.changes).toEqual([
 		{ added: false, removed: true, value: 'Old instructions\n' },
 		{ added: true, removed: false, value: 'New instructions\n' },
@@ -155,6 +162,34 @@ test('rejects inaccessible skills and commits outside this package archive', asy
 	expect(state.snapshot).not.toHaveBeenCalled()
 	state.catalog.mockResolvedValue([])
 	await expect(loadSkillHistory({ data })).rejects.toBeDefined()
+})
+test('excludes a held commit even when its skill index already exists', async () => {
+	const [current] = await state.catalog()
+	state.catalog.mockResolvedValue([
+		{ ...current, heldCommit: 'held', publishPendingApproval: true },
+	])
+	state.indexes.mockResolvedValue([
+		current.index,
+		{ ...current.index, publishedCommit: 'held' },
+	])
+	await expect(
+		loadSkillHistory({ data: { ...data, commit: 'held' } }),
+	).rejects.toBeDefined()
+	expect(state.snapshot).not.toHaveBeenCalled()
+	const result = await loadSkillHistory({ data })
+	expect(result.versions.map((entry) => entry.commit)).toEqual(['new'])
+	expect(result.publishPendingApproval).toBe(true)
+})
+test('a superseded hold does not disable restore or expose the held revision', async () => {
+	const [current] = await state.catalog()
+	state.catalog.mockResolvedValue([{ ...current, heldCommit: 'held' }])
+	state.indexes.mockResolvedValue([
+		current.index,
+		{ ...current.index, publishedCommit: 'held' },
+	])
+	const result = await loadSkillHistory({ data })
+	expect(result.versions.map((entry) => entry.commit)).toEqual(['new'])
+	expect(result.publishPendingApproval).toBe(false)
 })
 test('detects corrupted historical content instead of displaying it', async () => {
 	state.snapshot.mockResolvedValue({

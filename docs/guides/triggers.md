@@ -51,10 +51,11 @@ Also:
 }
 ```
 
-- The entry is a package-local module with no arguments, usually a thin wrapper
+- The entry is a package-local module whose default export receives the job's
+  `params` (set with `jobUpdate`) as its first argument, usually a thin wrapper
   that calls an export and mails only when there is news.
-- Publish with `"enabled": false`, run the wrapper once from `execute` (or
-  `kody dev job <name>`), then enable.
+- Publish with `"enabled": false`, run the wrapper once from `execute` with the
+  job's `params` (or `kody dev job <name>`, which passes none), then enable.
 - Runs get a job-scoped scratch bucket; cursors and shared state go in
   `packageStorage()`.
 - `jobUpdate` changes schedule, timezone, enabled, params and `expires_at`;

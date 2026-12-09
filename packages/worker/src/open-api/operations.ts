@@ -318,10 +318,15 @@ export const apiOperations: ReadonlyArray<ApiOperation> = [
 		['GET', '/v1/files', 'fileList'],
 		['POST', '/v1/files', 'fileCreate'],
 		['GET', '/v1/files/{file_id}', 'fileGet'],
+		['GET', '/v1/files/{file_id}/backlinks', 'filePageBacklinks'],
 		['PUT', '/v1/files/{file_id}', 'fileWrite'],
 		['DELETE', '/v1/files/{file_id}', 'fileDelete'],
 		['POST', '/v1/files/{file_id}/manage', 'fileManage'],
 		['POST', '/v1/files/{file_id}/blocks', 'pagePatch'],
+		['POST', '/v1/files/{file_id}/slides', 'presentationPatch'],
+		['POST', '/v1/files/{file_id}/cells', 'workbookPatch'],
+		['POST', '/v1/files/hyperframes/import', 'presentationImportHyperFrames'],
+		['POST', '/v1/files/powerpoint/import', 'presentationImportPowerPoint'],
 		['GET', '/v1/files/{file_id}/collaboration', 'fileCollaborationGet'],
 		['POST', '/v1/files/{file_id}/comments', 'fileComment'],
 		[
@@ -753,7 +758,9 @@ export const apiOperations: ReadonlyArray<ApiOperation> = [
 	]),
 	// Own-token create needs no org permission (spec §5.3). List/get/revoke of
 	// account tokens require token:read / token:delete so authorize step 4
-	// still narrows API-token callers (replaces pre-P4 x-kody-scope).
+	// still narrows API-token callers (replaces pre-P4 x-kody-scope). Without
+	// the org permission, list/get/revoke still reach tokens bound to the
+	// caller's own profiles in the org, which they could mint.
 	nativeRoute('GET', '/v1/tokens', 'tokenList', 'token:read'),
 	nativeRoute('POST', '/v1/tokens', 'tokenCreate', 'none'),
 	...capabilityRoutes('tokens', [

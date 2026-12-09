@@ -57,7 +57,10 @@ const billingErrorMessages: Record<string, string> = {
 	link_failed: 'Unable to link the Stripe checkout session.',
 	stripe_error: 'Unable to reach Stripe right now. Try again shortly.',
 	portal_failed: 'Unable to open the Stripe billing portal.',
+	user_not_found: 'Your account could not be found. Sign in again.',
 }
+
+const unknownBillingErrorMessage = 'Something went wrong with billing.'
 
 /**
  * Personal/team plan row is missing (soft-deleted person/org, or race). Handlers
@@ -76,13 +79,14 @@ function resolveBillingErrorMessage(
 ): string | undefined {
 	const trimmed = errorCode?.trim()
 	if (!trimmed) return undefined
-	return billingErrorMessages[trimmed] ?? trimmed
+	return Object.hasOwn(billingErrorMessages, trimmed)
+		? billingErrorMessages[trimmed]
+		: unknownBillingErrorMessage
 }
 
 /**
  * `?billing=<code>` success notices. The Stripe portal's subscription-update
- * flow redirects back with `billing=updated`; unknown codes render nothing
- * (unlike error codes, which fall back to the raw code).
+ * flow redirects back with `billing=updated`; unknown codes render nothing.
  */
 const billingNoticeMessages: Record<string, string> = {
 	updated:

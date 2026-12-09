@@ -92,6 +92,47 @@ function createRuntimeRunHelpersForTest() {
 	}
 }
 
+test.each(['response', 'error'] as const)(
+	'package visit work waits for handler waitUntil settlement after %s',
+	async (completion) => {
+		const trackVisitWork = new Function(
+			'__kodyPackageBindingToken',
+			`${extractGeneratedSource(
+				'async function trackVisitWork(',
+				'// When the caller disconnects',
+			)}; return trackVisitWork;`,
+		)('binding-token')
+		const signals: Array<string> = []
+		const waitUntilTasks: Array<Promise<unknown>> = []
+		const work = await trackVisitWork(
+			{
+				packageRuntimeVisitWork: async (
+					_token: string,
+					_ticket: string,
+					state: string,
+				) => void signals.push(state),
+			},
+			{
+				waitUntil: (promise: Promise<unknown>) => waitUntilTasks.push(promise),
+			},
+			'visit-ticket',
+		)
+		const background = Promise.withResolvers<void>()
+		work.ctx.waitUntil(background.promise)
+		if (completion === 'response') {
+			const response = work.withResponse(new Response('body'))
+			await expect(response.text()).resolves.toBe('body')
+		} else {
+			work.finish()
+		}
+		expect(signals).toEqual(['started'])
+		expect(waitUntilTasks).toHaveLength(2)
+		background.reject(new Error('background failure'))
+		await Promise.allSettled(waitUntilTasks)
+		expect(signals).toEqual(['started', 'settled'])
+	},
+)
+
 test('package app run-record finish waits for begin inside waitUntil, not on the response path', async () => {
 	const { startRuntimeRun, finishRuntimeRun } = createRuntimeRunHelpersForTest()
 	let resolveStart: ((value: { id: string }) => void) | undefined

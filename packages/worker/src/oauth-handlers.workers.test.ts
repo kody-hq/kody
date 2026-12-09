@@ -36,6 +36,7 @@ import {
 	oauthEmailVerificationRequiredMessage,
 } from './oauth-handlers.ts'
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
+import { ensureOAuthAuthorizationCodeClaimsTestSchema } from '#worker/test-support/oauth-authorization-code-claims-test-schema.ts'
 import {
 	ensureRbacTestSchema,
 	seedAccount,
@@ -236,6 +237,7 @@ async function createDatabase(
 	const personalOrg = {
 		id: stableUserId,
 		org_id: stableUserId,
+		org_slug: 'test-user',
 		slug: 'test-user',
 		display_name: null,
 		role: 'owner',
@@ -248,6 +250,7 @@ async function createDatabase(
 			const isVerificationsQuery = query.includes('FROM verifications')
 			const isOwnedClientQuery = query.includes('FROM user_mcp_oauth_clients')
 			const isRolesQuery = query.includes('FROM user_roles')
+			const isRevokedSessionQuery = query.includes('FROM revoked_auth_sessions')
 			const isEmailVerifiedQuery =
 				query.includes('email_verified_at') && !query.includes('stable_user_id')
 			const isOrgQuery =
@@ -266,7 +269,7 @@ async function createDatabase(
 					return statement
 				},
 				async all() {
-					if (isRolesQuery) {
+					if (isRolesQuery || isRevokedSessionQuery) {
 						return { results: [], meta: { changes: 0, last_row_id: 0 } }
 					}
 					if (isVerificationsQuery) {
@@ -288,6 +291,7 @@ async function createDatabase(
 				},
 				async first() {
 					if (isVerificationsQuery) return twoFactorRow
+					if (isRevokedSessionQuery) return null
 					if (isOwnedClientQuery) {
 						const clientId = bound.find((value) => typeof value === 'string')
 						if (
@@ -403,6 +407,7 @@ async function seedWorkerUser(email: string) {
 	// Session approval resolves the cookie through resolveRequestAuth, which
 	// loads roles alongside the users row.
 	await ensureRbacTestSchema(env.APP_DB)
+	await ensureOAuthAuthorizationCodeClaimsTestSchema(env.APP_DB)
 	// The inline OAuth login checks two-factor status, which queries the
 	// verifications table (empty here: no seeded user has 2FA enabled).
 	await env.APP_DB.prepare(
@@ -462,7 +467,7 @@ async function sessionCookie(
 			email,
 			rememberMe: false,
 		},
-		false,
+		true,
 	)
 }
 
@@ -591,7 +596,12 @@ test('authorize info, denial, approval, and default scopes follow the OAuth work
 	expect(successResponse.status).toBe(200)
 	await expect(successResponse.json()).resolves.toEqual({
 		ok: true,
-		client: { id: baseClient.clientId, name: baseClient.clientName },
+		client: {
+			id: baseClient.clientId,
+			name: baseClient.clientName,
+			verification: 'unverified',
+			host: null,
+		},
 		scopes: baseAuthRequest.scope,
 		emailVerified: null,
 		requireCredentials: true,
@@ -808,7 +818,8 @@ test('inline OAuth password login with 2FA challenges through /verify and strips
 	expect(
 		setCookies.some(
 			(cookie) =>
-				cookie.startsWith('kody_session=') && cookie.includes('Max-Age=0'),
+				/^(?:__Host-)?kody_session=/.test(cookie) &&
+				cookie.includes('Max-Age=0'),
 		),
 	).toBe(true)
 })
@@ -1498,6 +1509,79 @@ test('authorize explains a chatgpt.com CIMD fetch failure with no fallback copy'
 	captureException.mockRestore()
 })
 
+test('authorize metadata lookups share a per-IP budget across GET and POST', async () => {
+	const runId = crypto.randomUUID().slice(0, 8)
+	const ip = `198.51.100.${Math.floor(Math.random() * 200) + 1}`
+	const metadataPrefix = `https://cimd-probe-${runId}.example/`
+	const fetchedMetadataUrls = new Set<string>()
+	const originalFetch = globalThis.fetch
+	globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+		const url = input instanceof Request ? input.url : String(input)
+		if (!url.startsWith(metadataPrefix)) return originalFetch(input, init)
+		fetchedMetadataUrls.add(url.split('?')[0] ?? url)
+		return new Response('not found', { status: 404 })
+	}) as typeof fetch
+	consoleWarn.mockImplementation(() => {})
+	try {
+		const probe = async (index: number) =>
+			heykodyAuthorizeUrl(
+				{
+					client_id: `${metadataPrefix}client-${index}.json`,
+					redirect_uri: `${metadataPrefix}callback`,
+				},
+				'cimd-probe-verifier-0123456789',
+			)
+		for (let index = 0; index < 30; index++) {
+			const authorizeInfoUrl = new URL(
+				'https://heykody.dev/oauth/authorize-info',
+			)
+			authorizeInfoUrl.search = (await probe(index)).search
+			const response = await workerFetch(
+				new Request(authorizeInfoUrl, {
+					headers: { 'CF-Connecting-IP': ip },
+				}),
+			)
+			expect(response.status).toBe(400)
+		}
+		expect(fetchedMetadataUrls.size).toBe(30)
+
+		const limitedInfoUrl = new URL('https://heykody.dev/oauth/authorize-info')
+		limitedInfoUrl.search = (await probe(30)).search
+		const limitedInfo = await workerFetch(
+			new Request(limitedInfoUrl, { headers: { 'CF-Connecting-IP': ip } }),
+		)
+		expect(limitedInfo.status).toBe(429)
+		expect(limitedInfo.headers.get('Retry-After')).toBe('60')
+		expect(await limitedInfo.json()).toMatchObject({
+			ok: false,
+			code: 'rate_limited',
+		})
+
+		const limitedDecision = await workerFetch(
+			formRequest(
+				{ decision: 'approve', email: 'probe@example.com', password: 'x' },
+				{ ...jsonAccept, 'CF-Connecting-IP': ip },
+				await probe(31),
+			),
+		)
+		expect(limitedDecision.status).toBe(429)
+		expect(fetchedMetadataUrls.size).toBe(30)
+
+		// Another address keeps its own budget.
+		const otherInfoUrl = new URL('https://heykody.dev/oauth/authorize-info')
+		otherInfoUrl.search = (await probe(32)).search
+		const otherAddress = await workerFetch(
+			new Request(otherInfoUrl, {
+				headers: { 'CF-Connecting-IP': '203.0.113.77' },
+			}),
+		)
+		expect(otherAddress.status).toBe(400)
+		expect(fetchedMetadataUrls.size).toBe(31)
+	} finally {
+		globalThis.fetch = originalFetch
+	}
+})
+
 test('Codex CIMD clients connect and refresh with zero metadata fetches while chatgpt.com returns 404', async () => {
 	const email = `codex-oauth-${crypto.randomUUID()}@example.com`
 	await seedWorkerUser(email)
@@ -1726,6 +1810,48 @@ test('authorize tells a missing DCR registration apart from a metadata failure',
 			.filter((call) => call[0] === 'oauth-authorize-unknown-client')
 			.map((call) => JSON.parse(String(call[1])) as Record<string, unknown>),
 	).toEqual([{ kind: 'dcr', surface: 'decision' }])
+})
+
+test('dynamic registration refuses Kody names and consent never labels a dynamic client as Kody CLI', async () => {
+	const rejected = await workerFetch(
+		new Request('https://heykody.dev/oauth/register', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({
+				client_name: '@kodycodes/cli',
+				redirect_uris: ['https://heykody.dev/oauth/callback'],
+				token_endpoint_auth_method: 'none',
+			}),
+		}),
+	)
+	expect(rejected.status).toBe(400)
+	await expect(rejected.json()).resolves.toMatchObject({
+		error: 'invalid_client_metadata',
+	})
+
+	const clientId = `legacy-cli-name-${crypto.randomUUID()}`
+	await env.OAUTH_KV.put(
+		`client:${clientId}`,
+		JSON.stringify({
+			clientId,
+			clientName: '@kodycodes/cli',
+			redirectUris: [claudeAuthRequest.redirectUri],
+			tokenEndpointAuthMethod: 'none',
+		}),
+	)
+	const infoUrl = new URL(claudeAuthorizeUrl)
+	infoUrl.pathname = '/oauth/authorize-info'
+	infoUrl.searchParams.set('client_id', clientId)
+	infoUrl.searchParams.set(
+		'code_challenge',
+		await createS256CodeChallenge('legacy-cli-verifier-0123456789'),
+	)
+	const info = await workerFetch(new Request(infoUrl))
+	expect(info.status).toBe(200)
+	await expect(info.json()).resolves.toMatchObject({
+		ok: true,
+		client: { name: 'Unverified app', verification: 'unverified' },
+	})
 })
 
 test('token endpoint errors carry the form-body client id', async () => {
@@ -2139,9 +2265,24 @@ test("reset client revokes only this user's matching grants and deletes only own
 				response_type: 'code',
 				...mismatchParams,
 			}),
+			{ headers: { Cookie: getCookiePair(cookie) } },
 		),
 		createEnv(clientMismatch.helpers, sharedClientDb),
 	)
+	const resetInfo = await authorizeInfoResponse.json()
+	if (
+		resetInfo === null ||
+		typeof resetInfo !== 'object' ||
+		!('expectedActor' in resetInfo) ||
+		typeof resetInfo.expectedActor !== 'string'
+	) {
+		throw new Error('Missing OAuth reset actor')
+	}
+	expect(resetInfo).toMatchObject({
+		ok: false,
+		allowClientReset: true,
+		expectedActor: userId,
+	})
 	const resetVerificationCookie =
 		authorizeInfoResponse.headers.get('Set-Cookie') ?? ''
 	expect(
@@ -2164,7 +2305,10 @@ test("reset client revokes only this user's matching grants and deletes only own
 		authorizeUrl: new URL(exampleOAuthUrl('authorize', mismatchParams)),
 		formData: await new Request('https://example.com', {
 			method: 'POST',
-			body: new URLSearchParams({ decision: 'reset-client' }),
+			body: new URLSearchParams({
+				decision: 'reset-client',
+				expectedActor: resetInfo.expectedActor,
+			}),
 		}).formData(),
 	})
 	expect(rpcReset.status).toBe(200)
@@ -2290,6 +2434,36 @@ test('worker entrypoint rejects unsupported implicit response_type on authorize-
 	})
 })
 
+test('silent authorize HTML errors escape reflected request parameters', async () => {
+	const payload = '<h1 style="color:red">INJECTED</h1>'
+	const helpers = createHelpers({
+		parseAuthRequest: async (request) => {
+			const responseType = new URL(request.url).searchParams.get(
+				'response_type',
+			)
+			throw new Error(`Unsupported response_type: ${responseType}`)
+		},
+	})
+	const response = await tryHandleSilentOidcAuthorize(
+		new Request(
+			exampleOAuthUrl('authorize', {
+				...baseAuthorizeParams,
+				response_type: `x${payload}`,
+				scope: 'openid',
+				prompt: 'none',
+			}),
+		),
+		createEnv(helpers),
+	)
+	expect(response?.status).toBe(400)
+	expect(response?.headers.get('Content-Type')).toMatch(/text\/html/)
+	const html = (await response?.text()) ?? ''
+	expect(html).not.toContain(payload)
+	expect(html).toContain(
+		'&lt;h1 style=&quot;color:red&quot;&gt;INJECTED&lt;/h1&gt;',
+	)
+})
+
 test('worker entrypoint returns id_token when openid scope is granted and serves userinfo for the bearer token', async () => {
 	const email = `oidc-oauth-${crypto.randomUUID()}@example.com`
 	await seedWorkerUser(email)
@@ -2360,6 +2534,97 @@ test('worker entrypoint returns id_token when openid scope is granted and serves
 		email,
 		email_verified: true,
 	})
+})
+
+test('silent authorization reuses consent only for the redirect URI it was granted for', async () => {
+	const email = `silent-redirect-${crypto.randomUUID()}@example.com`
+	await seedWorkerUser(email)
+	const webRedirectUri = 'https://silent-client.example/callback'
+	const loopbackRedirectUri = 'http://127.0.0.1:8765/callback'
+	const clientId = await registerClient({
+		redirect_uris: [webRedirectUri, loopbackRedirectUri],
+		client_name: 'Silent redirect client',
+		token_endpoint_auth_method: 'none',
+		grant_types: ['authorization_code', 'refresh_token'],
+		response_types: ['code'],
+	})
+	const verifier = 'silent-redirect-verifier-0123456789'
+	const authorizeUrlFor = (redirectUri: string, state: string) =>
+		heykodyAuthorizeUrl(
+			{
+				client_id: clientId,
+				redirect_uri: redirectUri,
+				scope: 'openid',
+				state,
+			},
+			verifier,
+		)
+	await workerApprove(await authorizeUrlFor(webRedirectUri, 'approve'), email)
+	setAuthSessionSecret(env.COOKIE_SECRET)
+	const cookie = await createAuthCookie(
+		{
+			stableUserId: testStableUserIdFromEmail(email),
+			email,
+			rememberMe: false,
+		},
+		true,
+	)
+	const silent = async (redirectUri: string, state: string) => {
+		const url = await authorizeUrlFor(redirectUri, state)
+		url.searchParams.set('prompt', 'none')
+		const response = await tryHandleSilentOidcAuthorize(
+			new Request(url, { headers: { Cookie: cookie } }),
+			env,
+		)
+		expect(response?.status).toBe(302)
+		return new URL(response?.headers.get('Location') ?? '')
+	}
+
+	const web = await silent(webRedirectUri, 'web')
+	expect(`${web.origin}${web.pathname}`).toBe(webRedirectUri)
+	expect(web.searchParams.get('code')).toBeTruthy()
+
+	const loopback = await silent(loopbackRedirectUri, 'loopback')
+	expect(`${loopback.origin}${loopback.pathname}`).toBe(loopbackRedirectUri)
+	expect(loopback.searchParams.get('error')).toBe('consent_required')
+	expect(loopback.searchParams.get('code')).toBeNull()
+	expect(loopback.searchParams.get('state')).toBe('loopback')
+})
+
+test('silent authorization requires fresh consent for a grant without a stored redirect URI', async () => {
+	const userId = testStableUserIdFromEmail('user@example.com')
+	const completeAuthorization = completingWith(
+		'https://example.com/callback?code=should-not-happen',
+	)
+	const helpers = createHelpers({
+		parseAuthRequest: async () => ({ ...baseAuthRequest, scope: ['openid'] }),
+		completeAuthorization,
+		listUserGrants: async () => ({
+			items: [
+				{
+					id: 'legacy-grant',
+					clientId: baseClient.clientId,
+					userId,
+					scope: ['openid'],
+					metadata: { orgId: userId, personId: userId },
+					createdAt: 0,
+				},
+			],
+		}),
+	})
+	const silent = await tryHandleSilentOidcAuthorize(
+		new Request(
+			`${exampleOAuthUrl('authorize', { ...baseAuthorizeParams, scope: 'openid' })}&prompt=none`,
+			{ headers: { Cookie: await sessionCookie() } },
+		),
+		createEnv(helpers, await createDatabase('password123')),
+	)
+	expect(silent?.status).toBe(302)
+	expectRedirect(silent?.headers.get('Location') ?? '', callbackUri, {
+		error: 'consent_required',
+		state: 'demo',
+	})
+	expect(completeAuthorization).not.toHaveBeenCalled()
 })
 
 test('malformed max_age returns an OAuth error for silent authorization', async () => {
@@ -2463,6 +2728,30 @@ test('authorize recovers when a pre-hydration submit clobbers the OAuth query', 
 		ok: false,
 		error: oauthAuthorizeClobberedResubmitMessage,
 	})
+})
+
+test('consent rejects a submission rendered for a different browser account', async () => {
+	const completion = completingWith('https://example.com/callback?code=test')
+	const bindings = createEnv(
+		createHelpers({ completeAuthorization: completion }),
+		await createDatabase('password123'),
+	)
+	const response = await handleAuthorizeRequest(
+		formRequest(
+			{
+				decision: 'approve',
+				expectedActor: testStableUserIdFromEmail('other@example.com'),
+			},
+			{ ...jsonAccept, Cookie: getCookiePair(await sessionCookie()) },
+		),
+		bindings,
+	)
+	expect(response.status).toBe(409)
+	await expect(response.json()).resolves.toMatchObject({
+		ok: false,
+		error: 'Your browser account changed. Reload and review access again.',
+	})
+	expect(completion).not.toHaveBeenCalled()
 })
 
 test('website authorization uses explicit protocol parameters with the original RPC session and cookies', async () => {
@@ -2621,7 +2910,8 @@ test('native inline 2FA reconnect resumes authorize rather than the RPC transpor
 			.getSetCookie()
 			.some(
 				(cookie) =>
-					cookie.startsWith('kody_session=') && cookie.includes('Max-Age=0'),
+					/^(?:__Host-)?kody_session=/.test(cookie) &&
+					cookie.includes('Max-Age=0'),
 			),
 	).toBe(true)
 })

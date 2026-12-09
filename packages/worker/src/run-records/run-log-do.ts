@@ -28,6 +28,10 @@ import type {
 	PackageAppCpuSummary,
 } from '#universal/package-app-cpu-samples.ts'
 import type { WorkspaceRunBucket } from '#universal/workspace-charts.ts'
+import {
+	redactGuestClaimLinks,
+	redactGuestClaimLinksInPayload,
+} from '#universal/guest-claim-link.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { DurableObject } from 'cloudflare:workers'
 import {
@@ -164,7 +168,7 @@ const metaSchemaVersionKey = 'schema_version'
 /** YYYYMMDD coverage floor for warm v12→v13 (no backfill). Fresh DOs omit this. */
 const metaRunDayCountsSinceKey = 'run_day_counts_since'
 /** Bump when initializeSchema's DDL set changes; warm objects skip DDL. */
-export const runLogSchemaVersion = 26
+export const runLogSchemaVersion = 27
 
 function utcDayToMetaInt(day: string): number {
 	return Number(day.replaceAll('-', ''))
@@ -685,15 +689,22 @@ function mapRunRow(
 		finishedAt: row['finished_at'] == null ? null : String(row['finished_at']),
 		durationMs:
 			row['duration_ms'] == null ? null : Number(row['duration_ms']) || 0,
-		errorName: row['error_name'] == null ? null : String(row['error_name']),
+		errorName:
+			row['error_name'] == null
+				? null
+				: redactGuestClaimLinks(String(row['error_name'])),
 		errorMessage:
-			row['error_message'] == null ? null : String(row['error_message']),
+			row['error_message'] == null
+				? null
+				: redactGuestClaimLinks(String(row['error_message'])),
 		errorTriage: rawTriage && isRunErrorTriage(rawTriage) ? rawTriage : null,
 		triageNote: row['triage_note'] == null ? null : String(row['triage_note']),
 		triagedAt: row['triaged_at'] == null ? null : String(row['triaged_at']),
 		triagedBy: row['triaged_by'] == null ? null : String(row['triaged_by']),
 		startedBy: mapStartedByColumns(row),
-		metadata: parseJsonRecord(row['metadata_json']),
+		metadata:
+			redactGuestClaimLinksInPayload(parseJsonRecord(row['metadata_json'])) ??
+			{},
 		logCount,
 	}
 }
@@ -742,9 +753,11 @@ function mapLogRow(row: Record<string, SqlStorageValue>): RunRecordLog {
 		runId: String(row['run_id']),
 		sequence: Number(row['sequence']) || 0,
 		level: String(row['level']) as RunLogLevel,
-		message: String(row['message']),
+		message: redactGuestClaimLinks(String(row['message'])),
 		fields:
-			row['fields_json'] == null ? null : parseJsonRecord(row['fields_json']),
+			row['fields_json'] == null
+				? null
+				: redactGuestClaimLinksInPayload(parseJsonRecord(row['fields_json'])),
 	}
 }
 
@@ -1156,6 +1169,12 @@ class RunLogBase extends DurableObject<Env> {
 				source_revision TEXT,
 				progress_json TEXT,
 				retry_hint TEXT
+			)
+		`)
+		this.sql.exec(`
+			CREATE TABLE IF NOT EXISTS mcp_task_workflow_slots (
+				id TEXT PRIMARY KEY NOT NULL,
+				expires_at INTEGER NOT NULL
 			)
 		`)
 		if (installedVersion != null && installedVersion < 14) {
@@ -3538,8 +3557,12 @@ class RunLogBase extends DurableObject<Env> {
 	async finishRun(input: {
 		run: RunLogRowInput
 		logs: Array<RunLogEntryInput>
+		onlyIfRunning?: boolean
 	}): Promise<{ ok: true; wrote: boolean }> {
 		const previous = this.getRunStatusAndStartedAt(input.run.id)
+		if (input.onlyIfRunning && previous?.status !== 'running') {
+			return { ok: true, wrote: false }
+		}
 		const run = previous
 			? this.withRecordedExternalWrites(input.run)
 			: input.run
@@ -4309,7 +4332,50 @@ class RunLogBase extends DurableObject<Env> {
 				...workflowProjectionActiveStatuses,
 			)
 			.one()
-		return { count: Number(row.count ?? 0) || 0 }
+		return {
+			count:
+				Number(row.count ?? 0) + this.countMcpTaskWorkflowSlots(Date.now()),
+		}
+	}
+
+	private countMcpTaskWorkflowSlots(now: number, exceptId = '') {
+		this.sql.exec(
+			'DELETE FROM mcp_task_workflow_slots WHERE expires_at <= ?',
+			now,
+		)
+		return this.sql
+			.exec<{ count: number }>(
+				'SELECT COUNT(*) AS count FROM mcp_task_workflow_slots WHERE id != ?',
+				exceptId,
+			)
+			.one().count
+	}
+
+	async reserveMcpTaskWorkflowSlot(input: { id: string; expiresAt: number }) {
+		const now = Date.now()
+		this.pruneStaleCreatingWorkflowProjections()
+		const taskCount = this.countMcpTaskWorkflowSlots(now, input.id)
+		const placeholders = workflowProjectionReservationStatuses
+			.map(() => '?')
+			.join(', ')
+		const workflowCount = this.sql
+			.exec<{ count: number }>(
+				`SELECT COUNT(*) AS count FROM workflow_projections WHERE status IN (${placeholders})`,
+				...workflowProjectionReservationStatuses,
+			)
+			.one().count
+		const inserted =
+			input.expiresAt > now &&
+			this.sql.exec(
+				'INSERT INTO mcp_task_workflow_slots (id, expires_at) VALUES (?, ?) ON CONFLICT DO NOTHING',
+				input.id,
+				input.expiresAt,
+			).rowsWritten > 0
+		return { countBeforeReservation: taskCount + workflowCount, inserted }
+	}
+
+	async releaseMcpTaskWorkflowSlot(input: { id: string }) {
+		this.sql.exec('DELETE FROM mcp_task_workflow_slots WHERE id = ?', input.id)
 	}
 
 	private packagePublishProjections(
@@ -4392,7 +4458,9 @@ class RunLogBase extends DurableObject<Env> {
 				input.id,
 			)
 			.one()
-		const countBeforeReservation = Number(countRow.count ?? 0) || 0
+		const countBeforeReservation =
+			(Number(countRow.count ?? 0) || 0) +
+			this.countMcpTaskWorkflowSlots(Date.now())
 		if (
 			skipActivePackagePublish &&
 			input.packageId &&
@@ -5310,6 +5378,24 @@ class RunLogBase extends DurableObject<Env> {
 		const limit = normalizePageSize(input.limit, runRecordMaxPageSize)
 		const clauses = [`status = 'error'`]
 		const params: Array<SqlStorageValue> = []
+		const redactedFilters: Array<{
+			column: 'error_name' | 'error_message'
+			value: string
+		}> = []
+		function addErrorFilter(
+			column: 'error_name' | 'error_message',
+			filter: string | null | undefined,
+		) {
+			if (!filter) return
+			const value = redactGuestClaimLinks(filter)
+			if (/\/claim\/\[REDACTED\]/i.test(value)) {
+				redactedFilters.push({ column, value })
+				clauses.push(`instr(lower(${column}), '/claim/') > 0`)
+			} else {
+				clauses.push(`${column} = ?`)
+				params.push(value)
+			}
+		}
 		// Reopening already-open rows is a no-op and must not inflate matched or
 		// updated counts, regardless of selector type.
 		if (input.errorTriage == null) {
@@ -5343,14 +5429,8 @@ class RunLogBase extends DurableObject<Env> {
 				clauses.push('name = ?')
 				params.push(filter.name)
 			}
-			if (filter.errorName) {
-				clauses.push('error_name = ?')
-				params.push(filter.errorName)
-			}
-			if (filter.errorMessage) {
-				clauses.push('error_message = ?')
-				params.push(filter.errorMessage)
-			}
+			addErrorFilter('error_name', filter.errorName)
+			addErrorFilter('error_message', filter.errorMessage)
 			const filterTriage =
 				filter.errorTriage ??
 				(input.errorTriage == null ? null : ('open' as const))
@@ -5370,17 +5450,31 @@ class RunLogBase extends DurableObject<Env> {
 			}
 		}
 
-		const rows = this.sql
-			.exec<{ id: string }>(
-				`SELECT id FROM runs
+		const rows = this.sql.exec<{
+			id: string
+			error_name: string | null
+			error_message: string | null
+		}>(
+			`SELECT id, error_name, error_message FROM runs
 				WHERE ${clauses.join(' AND ')}
 				ORDER BY started_at DESC, id DESC
-				LIMIT ${limit + 1}`,
-				...params,
+				${redactedFilters.length === 0 ? `LIMIT ${limit + 1}` : ''}`,
+			...params,
+		)
+		const matchedRunIds: Array<string> = []
+		for (const row of rows) {
+			if (
+				redactedFilters.some(({ column, value }) => {
+					const stored = row[column]
+					return stored == null || redactGuestClaimLinks(stored) !== value
+				})
 			)
-			.toArray()
-		const hasMore = rows.length > limit
-		const matchedRunIds = rows.slice(0, limit).map((row) => row.id)
+				continue
+			matchedRunIds.push(row.id)
+			if (matchedRunIds.length > limit) break
+		}
+		const hasMore = matchedRunIds.length > limit
+		if (hasMore) matchedRunIds.pop()
 		if (input.dryRun || matchedRunIds.length === 0) {
 			return { matchedRunIds, updatedCount: 0, hasMore }
 		}
@@ -5977,6 +6071,7 @@ export type RunLogRpc = DurableObjectPitrRpc & {
 	finishRun: (input: {
 		run: RunLogRowInput
 		logs: Array<RunLogEntryInput>
+		onlyIfRunning?: boolean
 	}) => Promise<{ ok: true; wrote: boolean }>
 	listRuns: (input: ListRunsInput) => Promise<RunRecordPage>
 	countRetainedPackageVersionRuns: (input: {
@@ -6118,6 +6213,14 @@ export type RunLogRpc = DurableObjectPitrRpc & {
 		nextCursor: string | null
 	}>
 	countActiveWorkflowProjections: () => Promise<{ count: number }>
+	reserveMcpTaskWorkflowSlot: (input: {
+		id: string
+		expiresAt: number
+	}) => Promise<{
+		countBeforeReservation: number
+		inserted: boolean
+	}>
+	releaseMcpTaskWorkflowSlot: (input: { id: string }) => Promise<void>
 	reserveWorkflowProjectionSlot: (
 		input: WorkflowProjectionUpsertInput,
 		skipActivePackagePublish?: boolean,

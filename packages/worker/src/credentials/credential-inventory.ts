@@ -164,6 +164,7 @@ async function getRun(db: D1Database, runId: string) {
 		)
 		.bind(runId)
 		.first<InventoryRunRow>()
+	// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- internal maintenance path with no caller to blame
 	if (!run) throw new Error(`Credential inventory run ${runId} not found.`)
 	return run
 }

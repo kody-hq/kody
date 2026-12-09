@@ -286,7 +286,14 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	mcp_event_subscriptions: keep(
 		'Client callback subscriptions belong to the OAuth client connection.',
 	),
+	mcp_tasks: keep(
+		'Task results are scoped to the issuing OAuth grant and org.',
+	),
+	mcp_tasks_revoked_grants: keep(personOwned),
 	oauth_connections: keep(personOwned),
+	revoked_auth_sessions: keep(
+		'Signed-out website session ids belong to the person, not to an organization.',
+	),
 	oauth_device_authorizations: keep(personOwned),
 	agent_registrations: keep(personOwned),
 	org_invite_link_pending: keep(orgMembershipShape),

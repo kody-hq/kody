@@ -1,3 +1,4 @@
+import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { runQueueableDynamicWorkerWork } from '#worker/dynamic-worker-evaluation-budget.ts'
 import {
@@ -5,6 +6,11 @@ import {
 	readPreExecutionPackageInvocationInfrastructureCode,
 } from '#worker/package-invocations/admin-package-subscriptions.ts'
 import { invokePackageSubscription } from '#worker/package-invocations/service.ts'
+import {
+	InvocationReclaimDeferred,
+	latestInvocationReclaimDeferral,
+	readInvocationReclaimDeferral,
+} from '#worker/package-invocations/queue-deferral.ts'
 import { recordFollowDefaultBranchPush } from '#worker/follow/push-ingress.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import {
@@ -299,8 +305,11 @@ export async function dispatchRepoSubscriptionEvents(input: {
 						}),
 						source: 'repo',
 						request: { kind: 'platform-event', sourceId: 'repo' },
+						deferInProgressInvocations: true,
 						waitUntil: input.waitUntil,
 					})
+					const deferral = readInvocationReclaimDeferral(response)
+					if (deferral) throw deferral
 					const retryableCode =
 						readPreExecutionPackageInvocationInfrastructureCode(response)
 					if (retryableCode) {
@@ -313,15 +322,22 @@ export async function dispatchRepoSubscriptionEvents(input: {
 			),
 	)
 
+	const reclaimDeferrals: Array<InvocationReclaimDeferred> = []
 	for (const result of settled) {
 		if (result.status === 'rejected') {
+			if (result.reason instanceof InvocationReclaimDeferred) {
+				reclaimDeferrals.push(result.reason)
+				continue
+			}
 			console.error('repo-subscription-invoke-failed', {
 				topic,
 				repoId: input.source.repo_id,
-				error: result.reason,
+				error: getErrorMessage(result.reason),
 			})
 		}
 	}
+	const reclaimDeferral = latestInvocationReclaimDeferral(reclaimDeferrals)
+	if (reclaimDeferral) throw reclaimDeferral
 	if (discoveryErrors.length > 0) {
 		throw new Error('Repo package subscription discovery was incomplete.', {
 			cause: discoveryErrors[0],
@@ -356,6 +372,7 @@ export type ProcessArtifactsRepoEventResult =
 export async function processCloudflareArtifactsRepoEvent(input: {
 	env: Env
 	body: unknown
+	subscriptionOnly?: boolean
 	waitUntil?: (promise: Promise<unknown>) => void
 }): Promise<ProcessArtifactsRepoEventResult> {
 	const providerEvent = parseCloudflareArtifactsRepoEvent(input.body)
@@ -379,7 +396,10 @@ export async function processCloudflareArtifactsRepoEvent(input: {
 		return { outcome: 'ignored', providerEvent }
 	}
 
-	if (providerEvent.type === 'cf.artifacts.repo.pushed') {
+	if (
+		!input.subscriptionOnly &&
+		providerEvent.type === 'cf.artifacts.repo.pushed'
+	) {
 		await applyArtifactSourcePushToHeadCache({
 			env: input.env,
 			repoId: providerEvent.source.repoName,
@@ -396,7 +416,10 @@ export async function processCloudflareArtifactsRepoEvent(input: {
 		return { outcome: 'unmatched', providerEvent }
 	}
 
-	if (providerEvent.type === 'cf.artifacts.repo.pushed') {
+	if (
+		!input.subscriptionOnly &&
+		providerEvent.type === 'cf.artifacts.repo.pushed'
+	) {
 		const after = providerEvent.payload.after
 		const deleted = isDeletedArtifactRefCommit(after)
 		let defaultBranch: string | null = null

@@ -3,6 +3,7 @@ import { reviewTransferReleases } from '#worker/package-transfer/release-plan.ts
 import { prepareTransferReleaseCutover } from '#worker/package-transfer/release-cutover.ts'
 import { createIsolatedArtifactRebuildRunner } from '#worker/repo/isolated-artifact-rebuild.ts'
 import type { PackageTransferDetails } from '#worker/package-transfer/review.ts'
+import type { PackageTransferTimings } from '#worker/package-transfer/timings.ts'
 import {
 	createPackageJobCallerContext,
 	serializeCallerContext,
@@ -38,6 +39,10 @@ export function defaultOrgTransferEffects(input: {
 	env: Env
 	baseUrl: string
 	actor: { userId: string; username: string | null }
+	planningSignal?: AbortSignal
+	stageCheckpoint?: Parameters<typeof reviewTransferReleases>[0]['checkpoint']
+	dryRunJobId?: string
+	timings?: PackageTransferTimings
 }): OrgTransferEffects {
 	const { env, baseUrl } = input
 	return {
@@ -50,6 +55,15 @@ export function defaultOrgTransferEffects(input: {
 							...review,
 							env,
 							baseUrl,
+							signal: input.planningSignal,
+							checkpoint: input.stageCheckpoint,
+							dryRunJobId: input.dryRunJobId,
+							timings: input.timings,
+							maxPackages: details.transfer === 'packages' ? 16 : undefined,
+							subscriptionRepoints: (details as Partial<PackageTransferDetails>)
+								.subscription_repoints,
+							dependencyRewrites: (details as Partial<PackageTransferDetails>)
+								.dependency_rewrites,
 							mappingsMoved:
 								(details as Partial<PackageTransferDetails>).credential_transfer
 									?.mappings_moved ?? [],
@@ -78,6 +92,7 @@ export function defaultOrgTransferEffects(input: {
 				{ label: 'community_assets.get', timeoutMs: outboundTimeoutMs.r2 },
 				() => env.COMMUNITY_ASSETS.get(copy.fromKey),
 			)
+			// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- internal maintenance path with no caller to blame
 			if (!object) throw new Error(`Logo ${copy.fromKey} was not found.`)
 			await withDeadline(
 				{ label: 'community_assets.put', timeoutMs: outboundTimeoutMs.r2 },

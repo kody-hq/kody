@@ -7,6 +7,7 @@ import {
 	loadAccountIntegrationByName,
 	loadAccountIntegrationsData,
 	loadExistingConnectionSummary,
+	loadIntegrationPackageOptions,
 } from '#app/account-integrations-data.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
@@ -40,12 +41,26 @@ import {
 	storeDevicePendingSession,
 } from '#worker/integrations/device-flow.ts'
 import { resolveTokenEndpointClientSecret } from '#worker/integrations/connect-oauth-persist.ts'
+import {
+	persistUserOauthAppClientSecret,
+	findIntegrationCredentialId,
+} from '#worker/integrations/credentials.ts'
+import { refreshIntegrationTokens } from '#worker/integrations/token-refresh.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import { updateOrgMemberCreation } from '#worker/orgs/member-creation.ts'
 import { listCredentialsForViewer } from '#worker/credentials/credential-list.ts'
 import { authorizePersonalCredentialUse } from '#worker/credentials/personal-credentials.ts'
 import { getIntegrationCredentialCiphertexts } from '#worker/integrations/repo.ts'
+import {
+	connectOAuthSchema,
+	saveOAuthAppSchema,
+} from '#universal/secret-mutations.ts'
 import { loadConnectOauthLoaderData } from './connect-oauth.ts'
+import { loadAccountMcpServersData } from '#app/account-mcp-servers-data.ts'
+import { loadConnectOauthChooser } from '#app/connect-oauth-chooser.ts'
+import { loadResourceListScope } from '#worker/authorization/authorize.ts'
+import { insertMcpServerSettingRow } from '#worker/mcp-client/settings-repo.ts'
+import { insertSavedPackage } from '#worker/package-registry/repo.ts'
 import { setCredentialHosts } from '#app/credential-host-mutation.ts'
 import { setCredentialPlacement } from '#app/credential-placement-mutation.ts'
 import { renameCredentialFromWebsite } from '#app/credential-rename-mutation.ts'
@@ -765,7 +780,12 @@ test('a device poll rechecks connect access before persisting tokens', async () 
 test('a device poll does not write a start-time app secret over a rotated one', async () => {
 	const { env: baseEnv, teamId, teamOwner } = await setup()
 	const env = { ...baseEnv, OAUTH_KV: createMemoryKvNamespace().kv } as Env
-	await saveAccountOAuthApp({ env, user: teamOwner, fields: githubApp })
+	const deviceAuthorizationUrl = 'https://github.com/login/device/code'
+	await saveAccountOAuthApp({
+		env,
+		user: teamOwner,
+		fields: { ...githubApp, flow: 'device', deviceAuthorizationUrl },
+	})
 	const sessionId = 'owner-device-session'
 	await storeDevicePendingSession({
 		env,
@@ -780,8 +800,8 @@ test('a device poll does not write a start-time app secret over a rotated one', 
 			platformAppSlug: null,
 			tokenUrl: githubApp.tokenUrl,
 			apiBaseUrl: githubApp.apiBaseUrl,
-			authorizeUrl: null,
-			deviceAuthorizationUrl: 'https://github.com/login/device/code',
+			authorizeUrl: githubApp.authorizeUrl,
+			deviceAuthorizationUrl,
 			flow: 'device',
 			usePkce: null,
 			clientId: githubApp.clientId,
@@ -809,6 +829,7 @@ test('a device poll does not write a start-time app secret over a rotated one', 
 			provider: 'github',
 			clientId: githubApp.clientId,
 			tokenUrl: githubApp.tokenUrl,
+			deviceAuthorizationUrl,
 		}),
 	).toBe(githubApp.clientSecret)
 })
@@ -905,7 +926,7 @@ test('Members add team secrets and OAuth connections unless an Owner turns membe
 	})
 })
 
-test('a stored client secret only resolves for its own client id and token URL', async () => {
+test('a stored client secret only resolves for its own app, client ID, endpoints, and exchange style', async () => {
 	const { env, teamId, teamOwner } = await setup()
 	await saveAccountOAuthApp({ env, user: teamOwner, fields: githubApp })
 	const resolve = (fields: {
@@ -913,6 +934,7 @@ test('a stored client secret only resolves for its own client id and token URL',
 		clientId?: string
 		tokenUrl?: string
 		clientSecret?: string
+		tokenExchangeStyle?: 'basic-form'
 	}) =>
 		resolveTokenEndpointClientSecret({
 			env,
@@ -921,6 +943,7 @@ test('a stored client secret only resolves for its own client id and token URL',
 			clientId: fields.clientId ?? githubApp.clientId,
 			tokenUrl: fields.tokenUrl ?? githubApp.tokenUrl,
 			clientSecret: fields.clientSecret ?? null,
+			tokenExchangeStyle: fields.tokenExchangeStyle,
 		})
 
 	expect(await resolve({})).toBe(githubApp.clientSecret)
@@ -928,9 +951,8 @@ test('a stored client secret only resolves for its own client id and token URL',
 		null,
 	)
 	expect(await resolve({ clientId: 'other-client' })).toBe(null)
-	expect(await resolve({ provider: 'github-work' })).toBe(
-		githubApp.clientSecret,
-	)
+	expect(await resolve({ provider: 'github-work' })).toBe(null)
+	expect(await resolve({ tokenExchangeStyle: 'basic-form' })).toBe(null)
 	expect(await resolve({ clientSecret: 'inline-secret' })).toBe('inline-secret')
 	// The app was saved with no device authorization endpoint, so its secret
 	// never goes to one.
@@ -994,7 +1016,12 @@ async function setupStoredSecret() {
 			})
 		).data
 	expect(await save(githubApp)).toMatchObject({ ok: true })
-	return { secretFor, save, connect, rotate }
+	const appRows = () =>
+		ctx.db
+			.prepare('SELECT * FROM user_oauth_apps WHERE user_id = ?')
+			.bind(ctx.teamId)
+			.all()
+	return { secretFor, save, connect, rotate, appRows }
 }
 
 test('re-saving an unchanged OAuth app keeps its stored client secret', async () => {
@@ -1006,41 +1033,360 @@ test('re-saving an unchanged OAuth app keeps its stored client secret', async ()
 	expect(await secretFor(githubApp.tokenUrl)).toBe(githubApp.clientSecret)
 })
 
-test('changing a saved app token URL drops its stored secret until it is entered again', async () => {
-	const { secretFor, save } = await setupStoredSecret()
+test('editing a selected OAuth app to match another app writes only the selected slug', async () => {
+	const { env, db, teamOwner, teamId } = await setup()
+	const save = (fields: unknown) =>
+		saveAccountOAuthApp({
+			env,
+			user: teamOwner,
+			fields: saveOAuthAppSchema.parse(fields),
+		})
+	await save(githubApp)
+	const appSlug = 'github-second'
+	const oldClientId = 'second-client'
 	expect(
-		await save({ ...githubAppWithoutSecret, tokenUrl: otherTokenUrl }),
-	).toMatchObject({ ok: true, app: { slug: 'github', hasClientSecret: false } })
-	expect(await secretFor(otherTokenUrl)).toBe(null)
-
-	expect(await save(githubApp)).toMatchObject({
-		ok: true,
-		app: { slug: 'github', hasClientSecret: true },
+		await save({
+			...githubApp,
+			provider: appSlug,
+			clientId: oldClientId,
+			clientSecret: 'original-second-secret',
+		}),
+	).toMatchObject({ status: 200, data: { app: { slug: appSlug } } })
+	const readApps = () =>
+		db
+			.prepare('SELECT * FROM user_oauth_apps WHERE user_id = ? ORDER BY slug')
+			.bind(teamId)
+			.all()
+	const before = await readApps()
+	const fields = { ...githubAppWithoutSecret, provider: appSlug, appSlug }
+	expect(await save(fields)).toMatchObject({
+		status: 400,
+		data: { error: expect.stringContaining('Nothing was changed.') },
 	})
+	expect(await readApps()).toEqual(before)
+
+	expect(
+		await save({ ...fields, clientSecret: 'replacement-second-secret' }),
+	).toMatchObject({
+		status: 200,
+		data: { app: { slug: appSlug, clientId: githubApp.clientId } },
+	})
+	expect((await readApps()).results[0]).toEqual(before.results[0])
+	expect(
+		await resolveTokenEndpointClientSecret({
+			env,
+			userId: teamId,
+			provider: appSlug,
+			appSlug,
+			clientId: githubApp.clientId,
+			tokenUrl: githubApp.tokenUrl,
+		}),
+	).toBe('replacement-second-secret')
+})
+
+test('adding another account with different credentials leaves the in-use OAuth app unchanged', async () => {
+	const { appRows, connect, save, secretFor } = await setupStoredSecret()
+	expect(await connect({ appSlug: 'github' })).toMatchObject({ ok: true })
+	const before = await appRows()
+	const setupFields = {
+		...githubAppWithoutSecret,
+		provider: 'github-another',
+		appSlug: 'github',
+		clientId: 'another-client',
+	}
+	expect(await save(setupFields)).toMatchObject({
+		ok: false,
+		error: expect.stringContaining('Nothing was changed.'),
+	})
+	expect(await appRows()).toEqual(before)
+	expect(
+		await save({ ...setupFields, clientSecret: 'another-secret' }),
+	).toMatchObject({
+		ok: true,
+		app: { slug: 'github-another', clientId: 'another-client' },
+	})
+	expect(
+		await connect({ ...setupFields, appSlug: 'github-another' }),
+	).toMatchObject({ ok: true, integrationName: 'github-another' })
+	expect((await appRows()).results).toEqual(
+		expect.arrayContaining(before.results),
+	)
 	expect(await secretFor(githubApp.tokenUrl)).toBe(githubApp.clientSecret)
 })
 
-test('a new app saved under a provider name does not inherit another app secret', async () => {
-	const { secretFor, save, connect } = await setupStoredSecret()
-	expect(await connect({})).toMatchObject({ ok: true })
+test('the OAuth callback attaches to the selected app even when another app has the same effective exchange style', async () => {
+	const { db, env, teamId, teamOwner } = await setup()
 	expect(
-		await save({
-			...githubAppWithoutSecret,
-			tokenUrl: otherTokenUrl,
-			replaceLiveConnection: true,
+		await saveAccountOAuthApp({
+			env,
+			user: teamOwner,
+			fields: githubAppWithoutSecret,
 		}),
-	).toMatchObject({ ok: true, app: { hasClientSecret: false } })
-	expect(await secretFor(otherTokenUrl)).toBe(null)
-	expect(await secretFor(githubApp.tokenUrl)).toBe(githubApp.clientSecret)
+	).toMatchObject({ data: { ok: true, app: { slug: 'github' } } })
+	await db
+		.prepare(
+			`INSERT INTO user_oauth_apps (
+				user_id, slug, provider, client_id, token_url, authorize_url, api_base_url,
+				flow, token_exchange_style, created_at, updated_at
+			)
+			SELECT user_id, ?, provider, client_id, token_url, authorize_url, api_base_url,
+				flow, 'form', created_at, updated_at
+			FROM user_oauth_apps WHERE user_id = ? AND slug = ?`,
+		)
+		.bind('github-selected', teamId, 'github')
+		.run()
+	await persistUserOauthAppClientSecret({
+		env,
+		userId: teamId,
+		slug: 'github-selected',
+		value: githubApp.clientSecret,
+	})
+	const name = 'github-new-connection'
+	const fields = connectOAuthSchema.parse({
+		...githubAppWithoutSecret,
+		provider: name,
+		appSlug: 'github-selected',
+		tokenExchangeStyle: 'form',
+		allowedHosts: ['api.github.com'],
+		scopes: ['repo'],
+		tokenPayload: {
+			access_token: 'fixture-access-token',
+			refresh_token: 'fixture-refresh-token',
+		},
+	})
+	expect(
+		await connectAccountOAuth({
+			request: new Request('https://kody.local/connect/oauth'),
+			refresh: {} as never,
+			env,
+			user: teamOwner,
+			fields,
+		}),
+	).toMatchObject({ status: 200, data: { refreshTokenSaved: true } })
+	expect(
+		await db
+			.prepare(
+				'SELECT app_slug FROM user_integrations WHERE user_id = ? AND name = ?',
+			)
+			.bind(teamId, name)
+			.first(),
+	).toEqual({ app_slug: 'github-selected' })
+	const fetchMock = vi
+		.spyOn(globalThis, 'fetch')
+		.mockResolvedValue(
+			Response.json({ access_token: 'fixture-refreshed-token' }),
+		)
+	try {
+		await expect(
+			refreshIntegrationTokens({ env, userId: teamId, name }),
+		).resolves.toMatchObject({
+			refreshed: true,
+		})
+		expect(fetchMock).toHaveBeenCalledWith(
+			githubApp.tokenUrl,
+			expect.objectContaining({
+				body: expect.stringContaining('client_secret=team-github-secret'),
+			}),
+		)
+	} finally {
+		fetchMock.mockRestore()
+	}
+})
+
+test.each([undefined, 'github'])(
+	'a reconnect with app slug %s keeps the shared app when consent parameters change',
+	async (appSlug) => {
+		const { connect, appRows } = await setupStoredSecret()
+		expect(await connect({})).toMatchObject({ ok: true })
+		expect(await connect({ provider: 'github-second' })).toMatchObject({
+			ok: true,
+		})
+		const before = await appRows()
+		expect(
+			await connect({
+				provider: 'github-second',
+				appSlug,
+				scopeSeparator: ',',
+				scopes: ['read:user'],
+				extraAuthorizeParams: {
+					prompt: 'consent',
+					login_hint: 'account@example.test',
+				},
+			}),
+		).toMatchObject({ ok: true, accessTokenSaved: true })
+		expect(await appRows()).toEqual(before)
+	},
+)
+
+test('a merged public app prefill saves a connection without selecting a family slug', async () => {
+	const { db, env, teamId, teamOwner } = await setup()
+	for (const [suffix, apiBaseUrl] of [
+		['one', 'https://one.example.test'],
+		['two', 'https://two.example.test'],
+	]) {
+		expect(
+			await saveAccountOAuthApp({
+				env,
+				user: teamOwner,
+				fields: {
+					...githubAppWithoutSecret,
+					provider: `github-${suffix}`,
+					flow: 'pkce',
+					apiBaseUrl,
+				},
+			}),
+		).toMatchObject({ status: 200 })
+	}
+	const name = 'github-new'
+	const prefill = await loadAccountIntegrationByName(env, teamOwner, name)
+	expect(prefill).toMatchObject({
+		appSlug: '',
+		clientId: githubApp.clientId,
+		tokenUrl: githubApp.tokenUrl,
+		apiBaseUrl: null,
+	})
+	expect(
+		await connectAccountOAuth({
+			request: new Request('https://kody.local/connect/oauth'),
+			refresh: {} as never,
+			env,
+			user: teamOwner,
+			fields: connectOAuthSchema.parse({
+				...prefill,
+				provider: name,
+				appSlug: prefill?.appSlug || undefined,
+				authorizeUrl: prefill?.authorization?.authorizeUrl,
+				tokenPayload: { access_token: 'fixture-access-token' },
+			}),
+		}),
+	).toMatchObject({ status: 200, data: { integrationName: name } })
+	expect(
+		await db
+			.prepare(
+				'SELECT app_slug FROM user_integrations WHERE user_id = ? AND name = ?',
+			)
+			.bind(teamId, name)
+			.first(),
+	).toEqual({ app_slug: name })
+})
+
+test.each([
+	['canva', 'https://api.canva.com/rest/v1/oauth/token', 'basic-form'],
+	['notion', 'https://api.notion.com/v1/oauth/token', 'basic-json'],
+] as const)(
+	'%s keeps an explicit form exchange distinct from its host default',
+	async (provider, tokenUrl, defaultStyle) => {
+		const { env, teamId, teamOwner } = await setup()
+		const fields = { ...githubAppWithoutSecret, provider, tokenUrl }
+		expect(
+			await saveAccountOAuthApp({
+				env,
+				user: teamOwner,
+				fields: {
+					...fields,
+					tokenExchangeStyle: 'form',
+					clientSecret: 'fixture-secret',
+				},
+			}),
+		).toMatchObject({ data: { ok: true, app: { tokenExchangeStyle: 'form' } } })
+		const resolve = (tokenExchangeStyle: 'form' | typeof defaultStyle) =>
+			resolveTokenEndpointClientSecret({
+				env,
+				userId: teamId,
+				provider,
+				clientId: fields.clientId,
+				tokenUrl,
+				tokenExchangeStyle,
+			})
+		expect(await resolve('form')).toBe('fixture-secret')
+		expect(await resolve(defaultStyle)).toBeNull()
+		expect(
+			await saveAccountOAuthApp({ env, user: teamOwner, fields }),
+		).toMatchObject({
+			data: {
+				ok: false,
+				error: expect.stringContaining('Nothing was changed.'),
+			},
+		})
+		expect(await resolve('form')).toBe('fixture-secret')
+	},
+)
+
+test.each([
+	{ tokenUrl: otherTokenUrl },
+	{ deviceAuthorizationUrl: 'https://other.example/device' },
+	{ authorizeUrl: 'https://other.example/authorize' },
+	{ tokenExchangeStyle: 'basic-form' },
+])(
+	'changing a saved OAuth app endpoint or exchange style requires the secret again (%j)',
+	async (change) => {
+		const { secretFor, save, appRows } = await setupStoredSecret()
+		const before = await appRows()
+		expect(await save({ ...githubAppWithoutSecret, ...change })).toMatchObject({
+			ok: false,
+			error: expect.stringContaining('Nothing was changed.'),
+		})
+		expect(await appRows()).toEqual(before)
+		expect(await secretFor(githubApp.tokenUrl)).toBe(githubApp.clientSecret)
+		const original = await save(githubAppWithoutSecret)
+		expect(original).toMatchObject({
+			ok: true,
+			app: {
+				slug: 'github',
+				hasClientSecret: true,
+				tokenUrl: githubApp.tokenUrl,
+				authorizeUrl: githubApp.authorizeUrl,
+				deviceAuthorizationUrl: null,
+				tokenExchangeStyle: null,
+			},
+		})
+		expect(
+			await save({
+				...githubApp,
+				...change,
+				clientSecret: 'replacement-secret',
+			}),
+		).toMatchObject({
+			ok: true,
+			app: { slug: 'github', hasClientSecret: true, ...change },
+		})
+	},
+)
+
+test('an Admin cannot reuse another app secret when saving a new device app', async () => {
+	const { env, teamId, teamOwner, teamAdmin } = await setup()
+	await saveAccountOAuthApp({ env, user: teamOwner, fields: githubApp })
+	const deviceAuthorizationUrl = 'https://other.example/device'
+	const fields = {
+		...githubAppWithoutSecret,
+		provider: 'other-device',
+		flow: 'device',
+		deviceAuthorizationUrl,
+	}
+	const saved = await saveAccountOAuthApp({ env, user: teamAdmin, fields })
+	expect(saved.data).toMatchObject({
+		ok: true,
+		app: { slug: fields.provider, hasClientSecret: false },
+	})
+	expect(
+		await resolveTokenEndpointClientSecret({
+			env,
+			userId: teamId,
+			provider: fields.provider,
+			clientId: fields.clientId,
+			tokenUrl: fields.tokenUrl,
+			deviceAuthorizationUrl,
+		}),
+	).toBeNull()
 })
 
 test('connecting through another token URL does not copy a stored secret onto that app', async () => {
 	const { secretFor, connect } = await setupStoredSecret()
 	expect(await connect({})).toMatchObject({ ok: true })
 	expect(await connect({ provider: 'github-two' })).toMatchObject({ ok: true })
-	expect(
-		await connect({ tokenUrl: otherTokenUrl, replaceLiveConnection: true }),
-	).toMatchObject({ ok: true })
+	await expect(
+		connect({ tokenUrl: otherTokenUrl, replaceLiveConnection: true }),
+	).rejects.toThrow('Nothing was changed.')
 	expect(await secretFor(otherTokenUrl)).toBe(null)
 	expect(await secretFor(githubApp.tokenUrl)).toBe(githubApp.clientSecret)
 })
@@ -1090,4 +1436,224 @@ test('a saved client secret only backs the authorization_code exchange', async (
 		ok: false,
 		error: 'Only the authorization_code grant is allowed.',
 	})
+})
+
+test('browser code exchange can use the saved secret when the app also has a device URL', async () => {
+	const { env, teamOwner, teamId } = await setup()
+	const deviceAuthorizationUrl = 'https://github.com/login/device/code'
+	await saveAccountOAuthApp({
+		env,
+		user: teamOwner,
+		fields: { ...githubApp, deviceAuthorizationUrl },
+	})
+	const fetchMock = vi
+		.spyOn(globalThis, 'fetch')
+		.mockResolvedValue(Response.json({ access_token: 'fixture-access-token' }))
+	try {
+		const { exchangeAccountOAuthToken } = await import('./account-secrets.ts')
+		const result = await exchangeAccountOAuthToken({
+			env,
+			user: teamOwner,
+			fields: {
+				provider: 'github',
+				tokenUrl: githubApp.tokenUrl,
+				flow: 'confidential',
+				params: new URLSearchParams({
+					grant_type: 'authorization_code',
+					client_id: githubApp.clientId,
+					code: 'fixture-code',
+				}).toString(),
+			},
+		})
+		expect(result.status).toBe(200)
+		expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+			githubApp.tokenUrl,
+			expect.objectContaining({
+				body: expect.stringContaining('client_secret=team-github-secret'),
+			}),
+		)
+		expect(
+			await resolveTokenEndpointClientSecret({
+				env,
+				userId: teamId,
+				provider: 'github',
+				clientId: githubApp.clientId,
+				tokenUrl: githubApp.tokenUrl,
+				deviceAuthorizationUrl: 'https://github.com/login/device/other',
+			}),
+		).toBeNull()
+	} finally {
+		fetchMock.mockRestore()
+	}
+})
+
+test('website integration, MCP server, and package reads only list what the caller can read', async () => {
+	const { env, db, sqlite, teamId, teamOwner, otherMember, userFor } =
+		await setup()
+	const request = new Request('https://kody.local/connect/oauth')
+	expect(
+		(
+			await connectAccountOAuth({
+				env,
+				user: teamOwner,
+				request,
+				refresh: {} as never,
+				fields: {
+					...githubApp,
+					scopes: ['repo'],
+					allowedHosts: ['api.github.com'],
+					tokenPayload: { access_token: 'fixture-shared-token' },
+				},
+			})
+		).status,
+	).toBe(200)
+	const credentialId = (await findIntegrationCredentialId({
+		env,
+		userId: teamId,
+		name: 'github',
+	}))!
+	await insertMcpServerSettingRow({
+		db,
+		row: {
+			id: 'team-mcp-server',
+			user_id: teamId,
+			name: 'linear',
+			url: 'https://mcp.example.com/mcp',
+			enabled: true,
+			logo_key: null,
+			logo_content_type: null,
+			logo_source: null,
+			favicon_source_host: null,
+			usage_mode: 'any',
+			allowedPackageIds: [],
+			last_error: null,
+		},
+	})
+	await insertSavedPackage(
+		db,
+		{
+			id: 'team-package',
+			user_id: teamId,
+			name: '@test-team/tools',
+			kody_id: 'tools',
+			description: 'test package',
+			tags_json: '[]',
+			search_text: null,
+			source_id: 'source-team-package',
+			has_app: 0,
+			has_skills: 0,
+			hidden: 0,
+			is_private: 1,
+			created_at: now,
+			updated_at: now,
+		},
+		null,
+		{ stamp: false },
+	)
+	const grantRead = (
+		resourceType: 'credential' | 'package',
+		resourceId: string,
+		permission: string,
+	) => {
+		const grantId = `grant-${resourceId}`
+		sqlite
+			.prepare(
+				`INSERT INTO grants (id, org_id, resource_type, resource_id, subject_type,
+				   subject_id, preset, created_by_user_id, created_at, updated_at)
+				 VALUES (?, ?, ?, ?, 'user', ?, 'read', ?, ?, ?)`,
+			)
+			.run(
+				grantId,
+				teamId,
+				resourceType,
+				resourceId,
+				otherMember.mcpUser.userId,
+				teamOwner.mcpUser.userId,
+				now,
+				now,
+			)
+		sqlite
+			.prepare(
+				`INSERT INTO grant_permissions (grant_id, permission) VALUES (?, ?)`,
+			)
+			.run(grantId, permission)
+		sqlite
+			.prepare(`UPDATE orgs SET access_epoch = access_epoch + 1 WHERE id = ?`)
+			.run(teamId)
+	}
+	const read = async (user: WebsiteUser) => {
+		const integrations = await loadAccountIntegrationsData(env, user, {
+			includeSavedPackages: true,
+		})
+		const mcp = await loadAccountMcpServersData({ env, user })
+		return {
+			integrations: integrations.integrations.map((entry) => entry.name),
+			apps: integrations.apps.map((app) => ({
+				slug: app.slug,
+				connections: app.connections.map((entry) => entry.name),
+				count: app.connectionCount,
+			})),
+			packages: integrations.savedPackages.map((entry) => entry.id),
+			lookup: (await loadAccountIntegrationByName(env, user, 'github'))?.name,
+			summary: (await loadExistingConnectionSummary(env, user, 'github'))
+				?.appSlug,
+			servers: mcp.servers.map((server) => server.id),
+			usagePackages: mcp.savedPackages.map((entry) => entry.id),
+			packageOptions: (await loadIntegrationPackageOptions(env, user)).map(
+				(entry) => entry.id,
+			),
+		}
+	}
+	const everything = {
+		integrations: ['github'],
+		apps: [{ slug: 'github', connections: ['github'], count: 1 }],
+		packages: ['team-package'],
+		lookup: 'github',
+		summary: 'github',
+		servers: ['team-mcp-server'],
+		usagePackages: ['team-package'],
+		packageOptions: ['team-package'],
+	}
+	expect(await read(teamOwner)).toEqual(everything)
+	expect(await read(otherMember)).toEqual({
+		integrations: [],
+		apps: [{ slug: 'github', connections: [], count: 0 }],
+		packages: [],
+		lookup: undefined,
+		summary: undefined,
+		servers: [],
+		usagePackages: [],
+		packageOptions: [],
+	})
+	const chooser = await loadConnectOauthChooser({
+		env,
+		userId: teamId,
+		listScope: await loadResourceListScope(
+			{ env, request: otherMember.request },
+			'integration:read',
+			'credential',
+		),
+	})
+	expect(chooser.options.some((option) => option.kind === 'connection')).toBe(
+		false,
+	)
+	const readApprovalPackages = async (user: WebsiteUser) =>
+		(
+			await loadAccountMcpServersData({
+				env,
+				user,
+				packageOptions: { approvalPackageId: ' team-package ' },
+			})
+		).savedPackages
+	expect(await readApprovalPackages(otherMember)).toEqual([])
+
+	grantRead('credential', credentialId, 'integration:read')
+	grantRead('credential', 'team-mcp-server', 'integration:read')
+	grantRead('package', 'team-package', 'package:read')
+	// Effective permissions are memoized per request; a new page load re-reads grants.
+	const grantedMember = userFor('other', { id: teamId, role: 'member' })
+	expect(await read(grantedMember)).toEqual(everything)
+	expect(await readApprovalPackages(grantedMember)).toEqual([
+		{ id: 'team-package', kodyId: 'tools' },
+	])
 })

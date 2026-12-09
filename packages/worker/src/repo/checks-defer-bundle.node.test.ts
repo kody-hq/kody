@@ -734,6 +734,7 @@ test('deferred bundle check still typechecks in an isolate and does not start bu
 			get: vi.fn(() => stub),
 		},
 		BUNDLE_ARTIFACTS_KV: {
+			get: vi.fn(async () => null),
 			put: vi.fn(async () => undefined),
 			delete: vi.fn(async () => undefined),
 		},
@@ -792,6 +793,7 @@ test('large packages typecheck in chunks of isolates so one isolate never checks
 			get: vi.fn(() => stub),
 		},
 		BUNDLE_ARTIFACTS_KV: {
+			get: vi.fn(async () => null),
 			put: vi.fn(async () => undefined),
 			delete: vi.fn(async () => undefined),
 		},

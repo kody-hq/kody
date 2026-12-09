@@ -671,6 +671,9 @@ Recurring schedules live in `package.json#kody.jobs` with package-local entry
 modules
 ([Triggers](../guides/triggers.md#jobs-recurring-schedules-that-travel-with-the-package)).
 
+- The entry's default export receives the job's `params` (set with `jobUpdate`)
+  as its first argument on every run, including `jobRunNow`; with none set it
+  gets `undefined`.
 - Schedule metadata is package-owned (D1 rows keyed to the package); secrets and
   mounts stay keyed by package id; shared data uses `packageStorage()`.
 - Each run gets a run-local scratch bucket
@@ -680,7 +683,14 @@ modules
   60s idle timeout.
 - `jobUpdate` changes schedule, timezone, enabled, kill switch, params and
   `expires_at` (UTC ISO auto-disable; null clears). Name and source change in
-  the repo. `jobRunNow` runs it immediately.
+  the repo. `jobRunNow` returns `status: "in_progress"` and `run_id` as soon as
+  the run starts. Poll `runGet` with that ID instead of starting another run.
+  Pass `wait: true` to wait briefly for a `status: "completed"` response with
+  the job state and execution result. If the wait expires first, the response is
+  still `in_progress`. The same flag works in MCP and the Open API, including
+  `kody api jobRunNow --params '{"id":"<job-id>","wait":true}'`. `kody dev job`
+  still waits by default; use `--no-wait` with an attached mock dev server to
+  get the run ID without waiting.
 - The scheduler disables a job at `expires_at`, or when it cannot compute the
   next run (emailing org owners); re-enable at `/@<slug>/-/jobs`.
 

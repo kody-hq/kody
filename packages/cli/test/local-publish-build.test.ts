@@ -13,6 +13,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { gzipSync } from 'node:zlib'
 import {
 	publishBuilderVersion,
@@ -176,6 +177,93 @@ test('a rerun resumes: chunks Kody already has are not uploaded again', async ()
 	})
 	assert.equal(second.puts.length, 0)
 	assert.equal(result.reusedChunks, 1)
+})
+
+async function multiChunkBuilder() {
+	const builder = await fakeBuilder()
+	return {
+		...builder,
+		async buildPublishTargets(
+			input: Parameters<typeof builder.buildPublishTargets>[0],
+		) {
+			const result = await builder.buildPublishTargets(input)
+			Object.assign(
+				result.targets[0]!.modules,
+				Object.fromEntries(
+					Array.from({ length: 8 }, (_, index) => [
+						`chunk-${index}.js`,
+						encoder.encode(`js\0export default ${index}`),
+					]),
+				),
+			)
+			return result
+		},
+	}
+}
+
+test('uploads at most four distinct chunks at a time and waits before sealing', async (t) => {
+	const { dir, commit } = repo({ 'index.ts': 'export default 1' })
+	t.after(() => rmSync(dir, { recursive: true, force: true }))
+	const server = fakeServer()
+	let active = 0
+	let peak = 0
+	const result = await runLocalPublishBuild({
+		dir,
+		ticket: ticket(commit),
+		apiUrl: 'https://kody.test',
+		fetchFn: async (url, init) => {
+			if (init?.method === 'POST') {
+				assert.equal(active, 0)
+				assert.equal(server.puts.length, 8)
+			}
+			if (init?.method !== 'PUT') return server.fetchFn(url, init)
+			peak = Math.max(peak, ++active)
+			try {
+				await delay(10)
+				return await server.fetchFn(url, init)
+			} finally {
+				active -= 1
+			}
+		},
+		loadBuilder: multiChunkBuilder,
+	})
+	assert.equal(peak, 4)
+	assert.equal(new Set(server.puts).size, 8)
+	assert.equal(result.uploadedChunks, 8)
+	assert.equal(result.reusedChunks, 1)
+	assert.ok(server.sealed())
+})
+
+test('a rejected chunk PUT stops new uploads, drains in-flight PUTs, and does not seal', async (t) => {
+	const { dir, commit } = repo({ 'index.ts': 'export default 1' })
+	t.after(() => rmSync(dir, { recursive: true, force: true }))
+	const server = fakeServer()
+	let started = 0
+	let finished = 0
+	await assert.rejects(
+		runLocalPublishBuild({
+			dir,
+			ticket: ticket(commit),
+			apiUrl: 'https://kody.test',
+			fetchFn: async (url, init) => {
+				if (init?.method !== 'PUT') return server.fetchFn(url, init)
+				if (++started === 1) {
+					return Response.json(
+						{ error: { message: 'Build is not uploading' } },
+						{ status: 409 },
+					)
+				}
+				await delay(10)
+				finished += 1
+				return server.fetchFn(url, init)
+			},
+			loadBuilder: multiChunkBuilder,
+		}),
+		/Publish build upload failed: Build is not uploading/,
+	)
+	assert.equal(started, 4)
+	assert.equal(finished, 3)
+	assert.equal(server.sealed(), null)
 })
 
 test('local publish build refuses a dirty tree or a HEAD that is not the pushed commit', async () => {
@@ -690,14 +778,39 @@ test('the context clone token goes in git config env, never argv or the URL', ()
 	assert.equal(env.GIT_TERMINAL_PROMPT, '0')
 })
 
-test('dev check with offline and local build uses the frozen builder without fetching', async (t) => {
+test('dev check with offline and local build typechecks ESM callables with the frozen builder without fetching', async (t) => {
 	const { dir } = repo({
 		'package.json': JSON.stringify({
 			name: '@test/offline',
+			type: 'module',
 			exports: { '.': './index.ts' },
-			kody: { id: 'offline', description: 'Offline check fixture' },
+			kody: {
+				id: 'offline',
+				description: 'Offline check fixture',
+				jobs: {
+					tick: {
+						entry: './job.ts',
+						schedule: { type: 'interval', every: '1h' },
+					},
+				},
+				subscriptions: {
+					'email.message.received': { handler: './handler.ts' },
+				},
+			},
+		}),
+		'tsconfig.json': JSON.stringify({
+			compilerOptions: {
+				module: 'nodenext',
+				moduleResolution: 'nodenext',
+				allowImportingTsExtensions: true,
+				noEmit: true,
+				strict: true,
+			},
 		}),
 		'index.ts': 'export default function run() { return 1 }',
+		'job.ts': "import run from './index.ts'\nexport default async () => run()",
+		'handler.ts':
+			"import run from './index.ts'\nexport default async () => run()",
 		'README.md': '# Offline check fixture',
 		'AGENTS.md': '# Offline check fixture',
 	})
@@ -734,7 +847,7 @@ test('dev check with offline and local build uses the frozen builder without fet
 		localBuild: { apiUrl: 'https://kody.test' },
 	})
 	assert.equal(code, 0, stdout)
-	assert.match(stdout, /local publish build.*2 targets/)
+	assert.match(stdout, /local publish build.*4 targets/)
 	assert.match(
 		String(notice.mock.calls[0]?.arguments[0]),
 		/Using the embedded v3 publish builder/,

@@ -73,6 +73,7 @@ export const communityProfileUpdateCapability = defineDomainCapability(
 				user.userId,
 			)
 			if (!socialRow) {
+				// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the signed-in account resolved upstream, so a miss here is a server invariant
 				throw new Error(
 					'Community profile not found for the authenticated user.',
 				)
@@ -92,6 +93,7 @@ export const communityProfileUpdateCapability = defineDomainCapability(
 				includePrivate: true,
 			})
 			if (!profile) {
+				// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- reads back a row this request just wrote, so a miss is a server failure
 				throw new Error('Community profile not found after update.')
 			}
 			const { baseUrl } = callerContextFields(ctx.callerContext)
