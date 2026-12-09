@@ -484,8 +484,8 @@ test('named source refs resolve exactly and exclude internal branches', async ()
 		{ ref: 'refs/heads/release', oid: 'release-head' },
 		{ ref: 'refs/heads/sessions/current', oid: 'session-head' },
 		{ ref: 'refs/heads/kody-source-repair', oid: 'repair-head' },
-		{ ref: 'refs/tags/v1', oid: 'tag-object' },
-		{ ref: 'refs/tags/v1^{}', oid: 'tag-commit' },
+		{ ref: 'refs/tags/v1', oid: 'tag-object', peeled: 'tag-commit' },
+		{ ref: 'refs/tags/v2', oid: 'lightweight-commit' },
 	])
 	const env = {
 		ARTIFACTS: {
@@ -505,6 +505,7 @@ test('named source refs resolve exactly and exclude internal branches', async ()
 	for (const [name, expected] of [
 		['release', 'release-head'],
 		['v1', 'tag-commit'],
+		['v2', 'lightweight-commit'],
 		['rel', null],
 		['refs/heads/sessions/current', null],
 		['kody-source-repair', null],
@@ -513,6 +514,9 @@ test('named source refs resolve exactly and exclude internal branches', async ()
 			resolveArtifactSourceNamedRef(env, 'repo-1', name),
 		).resolves.toBe(expected)
 	}
+	expect(gitMocks.listServerRefs).toHaveBeenCalledWith(
+		expect.objectContaining({ peelTags: true }),
+	)
 })
 
 test('native createToken maps token when JSRPC omits plaintext and defers to REST tokens when both are configured', async () => {

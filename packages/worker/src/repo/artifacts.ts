@@ -925,6 +925,7 @@ export async function listArtifactServerRefs(input: {
 	remote: string
 	token: string
 	prefix?: string
+	peelTags?: boolean
 }) {
 	// Embed credentials in the URL so the first info/refs request is
 	// authenticated. onAuth only runs after 401; Artifacts can fail earlier.
@@ -944,6 +945,7 @@ export async function listArtifactServerRefs(input: {
 			http: createArtifactsGitHttp(),
 			url,
 			prefix: input.prefix,
+			...(input.peelTags && { peelTags: true }),
 			symrefs: true,
 			protocolVersion: 1,
 		}),
@@ -1215,7 +1217,7 @@ export async function resolveArtifactSourceBranchTip(
 	branch: string,
 ): Promise<string | null> {
 	const fullRef = `refs/heads/${branch.replace(/^refs\/heads\//u, '')}`
-	const refs = await readArtifactSourceRefs(env, repoId, fullRef)
+	const refs = await readArtifactSourceRefs(env, repoId, { prefix: fullRef })
 	return refs.find((ref) => ref.ref === fullRef)?.oid ?? null
 }
 
@@ -1224,7 +1226,7 @@ export async function resolveArtifactSourceNamedRef(
 	repoId: string,
 	name: string,
 ): Promise<string | null> {
-	const refs = await readArtifactSourceRefs(env, repoId)
+	const refs = await readArtifactSourceRefs(env, repoId, { peelTags: true })
 	const branch = name.startsWith('refs/') ? name : `refs/heads/${name}`
 	const tag = name.startsWith('refs/') ? name : `refs/tags/${name}`
 	const oid = (ref: string) => refs.find((entry) => entry.ref === ref)?.oid
@@ -1235,15 +1237,17 @@ export async function resolveArtifactSourceNamedRef(
 		branch !== 'refs/heads/kody-source-repair'
 			? oid(branch)
 			: null
-	const tagOid =
-		tag.startsWith('refs/tags/') && !tag.endsWith('^{}') ? oid(tag) : null
-	return branchOid ?? (tagOid ? (oid(`${tag}^{}`) ?? tagOid) : null) ?? null
+	const tagRef =
+		tag.startsWith('refs/tags/') && !tag.endsWith('^{}')
+			? refs.find((entry) => entry.ref === tag)
+			: undefined
+	return branchOid ?? tagRef?.peeled ?? tagRef?.oid ?? null
 }
 
 async function readArtifactSourceRefs(
 	env: Env,
 	repoId: string,
-	prefix?: string,
+	options?: { prefix?: string; peelTags?: boolean },
 ) {
 	const repo = await resolveExistingArtifactSourceRepo(env, repoId)
 	if (!repo) return []
@@ -1264,6 +1268,6 @@ async function readArtifactSourceRefs(
 	return listArtifactServerRefs({
 		remote: info.remote,
 		token: token.plaintext,
-		prefix,
+		...options,
 	})
 }
