@@ -52,6 +52,10 @@ vi.mock('#worker/authorization/authorize.ts', () => ({
 		mockModule.computeEffectivePermissions(...args),
 	canSeeResource: (...args: Array<unknown>) =>
 		mockModule.canSeeResource(...args),
+	canReadPrivatePlainRepos: (access: {
+		isOwner: boolean
+		permissions: Set<string>
+	}) => access.isOwner || access.permissions.has('package:read'),
 	checkPermission: (...args: Array<unknown>) =>
 		mockModule.checkPermission(...args),
 	packageResource: (input: { id: string; userId: string; label?: string }) => ({
