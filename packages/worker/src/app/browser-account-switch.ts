@@ -158,6 +158,7 @@ export async function loadBrowserAccountPicker(
 		return [
 			{
 				index,
+				targetId: entry.stableUserId,
 				status,
 				name: resolveStoredDisplayName(
 					user.display_name,
@@ -179,12 +180,17 @@ export async function switchBrowserAccount(
 	env: Env,
 	expectedActor: string | null,
 	index: number,
+	targetId: string,
 ) {
 	const current = await readActive(request, env)
 	requireExpectedActor(current, expectedActor)
 	const background = await readBackgroundAccounts(request, env.COOKIE_SECRET)
 	const target = background[index]
-	if (!target || target.stableUserId === current?.stableUserId)
+	if (
+		!target ||
+		target.stableUserId !== targetId ||
+		target.stableUserId === current?.stableUserId
+	)
 		throw new Error('This account is no longer available.')
 	const users = await loadAccountUsers(env, background)
 	const user = users.get(target.stableUserId)

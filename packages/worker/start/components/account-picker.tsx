@@ -100,7 +100,7 @@ function PickerIdentity({
 }
 
 type PickerAction =
-	| { type: 'switch'; index: number }
+	| { type: 'switch'; index: number; targetId: string }
 	| { type: 'add'; index?: number }
 	| { type: 'sign-out' }
 
@@ -115,7 +115,13 @@ function usePickerActions(expectedActor: string | null) {
 					if (!expectedActor) throw new Error('Sign in to add an account.')
 					return add({ data: { expectedActor, index: action.index } })
 				case 'switch':
-					return activate({ data: { expectedActor, index: action.index } })
+					return activate({
+						data: {
+							expectedActor,
+							index: action.index,
+							targetId: action.targetId,
+						},
+					})
 				case 'sign-out':
 					return signOut({ data: { expectedActor } })
 			}
@@ -170,10 +176,15 @@ export function AccountsPicker({
 						current={row.status === 'current'}
 						disabled={actions.isPending || row.status === 'current'}
 						onClick={() =>
-							actions.mutate({
-								type: row.status === 'sign-in-again' ? 'add' : 'switch',
-								index: row.index,
-							})
+							actions.mutate(
+								row.status === 'sign-in-again'
+									? { type: 'add', index: row.index }
+									: {
+											type: 'switch',
+											index: row.index,
+											targetId: row.targetId,
+										},
+							)
 						}
 					>
 						<PickerIdentity row={row} />
@@ -233,7 +244,13 @@ export function ContinueBrowserAccounts({
 				<PickerButton
 					key={row.index}
 					disabled={actions.isPending}
-					onClick={() => actions.mutate({ type: 'switch', index: row.index })}
+					onClick={() =>
+						actions.mutate({
+							type: 'switch',
+							index: row.index,
+							targetId: row.targetId,
+						})
+					}
 				>
 					<PickerIdentity row={row} continuing />
 				</PickerButton>

@@ -39,7 +39,9 @@ export const loadAccountPicker = createServerFn({ method: 'GET' }).handler(
 )
 
 export const switchAccount = createServerFn({ method: 'POST' })
-	.validator(z.object({ expectedActor: actor, index }))
+	.validator(
+		z.object({ expectedActor: actor, index, targetId: actor.unwrap() }),
+	)
 	.handler(async ({ data }) => {
 		const { request, env, operations, publish } =
 			await accountSwitchContext(true)
@@ -49,6 +51,7 @@ export const switchAccount = createServerFn({ method: 'POST' })
 				env,
 				data.expectedActor,
 				data.index,
+				data.targetId,
 			),
 		)
 		return { location: '/account' }

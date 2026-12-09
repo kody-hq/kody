@@ -5,6 +5,7 @@ export const deletedAccountAddMessage =
 
 export type AccountPickerRow = {
 	index: number
+	targetId: string
 	name: string
 	username: string
 	avatarUrl: string | null

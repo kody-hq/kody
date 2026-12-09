@@ -65,11 +65,32 @@ test('background sessions never authenticate requests and promotion skips expire
 		background,
 	])
 	await expect(
-		switchBrowserAccount(signedIn, env, valid!.stableUserId, 0),
+		switchBrowserAccount(
+			signedIn,
+			env,
+			valid!.stableUserId,
+			0,
+			valid!.stableUserId,
+		),
 	).rejects.toThrow('account changed')
 	await expect(
-		switchBrowserAccount(signedIn, env, current!.stableUserId, 1),
+		switchBrowserAccount(
+			signedIn,
+			env,
+			current!.stableUserId,
+			1,
+			expired!.stableUserId,
+		),
 	).rejects.toThrow('Sign in again')
+	await expect(
+		switchBrowserAccount(
+			signedIn,
+			env,
+			current!.stableUserId,
+			0,
+			expired!.stableUserId,
+		),
+	).rejects.toThrow('This account is no longer available.')
 	expect((await loadBrowserAccountPicker(signedIn, env)).rows).toMatchObject([
 		{ status: 'current' },
 		{ status: 'sign-in-again' },
