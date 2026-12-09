@@ -40,11 +40,14 @@ import {
 	storeDevicePendingSession,
 } from '#worker/integrations/device-flow.ts'
 import { resolveTokenEndpointClientSecret } from '#worker/integrations/connect-oauth-persist.ts'
+import { persistUserOauthAppClientSecret } from '#worker/integrations/credentials.ts'
+import { refreshIntegrationTokens } from '#worker/integrations/token-refresh.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import { updateOrgMemberCreation } from '#worker/orgs/member-creation.ts'
 import { listCredentialsForViewer } from '#worker/credentials/credential-list.ts'
 import { authorizePersonalCredentialUse } from '#worker/credentials/personal-credentials.ts'
 import { getIntegrationCredentialCiphertexts } from '#worker/integrations/repo.ts'
+import { connectOAuthSchema } from '#universal/secret-mutations.ts'
 import { loadConnectOauthLoaderData } from './connect-oauth.ts'
 import { setCredentialHosts } from '#app/credential-host-mutation.ts'
 import { setCredentialPlacement } from '#app/credential-placement-mutation.ts'
@@ -1016,6 +1019,103 @@ test('re-saving an unchanged OAuth app keeps its stored client secret', async ()
 		app: { slug: 'github', hasClientSecret: true },
 	})
 	expect(await secretFor(githubApp.tokenUrl)).toBe(githubApp.clientSecret)
+})
+
+test('the OAuth callback attaches to the selected app even when another app has the same effective exchange style', async () => {
+	const { db, env, teamId, teamOwner } = await setup()
+	expect(
+		await saveAccountOAuthApp({
+			env,
+			user: teamOwner,
+			fields: githubAppWithoutSecret,
+		}),
+	).toMatchObject({ data: { ok: true, app: { slug: 'github' } } })
+	await db
+		.prepare(
+			`INSERT INTO user_oauth_apps (
+				user_id, slug, provider, client_id, token_url, authorize_url, api_base_url,
+				flow, token_exchange_style, created_at, updated_at
+			)
+			SELECT user_id, ?, provider, client_id, token_url, authorize_url, api_base_url,
+				flow, 'form', created_at, updated_at
+			FROM user_oauth_apps WHERE user_id = ? AND slug = ?`,
+		)
+		.bind('github-selected', teamId, 'github')
+		.run()
+	await persistUserOauthAppClientSecret({
+		env,
+		userId: teamId,
+		slug: 'github-selected',
+		value: githubApp.clientSecret,
+	})
+	const name = 'github-new-connection'
+	const fields = connectOAuthSchema.parse({
+		...githubAppWithoutSecret,
+		provider: name,
+		appSlug: 'github-selected',
+		tokenExchangeStyle: 'form',
+		allowedHosts: ['api.github.com'],
+		scopes: ['repo'],
+		tokenPayload: {
+			access_token: 'fixture-access-token',
+			refresh_token: 'fixture-refresh-token',
+		},
+	})
+	expect(
+		await connectAccountOAuth({
+			request: new Request('https://kody.local/connect/oauth'),
+			refresh: {} as never,
+			env,
+			user: teamOwner,
+			fields,
+		}),
+	).toMatchObject({ status: 200, data: { refreshTokenSaved: true } })
+	expect(
+		await db
+			.prepare(
+				'SELECT app_slug FROM user_integrations WHERE user_id = ? AND name = ?',
+			)
+			.bind(teamId, name)
+			.first(),
+	).toEqual({ app_slug: 'github-selected' })
+	const fetchMock = vi
+		.spyOn(globalThis, 'fetch')
+		.mockResolvedValue(
+			Response.json({ access_token: 'fixture-refreshed-token' }),
+		)
+	try {
+		await expect(
+			refreshIntegrationTokens({ env, userId: teamId, name }),
+		).resolves.toMatchObject({
+			refreshed: true,
+		})
+		expect(fetchMock).toHaveBeenCalledWith(
+			githubApp.tokenUrl,
+			expect.objectContaining({
+				body: expect.stringContaining('client_secret=team-github-secret'),
+			}),
+		)
+	} finally {
+		fetchMock.mockRestore()
+	}
+})
+
+test('reconnecting one of two connections without a secret does not fork its confidential app', async () => {
+	const { connect, appRows } = await setupStoredSecret()
+	expect(await connect({})).toMatchObject({ ok: true })
+	expect(await connect({ provider: 'github-second' })).toMatchObject({
+		ok: true,
+	})
+	const before = await appRows()
+	await expect(
+		connect({
+			provider: 'github-second',
+			extraAuthorizeParams: { prompt: 'consent' },
+		}),
+	).rejects.toThrow(
+		'Re-enter the client secret to create a separate OAuth app. Nothing was changed.',
+	)
+	expect(await appRows()).toEqual(before)
 })
 
 test.each([

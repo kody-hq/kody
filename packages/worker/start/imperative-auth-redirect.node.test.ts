@@ -214,7 +214,7 @@ test('connection operations retain token results and propagate ordinary failures
 	})
 	const hooks = await renderAuthHooks()
 	const operations = hooks.connection
-	const config = oauthConfig()
+	const config = { ...oauthConfig(), appSlug: 'selected-app' }
 	const result = await operations.exchangeCode(
 		config,
 		'code',
@@ -239,6 +239,13 @@ test('connection operations retain token results and propagate ordinary failures
 		nextSteps: null,
 		scopeGrant: null,
 	})
+	expect(state.connect).toHaveBeenCalledWith(
+		expect.objectContaining({
+			data: expect.objectContaining({
+				fields: expect.objectContaining({ appSlug: config.appSlug }),
+			}),
+		}),
+	)
 	state.exchange.mockRejectedValue(new Error('Provider unavailable'))
 	await expect(
 		operations.exchangeCode(config, 'code', 'https://kody.codes/connect/oauth'),

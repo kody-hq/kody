@@ -283,6 +283,7 @@ export async function findOauthAppByClientCredentials(input: {
 export async function findOauthAppByAppTuple(input: {
 	db: D1Database
 	userId: string
+	appSlug?: string
 	clientId: string
 	tokenUrl: string
 	authorizeUrl: string | null
@@ -299,6 +300,7 @@ export async function findOauthAppByAppTuple(input: {
 			`SELECT ${appSelectColumns}
 			FROM user_oauth_apps
 			WHERE user_id = ?
+				AND slug = COALESCE(?, slug)
 				AND client_id = ?
 				AND token_url = ?
 				AND authorize_url IS ?
@@ -313,6 +315,7 @@ export async function findOauthAppByAppTuple(input: {
 		)
 		.bind(
 			input.userId,
+			input.appSlug ?? null,
 			input.clientId,
 			input.tokenUrl,
 			input.authorizeUrl,
@@ -1000,7 +1003,6 @@ export type OauthClientSecretBinding = Pick<
 	| 'authorizeUrl'
 	| 'deviceAuthorizationUrl'
 	| 'tokenExchangeStyle'
-	| 'flow'
 >
 
 export async function getOauthAppClientSecretCiphertext(input: {
@@ -1016,7 +1018,6 @@ export async function getOauthAppClientSecretCiphertext(input: {
 			WHERE user_id = ? AND slug = ?
 				AND client_id IS ? AND token_url IS ? AND authorize_url IS ?
 				AND device_authorization_url IS ? AND token_exchange_style IS ?
-				AND flow IS ?
 			${andLiveDeletedAtSql()} LIMIT 1`,
 		)
 		.bind(
@@ -1027,7 +1028,6 @@ export async function getOauthAppClientSecretCiphertext(input: {
 			app.authorizeUrl,
 			app.deviceAuthorizationUrl,
 			app.tokenExchangeStyle,
-			app.flow,
 		)
 		.first<{ client_secret_encrypted: string | null }>()
 	return row?.client_secret_encrypted ?? null

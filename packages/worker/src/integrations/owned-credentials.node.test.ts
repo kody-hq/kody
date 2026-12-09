@@ -102,7 +102,6 @@ function createHarness(userId: string) {
 				authorizeUrl: googleConfig.authorization.authorizeUrl,
 				deviceAuthorizationUrl: null,
 				tokenExchangeStyle: null,
-				flow: googleConfig.flow,
 			},
 		})
 	const accessToken = async () =>
@@ -182,6 +181,21 @@ test('persistIntegrationTokens stamps connected_at on first write and keeps it a
 		audit: null,
 	})
 	expect(connectedAt()).toBe(firstConnectedAt)
+})
+
+test('a flow-only save does not invalidate a secret read for the original endpoint binding', async () => {
+	const userId = ownerIdFromStored('user-oauth-flow-change')
+	const { env, connect, persistClientSecret, clientSecret } =
+		createHarness(userId)
+	await connect()
+	await persistClientSecret()
+	await upsertIntegration({
+		env,
+		userId,
+		config: { ...googleConfig, flow: 'pkce' },
+		audit: null,
+	})
+	expect(await clientSecret()).toBe('client-secret-live')
 })
 
 test('integration-owned credentials persist as ciphertext, stay off secret lists, and survive sibling disconnect', async () => {

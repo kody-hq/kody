@@ -433,6 +433,7 @@ export async function upsertIntegration(
 		env: IntegrationWriteEnv
 		userId: string
 		config: IntegrationConfig
+		appSlug?: string | null
 		clientSecret?: string | null
 		description?: string | null
 		accountLabel?: string | null
@@ -462,6 +463,7 @@ export async function upsertIntegration(
 		userId: input.userId,
 		config: oauthAppWriteConfigFromIntegration(config),
 		existingConnectionApp: existing?.lane === 'user' ? existing.app : null,
+		appSlug: input.appSlug,
 		clientSecret: input.clientSecret,
 	})
 
@@ -1321,6 +1323,7 @@ export async function findOauthAppReusedByConfig(input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: string
 	config: OauthAppConfigInput
+	appSlug?: string | null
 }): Promise<UserOauthApp | null> {
 	let config: OauthAppWriteConfig
 	try {
@@ -1332,6 +1335,7 @@ export async function findOauthAppReusedByConfig(input: {
 		db: input.env.APP_DB,
 		userId: input.userId,
 		config,
+		appSlug: input.appSlug,
 	})
 }
 
@@ -1339,6 +1343,7 @@ async function findOauthAppMatchingConfig(input: {
 	db: D1Database
 	userId: string
 	config: OauthAppWriteConfig
+	appSlug?: string | null
 }) {
 	const now = new Date().toISOString()
 	const appTupleFields = buildOauthAppRow({
@@ -1352,6 +1357,9 @@ async function findOauthAppMatchingConfig(input: {
 	return await findOauthAppByAppTuple({
 		db: input.db,
 		userId: input.userId,
+		appSlug: input.appSlug
+			? canonicalizeOauthAppSlug(input.appSlug)
+			: undefined,
 		clientId: appTupleFields.client_id,
 		tokenUrl: appTupleFields.token_url,
 		authorizeUrl: appTupleFields.authorize_url,
@@ -1370,6 +1378,7 @@ async function resolveOrCreateOauthApp(input: {
 	userId: string
 	config: OauthAppWriteConfig
 	existingConnectionApp: UserOauthApp | null
+	appSlug?: string | null
 	clientSecret?: string | null
 }): Promise<{ appSlug: string }> {
 	const db = input.env.APP_DB
@@ -1403,16 +1412,11 @@ async function resolveOrCreateOauthApp(input: {
 		})
 		return { appSlug: slug }
 	}
-	const preferred = await getOauthAppBySlug({
-		db,
-		userId: input.userId,
-		slug: input.config.name,
-	})
-	const current = input.existingConnectionApp ?? preferred
 	const matchedApp = await findOauthAppMatchingConfig({
 		db,
 		userId: input.userId,
 		config: input.config,
+		appSlug: input.appSlug,
 	})
 
 	if (matchedApp) {
@@ -1421,6 +1425,18 @@ async function resolveOrCreateOauthApp(input: {
 		if (clientSecret) return save(matchedApp.slug, matchedApp)
 		return { appSlug: matchedApp.slug }
 	}
+	if (input.appSlug) {
+		throw new Error(
+			'The selected OAuth app no longer matches this configuration. Restart the connection from setup. Nothing was changed.',
+		)
+	}
+
+	const preferred = await getOauthAppBySlug({
+		db,
+		userId: input.userId,
+		slug: input.config.name,
+	})
+	const current = input.existingConnectionApp ?? preferred
 
 	if (current?.hasClientSecret && !clientSecret) {
 		const next = buildRow(current.slug, current)
@@ -1463,6 +1479,12 @@ async function resolveOrCreateOauthApp(input: {
 		if (connectionCount === 0) {
 			return save(preferred.slug, preferred)
 		}
+	}
+
+	if (current?.hasClientSecret && !clientSecret) {
+		throw new Error(
+			'Re-enter the client secret to create a separate OAuth app. Nothing was changed.',
+		)
 	}
 
 	const appSlug = await allocateAppSlug({

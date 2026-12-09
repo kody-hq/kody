@@ -243,6 +243,7 @@ async function saveConnectOauthConnection(input: {
 			orgSlug: orgSlug ?? undefined,
 			fields: {
 				provider: config.provider,
+				appSlug: config.appSlug,
 				...(config.platformAppSlug
 					? { platformAppSlug: config.platformAppSlug }
 					: {}),

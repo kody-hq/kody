@@ -58,6 +58,7 @@ export type PersistConnectOauthTokensInput = {
 	request: RequestContext
 	mcpUser: McpUserContext
 	provider: string
+	appSlug?: string | null
 	platformApp: PlatformOauthApp | null
 	tokenUrl: string
 	apiBaseUrl: string | null
@@ -188,6 +189,7 @@ export async function persistConnectOauthTokens(
 					env: input.env,
 					userId: ownerId,
 					provider: input.provider,
+					appSlug: input.appSlug,
 					tokenUrl: input.tokenUrl,
 					apiBaseUrl: input.apiBaseUrl,
 					flow: input.flow,
@@ -352,6 +354,7 @@ async function saveIntegrationConfig(input: {
 	env: Env
 	userId: OwnerId
 	provider: string
+	appSlug?: string | null
 	tokenUrl: string
 	apiBaseUrl: string | null
 	flow: 'pkce' | 'confidential' | 'device'
@@ -382,7 +385,7 @@ async function saveIntegrationConfig(input: {
 		...(input.usePkce == null ? {} : { usePkce: input.usePkce }),
 		clientId: input.clientId,
 		requiredHosts: input.allowedHosts,
-		...(input.tokenExchangeStyle && input.tokenExchangeStyle !== 'form'
+		...(input.tokenExchangeStyle
 			? { tokenExchangeStyle: input.tokenExchangeStyle }
 			: {}),
 		...(input.deviceAuthorizationUrl
@@ -397,6 +400,7 @@ async function saveIntegrationConfig(input: {
 		env: input.env,
 		userId: input.userId,
 		config: normalizeIntegrationConfig(parsed.data),
+		appSlug: input.appSlug,
 		clientSecret: input.clientSecret,
 		waitUntil,
 		audit: input.audit,

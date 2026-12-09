@@ -430,6 +430,7 @@ export async function connectAccountOAuth(input: {
 		await requireWebsiteOauthAppConnectAccess({
 			env: input.env,
 			user: input.user,
+			appSlug: input.fields.appSlug,
 			clientSecret: input.fields.clientSecret,
 			config: {
 				name: provider,
@@ -500,6 +501,7 @@ export async function connectAccountOAuth(input: {
 					user: input.user.mcpUser,
 				}),
 				provider,
+				appSlug: input.fields.appSlug,
 				tokenUrl,
 				apiBaseUrl,
 				flow: flow === 'confidential' || flow === 'device' ? flow : 'pkce',
@@ -711,6 +713,7 @@ export async function startAccountDeviceConnect(input: {
 		await requireWebsiteOauthAppConnectAccess({
 			env: input.env,
 			user: input.user,
+			appSlug: input.fields.appSlug,
 			clientSecret: input.fields.clientSecret,
 			config: {
 				name: input.fields.provider,
@@ -803,6 +806,7 @@ export async function pollAccountDeviceConnect(input: {
 			requireWebsiteOauthAppConnectAccess({
 				env: input.env,
 				user: input.user,
+				appSlug: session.appSlug,
 				config: {
 					name: session.provider,
 					tokenUrl: session.tokenUrl,
@@ -1175,6 +1179,7 @@ async function saveIntegrationConfig(input: {
 	liveConnectionGuard: LiveConnectionGuard
 	userId: OwnerId
 	provider: string
+	appSlug?: string | null
 	tokenUrl: string
 	apiBaseUrl: string | null
 	flow: 'pkce' | 'confidential' | 'device'
@@ -1204,7 +1209,7 @@ async function saveIntegrationConfig(input: {
 		...(input.usePkce == null ? {} : { usePkce: input.usePkce }),
 		clientId: input.clientId,
 		requiredHosts: input.allowedHosts,
-		...(input.tokenExchangeStyle && input.tokenExchangeStyle !== 'form'
+		...(input.tokenExchangeStyle
 			? { tokenExchangeStyle: input.tokenExchangeStyle }
 			: {}),
 		...(input.deviceAuthorizationUrl
@@ -1219,6 +1224,7 @@ async function saveIntegrationConfig(input: {
 		env: input.env,
 		userId: input.userId,
 		config: normalizeIntegrationConfig(parsed.data),
+		appSlug: input.appSlug,
 		clientSecret: input.clientSecret,
 		liveConnectionGuard: input.liveConnectionGuard,
 		waitUntil,

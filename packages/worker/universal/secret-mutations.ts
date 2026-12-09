@@ -42,6 +42,7 @@ const oauthFields = {
 export const saveOAuthAppSchema = z.object(oauthFields)
 export const connectOAuthSchema = z.object({
 	...oauthFields,
+	appSlug: text,
 	platformAppSlug: text,
 	/** Personal connection through the scoped org's OAuth app (ADR 0068). */
 	pinnedAppSlug: text,

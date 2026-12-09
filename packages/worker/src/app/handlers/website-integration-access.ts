@@ -87,6 +87,7 @@ export async function requireWebsiteOauthAppConnectAccess(input: {
 	env: Env
 	user: WebsiteUser
 	config: OauthAppConfigInput
+	appSlug?: string | null
 	clientSecret?: string | null
 }) {
 	const denialHint =
@@ -99,6 +100,7 @@ export async function requireWebsiteOauthAppConnectAccess(input: {
 				user: input.user.mcpUser,
 			}),
 			config: input.config,
+			appSlug: input.appSlug,
 		})
 		if (reused) {
 			const connectionName = canonicalIntegrationName(input.config.name)
