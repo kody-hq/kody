@@ -2,10 +2,17 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { createCookie } from 'remix/cookie'
 import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { createAuthCookie, isSecureRequest } from '#app/auth-session.ts'
+import {
+	createAuthCookie,
+	hostCookiesToRead,
+	isSecureRequest,
+} from '#app/auth-session.ts'
 import { buildAccountDeviceSignInApprovedEmail } from '#app/email/messages.ts'
 import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
-import { buildQrCodePath } from '#app/package-app-device-sign-in.ts'
+import {
+	buildQrCodePath,
+	mayCompleteDeviceSignIn,
+} from '#app/package-app-device-sign-in.ts'
 import { describeRequestingBrowser } from '#app/package-app-device-request.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
@@ -225,7 +232,7 @@ async function readDeviceRow(request: Request, env: Env) {
 	const header = request.headers.get('Cookie')
 	if (!header) return null
 	const cookies = await getCookies(env)
-	for (const cookie of [cookies.secure, cookies.insecure]) {
+	for (const cookie of hostCookiesToRead(request, cookies)) {
 		const value = await cookie.parse(header)
 		if (typeof value !== 'string' || !value.startsWith('kody_dc_')) continue
 		const row = await findDeviceAuthorizationByDeviceCodeHash(
@@ -465,6 +472,7 @@ export async function handleAccountDeviceSignInDocument(input: {
 	if (row.status === 'pending') {
 		return { refreshSeconds: accountDeviceRefreshSeconds }
 	}
+	if (!mayCompleteDeviceSignIn(request)) return { refreshSeconds: null }
 	if (!(await consumeApprovedDeviceAuthorization(env.APP_DB, row.id, now))) {
 		return { refreshSeconds: null }
 	}

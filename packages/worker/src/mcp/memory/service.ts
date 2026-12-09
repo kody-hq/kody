@@ -517,7 +517,8 @@ export async function searchMemoryRecords(input: MemorySearchInput): Promise<{
 	if (!query) {
 		return { query: '', matches: [], suppressedCount: 0, offline }
 	}
-	const statuses: Array<McpMemoryRow['status']> = input.includeDeleted
+	const includeDeleted = input.includeDeleted === true
+	const statuses: Array<McpMemoryRow['status']> = includeDeleted
 		? ['active', 'archived', 'deleted']
 		: ['active', 'archived']
 	const targetLimit = normalizeLimit(input.limit)
@@ -528,6 +529,7 @@ export async function searchMemoryRecords(input: MemorySearchInput): Promise<{
 	if (input.scope.kind === 'granted') {
 		rows = await listMemoriesByIds(input.env.APP_DB, input.userId, {
 			ids: [...input.scope.ids],
+			includeDeleted,
 			statuses,
 		})
 		if (!offline) {
@@ -541,6 +543,7 @@ export async function searchMemoryRecords(input: MemorySearchInput): Promise<{
 		}
 	} else if (offline) {
 		rows = await listMemoriesByUserId(input.env.APP_DB, input.userId, {
+			includeDeleted,
 			statuses,
 			limit: memoryOfflineCandidateLimit,
 		})
@@ -550,6 +553,7 @@ export async function searchMemoryRecords(input: MemorySearchInput): Promise<{
 		// recent rows as the lexical candidate list.
 		const [recentRows, rankedHits] = await Promise.all([
 			listMemoriesByUserId(input.env.APP_DB, input.userId, {
+				includeDeleted,
 				statuses,
 				limit: memoryLexicalCandidateLimit,
 			}),
@@ -576,6 +580,7 @@ export async function searchMemoryRecords(input: MemorySearchInput): Promise<{
 			input.userId,
 			{
 				ids: missingIds,
+				includeDeleted,
 				statuses,
 			},
 		)

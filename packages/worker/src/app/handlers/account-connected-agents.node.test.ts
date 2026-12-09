@@ -9,6 +9,11 @@ import {
 	listInboundMcpConnectionLastUsed,
 	recordInboundMcpConnectionLastUsed,
 } from '#worker/inbound-mcp-connection-last-used.ts'
+import {
+	apiTokenLifetimeAliases,
+	authenticateApiToken,
+	mintApiToken,
+} from '#worker/api-tokens/service.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { logAuditEventSpy } from '#worker/test-support/audit-log-spy.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -495,4 +500,102 @@ test('disconnecting the last grant in a team cleans up personal subscriptions, i
 		[personId, personId],
 		[teamOrgId, personId],
 	])
+})
+
+test('connected agents API lists and revokes auth.md agent API tokens for the page org', async () => {
+	setAuthSessionSecret(testCookieSecret)
+	const personId = ownerIdFromStored(userOneSession.stableUserId)
+	const teamOrgId = 'org-acme'
+	const sqlite = new DatabaseSync(':memory:')
+	applyAllMigrations(sqlite, new URL('../../../migrations/', import.meta.url))
+	const db = createD1FromSqlite(sqlite)
+	const mint = (input: {
+		orgId: string
+		createdVia: 'agent-registration' | 'api'
+		name: string
+	}) =>
+		mintApiToken({
+			db,
+			userId: personId,
+			orgId: input.orgId,
+			orgBinding: 'org',
+			name: input.name,
+			scopes: ['org:read'],
+			idleTtlSeconds: apiTokenLifetimeAliases.short.idleTtlSeconds,
+			maxLifetimeSeconds: apiTokenLifetimeAliases.short.maxLifetimeSeconds,
+			createdVia: input.createdVia,
+		})
+	const agentToken = await mint({
+		orgId: teamOrgId,
+		createdVia: 'agent-registration',
+		name: 'kody-agent',
+	})
+	const personalAgentToken = await mint({
+		orgId: personId,
+		createdVia: 'agent-registration',
+		name: 'kody-agent',
+	})
+	const manualToken = await mint({
+		orgId: teamOrgId,
+		createdVia: 'api',
+		name: 'manual',
+	})
+	const helpers = {
+		listUserGrants: vi.fn(async () => ({ items: [] })),
+		revokeGrant: vi.fn(),
+		lookupClient: vi.fn(),
+	}
+	mockModule.readAuthenticatedAppUser.mockResolvedValue({
+		email: userOneSession.email,
+		emailVerified: true,
+		mcpUser: { userId: personId },
+		request: { org: { id: teamOrgId, slug: 'acme' } },
+	})
+	const { execute } = testAccountConnectedAgentsApiHandler(
+		createAppEnv(helpers, undefined, db),
+	)
+	const url = 'https://example.com/account/connected-agents.json'
+	const call = async (body?: unknown) => {
+		const response = await execute({
+			request: new Request(url, {
+				method: body ? 'POST' : 'GET',
+				headers: { 'Content-Type': 'application/json' },
+				...(body ? { body: JSON.stringify(body) } : {}),
+			}),
+			url: new URL(url),
+			params: {},
+		} as never)
+		return {
+			status: response.status,
+			body: response.data as {
+				agentTokens?: Array<{ id: string; name: string }>
+				error?: string
+			},
+		}
+	}
+
+	const listed = await call()
+	expect(listed.status).toBe(200)
+	expect(listed.body.agentTokens).toEqual([
+		expect.objectContaining({ id: agentToken.id, name: 'kody-agent' }),
+	])
+
+	// Only agent-claim tokens for the page org are revocable here.
+	for (const tokenId of [manualToken.id, personalAgentToken.id, 'missing']) {
+		expect((await call({ intent: 'revoke-token', tokenId })).status).toBe(404)
+	}
+
+	const revoked = await call({ intent: 'revoke-token', tokenId: agentToken.id })
+	expect(revoked.status).toBe(200)
+	expect(revoked.body).toEqual({ ok: true })
+	expect((await call()).body.agentTokens).toEqual([])
+	expect(await authenticateApiToken({ db, token: agentToken.token })).toEqual(
+		expect.objectContaining({ ok: false, reason: 'revoked' }),
+	)
+	expect(
+		await authenticateApiToken({ db, token: personalAgentToken.token }),
+	).toEqual(expect.objectContaining({ ok: true }))
+	expect(
+		(await call({ intent: 'revoke-token', tokenId: agentToken.id })).status,
+	).toBe(404)
 })

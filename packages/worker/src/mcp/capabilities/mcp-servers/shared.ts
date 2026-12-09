@@ -157,11 +157,9 @@ export async function resolveMcpServerSetting(input: {
 	const normalized = normalizeMcpServerName(identifier)
 	const byName = settings.find((setting) => setting.name === normalized)
 	if (byName) return byName
-	const available = settings.map((setting) => setting.name).join(', ') || 'none'
 	// Unknown id/name is a caller mistake (stale name, typo). Keep it off Sentry.
-	throw new McpCallerError(
-		`No MCP server matches "${identifier}". Saved servers: ${available}.`,
-	)
+	// Do not list saved servers: callers may lack read access to them.
+	throw new McpCallerError(`No MCP server matches "${identifier}".`)
 }
 
 export async function loadMcpClientHubReadSnapshotOrNull(input: {

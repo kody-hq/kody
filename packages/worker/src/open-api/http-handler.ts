@@ -72,11 +72,11 @@ import {
 	toApiError,
 } from './errors.ts'
 import {
-	authorizeSurface,
 	type SurfacePermission,
 	surfacePermissionList,
 } from '#worker/authorization/authorize.ts'
 import {
+	authorizeApiRoute,
 	capabilityProxyObservationEntityId,
 	invokeApiOperation,
 	isCapabilityProxyOperation,
@@ -474,8 +474,9 @@ async function handleOperation(input: {
 	// after params are accepted.
 	try {
 		await pushServerTiming(serverTiming, 'authorize', () =>
-			authorizeSurface(
+			authorizeApiRoute(
 				{ env: ctx.env, request: ctx.callerContext.request },
+				matchedOperation,
 				resolved.permission,
 			),
 		)

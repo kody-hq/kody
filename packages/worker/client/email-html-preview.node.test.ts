@@ -1,6 +1,8 @@
 import { expect, test } from 'vitest'
 import {
 	buildAdminEmailHtmlPreviewDocument,
+	emailHtmlPreviewCsp,
+	emailHtmlPreviewHeadTags,
 	emailHtmlPreviewSandbox,
 	stripDangerousEmailHtml,
 } from './email-html-preview.ts'
@@ -26,7 +28,7 @@ test('email HTML preview sanitizes scripts and wraps fragments in a safe documen
 	const preserved = buildAdminEmailHtmlPreviewDocument(fullDocument)
 	expect(preserved).toContain('<title>Newsletter</title>')
 	expect(preserved).toContain(
-		'<!DOCTYPE html><meta name="referrer" content="no-referrer"><base target="_blank">\n<html>\n<head><title>',
+		`<!DOCTYPE html>${emailHtmlPreviewHeadTags}\n<html>\n<head><title>`,
 	)
 	expect(preserved).not.toMatch(/<html>[\s\S]*<html>/i)
 
@@ -76,8 +78,7 @@ test('email HTML preview reads link attributes like the HTML tokenizer', () => {
 })
 
 test('email HTML preview puts its head tags at the start of the document', () => {
-	const head =
-		'<meta name="referrer" content="no-referrer"><base target="_blank">'
+	const head = emailHtmlPreviewHeadTags
 	const htmlOnly = buildAdminEmailHtmlPreviewDocument(
 		'<html lang="en"><body><a href="https://x.example">x</a></body></html>',
 	)
@@ -94,6 +95,28 @@ test('email HTML preview puts its head tags at the start of the document', () =>
 	)
 	expect(decoy.startsWith(`<!DOCTYPE html>${head}<!-- <head> -->`)).toBe(true)
 	expect(decoy.split(head)).toHaveLength(2)
+})
+
+test('email HTML preview CSP blocks third-party pixels the page CSP allows', () => {
+	const directives = new Map(
+		emailHtmlPreviewCsp.split('; ').map((directive) => {
+			const [name, ...sources] = directive.split(' ')
+			return [name, sources] as const
+		}),
+	)
+	expect(directives.get('default-src')).toEqual(["'none'"])
+	expect(directives.get('img-src')).toEqual(["'self'", 'data:', 'blob:'])
+	expect(directives.get('frame-src')).toEqual(["'none'"])
+	expect(directives.get('script-src')).toEqual(["'none'"])
+	expect(directives.get('connect-src')).toEqual(["'none'"])
+	expect(emailHtmlPreviewCsp).not.toMatch(/https?:/)
+
+	const fragment = buildAdminEmailHtmlPreviewDocument(
+		'<img src="https://static.scarf.sh/a.png?x-pxid=sender">',
+	)
+	const meta = `<meta http-equiv="Content-Security-Policy" content="${emailHtmlPreviewCsp}">`
+	expect(fragment).toContain(meta)
+	expect(fragment.indexOf(meta)).toBeLessThan(fragment.indexOf('<img'))
 })
 
 test('email HTML preview sandbox allows only popups that escape the sandbox', () => {

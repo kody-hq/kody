@@ -2,6 +2,7 @@ import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
 import {
 	loadAccountConnectedAgentsData,
+	revokeAccountAgentApiToken,
 	revokeAccountConnectedAgent,
 } from './account-connected-agents.ts'
 export * from './account-connected-agents.ts'
@@ -41,7 +42,16 @@ export function testAccountConnectedAgentsApiHandler(env: Env) {
 							...context,
 							clientId: fields.clientId.trim(),
 						})
-					: operationResult({ ok: false, error: 'Invalid request body.' }, 400)
+					: fields.intent === 'revoke-token' &&
+						  typeof fields.tokenId === 'string'
+						? await revokeAccountAgentApiToken({
+								...context,
+								tokenId: fields.tokenId.trim(),
+							})
+						: operationResult(
+								{ ok: false, error: 'Invalid request body.' },
+								400,
+							)
 
 			return operationResult(result.data, result.status)
 		},

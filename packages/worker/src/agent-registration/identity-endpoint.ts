@@ -1,5 +1,6 @@
+import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
-import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { decodeJsonRequestBody } from '#worker/decode-request-body.ts'
 import { cliCredentialBootstrapNarrowScopes } from '#worker/api-tokens/cli-credential-bootstrap.ts'
 import { resolveApiTokenLifetime } from '#worker/api-tokens/service.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
@@ -46,6 +47,14 @@ const agentClaimRestartRateLimit: RateLimitConfig = {
 	windowSeconds: 60 * 60,
 }
 
+/** Registration and claim bodies carry a few short fields. */
+const maxAgentIdentityBodyBytes = 4 * 1024
+
+/** RFC 5321 path limit for a forward-path address. */
+const maxLoginHintLength = 254
+
+const jsonObjectBodySchema = z.record(z.string(), z.unknown())
+
 /** Default lifetime when the agent sends none (ADR 0091 amends 0056). */
 const agentRegistrationDefaultLifetime = 'long'
 
@@ -66,21 +75,37 @@ function methodNotAllowed() {
 	})
 }
 
-async function readJsonObject(request: Request) {
+async function readJsonObject(
+	request: Request,
+): Promise<Record<string, unknown> | Response> {
 	const contentType = mediaType(request.headers.get('Content-Type'))
-	if (contentType !== 'application/json') return null
-	const body = (await request.json().catch((error: unknown) => {
-		reportHandledError('read-agent-identity-json-body', error)
-		return null
-	})) as unknown
-	return body && typeof body === 'object' && !Array.isArray(body)
-		? (body as Record<string, unknown>)
-		: null
+	if (contentType !== 'application/json') return invalidJsonBody()
+	const decoded = await decodeJsonRequestBody(request, {
+		schema: jsonObjectBodySchema,
+		maxBytes: maxAgentIdentityBodyBytes,
+	})
+	if (decoded.kind === 'body_too_large') {
+		return agentError(
+			'invalid_request',
+			`Request body must be at most ${maxAgentIdentityBodyBytes} bytes.`,
+			413,
+		)
+	}
+	return decoded.kind === 'ok' ? decoded.value : invalidJsonBody()
+}
+
+function invalidJsonBody() {
+	return agentError(
+		'invalid_request',
+		'Send a JSON object with Content-Type: application/json.',
+	)
 }
 
 /** The bare address, lowercased, or null for anything else. */
 function readLoginHintEmail(value: unknown) {
-	if (typeof value !== 'string') return null
+	if (typeof value !== 'string' || value.length > maxLoginHintLength) {
+		return null
+	}
 	const normalized = normalizeEmailAddress(value)
 	return normalized && normalized === value.trim().toLowerCase()
 		? normalized
@@ -130,12 +155,7 @@ export async function handleAgentIdentityRequest(
 	)
 	if (ipLimited) return ipLimited
 	const body = await readJsonObject(request)
-	if (!body) {
-		return agentError(
-			'invalid_request',
-			'Send a JSON object with Content-Type: application/json.',
-		)
-	}
+	if (body instanceof Response) return body
 	if (body.type === 'anonymous') {
 		return agentError(
 			'anonymous_not_enabled',
@@ -243,9 +263,10 @@ export async function handleAgentClaimRestartRequest(
 	)
 	if (limited) return limited
 	const body = await readJsonObject(request)
+	if (body instanceof Response) return body
 	const claimToken =
-		typeof body?.claim_token === 'string' ? body.claim_token : null
-	if (!body || !claimToken) {
+		typeof body.claim_token === 'string' ? body.claim_token : null
+	if (!claimToken) {
 		return agentError('invalid_request', 'claim_token and email are required.')
 	}
 	const row = await findAgentRegistrationByClaimTokenHash(

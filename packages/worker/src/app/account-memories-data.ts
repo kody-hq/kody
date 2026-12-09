@@ -13,6 +13,11 @@ import type {
 	MemoryStatus,
 } from '#mcp/memory/types.ts'
 import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
+import {
+	listScopeIncludes,
+	loadResourceListScope,
+	type ResourceListScope,
+} from '#worker/authorization/authorize.ts'
 
 type AuthenticatedUser = NonNullable<
 	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
@@ -150,6 +155,31 @@ function memoryStatusesForExport(includeDeleted: boolean): Array<MemoryStatus> {
 		: ['active', 'archived']
 }
 
+const personalMemoryScope: ResourceListScope = { kind: 'all' }
+
+/**
+ * Team-org legacy rows (ADR 0072) are visible only to people with effective
+ * `memory:read`; the personal org is its owner's whole pool.
+ * Remove when: the ADR 0072 cleanup has deleted every team-org memory.
+ */
+async function loadMemoryReadScope(input: {
+	env: Env
+	user: AuthenticatedUser
+	userId: OwnerId
+	personal: boolean
+}): Promise<ResourceListScope> {
+	if (input.personal) return personalMemoryScope
+	return await loadResourceListScope(
+		{ env: input.env, request: input.user.request },
+		'memory:read',
+		'memory',
+	)
+}
+
+function scopeGrantsNothing(scope: ResourceListScope) {
+	return scope.kind === 'granted' && scope.ids.size === 0
+}
+
 function memoryMatchesQuery(memory: AccountMemoryListItem, query: string) {
 	const tokens = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean)
 	if (tokens.length === 0) return true
@@ -178,15 +208,28 @@ export async function loadAccountMemoriesData(input: {
 		user: input.user.mcpUser,
 	})
 	const legacyReadOnly = !(await isPersonalOrg(input.env.APP_DB, userId))
-	const { query, includeDeleted, selectedMemoryId } = input
+	const { query, includeDeleted } = input
 	const statuses = memoryStatusesForExport(includeDeleted)
-
-	const rows = await listMemoriesByUserId(input.env.APP_DB, userId, {
-		includeDeleted,
-		statuses,
-		limit: 100,
+	const scope = await loadMemoryReadScope({
+		env: input.env,
+		user: input.user,
+		userId,
+		personal: !legacyReadOnly,
 	})
+	const selectedMemoryId =
+		input.selectedMemoryId && listScopeIncludes(scope, input.selectedMemoryId)
+			? input.selectedMemoryId
+			: null
+
+	const rows = scopeGrantsNothing(scope)
+		? []
+		: await listMemoriesByUserId(input.env.APP_DB, userId, {
+				includeDeleted,
+				statuses,
+				limit: 100,
+			})
 	const memories = rows
+		.filter((row) => listScopeIncludes(scope, row.id))
 		.map((row) =>
 			toListItem({
 				id: row.id,
@@ -246,11 +289,18 @@ export async function loadAccountMemoriesExport(input: {
 	env: Env
 	user: AuthenticatedUser
 	includeDeleted: boolean
-}): Promise<AccountMemoriesExport> {
+}): Promise<AccountMemoriesExport | null> {
 	const userId = ownerIdFromCaller({
 		request: input.user.request,
 		user: input.user.mcpUser,
 	})
+	const scope = await loadMemoryReadScope({
+		env: input.env,
+		user: input.user,
+		userId,
+		personal: await isPersonalOrg(input.env.APP_DB, userId),
+	})
+	if (scopeGrantsNothing(scope)) return null
 	const statuses = memoryStatusesForExport(input.includeDeleted)
 	const memories: Array<AccountMemoryDetail> = []
 	let afterId: string | null = null
@@ -264,7 +314,7 @@ export async function loadAccountMemoriesExport(input: {
 			limit: accountMemoriesExportPageSize,
 		})
 		for (const row of rows) {
-			memories.push(toExportItem(row))
+			if (listScopeIncludes(scope, row.id)) memories.push(toExportItem(row))
 		}
 		if (rows.length < accountMemoriesExportPageSize) break
 		const lastId = rows.at(-1)?.id
