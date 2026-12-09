@@ -1265,6 +1265,13 @@ async function handleOriginAppFetch(
 				grantType,
 			})
 		}
+		if (url.pathname === oauthPaths.register && request.method === 'POST') {
+			const { screenOAuthClientRegistration } =
+				await import('#worker/oauth-client-identity.ts')
+			const screened = await screenOAuthClientRegistration(request)
+			if ('response' in screened) return screened.response
+			return await oauthProvider.fetch(screened.request, env, ctx)
+		}
 		if (isMcpResourceOwnedPath(url.pathname) && request.method === 'POST') {
 			const peeked = await peekMcpJsonRpcRequestIds(request)
 			mcpPeek = peeked.peek
