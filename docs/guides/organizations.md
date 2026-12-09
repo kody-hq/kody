@@ -35,7 +35,7 @@ members and teams. Each connection and resource belongs to one org.
 | Owner                | All org permissions                                                                                                        |
 | Admin                | Owner access except deleting the org, changing Owners, or [moving Pro](#move-a-pro-plan). Invite links cannot grant Admin. |
 | Member               | `org:read`, `member:read`, `team:read`, `search:read`, enabled create permissions, and grants                              |
-| Billing              | Org basics plus `billing:read` and `billing:write`; not a paid seat                                                        |
+| Billing              | Org basics plus `billing:read` and `billing:write`; not a paid seat. Only an Owner or Admin can assign or remove it.       |
 | Outside collaborator | `search:read` and resource grants; not a member                                                                            |
 
 ## Member permissions
@@ -182,11 +182,11 @@ An invite link lets someone in without knowing their email or username. You make
 one where you would otherwise add the person, and what it gives depends on where
 you made it:
 
-| Made on                           | Accepting it                                                                               | Who can make it                 |
-| --------------------------------- | ------------------------------------------------------------------------------------------ | ------------------------------- |
-| **Members** (team org)            | Joins the org as Member or Billing; optional default teams                                 | `member:write`                  |
-| **Teams**, one team (team org)    | Joins that team, and the org as Member if they are not in it yet                           | `team:write` and `member:write` |
-| A package's **Collaborators** tab | Grants the chosen preset on that package; non-members stay outside collaborators (any org) | Manage on the package           |
+| Made on                           | Accepting it                                                                               | Who can make it                          |
+| --------------------------------- | ------------------------------------------------------------------------------------------ | ---------------------------------------- |
+| **Members** (team org)            | Joins the org as Member or Billing; optional default teams                                 | `member:write` (Billing: Owner or Admin) |
+| **Teams**, one team (team org)    | Joins that team, and the org as Member if they are not in it yet                           | `team:write` and `member:write`          |
+| A package's **Collaborators** tab | Grants the chosen preset on that package; non-members stay outside collaborators (any org) | Manage on the package                    |
 
 Sign in or create an account (all signup methods ask for a username), then
 **Accept** or **Decline**. Open links appear in Waiting and Invites while

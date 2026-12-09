@@ -2804,7 +2804,7 @@ export async function reportCommunityListing(input: {
 	}
 
 	const reportId = crypto.randomUUID()
-	await insertCommunityReport(input.env.APP_DB, {
+	const inserted = await insertCommunityReport(input.env.APP_DB, {
 		id: reportId,
 		listing_id: listing.id,
 		listing_name: listing.name,
@@ -2816,6 +2816,12 @@ export async function reportCommunityListing(input: {
 		resolved_at: null,
 		resolution_note: null,
 	})
+
+	if (!inserted) {
+		throw new CommunityActionError(
+			'You already have an open report for this catalog entry. An admin will review it.',
+		)
+	}
 
 	const report = await getCommunityReportById(input.env.APP_DB, reportId)
 	if (!report) {

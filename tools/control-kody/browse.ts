@@ -100,7 +100,7 @@ export function playwrightCookiesFromHeader(
 			value,
 			domain: url.hostname,
 			path: '/',
-			httpOnly: name === 'kody_session',
+			httpOnly: name === 'kody_session' || name === '__Host-kody_session',
 			secure,
 			sameSite: 'Lax',
 		})

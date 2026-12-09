@@ -933,3 +933,80 @@ test('loading a platform integration adds current app hosts without removing con
 		),
 	).toEqual([{ required_hosts_json: JSON.stringify(expectedHosts) }])
 })
+
+test('switching a connection to a different OAuth app identity drops its refresh token', async () => {
+	const { sqlite, env, save } = createEnv()
+	const userId = 'user-refresh-reset'
+	const seedTokens = (name: string) =>
+		sqlite
+			.prepare(
+				`UPDATE user_integrations
+				SET access_token_encrypted = 'access-ciphertext',
+					refresh_token_encrypted = 'refresh-ciphertext',
+					token_refresh_lease_id = 'lease-1',
+					token_refresh_lease_expires_at = '2999-01-01T00:00:00.000Z'
+				WHERE user_id = ? AND name = ?`,
+			)
+			.run(userId, name)
+	const tokens = (name: string) =>
+		sqlite
+			.prepare(
+				`SELECT access_token_encrypted, refresh_token_encrypted, token_refresh_lease_id
+				FROM user_integrations WHERE user_id = ? AND name = ?`,
+			)
+			.get(userId, name)
+
+	await save(userId, google())
+	seedTokens('google')
+	// Same token endpoint and client: the refresh token stays.
+	for (const kept of [
+		google({ scopes: ['openid', 'email', 'profile'] }),
+		{ ...google(), flow: 'confidential' as const },
+		{
+			...google(),
+			authorization: {
+				...baseGoogleConfig.authorization,
+				authorizeUrl: 'https://accounts.example.com/authorize',
+			},
+		},
+	]) {
+		await save(userId, kept)
+		expect(tokens('google')).toMatchObject({
+			refresh_token_encrypted: 'refresh-ciphertext',
+		})
+	}
+	await save(userId, google())
+
+	for (const changed of [
+		google({ tokenUrl: 'https://auth.example.com/token' }),
+		google({ clientId: 'other-client-id' }),
+	]) {
+		seedTokens('google')
+		await save(userId, changed)
+		expect(tokens('google')).toEqual({
+			access_token_encrypted: 'access-ciphertext',
+			refresh_token_encrypted: null,
+			token_refresh_lease_id: null,
+		})
+	}
+
+	// Moving a user-lane connection onto a platform app drops it too.
+	await provisionGithubPlatformApp(env)
+	await save(userId, {
+		name: 'github',
+		tokenUrl: 'https://github.com/login/oauth/access_token',
+		apiBaseUrl: 'https://api.github.com',
+		flow: 'confidential',
+		clientId: 'user-github-client',
+		requiredHosts: ['api.github.com'],
+	})
+	seedTokens('github')
+	await connectPlatform(env, userId, ['read:user'])
+	expect(tokens('github')).toMatchObject({ refresh_token_encrypted: null })
+	// Reconnecting the same platform app keeps it.
+	seedTokens('github')
+	await connectPlatform(env, userId, ['read:user'])
+	expect(tokens('github')).toMatchObject({
+		refresh_token_encrypted: 'refresh-ciphertext',
+	})
+})

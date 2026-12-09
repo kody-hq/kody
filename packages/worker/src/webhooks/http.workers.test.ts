@@ -2065,6 +2065,82 @@ test('rotate overlap accepts the previous URL until the new URL is used or the g
 	expect(await statusOf('expired', { urlSecret: currentSecret })).toBe(202)
 })
 
+test('sync rotate overlap survives a rejected or failed new-URL delivery', async () => {
+	const userId = await setupOwnerWithWebhooks([])
+	const previousSecret = 'previous-url-secret'
+	const currentSecret = 'current-url-secret'
+	await mintWebhook({
+		userId,
+		webhookName: 'sync-overlap',
+		urlSecret: currentSecret,
+		previousUrlSecret: previousSecret,
+		previousExpiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+	})
+	const readPreviousHash = async () =>
+		(
+			await env.APP_DB.prepare(
+				`SELECT previous_url_secret_hash FROM webhook_endpoints
+				WHERE id = 'mint-sync-overlap'`,
+			).first<{ previous_url_secret_hash: string | null }>()
+		)?.previous_url_secret_hash
+	declareWebhook({ name: 'sync-overlap', responseMode: 'sync' })
+	const body = JSON.stringify({ event: 'push' })
+
+	mocks.invokePackageExport.mockImplementationOnce(async () => ({
+		status: 409,
+		body: {
+			ok: false,
+			error: { code: 'enablement_not_on', message: 'not approved' },
+		},
+	}))
+	expect(
+		await statusOf('sync-overlap', {
+			urlSecret: currentSecret,
+			body,
+			unsigned: true,
+		}),
+	).toBe(409)
+	expect(await readPreviousHash()).toBeTruthy()
+
+	mocks.invokePackageExport.mockImplementationOnce(async () => ({
+		status: 500,
+		body: { ok: false, error: { code: 'boom' } },
+	}))
+	expect(
+		await statusOf('sync-overlap', {
+			urlSecret: currentSecret,
+			body,
+			unsigned: true,
+		}),
+	).toBe(502)
+	expect(await readPreviousHash()).toBeTruthy()
+
+	expect(
+		await statusOf('sync-overlap', {
+			urlSecret: previousSecret,
+			body,
+			unsigned: true,
+		}),
+	).toBe(200)
+	expect(await readPreviousHash()).toBeTruthy()
+
+	expect(
+		await statusOf('sync-overlap', {
+			urlSecret: currentSecret,
+			body,
+			unsigned: true,
+		}),
+	).toBe(200)
+	expect(await readPreviousHash()).toBeNull()
+	expect(
+		await statusOf('sync-overlap', {
+			urlSecret: previousSecret,
+			body,
+			unsigned: true,
+		}),
+	).toBe(404)
+})
+
 test('challenge proof uses the mapped Key and rejects missing or explicit None mappings', async () => {
 	const userId = await setupOwnerWithWebhooks(['proof'])
 	declareWebhook({

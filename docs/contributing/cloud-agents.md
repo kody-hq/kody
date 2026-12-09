@@ -315,24 +315,42 @@ tests, and builds it. `kody api` resolves routes from the API's live
 `/openapi.json` (cached on disk by ETag), so API route changes do not need a CLI
 release.
 
-The [CLI publish workflow](../../.github/workflows/publish-cli.yml) checks the
-unreleased commits on `main` for `feat(cli): ...` or `feat(dev-runtime): ...` in
-a commit subject or squash body, paired with a change to that client's shipped
-code. Scope lists such as `feat(cli,dev-runtime): ...` work too. Fixes ride
-along with the next release. To ship an urgent client fix sooner, add a
-`Client-Release: cli` or `Client-Release: dev-runtime` commit trailer (comma
-lists work here too). A trailer does not require a change in the client's
-package, but unchanged package contents still skip release.
+Merges publish the CLI or dev-runtime only for a `feat(cli)` /
+`feat(dev-runtime)` commit or a `Client-Release` trailer; fixes ride along with
+the next release ([CLI releases](#cli-releases)).
+
+Keep the merge commit (do not squash away the subtree history). Origin-side
+contracts:
+[CLI local credential runtime](./contracts/cli-local-credential-runtime.md) and
+[CLI streaming gateway-fetch](./contracts/cli-streaming-gateway-fetch.md).
+
+### CLI releases
+
+The [CLI publish workflow](../../.github/workflows/publish-cli.yml)
+([`tools/publish-cli.ts`](../../tools/publish-cli.ts) /
+[`tools/cli-release-plan.ts`](../../tools/cli-release-plan.ts)) checks the
+unreleased commits on `main`:
+
+- **Feature commits:** `feat(cli): ...` or `feat(dev-runtime): ...` in a commit
+  subject or squash body, paired with a change to that client's shipped code,
+  release that client. Scope lists such as `feat(cli,dev-runtime): ...` work
+  too.
+- **Urgent fixes:** add a `Client-Release: cli` or `Client-Release: dev-runtime`
+  commit trailer (comma lists work here too). A trailer does not require a
+  change in the client's package, but unchanged package contents still skip
+  release.
+- **No release on their own:** backend, generated-route, CI, docs, and test
+  changes.
+
 [`clientReleaseIntents`](../../tools/client-release-intent.ts) checks paths in
-the client package, not its transitive bundle inputs. Backend, generated-route,
-CI, docs, and test changes do not trigger a client release on their own.
+the client package, not its transitive bundle inputs.
 
 [`planNpmRelease`](../../tools/cli-release-plan.ts) takes the largest bump:
 major for a breaking scoped feature, minor for an ordinary scoped feature, or
 patch for a release trailer. The [publisher](../../tools/publish-cli.ts) uses
 each package's npm `latest` version and `gitHead` as its base when available.
-The CLI's `cli-vX.Y.Z` Git tag is the fallback if npm has no CLI release. The
-package version in git stays `0.0.0-semantically-released`.
+The workflow creates `cli-vX.Y.Z` Git tags, which are the fallback if npm has no
+CLI release. The package version in git stays `0.0.0-semantically-released`.
 
 The two packages version independently. A planned CLI release also plans at
 least a patch for dev-runtime, even without its own release intent, so
@@ -351,11 +369,6 @@ Both packages need npm trusted publishing with **Allow npm dist-tag** enabled
 for this workflow. The workflow does not read an npm token. To print the planned
 commands for a publishable commit without writing to npm, run
 `node tools/publish-cli.ts --dry-run`.
-
-Keep the merge commit (do not squash away the subtree history). Origin-side
-contracts:
-[CLI local credential runtime](./contracts/cli-local-credential-runtime.md) and
-[CLI streaming gateway-fetch](./contracts/cli-streaming-gateway-fetch.md).
 
 ## Seeding a test account
 

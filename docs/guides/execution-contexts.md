@@ -527,9 +527,12 @@ run with an `execution` setting of the same shape: `context` (with optional
 `fallback: "chain"`) or their own `chain`, plus `requires`. Set it in the
 package manifest (`kody.jobs.<name>.execution`, `kody.webhooks[].execution`,
 `kody.subscriptions.<topic>.execution`) or override it with
-`automationExecutionSet` or in the UI. An override wins over the manifest; a
-bare `{ context: "cloud" }` pins an automation to Kody cloud. A job's `entry` or
-a subscription's `handler` can run on a context without being listed under
+`automationExecutionSet` or in the UI. Reading an override needs Read on that
+job (`job:read`) or on the package declaring the webhook or subscription
+(`package:read`); setting one needs Write on it (`job:write` or
+`package:write`). An override wins over the manifest; a bare
+`{ context: "cloud" }` pins an automation to Kody cloud. A job's `entry` or a
+subscription's `handler` can run on a context without being listed under
 `exports`. Webhooks name a package export.
 
 If no target can take an explicitly routed run, it fails by default. With

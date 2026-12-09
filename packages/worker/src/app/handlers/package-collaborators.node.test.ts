@@ -474,6 +474,11 @@ async function addPersonalPackage() {
 		name: 'ada-tools',
 		userId: org.id,
 	})
+	seed.sqlite
+		.prepare(
+			`INSERT INTO saved_packages (id, user_id, name, kody_id) VALUES (?, ?, ?, ?)`,
+		)
+		.run('pkg-ada', org.id, 'ada-tools', 'ada-tools')
 	return org.id
 }
 

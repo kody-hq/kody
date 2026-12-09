@@ -4,6 +4,7 @@ import {
 } from '#worker/guest/guest-accounts.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { jsonResponse } from '#worker/json-response.ts'
+import { describeOAuthClientForConsent } from '#worker/oauth-client-identity.ts'
 import { scheduleUserCreatedEvent } from '#worker/identity/schedule-user-lifecycle-event.ts'
 import {
 	type AuthRequest,
@@ -45,6 +46,7 @@ import { upgradePasswordHashIfNeeded } from './password-upgrade.ts'
 import { wantsJson } from './utils.ts'
 import { isTwoFactorEnabled } from '#worker/identity/two-factor.ts'
 import { verifyPassword } from '@kody-internal/shared/password-hash.ts'
+import { escapeHtml } from '@kody-internal/shared/escape-html.ts'
 import { invalidClientIdMismatchMessage } from '@kody-internal/shared/oauth-messages.ts'
 import {
 	getUsernameFormatValidationError,
@@ -206,7 +208,7 @@ let oauthClientResetVerificationCookieSecret: string | null = null
 
 function standaloneAuthorizeErrorHtmlResponse(message: string, status: number) {
 	return new Response(
-		`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>OAuth authorization failed</title></head><body><main style="font-family:system-ui,sans-serif;max-width:36rem;margin:4rem auto;padding:0 1rem"><p style="font-size:.8rem;letter-spacing:.08em;text-transform:uppercase;color:#57606a">Kody secure connection</p><h1>Authorize access</h1><p>${message}</p><p><a href="/">Back home</a></p></main></body></html>`,
+		`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>OAuth authorization failed</title></head><body><main style="font-family:system-ui,sans-serif;max-width:36rem;margin:4rem auto;padding:0 1rem"><p style="font-size:.8rem;letter-spacing:.08em;text-transform:uppercase;color:#57606a">Kody secure connection</p><h1>Authorize access</h1><p>${escapeHtml(message)}</p><p><a href="/">Back home</a></p></main></body></html>`,
 		{
 			status,
 			headers: {
@@ -1205,7 +1207,11 @@ export async function loadOAuthAuthorizeData(
 			ok: true,
 			client: {
 				id: client.clientId,
-				name: client.clientName ?? client.clientId,
+				...describeOAuthClientForConsent({
+					clientId: client.clientId,
+					clientName: client.clientName,
+					origin: authorizeUrl.origin,
+				}),
 			},
 			scopes: resolvedScopes,
 			emailVerified,

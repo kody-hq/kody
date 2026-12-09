@@ -23,7 +23,11 @@ Authorization (roles and permissions) is layered on top of authentication. See
 Session cookie behavior is implemented in
 `packages/worker/src/app/auth-session.ts`.
 
-- Cookie name: `kody_session`
+- Cookie name: `__Host-kody_session` on HTTPS (Secure, `Path=/`, no `Domain`),
+  so a sibling subdomain cannot plant a `Domain=` session cookie that shadows
+  the real one. HTTPS reads ignore the unprefixed `kody_session`; plain-HTTP
+  local dev keeps the unprefixed name because browsers refuse `__Host-` cookies
+  there.
 - `httpOnly: true`
 - `sameSite: 'Lax'`
 - signed with `COOKIE_SECRET`
@@ -727,34 +731,44 @@ configuration is missing or unsafe.
 
 ## Account secret reveal
 
+Only org Owners and Admins can reveal a secret's value on the website, and there
+is no password step. Everyone else sees metadata only.
+
 The account secrets page (`loadSecretsPage`) lists secret metadata only. The
-`revealAccountSecret` server function (`readAccountSecretValue` in
-`packages/worker/src/app/account-secrets-data.ts`) returns one decrypted value:
+`revealAccountSecret` server function
+(`packages/worker/start/server/account-collections.ts`) calls
+`readAccountSecretValue` (`packages/worker/src/app/account-secrets-data.ts`),
+which returns one decrypted value:
 
 - Requires an active `kody_session` cookie and a secret in the current org's
   list
-- Requires `secret:read` on that credential (`authorizeSecret`). The permission
-  is never grantable, so only org Owners and Admins pass; a Member who can see
-  or even write the secret gets `notFound`
-- All responses set `Cache-Control: no-store`
+- Requires `secret:read` on that credential (`authorizeSecret`).
+  `isGrantablePermission` (`packages/shared/src/grant-presets.ts`) never stores
+  it on a grant, so only the Owner and Admin role presets
+  (`packages/worker/src/authorization/access-compile.ts`) hold it. A Member who
+  can see or even write the secret gets `notFound`
+  ([test](../../../packages/worker/src/app/account-secrets-approval-write.node.test.ts),
+  "a member who can see an org credential cannot reveal its value")
+- All responses set `Cache-Control: private, no-store` (`loadScopedCollection`)
 - There is **no** separate `/@<slug>/-/secrets/reveal` endpoint and **no**
-  password reauthentication step — revealing a secret is inside the owner's own
-  trust boundary (same-origin, session-authenticated)
+  password reauthentication step — revealing a secret is inside the Owner's or
+  Admin's own trust boundary (same-origin, session-authenticated)
 
 This is an intentional design decision, not an oversight. The exfiltration
-concern (XSS or a stolen session reading the owner's secrets) is mitigated by:
+concern (XSS or a stolen session reading the org's secrets) is mitigated by:
 
 - the strict first-party `Content-Security-Policy` (`script-src 'self'`, no
   `'unsafe-inline'`) plus `HttpOnly` + `SameSite=Lax` session cookies (see
   `docs/contributing/security.md`), which make script-injection theft hard
-- decryption at rest and per-user scoping on every read
+- encryption at rest and the org-scoped `secret:read` check on every reveal
 
-Residual risk: a stolen session cookie can read the owning user's own secrets
-until it expires (sessions are stateless — see the "Accepted residual risks"
-section of `docs/contributing/security.md`). If a future change needs a stronger
-control, the recommended approach is a password-reauthenticated reveal endpoint
-combined with server-side session invalidation. Do not silently reintroduce
-plaintext reveal without also considering that hardening.
+Residual risk: a stolen Owner or Admin session cookie can reveal that org's
+secrets until it expires or the password changes (sessions are stateless — see
+the "Accepted residual risks" section of `docs/contributing/security.md`). If a
+future change needs a stronger control, the recommended approach is a
+password-reauthenticated reveal endpoint combined with server-side session
+invalidation. Do not silently reintroduce plaintext reveal without also
+considering that hardening.
 
 ## Social login (GitHub / Google / X / Discord)
 
@@ -828,8 +842,11 @@ compatibility flag for SSRF safety.
 `listUserGrants` joined with `lookupClient`, grouped by display name. Last used
 comes from UserMeter `inbound_mcp_connection_last_used` (stamped on successful
 `/mcp` validation, 5-minute DO debounce, `waitUntil`); "never" is the revoke
-signal. Revoke deletes that row with the grant. Onboarding step 3 counts two
-known agent ecosystems, not grants or client ids.
+signal. Revoke deletes that row with the grant. The same page lists active
+`kody-agent` API tokens minted by auth.md agent claims
+(`created_via = agent-registration`) for that org under Agent API tokens; the
+claim consent page links there, and revoke sets `revoked_at` on the token.
+Onboarding step 3 counts two known agent ecosystems, not grants or client ids.
 
 **CIMD resilience** (the patch adds three options):
 
@@ -886,17 +903,21 @@ client (`connection_pruned` audit), never pruning by age.
 **Refresh families** (`oauth-refresh-family.ts` intercepts refresh grants):
 
 - Reusing the previous refresh token returns the stored current tokens without
-  rotating; only the current token rotates.
-- A one-hour replay record keyed by the consumed hash returns the current family
-  while it still matches the grant; after the next rotation it is
-  `invalid_grant`.
+  rotating, but only for the client that rotated it (same `client_id` and client
+  secret hash, form or Basic) and only within 2 minutes of the rotation; only
+  the current token rotates. A replay record keyed by the consumed hash follows
+  the same rules while it still matches the grant.
+- Any other presentation of a consumed token (another client, no client, after
+  the window, or after the next rotation) is `invalid_grant` from Kody and never
+  reaches the provider, so a leaked dead token cannot recover or remint the live
+  family.
 - Any other token mints nothing, so a stolen token cannot walk the family.
 - Rotation is serialized per grant in the handling isolate only (not across
   isolates). Revoke forgets the grant immediately and waits for in-flight
   persists.
 - Encrypted snapshots live in `BUNDLE_ARTIFACTS_KV`
-  (`derived-cache:v1:mcp-oauth-refresh-family:` and `-replay:`, TTL 2 h and 1
-  h); account deletion prefix-deletes them. Writes are best-effort.
+  (`derived-cache:v1:mcp-oauth-refresh-family:` and `-replay:`, TTL 2 min);
+  account deletion prefix-deletes them. Writes are best-effort.
 
 **OAuth helpers off the provider path.** `env.OAUTH_PROVIDER` exists only inside
 the provider's `fetch` wrapper. Token, UserInfo, logout, soft delete, purge

@@ -173,7 +173,7 @@ function chunks<T>(items: ReadonlyArray<T>, size = 90) {
 
 async function packageLabels(
 	db: D1Database,
-	orgSlug: string,
+	org: { id: string; slug: string },
 	ids: Array<string>,
 ) {
 	const labels = new Map<string, { label: string; href: string }>()
@@ -183,9 +183,9 @@ async function packageLabels(
 		const result = await db
 			.prepare(
 				`SELECT id, name, kody_id FROM saved_packages
-				 WHERE id IN (${inList(batch)})${andLiveDeletedAtSql()}`,
+				 WHERE user_id = ? AND id IN (${inList(batch)})${andLiveDeletedAtSql()}`,
 			)
-			.bind(...batch)
+			.bind(org.id, ...batch)
 			.all<{ id: string; name: string; kody_id: string }>()
 		rows.push(...(result.results ?? []))
 	}
@@ -193,7 +193,7 @@ async function packageLabels(
 		labels.set(row.id, {
 			label: row.name,
 			href: routes.communityPackage.href({
-				username: orgSlug,
+				username: org.slug,
 				kodyId: row.kody_id,
 			}),
 		})
@@ -236,7 +236,7 @@ async function toProfileItems(
 		}
 	}
 	const [packages, handles] = await Promise.all([
-		packageLabels(db, orgSlug, [...packageIds]),
+		packageLabels(db, { id: orgId, slug: orgSlug }, [...packageIds]),
 		usernames(db, [...people]),
 	])
 	return raw.flatMap((profile) => {

@@ -99,7 +99,7 @@ async function claimInviteLinkUse(input: {
 
 /**
  * A link keeps working only while its creator could still make it. A
- * membership link needs member:write. A team link needs team:write and member:write. A package link needs Manage
+ * membership link needs member:write (a Billing link needs Owner or Admin). A team link needs team:write and member:write. A package link needs Manage
  * on that package, which an outside collaborator can hold through a grant.
  */
 export async function inviteLinkCreatorStillValid(
@@ -112,6 +112,7 @@ export async function inviteLinkCreatorStillValid(
 		case 'membership': {
 			if (role == null) return false
 			const access = await creatorAccess(db, link, role)
+			if (target.role === 'billing') return hasOwnerAuthority(access)
 			return (
 				hasOwnerAuthority(access) || access.orgPermissions.has('member:write')
 			)

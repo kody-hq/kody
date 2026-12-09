@@ -462,7 +462,7 @@ async function sessionCookie(
 			email,
 			rememberMe: false,
 		},
-		false,
+		true,
 	)
 }
 
@@ -591,7 +591,12 @@ test('authorize info, denial, approval, and default scopes follow the OAuth work
 	expect(successResponse.status).toBe(200)
 	await expect(successResponse.json()).resolves.toEqual({
 		ok: true,
-		client: { id: baseClient.clientId, name: baseClient.clientName },
+		client: {
+			id: baseClient.clientId,
+			name: baseClient.clientName,
+			verification: 'unverified',
+			host: null,
+		},
 		scopes: baseAuthRequest.scope,
 		emailVerified: null,
 		requireCredentials: true,
@@ -808,7 +813,8 @@ test('inline OAuth password login with 2FA challenges through /verify and strips
 	expect(
 		setCookies.some(
 			(cookie) =>
-				cookie.startsWith('kody_session=') && cookie.includes('Max-Age=0'),
+				/^(?:__Host-)?kody_session=/.test(cookie) &&
+				cookie.includes('Max-Age=0'),
 		),
 	).toBe(true)
 })
@@ -1728,6 +1734,48 @@ test('authorize tells a missing DCR registration apart from a metadata failure',
 	).toEqual([{ kind: 'dcr', surface: 'decision' }])
 })
 
+test('dynamic registration refuses Kody names and consent never labels a dynamic client as Kody CLI', async () => {
+	const rejected = await workerFetch(
+		new Request('https://heykody.dev/oauth/register', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({
+				client_name: '@kodycodes/cli',
+				redirect_uris: ['https://heykody.dev/oauth/callback'],
+				token_endpoint_auth_method: 'none',
+			}),
+		}),
+	)
+	expect(rejected.status).toBe(400)
+	await expect(rejected.json()).resolves.toMatchObject({
+		error: 'invalid_client_metadata',
+	})
+
+	const clientId = `legacy-cli-name-${crypto.randomUUID()}`
+	await env.OAUTH_KV.put(
+		`client:${clientId}`,
+		JSON.stringify({
+			clientId,
+			clientName: '@kodycodes/cli',
+			redirectUris: [claudeAuthRequest.redirectUri],
+			tokenEndpointAuthMethod: 'none',
+		}),
+	)
+	const infoUrl = new URL(claudeAuthorizeUrl)
+	infoUrl.pathname = '/oauth/authorize-info'
+	infoUrl.searchParams.set('client_id', clientId)
+	infoUrl.searchParams.set(
+		'code_challenge',
+		await createS256CodeChallenge('legacy-cli-verifier-0123456789'),
+	)
+	const info = await workerFetch(new Request(infoUrl))
+	expect(info.status).toBe(200)
+	await expect(info.json()).resolves.toMatchObject({
+		ok: true,
+		client: { name: 'Unverified app', verification: 'unverified' },
+	})
+})
+
 test('token endpoint errors carry the form-body client id', async () => {
 	const clientId = await registerClient({
 		client_name: 'Token Error Client',
@@ -2290,6 +2338,36 @@ test('worker entrypoint rejects unsupported implicit response_type on authorize-
 	})
 })
 
+test('silent authorize HTML errors escape reflected request parameters', async () => {
+	const payload = '<h1 style="color:red">INJECTED</h1>'
+	const helpers = createHelpers({
+		parseAuthRequest: async (request) => {
+			const responseType = new URL(request.url).searchParams.get(
+				'response_type',
+			)
+			throw new Error(`Unsupported response_type: ${responseType}`)
+		},
+	})
+	const response = await tryHandleSilentOidcAuthorize(
+		new Request(
+			exampleOAuthUrl('authorize', {
+				...baseAuthorizeParams,
+				response_type: `x${payload}`,
+				scope: 'openid',
+				prompt: 'none',
+			}),
+		),
+		createEnv(helpers),
+	)
+	expect(response?.status).toBe(400)
+	expect(response?.headers.get('Content-Type')).toMatch(/text\/html/)
+	const html = (await response?.text()) ?? ''
+	expect(html).not.toContain(payload)
+	expect(html).toContain(
+		'&lt;h1 style=&quot;color:red&quot;&gt;INJECTED&lt;/h1&gt;',
+	)
+})
+
 test('worker entrypoint returns id_token when openid scope is granted and serves userinfo for the bearer token', async () => {
 	const email = `oidc-oauth-${crypto.randomUUID()}@example.com`
 	await seedWorkerUser(email)
@@ -2712,7 +2790,8 @@ test('native inline 2FA reconnect resumes authorize rather than the RPC transpor
 			.getSetCookie()
 			.some(
 				(cookie) =>
-					cookie.startsWith('kody_session=') && cookie.includes('Max-Age=0'),
+					/^(?:__Host-)?kody_session=/.test(cookie) &&
+					cookie.includes('Max-Age=0'),
 			),
 	).toBe(true)
 })
