@@ -1,0 +1,71 @@
+name: Preview Advice
+
+on:
+  pull_request_target:
+    branches:
+      - main
+    types:
+      - opened
+      - reopened
+      - synchronize
+      - ready_for_review
+      - converted_to_draft
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: preview-advice-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  advise:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 3
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - name: Update preview invitation
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        with:
+          script: |
+            const { advisePreview, findPreviewComment, previewAdviceMarker } =
+              require(`${process.env.GITHUB_WORKSPACE}/tools/ci/preview-request.ts`)
+            const pr = context.payload.pull_request
+            const { owner, repo } = context.repo
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              owner, repo, pull_number: pr.number, per_page: 100,
+            })
+            const advice = advisePreview(files.flatMap((file) =>
+              [file.filename, file.previous_filename].filter(Boolean),
+            ))
+            const recommendation = advice.advised
+              ? `**Preview advised:** This PR touches ${advice.reasons.join('; ')}.`
+              : '**Preview not advised by default:** The changed paths do not match common cases where local tests miss deployed behavior.'
+            const invitation = pr.head.repo?.full_name !== process.env.GITHUB_REPOSITORY
+              ? 'Fork PRs do not deploy previews, even with the label.'
+              : pr.draft
+                ? 'To request a preview once this draft is ready for review, add the `preview` label.'
+                : 'Add the `preview` label to request a preview.'
+            const guidance = `https://github.com/${owner}/${repo}/blob/main/docs/contributing/preview-manual-testing.md`
+            const body = [
+              previewAdviceMarker, invitation, '', recommendation,
+              ...(files.length < pr.changed_files ? ['The file list was incomplete; review the remaining changes before deciding.'] : []),
+              '',
+              `Previews are optional and do not block merge. See [manual preview testing](${guidance}).`,
+            ].join('\n')
+            const scope = { owner, repo, issue_number: pr.number }
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              ...scope, per_page: 100,
+            })
+            const existing = findPreviewComment(comments, previewAdviceMarker)
+            if (existing?.body === body) return
+            if (existing) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body })
+            } else {
+              await github.rest.issues.createComment({ ...scope, body })
+            }
