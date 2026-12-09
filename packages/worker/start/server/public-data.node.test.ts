@@ -11,6 +11,9 @@ const mocks = vi.hoisted(() => ({
 	moved: { kind: 'redirect', to: '/@owner/new', shared: true },
 	headers: new Headers(),
 	status: 200,
+	viewer: null as { mcpUser: { userId: string } } | null,
+	organizations: [] as Array<{ slug: string; personal: boolean }>,
+	personalOrgIds: new Set<string>(),
 	request: new Request('https://kody.test/_server/test', {
 		headers: { Cookie: 'kody_session=test' },
 	}),
@@ -83,7 +86,20 @@ vi.mock('./document-head.ts', () => ({
 }))
 vi.mock('../../src/app/session-info.ts', () => ({
 	loadSessionInfo: async () => ({ session: null, setCookie: null }),
-	loadSessionViewer: async () => ({ user: null, setCookie: null }),
+	loadSessionViewer: async () => ({ user: mocks.viewer, setCookie: null }),
+}))
+vi.mock('../../src/app/account-organizations-data.ts', () => ({
+	listAccountOrganizationsForViewer: async () => mocks.organizations,
+}))
+vi.mock('../../src/orgs/repo.ts', () => ({
+	getOrgBySlug: async (_db: unknown, slug: string) => ({
+		id: `org-${slug}`,
+		slug,
+	}),
+}))
+vi.mock('../../src/orgs/is-personal-org.ts', () => ({
+	isPersonalOrg: async (_db: unknown, orgId: string) =>
+		mocks.personalOrgIds.has(orgId),
 }))
 vi.mock('../../universal/identity-icon-urls.ts', () => ({
 	resolvePackageListIconUrl: () => null,
@@ -101,6 +117,9 @@ beforeEach(() => {
 	mocks.kind = 'page'
 	mocks.canonical = null
 	mocks.moved = { kind: 'redirect', to: '/@owner/new', shared: true }
+	mocks.viewer = null
+	mocks.organizations = []
+	mocks.personalOrgIds = new Set()
 })
 
 test('accepted shares cannot enter owner settings even when they include package metadata', async () => {
@@ -262,6 +281,22 @@ test('profile filters and identity are independent of the RPC URL', async () => 
 		undefined,
 		{ query: 'private', limit: 10 },
 	)
+})
+test('a grant-only collaborator cannot open a hidden personal profile as an org home', async () => {
+	mocks.viewer = { mcpUser: { userId: 'collaborator' } }
+	mocks.organizations = [{ slug: 'owner', personal: false }]
+	mocks.personalOrgIds = new Set(['org-owner'])
+	await expect(
+		loadProfile({ data: { username: 'owner', query: '' } }),
+	).rejects.toMatchObject({ isNotFound: true })
+})
+test('a listed team org still falls back to its org home', async () => {
+	mocks.viewer = { mcpUser: { userId: 'member' } }
+	mocks.organizations = [{ slug: 'team', personal: false }]
+	await expect(
+		loadProfile({ data: { username: 'team', query: '' } }),
+	).resolves.toMatchObject({ data: null, orgHome: { slug: 'team' } })
+	expect(mocks.headers.get('Cache-Control')).toBe('no-store')
 })
 test('empty profile username is not-found, not a Zod validation error', () => {
 	expect(() => loadProfile({ data: { username: '', query: '' } })).toThrow(
