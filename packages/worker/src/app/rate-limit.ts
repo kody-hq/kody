@@ -72,16 +72,25 @@ async function checkBoundRateLimit(
 		: { allowed: false, retryAfterSeconds: config.windowSeconds }
 }
 
+/**
+ * The Cloudflare binding counts per location, so it is only a cheap outer
+ * layer: the D1 limiter (one primary, atomic count-and-insert) is what holds
+ * the auth budget globally before any credential is checked.
+ */
 export async function checkAuthRateLimit(
 	env: AuthRateLimitEnv,
 	key: string,
 ): Promise<RateLimitResult> {
-	return checkBoundRateLimit(
-		env.AUTH_RATE_LIMITER,
-		env.APP_DB,
-		key,
-		authRateLimitConfig,
-	)
+	if (env.AUTH_RATE_LIMITER) {
+		const outer = await checkBoundRateLimit(
+			env.AUTH_RATE_LIMITER,
+			env.APP_DB,
+			key,
+			authRateLimitConfig,
+		)
+		if (!outer.allowed) return outer
+	}
+	return checkRateLimit(env.APP_DB, key, authRateLimitConfig)
 }
 
 export async function checkSentryTunnelRateLimit(

@@ -431,11 +431,12 @@ files Cloudflare serves before the Worker (`/favicon.svg`, `/fonts/…`,
 ## Auth rate limiting
 
 Credential POSTs share one per-IP bucket (`auth:ip:<ip>`, `app/rate-limit.ts`,
-default 10 per 60 s), so brute force cannot fan out. Deployed: binding
-`AUTH_RATE_LIMITER` (`wrangler.jsonc`); local, tests and self-hosted: a D1
-limiter (batched INSERT + COUNT in one transaction, no KV read-then-write race).
-`app/env.ts` rejects a production runtime without the binding. Excess gets `429`
-with `Retry-After`.
+default 10 per 60 s), so brute force cannot fan out. The D1 limiter (batched
+INSERT + COUNT in one transaction, no KV read-then-write race) enforces the
+budget everywhere. Deployed, the binding `AUTH_RATE_LIMITER` (`wrangler.jsonc`)
+runs first as an outer layer only: it counts per Cloudflare location, so it
+cannot hold a global budget alone. `app/env.ts` rejects a production runtime
+without the binding. Excess gets `429` with `Retry-After`.
 
 `rateLimitedAuthPaths` (`origin-handler.ts`):
 
