@@ -12,6 +12,13 @@ import {
 } from '#worker/webhooks/apply-destination-approval.ts'
 import { parseWebhookUrlHandle } from '#worker/webhooks/handle.ts'
 
+/**
+ * One message for a link that matches nothing and for one the caller may not
+ * decide, so a denial does not confirm the link or name its package.
+ */
+const unavailableApprovalLinkMessage =
+	'No pending or approved webhook apply destination matches this link, or you cannot approve it. Ask someone with Write on the package to open it.'
+
 function callerOwnerId(user: AuthenticatedAppUser) {
 	return ownerIdFromCaller({ request: user.request, user: user.mcpUser })
 }
@@ -43,16 +50,12 @@ async function loadAuthorizedApprovalView(input: {
 		fingerprint: input.fingerprint,
 	})
 	if (!view) {
-		return {
-			ok: false,
-			error:
-				'No pending or approved webhook apply destination matches this link.',
-		}
+		return { ok: false, error: unavailableApprovalLinkMessage }
 	}
 	try {
 		await authorizePackageWrite(
 			{ env: input.env, request: input.user.request },
-			{ id: view.packageId, userId: ownerId, label: view.packageName },
+			{ id: view.packageId, userId: ownerId },
 		)
 	} catch (error) {
 		if (
@@ -60,7 +63,7 @@ async function loadAuthorizedApprovalView(input: {
 			error.code === 'missing_permission' &&
 			error.permission === 'package:write'
 		) {
-			return { ok: false, error: error.message }
+			return { ok: false, error: unavailableApprovalLinkMessage }
 		}
 		throw error
 	}

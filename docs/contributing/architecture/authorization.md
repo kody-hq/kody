@@ -31,8 +31,11 @@ await authorize({ env, request }, 'package:read', {
 
 Without a resource it checks an org-level permission. It throws
 `AuthorizationError` (an `McpCallerError`) naming the denial code, the
-permission, the org, and the resource. `checkPermission` is the same decision,
-synchronous, for callers that already hold the compiled permissions.
+permission, the org, and the resource. The message shows the resource's `label`
+only to a caller who holds some permission on it; anyone else reads a generic
+noun (`this package`, `this secret`), so a denial never names a resource the
+caller cannot see. `checkPermission` is the same decision, synchronous, for
+callers that already hold the compiled permissions.
 
 `authorize` runs these steps in order:
 
@@ -197,7 +200,8 @@ and connected MCP server calls. Each call:
    and is never secret authority. A name with no credential, including a vault
    provider with no binding, is checked against a target no grant names, so a
    non-holder gets a denial rather than a not-found. Denial messages name the
-   credential by family and name (`secret apiKey`), never by id;
+   credential by family and name (`secret apiKey`), never by id, and only to a
+   caller who holds some permission on it (`this secret` otherwise);
 3. applies the package rules (allowlists, usageMode, provider grants) and, for
    stored secrets and integrations, the allowed hosts, all from metadata; a
    vault item's hosts come back with its value, so the vault checks them right

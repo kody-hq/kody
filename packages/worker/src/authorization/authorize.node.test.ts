@@ -213,18 +213,24 @@ test('a resource grant lets a member act on that resource only', () => {
 	).toBe(false)
 })
 
-test('a credential denial names the credential by family and name, not by id', () => {
-	const memberAccess = access({ isOwner: false, permissions: new Set() })
-	const credential = (label: string): OrgResource => ({
+test('a credential denial names the credential by family and name, not by id, only to someone who can see it', () => {
+	const memberAccess = access({
+		isOwner: false,
+		permissions: new Set(),
+		resourcePermissions: new Map([
+			['credential:cred-1', new Set(['secret:use', 'integration:read'])],
+		]),
+	})
+	const credential = (label: string, id = 'cred-1'): OrgResource => ({
 		type: 'credential',
-		id: 'cred-1',
+		id,
 		orgId: ownerIdFromStored('org-1'),
 		label,
 	})
 	expect(
-		denial(checkPermission(memberAccess, 'secret:use', credential('apiKey')))
+		denial(checkPermission(memberAccess, 'secret:write', credential('apiKey')))
 			.message,
-	).toBe('Missing secret:use on secret apiKey. An org Owner can grant it.')
+	).toBe('Missing secret:write on secret apiKey. An org Owner can grant it.')
 	expect(
 		denial(
 			checkPermission(memberAccess, 'integration:use', credential('google')),
@@ -232,6 +238,18 @@ test('a credential denial names the credential by family and name, not by id', (
 	).toBe(
 		'Missing integration:use on integration google. An org Owner can grant it.',
 	)
+	const hidden = denial(
+		checkPermission(
+			memberAccess,
+			'secret:write',
+			credential('prod-stripe-key', 'cred-2'),
+		),
+	).message
+	expect(hidden).toBe(
+		'Missing secret:write on this secret. An org Owner can grant it.',
+	)
+	expect(hidden).not.toContain('prod-stripe-key')
+	expect(hidden).not.toContain('cred-2')
 })
 
 test('a resource in another org is denied before permissions are read', () => {
@@ -243,7 +261,7 @@ test('a resource in another org is denied before permissions are read', () => {
 		),
 	)
 	expect(error.code).toBe('wrong_org')
-	expect(error.message).toBe('package @kent/invoices belongs to another org.')
+	expect(error.message).toBe('This package belongs to another org.')
 })
 
 test('credential scopes narrow what the role grants and name the exact scopes to mint', () => {
@@ -502,7 +520,7 @@ test('delegation, shares, and platform packages are stored packages, so another 
 		expect(foreign.orgId).toBe(ownerIdFromStored('org-2'))
 		const error = denial(checkPermission(access(), 'package:execute', foreign))
 		expect(error.code).toBe('wrong_org')
-		expect(error.message).toBe(`package ${label} belongs to another org.`)
+		expect(error.message).toBe('This package belongs to another org.')
 	}
 	expect(
 		canSeeResource(

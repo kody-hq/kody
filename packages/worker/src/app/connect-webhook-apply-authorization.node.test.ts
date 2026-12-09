@@ -158,6 +158,14 @@ test('a member without package Write cannot view, approve, or reject a webhook a
 	})
 	expect(view).toMatchObject({ ok: false })
 	expect(view).not.toHaveProperty('destination')
+	const noMatch = await loadConnectWebhookApplyData({
+		env: t.env,
+		user: t.member(),
+		handle: 'whh_00000000-0000-0000-0000-000000000000',
+		fingerprint: t.link.fingerprint,
+	})
+	expect(noMatch).toMatchObject({ ok: false })
+	expect(view.ok ? null : view.error).toBe(noMatch.ok ? null : noMatch.error)
 
 	await expect(
 		approveConnectWebhookApply({ env: t.env, user: t.member(), ...t.link }),
