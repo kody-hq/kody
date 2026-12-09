@@ -28,6 +28,10 @@ import type {
 	PackageAppCpuSummary,
 } from '#universal/package-app-cpu-samples.ts'
 import type { WorkspaceRunBucket } from '#universal/workspace-charts.ts'
+import {
+	redactGuestClaimLinks,
+	redactGuestClaimLinksInPayload,
+} from '#universal/guest-claim-link.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { DurableObject } from 'cloudflare:workers'
 import {
@@ -685,15 +689,22 @@ function mapRunRow(
 		finishedAt: row['finished_at'] == null ? null : String(row['finished_at']),
 		durationMs:
 			row['duration_ms'] == null ? null : Number(row['duration_ms']) || 0,
-		errorName: row['error_name'] == null ? null : String(row['error_name']),
+		errorName:
+			row['error_name'] == null
+				? null
+				: redactGuestClaimLinks(String(row['error_name'])),
 		errorMessage:
-			row['error_message'] == null ? null : String(row['error_message']),
+			row['error_message'] == null
+				? null
+				: redactGuestClaimLinks(String(row['error_message'])),
 		errorTriage: rawTriage && isRunErrorTriage(rawTriage) ? rawTriage : null,
 		triageNote: row['triage_note'] == null ? null : String(row['triage_note']),
 		triagedAt: row['triaged_at'] == null ? null : String(row['triaged_at']),
 		triagedBy: row['triaged_by'] == null ? null : String(row['triaged_by']),
 		startedBy: mapStartedByColumns(row),
-		metadata: parseJsonRecord(row['metadata_json']),
+		metadata:
+			redactGuestClaimLinksInPayload(parseJsonRecord(row['metadata_json'])) ??
+			{},
 		logCount,
 	}
 }
@@ -742,9 +753,11 @@ function mapLogRow(row: Record<string, SqlStorageValue>): RunRecordLog {
 		runId: String(row['run_id']),
 		sequence: Number(row['sequence']) || 0,
 		level: String(row['level']) as RunLogLevel,
-		message: String(row['message']),
+		message: redactGuestClaimLinks(String(row['message'])),
 		fields:
-			row['fields_json'] == null ? null : parseJsonRecord(row['fields_json']),
+			row['fields_json'] == null
+				? null
+				: redactGuestClaimLinksInPayload(parseJsonRecord(row['fields_json'])),
 	}
 }
 
@@ -5365,6 +5378,24 @@ class RunLogBase extends DurableObject<Env> {
 		const limit = normalizePageSize(input.limit, runRecordMaxPageSize)
 		const clauses = [`status = 'error'`]
 		const params: Array<SqlStorageValue> = []
+		const redactedFilters: Array<{
+			column: 'error_name' | 'error_message'
+			value: string
+		}> = []
+		function addErrorFilter(
+			column: 'error_name' | 'error_message',
+			filter: string | null | undefined,
+		) {
+			if (!filter) return
+			const value = redactGuestClaimLinks(filter)
+			if (/\/claim\/\[REDACTED\]/i.test(value)) {
+				redactedFilters.push({ column, value })
+				clauses.push(`instr(lower(${column}), '/claim/') > 0`)
+			} else {
+				clauses.push(`${column} = ?`)
+				params.push(value)
+			}
+		}
 		// Reopening already-open rows is a no-op and must not inflate matched or
 		// updated counts, regardless of selector type.
 		if (input.errorTriage == null) {
@@ -5398,14 +5429,8 @@ class RunLogBase extends DurableObject<Env> {
 				clauses.push('name = ?')
 				params.push(filter.name)
 			}
-			if (filter.errorName) {
-				clauses.push('error_name = ?')
-				params.push(filter.errorName)
-			}
-			if (filter.errorMessage) {
-				clauses.push('error_message = ?')
-				params.push(filter.errorMessage)
-			}
+			addErrorFilter('error_name', filter.errorName)
+			addErrorFilter('error_message', filter.errorMessage)
 			const filterTriage =
 				filter.errorTriage ??
 				(input.errorTriage == null ? null : ('open' as const))
@@ -5425,17 +5450,31 @@ class RunLogBase extends DurableObject<Env> {
 			}
 		}
 
-		const rows = this.sql
-			.exec<{ id: string }>(
-				`SELECT id FROM runs
+		const rows = this.sql.exec<{
+			id: string
+			error_name: string | null
+			error_message: string | null
+		}>(
+			`SELECT id, error_name, error_message FROM runs
 				WHERE ${clauses.join(' AND ')}
 				ORDER BY started_at DESC, id DESC
-				LIMIT ${limit + 1}`,
-				...params,
+				${redactedFilters.length === 0 ? `LIMIT ${limit + 1}` : ''}`,
+			...params,
+		)
+		const matchedRunIds: Array<string> = []
+		for (const row of rows) {
+			if (
+				redactedFilters.some(({ column, value }) => {
+					const stored = row[column]
+					return stored == null || redactGuestClaimLinks(stored) !== value
+				})
 			)
-			.toArray()
-		const hasMore = rows.length > limit
-		const matchedRunIds = rows.slice(0, limit).map((row) => row.id)
+				continue
+			matchedRunIds.push(row.id)
+			if (matchedRunIds.length > limit) break
+		}
+		const hasMore = matchedRunIds.length > limit
+		if (hasMore) matchedRunIds.pop()
 		if (input.dryRun || matchedRunIds.length === 0) {
 			return { matchedRunIds, updatedCount: 0, hasMore }
 		}

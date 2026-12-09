@@ -235,6 +235,8 @@ function installHandlerMocks() {
 		ok: true,
 		record: {
 			user_id: 'user-1',
+			org_id: 'org-1',
+			org_binding: 'user',
 			scopes: ['package:read', 'package:write'],
 			created_at: '2026-01-01T00:00:00.000Z',
 			rotated_at: null,

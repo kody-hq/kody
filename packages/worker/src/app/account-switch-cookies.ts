@@ -14,6 +14,7 @@ const intentLifetimeSeconds = 600
 export type BackgroundAccount = AuthSession & {
 	issuedAt: number
 	lastActiveAt: number
+	sid?: string
 }
 
 function browserCookie(name: string, request: Request, secret: string) {
@@ -61,6 +62,7 @@ export async function readBackgroundAccounts(request: Request, secret: string) {
 			rememberMe: row.rememberMe === true,
 			issuedAt: row.issuedAt,
 			lastActiveAt: row.lastActiveAt,
+			...(row.sid ? { sid: row.sid } : {}),
 		})
 	}
 	return accounts

@@ -104,11 +104,18 @@ test('background sessions never authenticate requests and promotion skips expire
 	)
 	expect(disabled.location).toBe('/login')
 	expect(await readParsedAuthSession(request(disabled.cookies))).toBeNull()
+	expect(
+		(await readLiveAuthSession(new Request(signedIn), env)).parsed,
+	).toBeNull()
 	sqlite.exec(
 		"INSERT INTO feature_flags (key, enabled) VALUES ('browser-account-switching', 1)",
 	)
+	const signedInAgain = request([
+		await createAuthCookie(current!, false, now),
+		background,
+	])
 	const promoted = await signOutBrowserAccount(
-		signedIn,
+		signedInAgain,
 		env,
 		current!.stableUserId,
 		false,
@@ -118,12 +125,48 @@ test('background sessions never authenticate requests and promotion skips expire
 		session: valid,
 		issuedAt: now - 500,
 	})
+	const promotedRequest = request(promoted.cookies)
+	const switchFrom = request([
+		await createAuthCookie(current!, false, now),
+		background,
+	])
+	const switched = await switchBrowserAccount(
+		switchFrom,
+		env,
+		current!.stableUserId,
+		0,
+		valid!.stableUserId,
+	)
+	const holdingCurrent = request(switched)
+	const currentInBackground = (
+		await loadBrowserAccountPicker(holdingCurrent, env)
+	).rows.find((row) => row.targetId === current!.stableUserId)!
+	const restored = await switchBrowserAccount(
+		holdingCurrent,
+		env,
+		valid!.stableUserId,
+		currentInBackground.index,
+		current!.stableUserId,
+	)
+	expect((await readParsedAuthSession(request(restored)))?.sessionId).toBe(
+		(await readParsedAuthSession(switchFrom))?.sessionId,
+	)
 	const all = await signOutBrowserAccount(
-		signedIn,
+		request(restored),
 		env,
 		current!.stableUserId,
 		true,
 	)
 	expect(all.location).toBe('/login')
 	expect(all.cookies.every((cookie) => cookie.includes('Max-Age=0'))).toBe(true)
+	expect((await readLiveAuthSession(promotedRequest, env)).parsed).toBeNull()
+	await expect(
+		switchBrowserAccount(
+			request([await createAuthCookie(current!, false, now), background]),
+			env,
+			current!.stableUserId,
+			0,
+			valid!.stableUserId,
+		),
+	).rejects.toThrow('Sign in again')
 })

@@ -1,5 +1,8 @@
 import type * as CloudflareWorkers from 'cloudflare:workers'
-import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	ownerIdFromStored,
+	personIdFromStored,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type { ApiTokenScope } from '#worker/api-tokens/scopes.ts'
 import type * as Authenticate from '#worker/open-api/authenticate.ts'
@@ -41,7 +44,10 @@ function tokenContext(
 ) {
 	return {
 		callerContext: { user: tokenUser },
-		principal: { kind: 'token', token: { scopes, ...binding } },
+		principal: {
+			kind: 'token',
+			token: { id: 'token-1', profile_id: 'profile-1', scopes, ...binding },
+		},
 	} as unknown as ApiInvocationContext
 }
 
@@ -69,6 +75,7 @@ test('raw viewer uses a package:read token and reads as anonymous without it', a
 		callerContext: { user: tokenUser },
 		user: tokenUser,
 		orgId: null,
+		viewerToken: expect.objectContaining({ fixedOrgId: null }),
 	})
 	expect(mockModule.authenticateApiRequest).toHaveBeenCalledWith(
 		expect.not.objectContaining({ allowMcpOauth: true }),
@@ -82,6 +89,7 @@ test('raw viewer uses a package:read token and reads as anonymous without it', a
 		callerContext: { user: tokenUser },
 		user: null,
 		orgId: null,
+		viewerToken: expect.objectContaining({ fixedOrgId: null }),
 	})
 
 	mockModule.authenticateApiRequest.mockResolvedValue(
@@ -92,6 +100,17 @@ test('raw viewer uses a package:read token and reads as anonymous without it', a
 		callerContext: { user: tokenUser },
 		user: tokenUser,
 		orgId: 'team-a',
+		viewerToken: {
+			fixedOrgId: 'team-a',
+			credential: {
+				kind: 'api-token',
+				id: 'token-1',
+				orgId: ownerIdFromStored('team-a'),
+				scopes: ['package:read'],
+				profileId: 'profile-1',
+				profileOrgId: ownerIdFromStored('team-a'),
+			},
+		},
 	})
 })
 

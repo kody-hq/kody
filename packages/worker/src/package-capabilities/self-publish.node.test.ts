@@ -1,4 +1,7 @@
-import { buildSelfPublishBlockerDetail } from './self-publish-blocker-detail.ts'
+import {
+	buildSelfPublishBlockerDetail,
+	credentialAndStorageReasonsFromEntries,
+} from './self-publish-blocker-detail.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { sessionRequestContext } from '#worker/test-support/request-context.ts'
@@ -17,6 +20,25 @@ const mockModule = vi.hoisted(() => ({
 	loadCurrentPackageSecurityAudit: vi.fn(),
 	authorizePackageWrite: vi.fn(),
 }))
+
+test('a profile grant blocks self-publish as app access, not package storage', () => {
+	const result = credentialAndStorageReasonsFromEntries([
+		{
+			kind: 'profile-grant',
+			hosts: [],
+			via: ['notes'],
+			profileGrant: {
+				resourceType: 'package',
+				resourceId: 'private-id',
+				permissions: ['package:read'],
+			},
+		},
+	])!
+	expect(buildSelfPublishBlockerDetail(result)).toMatchObject({
+		reasons: [{ kind: 'profile_grant_entry', permissions: ['package:read'] }],
+		message: 'Capability set lists app access (package:read).',
+	})
+})
 
 vi.mock('#worker/repo/entity-sources.ts', () => ({
 	getEntitySourceById: (...args: Array<unknown>) =>

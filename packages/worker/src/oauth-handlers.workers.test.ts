@@ -36,6 +36,7 @@ import {
 	oauthEmailVerificationRequiredMessage,
 } from './oauth-handlers.ts'
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
+import { ensureOAuthAuthorizationCodeClaimsTestSchema } from '#worker/test-support/oauth-authorization-code-claims-test-schema.ts'
 import {
 	ensureRbacTestSchema,
 	seedAccount,
@@ -236,6 +237,7 @@ async function createDatabase(
 	const personalOrg = {
 		id: stableUserId,
 		org_id: stableUserId,
+		org_slug: 'test-user',
 		slug: 'test-user',
 		display_name: null,
 		role: 'owner',
@@ -248,6 +250,7 @@ async function createDatabase(
 			const isVerificationsQuery = query.includes('FROM verifications')
 			const isOwnedClientQuery = query.includes('FROM user_mcp_oauth_clients')
 			const isRolesQuery = query.includes('FROM user_roles')
+			const isRevokedSessionQuery = query.includes('FROM revoked_auth_sessions')
 			const isEmailVerifiedQuery =
 				query.includes('email_verified_at') && !query.includes('stable_user_id')
 			const isOrgQuery =
@@ -266,7 +269,7 @@ async function createDatabase(
 					return statement
 				},
 				async all() {
-					if (isRolesQuery) {
+					if (isRolesQuery || isRevokedSessionQuery) {
 						return { results: [], meta: { changes: 0, last_row_id: 0 } }
 					}
 					if (isVerificationsQuery) {
@@ -288,6 +291,7 @@ async function createDatabase(
 				},
 				async first() {
 					if (isVerificationsQuery) return twoFactorRow
+					if (isRevokedSessionQuery) return null
 					if (isOwnedClientQuery) {
 						const clientId = bound.find((value) => typeof value === 'string')
 						if (
@@ -403,6 +407,7 @@ async function seedWorkerUser(email: string) {
 	// Session approval resolves the cookie through resolveRequestAuth, which
 	// loads roles alongside the users row.
 	await ensureRbacTestSchema(env.APP_DB)
+	await ensureOAuthAuthorizationCodeClaimsTestSchema(env.APP_DB)
 	// The inline OAuth login checks two-factor status, which queries the
 	// verifications table (empty here: no seeded user has 2FA enabled).
 	await env.APP_DB.prepare(
@@ -1502,6 +1507,79 @@ test('authorize explains a chatgpt.com CIMD fetch failure with no fallback copy'
 	])
 	expect(captureException).not.toHaveBeenCalled()
 	captureException.mockRestore()
+})
+
+test('authorize metadata lookups share a per-IP budget across GET and POST', async () => {
+	const runId = crypto.randomUUID().slice(0, 8)
+	const ip = `198.51.100.${Math.floor(Math.random() * 200) + 1}`
+	const metadataPrefix = `https://cimd-probe-${runId}.example/`
+	const fetchedMetadataUrls = new Set<string>()
+	const originalFetch = globalThis.fetch
+	globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+		const url = input instanceof Request ? input.url : String(input)
+		if (!url.startsWith(metadataPrefix)) return originalFetch(input, init)
+		fetchedMetadataUrls.add(url.split('?')[0] ?? url)
+		return new Response('not found', { status: 404 })
+	}) as typeof fetch
+	consoleWarn.mockImplementation(() => {})
+	try {
+		const probe = async (index: number) =>
+			heykodyAuthorizeUrl(
+				{
+					client_id: `${metadataPrefix}client-${index}.json`,
+					redirect_uri: `${metadataPrefix}callback`,
+				},
+				'cimd-probe-verifier-0123456789',
+			)
+		for (let index = 0; index < 30; index++) {
+			const authorizeInfoUrl = new URL(
+				'https://heykody.dev/oauth/authorize-info',
+			)
+			authorizeInfoUrl.search = (await probe(index)).search
+			const response = await workerFetch(
+				new Request(authorizeInfoUrl, {
+					headers: { 'CF-Connecting-IP': ip },
+				}),
+			)
+			expect(response.status).toBe(400)
+		}
+		expect(fetchedMetadataUrls.size).toBe(30)
+
+		const limitedInfoUrl = new URL('https://heykody.dev/oauth/authorize-info')
+		limitedInfoUrl.search = (await probe(30)).search
+		const limitedInfo = await workerFetch(
+			new Request(limitedInfoUrl, { headers: { 'CF-Connecting-IP': ip } }),
+		)
+		expect(limitedInfo.status).toBe(429)
+		expect(limitedInfo.headers.get('Retry-After')).toBe('60')
+		expect(await limitedInfo.json()).toMatchObject({
+			ok: false,
+			code: 'rate_limited',
+		})
+
+		const limitedDecision = await workerFetch(
+			formRequest(
+				{ decision: 'approve', email: 'probe@example.com', password: 'x' },
+				{ ...jsonAccept, 'CF-Connecting-IP': ip },
+				await probe(31),
+			),
+		)
+		expect(limitedDecision.status).toBe(429)
+		expect(fetchedMetadataUrls.size).toBe(30)
+
+		// Another address keeps its own budget.
+		const otherInfoUrl = new URL('https://heykody.dev/oauth/authorize-info')
+		otherInfoUrl.search = (await probe(32)).search
+		const otherAddress = await workerFetch(
+			new Request(otherInfoUrl, {
+				headers: { 'CF-Connecting-IP': '203.0.113.77' },
+			}),
+		)
+		expect(otherAddress.status).toBe(400)
+		expect(fetchedMetadataUrls.size).toBe(31)
+	} finally {
+		globalThis.fetch = originalFetch
+	}
 })
 
 test('Codex CIMD clients connect and refresh with zero metadata fetches while chatgpt.com returns 404', async () => {

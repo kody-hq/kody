@@ -245,6 +245,15 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 	},
 	{
 		kind: 'user_columns',
+		table: 'revoked_auth_sessions',
+		columns: ['person_id'],
+		includeInExport: false,
+		surface: 'revoked_auth_sessions',
+		reason:
+			'Signed-out browser session ids, kept only until those cookies expire. Account deletion removes the rows.',
+	},
+	{
+		kind: 'user_columns',
 		table: 'package_app_last_opened',
 		columns: ['person_id', 'org_id'],
 		includeInExport: false,

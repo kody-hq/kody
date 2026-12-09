@@ -307,6 +307,20 @@ test('revoke removes the grant at once and audits it; a lost membership shows th
 	await expect(list({}, annHome)).resolves.toEqual({ grants: [] })
 })
 
+test('revoke returns the same no-op for inaccessible and missing orgs without exposing ids', async () => {
+	const t = await setup()
+	const cyHome = t.as('cy', t.personal('cy'))
+	for (const slug of ['quillworks-co', 'no-such-org']) {
+		await expect(
+			revoke({ credential_id: t.cyToken, org: slug }, cyHome),
+		).resolves.toEqual({
+			credential_id: t.cyToken,
+			org: { slug },
+			revoked: false,
+		})
+	}
+})
+
 test('a grant or revoke that a concurrent call already made reports false and audits nothing', async () => {
 	const t = await setup()
 	const annInAcme = t.as('ann', t.acmeAs('member'))

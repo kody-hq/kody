@@ -1,6 +1,20 @@
 import { expect, test } from 'vitest'
 import { uniqueReasonLines } from './account-package-approve-capabilities-copy.ts'
 
+test('profile grants render as app access with permissions', () => {
+	expect(
+		uniqueReasonLines(
+			[{ kind: 'profile_grant_entry', permissions: ['package:read'] }],
+			'app-source',
+		),
+	).toEqual([
+		{
+			kind: 'profile_grant_entry',
+			text: 'It requests app access (package:read).',
+		},
+	])
+})
+
 test('uniqueReasonLines drops a sentence that several sources share', () => {
 	const lines = uniqueReasonLines(
 		[

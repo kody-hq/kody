@@ -39,6 +39,12 @@ Session cookie behavior is implemented in
   lifetime: a cookie whose `issuedAt` plus TTL is in the past is treated as
   signed out and the cookie is cleared. A cookie that omits `issuedAt` is
   rejected the same way.
+- sign-out (`signOut` in `start/server/security-mutations.ts` and
+  `/oauth/logout`) records the cookie's session id in D1 `revoked_auth_sessions`
+  (`app/auth-session-revocation.ts`) as well as clearing it, and
+  `resolveRequestAuth` refuses any copy of a revoked id. The id survives
+  remember-me renewal, so a copy that renews itself is still revoked. Rows are
+  pruned 30 days after sign-out, past the longest cookie lifetime.
 
 Referral share links set a separate last-wins `kody_ref` cookie (one week, not
 `httpOnly`) so a later `?ref=` on any page (for example `/?ref=<username>`)
@@ -60,6 +66,8 @@ The cookie payload stores:
 - `email`
 - `issuedAt` (epoch ms when the cookie was issued or last renewed)
 - `rememberMe` when the login used remember-me
+- `sid` (random session id, kept across renewal; cookies minted before it use
+  `legacy-<issuedAt>` as their revocation key)
 
 Password reset confirmation and signed-in password change revoke every MCP OAuth
 grant for that user, write `users.password_changed_at`, then revoke again so a
@@ -436,7 +444,9 @@ Both are opt-in and adapted from the Epic Stack.
 - Registration and authentication ceremonies live in
   `packages/worker/src/identity/webauthn-operations.ts` using
   `@simplewebauthn/server`; challenges ride in the short-lived signed
-  `kody_webauthn_challenge` cookie, so no server-side ceremony state exists.
+  `kody_webauthn_challenge` cookie with a signed `issuedAt` and a single-use
+  nonce in D1 `auth_ceremony_nonces`, so verify rejects expired, replayed or
+  cleared challenges server-side.
 - The relying party id/origin derive from the request host. WebAuthn requires a
   registrable domain, so Playwright passkey tests navigate via `localhost`
   rather than `127.0.0.1`.
@@ -783,7 +793,8 @@ token. The member role is assigned on connect; Standard and Pro roles follow
 `orgs.stripe_plan`.
 
 - `startWebsiteOAuth` starts the flow (CSRF state + PKCE verifier in the signed
-  `kody_oauth_login` cookie); `GET /auth/:provider/callback` completes it and
+  `kody_oauth_login` cookie, with `issuedAt` and a single-use
+  `auth_ceremony_nonces` nonce); `GET /auth/:provider/callback` consumes it and
   issues the normal `kody_session` cookie. The first-party UI calls that Start
   function and navigates to the returned authorize URL itself, because the CSP
   locks `form-action` and `connect-src` to `'self'`
@@ -899,6 +910,17 @@ means 30 days); DCR clients never expire (`clientRegistrationTTL: undefined`).
 because OpenAI surfaces share one `client_id`; the default would 401 the
 sibling. `pruneUserClientOAuthGrants` keeps the newest 10 grants per user and
 client (`connection_pruned` audit), never pruning by age.
+
+**Single-use authorization codes** (`oauth-authorization-code-claim.ts`): the
+provider redeems a code with a KV read, unused check and write back, so
+`/oauth/token` first claims the code's SHA-256 in D1
+(`oauth_authorization_code_claims`, INSERT wins) when it matches a stored grant.
+Only the claim holder reaches the provider; requests that lose to a pending
+claim get `invalid_grant`. A provider 4xx releases the claim; success, 5xx or a
+throw marks it consumed for 1 hour. A replay of a consumed code goes to the
+provider, which authenticates the client and revokes the grant; tokens a stale
+KV read lets it mint are revoked, not returned. A pending claim expires after 60
+seconds, and a holder that lost its lease does not return its tokens.
 
 **Refresh families** (`oauth-refresh-family.ts` intercepts refresh grants):
 

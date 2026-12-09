@@ -1150,6 +1150,41 @@ test('account secrets save refuses opt-in kinds without a typed value, hosts, or
 	expect(mockModule.saveSecret).not.toHaveBeenCalled()
 })
 
+test('account secrets conversion to a Key reapplies explicitly approved hosts after the reset', async () => {
+	mockSecretsListing([
+		makeSecret('webhook', { allowedHosts: ['hooks.example.com'] }),
+	])
+	mockModule.readStoredCredentialPlacement.mockResolvedValueOnce({
+		id: 'cred-webhook',
+		kind: 'url',
+		allowedHosts: ['hooks.example.com'],
+		loginExchange: null,
+		provider: null,
+		inject: { kind: 'header', name: 'Authorization', format: 'Bearer {value}' },
+		placement: null,
+	})
+	const response = await createHandler()(
+		postRequest({
+			action: 'save',
+			currentId: 'user::::webhook',
+			name: 'webhook',
+			scope: 'user',
+			kind: 'secret',
+			value: 'new-key',
+			allowedHosts: ['hooks.example.com'],
+			allowedPackages: [],
+			placement: null,
+		}),
+	)
+	expect(response.status).toBe(200)
+	expect(
+		mockModule.saveSecret.mock.lastCall?.[0].credential?.allowedHosts,
+	).toEqual([])
+	expect(
+		mockModule.setSecretAllowedHosts.mock.lastCall?.[0].allowedHosts,
+	).toEqual(['hooks.example.com'])
+})
+
 test('account secrets save keeps an opt-in credential hosts when the form sends no kind', async () => {
 	mockSecretsListing([makeSecret('webhook')])
 	mockModule.readStoredCredentialPlacement.mockResolvedValueOnce({

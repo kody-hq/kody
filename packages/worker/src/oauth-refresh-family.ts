@@ -10,6 +10,7 @@ import { isCloudflareKvTransientHttpErrorMessage } from './cloudflare-kv-platfor
 import { rememberCimdLastKnownGood } from './oauth-cimd-last-known-good.ts'
 import { runWithTokenRequestClientId } from './oauth-provider-error-log.ts'
 import { runInKeyedLockChain } from './keyed-lock-chain.ts'
+import { runSingleUseAuthorizationCodeExchange } from './oauth-authorization-code-claim.ts'
 
 /**
  * MCP hosts on one machine often share a stored OAuth client but keep their
@@ -398,6 +399,24 @@ async function routeMcpOAuthTokenRequest(
 				completeMcpOAuthTokenRequest(input, formData, grantType),
 			)
 		}
+	}
+	if (grantType === 'authorization_code' && formData) {
+		const code = readFormString(formData.get('code'))
+		return completeMcpOAuthTokenRequest(
+			{
+				...input,
+				fetchProvider: (providerRequest) =>
+					runSingleUseAuthorizationCodeExchange({
+						env: input.env,
+						code,
+						exchange: () => input.fetchProvider(providerRequest),
+						decorateRejection: (response) =>
+							addOAuthTokenCorsHeaders(response, input.request),
+					}),
+			},
+			formData,
+			grantType,
+		)
 	}
 	return completeMcpOAuthTokenRequest(input, formData, grantType)
 }

@@ -167,12 +167,9 @@ async function resolveOwnerPackageFilesTarget(input: {
 	}
 	const requestedRef = requestedTreeRef(input.ref)
 	if (page.kind === 'redirect') {
-		const ref = isPublicTreeDefaultRefAlias(requestedRef)
-			? fallbackDefaultBranchName
-			: requestedRef
 		return filesPathRedirect(
 			treeHrefFromPackageHome(page.to, {
-				ref,
+				ref: requestedRef,
 				relativePath: input.selectedPath,
 			}),
 			page.shared,

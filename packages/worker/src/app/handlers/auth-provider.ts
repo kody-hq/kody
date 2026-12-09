@@ -15,7 +15,7 @@ import {
 import { clearedFactorsAuditReason } from '#app/clear-account-factors.ts'
 import {
 	destroyOauthLoginStateCookie,
-	readOauthLoginState,
+	consumeOauthLoginState,
 	setOauthLoginStateSecret,
 } from '#app/oauth-login-state.ts'
 import {
@@ -242,7 +242,7 @@ export function createAuthProviderCallbackHandler(env: Env) {
 		const secure = isSecureRequest(request)
 		const clearStateCookie = await destroyOauthLoginStateCookie(secure)
 		const requestIp = getRequestIp(request) ?? undefined
-		const loginState = await readOauthLoginState(request)
+		const loginState = await consumeOauthLoginState(request, env.APP_DB)
 		const redirectTo = normalizeRedirectTo(loginState?.redirectTo ?? null)
 		// Signed in means a live session: an expired or password-revoked cookie
 		// must not link a provider to the account it names.

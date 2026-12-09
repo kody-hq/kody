@@ -133,6 +133,7 @@ import { resolvePackageAppBilling } from '#worker/package-runtime/package-app-bi
 import { withPackageAppVisitorHeader } from '#worker/package-runtime/package-app-visitor-header.ts'
 import {
 	endPackageAppVisit,
+	endPackageAppVisitWithResponse,
 	withPackageAppVisitTicket,
 } from '#worker/package-runtime/package-app-visit-ticket.ts'
 import {
@@ -908,12 +909,10 @@ function createPackageAppErrorResponse(input: {
 function attachPackageAppServerTiming(
 	response: Response,
 	serverTiming: Array<ServerTimingEntry>,
-	visitNonce?: string | null,
 ) {
 	// WebSocket upgrades skip timing inside the rewrite (see function doc).
 	return deferPackageAppResponseRewrite(response, {
 		serverTiming,
-		...(visitNonce ? { visitNonce } : {}),
 	})
 }
 
@@ -1542,6 +1541,11 @@ async function servePackageAppRequestWithId(input: {
 	let clientReadableCookieNames: ReadonlyArray<string> = []
 	let appDescription: string | null = null
 	let visitNonce: string | null = null
+	const endVisit = () => {
+		const nonce = visitNonce
+		visitNonce = null
+		if (nonce) scheduleWorkerWaitUntil(endPackageAppVisit(env.APP_DB, nonce))
+	}
 	try {
 		// The supplier flag depends only on the owning org, so it runs beside
 		// the manifest and billing reads instead of after them.
@@ -1871,8 +1875,8 @@ async function servePackageAppRequestWithId(input: {
 				},
 			}),
 		)
-		entrypoint = appWorker.stub.getEntrypoint(appWorker.entrypointName)
 		visitNonce = appWorker.visit.nonce
+		entrypoint = appWorker.stub.getEntrypoint(appWorker.entrypointName)
 		const forwardedUrl = new URL(requestUrl)
 		forwardedUrl.pathname = forwardedPackageRestPath
 		forwardedRequest = applyTrustedPackageAppDispatch(
@@ -1894,7 +1898,7 @@ async function servePackageAppRequestWithId(input: {
 			packageAppRequestIdFromRequest(request),
 		)
 	} catch (error) {
-		endPackageAppVisit(visitNonce)
+		endVisit()
 		const expected = resolveExpectedPackageAppHostSetupFailure({
 			request,
 			error,
@@ -1931,6 +1935,12 @@ async function servePackageAppRequestWithId(input: {
 		)
 	}
 
+	const finishVisit = (response: Response) =>
+		endPackageAppVisitWithResponse(
+			response,
+			visitNonce ? async () => endVisit() : null,
+			request.method,
+		)
 	const findUnpublishedChanges = () =>
 		resolveUnpublishedChanges({
 			env,
@@ -1958,11 +1968,11 @@ async function servePackageAppRequestWithId(input: {
 				Date.now(),
 			)
 		} catch (error) {
+			endVisit()
 			if (request.method === 'OPTIONS') {
 				return attachPackageAppServerTiming(
 					unhandledPackageAppOptionsResponse(),
 					serverTiming,
-					visitNonce,
 				)
 			}
 			console.error('Package app entrypoint failed:', error)
@@ -1984,7 +1994,6 @@ async function servePackageAppRequestWithId(input: {
 				return attachPackageAppServerTiming(
 					createKodyDevErrorResponse(serializeKodyDevError(error)),
 					serverTiming,
-					visitNonce,
 				)
 			}
 			const unpublishedChanges = await findUnpublishedChanges()
@@ -1998,22 +2007,20 @@ async function servePackageAppRequestWithId(input: {
 					unpublishedChanges,
 				}),
 				serverTiming,
-				visitNonce,
 			)
 		}
 		if (isPackageAppRuntimeThrownResponse(fetched)) {
+			endVisit()
 			if (request.method === 'OPTIONS') {
 				return attachPackageAppServerTiming(
 					unhandledPackageAppOptionsResponse(),
 					serverTiming,
-					visitNonce,
 				)
 			}
 			if (isKodyDevStack(env)) {
 				return attachPackageAppServerTiming(
 					createKodyDevErrorResponse(await readKodyDevError(fetched)),
 					serverTiming,
-					visitNonce,
 				)
 			}
 			const unpublishedChanges = await findUnpublishedChanges()
@@ -2027,12 +2034,12 @@ async function servePackageAppRequestWithId(input: {
 					unpublishedChanges,
 				}),
 				serverTiming,
-				visitNonce,
 			)
 		}
 		if (fetched.status >= 500) {
 			const unpublishedChanges = await findUnpublishedChanges()
 			if (unpublishedChanges) {
+				endVisit()
 				await fetched.body?.cancel()
 				return attachPackageAppServerTiming(
 					createPackageAppErrorResponse({
@@ -2045,7 +2052,6 @@ async function servePackageAppRequestWithId(input: {
 						unpublishedChanges,
 					}),
 					serverTiming,
-					visitNonce,
 				)
 			}
 		}
@@ -2070,10 +2076,9 @@ async function servePackageAppRequestWithId(input: {
 				kodyId: appName,
 			})}/`,
 		})
-		// One pass for cookie scrub/filter/HttpOnly, timing, and the visit
-		// watch; inside the origin boundary it merges with cache headers and
-		// the run-id strip.
-		return deferPackageAppResponseRewrite(served, {
+		// One pass for cookie scrub/filter/HttpOnly and timing; inside the
+		// origin boundary it merges with cache headers and the run-id strip.
+		return deferPackageAppResponseRewrite(await finishVisit(served), {
 			domainScrub: {
 				responseHostname: requestUrl.hostname,
 				packageAppApexHostnames: listPackageAppOrigins({ env }).map(
@@ -2083,7 +2088,6 @@ async function servePackageAppRequestWithId(input: {
 			cookiePrefix,
 			httpOnly: { clientReadable: clientReadableCookieNames },
 			serverTiming,
-			visitNonce,
 			onReport: [
 				(report) => {
 					recordPackageAppServeCookieReport({
@@ -2096,7 +2100,7 @@ async function servePackageAppRequestWithId(input: {
 			],
 		})
 	} catch (error) {
-		endPackageAppVisit(visitNonce)
+		endVisit()
 		throw error
 	}
 }

@@ -7,12 +7,17 @@ import {
 import {
 	createAuthCookie,
 	destroyAuthCookie,
+	getAuthSessionId,
 	isAuthSessionExpired,
 	isSecureRequest,
 	restoreAuthCookie,
 	setAuthSessionSecret,
 	type AuthSession,
 } from '#app/auth-session.ts'
+import {
+	prepareRevokedAuthSessionLookup,
+	revokeAuthSessions,
+} from '#app/auth-session-revocation.ts'
 import {
 	clearAddAccountIntent,
 	hasAddAccountIntent,
@@ -70,6 +75,7 @@ async function readActive(request: Request, env: Env) {
 		...parsed.session,
 		issuedAt: parsed.issuedAt,
 		lastActiveAt: Date.now(),
+		sid: parsed.sessionId ?? undefined,
 	}
 	const users = await loadAccountUsers(env, [current])
 	return users.has(current.stableUserId) ? current : null
@@ -97,13 +103,24 @@ async function loadAccountUsers(
 	)
 }
 
-function isReady(entry: BackgroundAccount, user: AccountUser) {
+function sessionKey(entry: BackgroundAccount) {
+	return {
+		personId: entry.stableUserId,
+		sessionId: getAuthSessionId(entry.issuedAt, entry.sid),
+	}
+}
+
+async function isReady(env: Env, entry: BackgroundAccount, user: AccountUser) {
 	return (
 		!isAuthSessionExpired(entry) &&
 		!isSessionInvalidatedByStoredPasswordChange({
 			issuedAt: entry.issuedAt,
 			storedPasswordChangedAt: user.password_changed_at,
-		})
+		}) &&
+		!(await prepareRevokedAuthSessionLookup(
+			env.APP_DB,
+			sessionKey(entry),
+		).first())
 	)
 }
 
@@ -112,7 +129,7 @@ async function canActivate(
 	entry: BackgroundAccount,
 	user: AccountUser | undefined,
 ) {
-	if (!user || !isReady(entry, user)) return false
+	if (!user || !(await isReady(env, entry, user))) return false
 	try {
 		await loadOrgBindingForPerson(env.APP_DB, entry.stableUserId)
 		return true
@@ -150,13 +167,17 @@ export async function loadBrowserAccountPicker(
 		env,
 		indexed.map(({ entry }) => entry),
 	)
-	const rows = indexed.flatMap(({ entry, index }): Array<AccountPickerRow> => {
-		const user = users.get(entry.stableUserId)
-		if (!user) return []
-		const status =
-			index < 0 ? 'current' : isReady(entry, user) ? 'ready' : 'sign-in-again'
-		return [
-			{
+	const rows = await Promise.all(
+		indexed.map(async ({ entry, index }): Promise<AccountPickerRow | null> => {
+			const user = users.get(entry.stableUserId)
+			if (!user) return null
+			const status =
+				index < 0
+					? 'current'
+					: (await isReady(env, entry, user))
+						? 'ready'
+						: 'sign-in-again'
+			return {
 				index,
 				targetId: entry.stableUserId,
 				status,
@@ -169,10 +190,13 @@ export async function loadBrowserAccountPicker(
 					username: user.username,
 					avatarKey: user.avatar_key,
 				}),
-			},
-		]
-	})
-	return { expectedActor: current?.stableUserId ?? null, rows }
+			}
+		}),
+	)
+	return {
+		expectedActor: current?.stableUserId ?? null,
+		rows: rows.filter((row) => row !== null),
+	}
 }
 
 export async function switchBrowserAccount(
@@ -224,10 +248,13 @@ export async function signOutBrowserAccount(
 ) {
 	const current = await readActive(request, env)
 	requireExpectedActor(current, expectedActor)
+	const stored = await readBackgroundAccounts(request, env.COOKIE_SECRET)
 	const background =
-		all || !(await browserAccountSwitchingEnabled(env))
-			? []
-			: await readBackgroundAccounts(request, env.COOKIE_SECRET)
+		all || !(await browserAccountSwitchingEnabled(env)) ? [] : stored
+	await revokeAuthSessions(
+		env.APP_DB,
+		[...(current ? [current] : []), ...(all ? stored : [])].map(sessionKey),
+	)
 	const users = await loadAccountUsers(env, background)
 	const remaining = background
 		.filter(

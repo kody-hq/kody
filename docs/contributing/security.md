@@ -447,6 +447,14 @@ without the binding. Excess gets `429` with `Retry-After`.
 - `POST /oauth/package-app/authorize` (package-app OAuth)
 - `POST /webauthn/authentication` (passkey authentication)
 
+Authorize requests whose `client_id` is a Client ID Metadata Document URL
+(anything but a pinned document) consume `oauth-cimd:ip:<ip>` (30 per 60 s;
+`OAUTH_CIMD_RATE_LIMITER` deployed, D1 elsewhere) before the client lookup that
+may fetch the document, on every method: `GET /oauth/authorize` page loads,
+`/oauth/authorize-info`, decisions, and the stale-client reset check. One charge
+per request; excess gets `429` with `Retry-After` (the page load renders the
+error) and no metadata fetch.
+
 Password reset (`requestWebsitePasswordReset` / `confirmWebsitePasswordReset`)
 and `verifyWebsiteTwoFactor` consume `auth:ip` from Start functions; two-factor
 management adds per-user `auth:2fa-manage`; signed-in `changePassword` uses only
@@ -643,9 +651,14 @@ egress, so one bad actor can poison shared identity.
 Reviewed and intentionally kept. Record any change here so agents do not
 relitigate them.
 
-- **Stateless sessions revoke on password change and expire at absolute
-  lifetime.** `kody_session` is a signed cookie with no store, so no "log out
-  everywhere".
+- **Signed sessions revoke on sign-out and password change and expire at
+  absolute lifetime.** `kody_session` is a signed cookie; the only server state
+  is `revoked_auth_sessions`, so there is no "log out everywhere" beyond a
+  password change.
+  - Sign-out revokes that session id server-side, so a copied cookie (or a copy
+    renewed under the same id) fails like an invalid one. Derived credentials
+    minted earlier (package-app sessions, open file-collaboration sockets) keep
+    their own short lifetimes.
   - Reset confirmation and `changePassword` revoke every MCP grant, stamp
     `users.password_changed_at`, revoke again, and delete
     `pending_email_changes`; reset also clears TOTP, passkeys and

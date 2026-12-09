@@ -2837,6 +2837,7 @@ export type AccountPackageApproveCapabilitiesLoaderData = {
 			pinnedCommit?: string
 			livePublishedCommit?: string | null
 			anonymousRealtime?: 'receive' | 'two-way'
+			permissions?: Array<string>
 			matches?: Array<{
 				path: string
 				line: number
@@ -2965,6 +2966,7 @@ export type AccountSecretsLoaderData = {
 		name: string
 		names: Array<string>
 		scope: 'package' | 'session' | 'user'
+		storageBoundary?: { id: string; title: string | null }
 		requestedHost: string
 		requestedHosts: Array<string>
 		rejectedHosts: Array<{
@@ -3466,7 +3468,9 @@ export type OAuthAuthorizeLoaderData =
 			error: string
 			allowClientReset: boolean
 			expectedActor?: string
-			code?: 'email_verification_required'
+			code?: 'email_verification_required' | 'rate_limited'
+			/** Set with `code: 'rate_limited'`. */
+			retryAfterSeconds?: number
 			/** Set when the OAuth client itself did not resolve. */
 			clientFailure?: OAuthAuthorizeClientFailure
 	  }

@@ -71,6 +71,6 @@ export async function loadSkillMetrics(input: {
 	return {
 		...summary,
 		skillCount: catalog.reduce((n, pkg) => n + pkg.index.skills.length, 0),
-		packageCount: catalog.length,
+		packageCount: catalog.filter((pkg) => pkg.index.skills.length > 0).length,
 	}
 }

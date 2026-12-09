@@ -1318,6 +1318,13 @@ export async function mergePackageMergeRequest(input: {
 	expectedBaseCommit: string
 	credentialNeedsApproved?: boolean
 }): Promise<PackageMergeRequestResult> {
+	const access = await loadPackageAccess({
+		env: input.env,
+		ownerUserId: input.ownerUserId,
+		packageId: input.packageId,
+		actorUserId: input.mergerUserId,
+		permission: 'package:publish',
+	})
 	const storedRequest = await getPackageMergeRequestForOwner(input.env.APP_DB, {
 		id: input.requestId,
 		ownerUserId: input.ownerUserId,
@@ -1329,13 +1336,6 @@ export async function mergePackageMergeRequest(input: {
 	) {
 		throw new PackageMergeRequestError('Merge request not found.', 'not_found')
 	}
-	const access = await loadPackageAccess({
-		env: input.env,
-		ownerUserId: input.ownerUserId,
-		packageId: input.packageId,
-		actorUserId: input.mergerUserId,
-		permission: 'package:publish',
-	})
 	const request = await liveRequest({
 		env: input.env,
 		request: storedRequest,

@@ -1,4 +1,5 @@
 import { timeBindingCalls } from '#worker/binding-round-trip-timing.ts'
+import { redactGuestClaimLinks } from '#universal/guest-claim-link.ts'
 import type { SkillReadEvent } from '#universal/skill-metrics.ts'
 import {
 	buildWorkspaceRunCharts,
@@ -136,7 +137,7 @@ function truncateUtf8(value: string, maxBytes: number) {
 }
 
 function serializeJson(value: unknown, maxBytes = runRecordMaxJsonBytes) {
-	const json = JSON.stringify(toJsonSafeValue(value))
+	const json = redactGuestClaimLinks(JSON.stringify(toJsonSafeValue(value)))
 	if (textEncoder.encode(json).length <= maxBytes) return json
 	let preview = truncateUtf8(json, Math.max(0, maxBytes - 128))
 	let wrapped = JSON.stringify({
@@ -184,8 +185,11 @@ function getErrorFields(error: unknown) {
 	if (!error) return { errorName: null, errorMessage: null }
 	if (error instanceof Error) {
 		return {
-			errorName: error.name,
-			errorMessage: truncateUtf8(error.message, runRecordMaxTextBytes),
+			errorName: redactGuestClaimLinks(error.name),
+			errorMessage: truncateUtf8(
+				redactGuestClaimLinks(error.message),
+				runRecordMaxTextBytes,
+			),
 		}
 	}
 	if (typeof error === 'object' && error !== null) {
@@ -194,14 +198,21 @@ function getErrorFields(error: unknown) {
 		if (typeof message === 'string') {
 			const name = record['name']
 			return {
-				errorName: typeof name === 'string' ? name : 'Error',
-				errorMessage: truncateUtf8(message, runRecordMaxTextBytes),
+				errorName:
+					typeof name === 'string' ? redactGuestClaimLinks(name) : 'Error',
+				errorMessage: truncateUtf8(
+					redactGuestClaimLinks(message),
+					runRecordMaxTextBytes,
+				),
 			}
 		}
 	}
 	return {
 		errorName: 'Unknown',
-		errorMessage: truncateUtf8(String(error), runRecordMaxTextBytes),
+		errorMessage: truncateUtf8(
+			redactGuestClaimLinks(String(error)),
+			runRecordMaxTextBytes,
+		),
 	}
 }
 
@@ -235,14 +246,20 @@ function normalizeLogs(
 				return {
 					sequence: index,
 					level: split.level,
-					message: truncateUtf8(split.message, runRecordMaxTextBytes),
+					message: truncateUtf8(
+						redactGuestClaimLinks(split.message),
+						runRecordMaxTextBytes,
+					),
 					fieldsJson: null,
 				}
 			}
 			return {
 				sequence: index,
 				level: entry.level ?? 'log',
-				message: truncateUtf8(String(entry.message), runRecordMaxTextBytes),
+				message: truncateUtf8(
+					redactGuestClaimLinks(String(entry.message)),
+					runRecordMaxTextBytes,
+				),
 				fieldsJson: entry.fields == null ? null : serializeJson(entry.fields),
 			}
 		})

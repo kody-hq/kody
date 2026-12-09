@@ -151,12 +151,3 @@ test('outside a boundary scope, a deferred rewrite applies immediately', () => {
 	})
 	expect(response.headers.getSetCookie()).toHaveLength(2)
 })
-
-test('a visit nonce wraps the body so the visit ends when it is read', async () => {
-	const fetched = new Response('ok')
-	const { response } = applyPackageAppResponseRewrite(fetched, {
-		visitNonce: 'nonce-1',
-	})
-	expect(response).not.toBe(fetched)
-	expect(await response.text()).toBe('ok')
-})

@@ -131,6 +131,7 @@ async function beginWebsiteOAuth({
 					: {}),
 		},
 		isSecureRequest(request),
+		env.APP_DB,
 	)
 	return authOperationResult(
 		{ ok: true, authorizeUrl },

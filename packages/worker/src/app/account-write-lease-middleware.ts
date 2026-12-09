@@ -4,7 +4,7 @@ import {
 	AccountWriteLeaseLostError,
 	withAccountWriteLease,
 } from '#worker/account/deletion-state.ts'
-import { guestHoldWriteError } from '#worker/guest/guest-policy.ts'
+import { guestWebsiteWriteError } from '#worker/guest/guest-policy.ts'
 import { createGuestErrorResponse } from '#worker/guest/guest-errors.ts'
 import { loadResolvedRequestAuth } from './request-auth-cache.ts'
 
@@ -50,7 +50,7 @@ export async function withAccountRequestWriteLease<T>(
 	if (!auth.user) return await write()
 	if (auth.user.accountDeleting) return accountDeletingResponse(409)
 	if (url.pathname.startsWith('/account/')) {
-		const held = await guestHoldWriteError({
+		const held = await guestWebsiteWriteError({
 			env,
 			baseUrl: url.origin,
 			email: auth.user.email,

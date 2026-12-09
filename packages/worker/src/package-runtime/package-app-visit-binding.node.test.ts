@@ -1,4 +1,7 @@
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
+import { DatabaseSync } from 'node:sqlite'
+import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -13,6 +16,9 @@ import {
 } from './package-app-visit-ticket.ts'
 
 const seenBindings: Array<string> = []
+const sqlite = new DatabaseSync(':memory:')
+applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
+const visitEnv = { APP_DB: createD1FromSqlite(sqlite) } as Env
 
 vi.mock('#worker/mcp/credential-client-tools.ts', () => ({
 	createCredentialClientKodyTools: (input: {
@@ -63,7 +69,7 @@ test('credential client binding comes from the visit ticket so open and sign sha
 		publishedCommit: 'commit-1',
 	}
 	const minted = await mintPackageAppVisitTicket({
-		env: {} as Pick<Env, 'SECRET_STORE_KEY'>,
+		env: visitEnv,
 		visitor: {
 			userId: personIdFromStored('user-1'),
 			username: 'user',
@@ -100,14 +106,14 @@ test('credential client binding comes from the visit ticket so open and sign sha
 			props: { ...props, credentialClientBinding: 'run:stale-opener' },
 			waitUntil() {},
 		} as never,
-		{} as Env,
+		visitEnv,
 	)
 	const signer = new PackageAppRuntimeBridge(
 		{
 			props: { ...props, credentialClientBinding: 'run:stale-signer' },
 			waitUntil() {},
 		} as never,
-		{} as Env,
+		visitEnv,
 	)
 	for (const bridge of [opener, signer]) {
 		vi.spyOn(
@@ -184,7 +190,7 @@ test('an executor-only ticket answers identity only and acts as no visitor elsew
 		publishedCommit: 'commit-1',
 	}
 	const minted = await mintPackageAppVisitTicket({
-		env: {} as Pick<Env, 'SECRET_STORE_KEY'>,
+		env: visitEnv,
 		visitor: {
 			userId: personIdFromStored('outsider-1'),
 			username: 'outsider',
@@ -222,7 +228,7 @@ test('an executor-only ticket answers identity only and acts as no visitor elsew
 			},
 			waitUntil() {},
 		} as never,
-		{} as Env,
+		visitEnv,
 	)
 	const internals = bridge as unknown as {
 		visitorFor: (ticket: string) => Promise<unknown>
@@ -271,7 +277,7 @@ test('an anonymous request carries its own binding across RPC instances and stay
 	}
 	const visit = () =>
 		createPackageAppRequestVisit({
-			env: {} as Pick<Env, 'SECRET_STORE_KEY'>,
+			env: visitEnv,
 			visitor: null,
 			owner,
 			audience: visitAudience,
@@ -302,7 +308,7 @@ test('an anonymous request carries its own binding across RPC instances and stay
 				},
 				waitUntil() {},
 			} as never,
-			{} as Env,
+			visitEnv,
 		)
 		vi.spyOn(
 			instance as unknown as {

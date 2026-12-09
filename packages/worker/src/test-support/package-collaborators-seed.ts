@@ -40,13 +40,6 @@ export async function seedPackageCollaborators() {
 	const sqlite = new DatabaseSync(':memory:')
 	const db = createD1FromSqlite(sqlite)
 	await ensureOrgsTestSchema(db)
-	// Read by grant ownership checks, grant labels, and the unmappable-credential lock.
-	sqlite.exec(
-		`CREATE TABLE IF NOT EXISTS saved_packages (
-		   id TEXT PRIMARY KEY, user_id TEXT NOT NULL, name TEXT, kody_id TEXT,
-		   source_id TEXT, deleted_at TEXT
-		 )`,
-	)
 	await ensureUsersTestSchema({ db, columns: ['avatar_key'] })
 	for (const [username, person] of Object.entries(collaboratorPeople)) {
 		sqlite

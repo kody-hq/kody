@@ -1,6 +1,7 @@
 import type { CloudflareOptions } from '@sentry/cloudflare'
 import type { ErrorEvent, EventHint } from '@sentry/core'
 import { redactKodyCredentials } from '@kody-internal/shared/api-token-format.ts'
+import { redactGuestClaimLinks } from '#universal/guest-claim-link.ts'
 import {
 	errorCauseChainIncludes,
 	getErrorCauseChain,
@@ -116,7 +117,7 @@ function redactSensitiveQueryParams(value: string, depth = 0): string {
 /** Redact Kody credentials, auth schemes, and secret query params in text. */
 function redactSentryString(value: string) {
 	return redactSensitiveQueryParams(
-		redactKodyCredentials(value).replace(
+		redactKodyCredentials(redactGuestClaimLinks(value)).replace(
 			credentialSchemePattern,
 			`$1 ${redactedValue}`,
 		),
