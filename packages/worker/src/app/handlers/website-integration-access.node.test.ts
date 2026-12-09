@@ -48,7 +48,6 @@ import { listCredentialsForViewer } from '#worker/credentials/credential-list.ts
 import { authorizePersonalCredentialUse } from '#worker/credentials/personal-credentials.ts'
 import { getIntegrationCredentialCiphertexts } from '#worker/integrations/repo.ts'
 import { connectOAuthSchema } from '#universal/secret-mutations.ts'
-import { toStoredIntegrationConfig } from '../../../client/routes/connect-oauth-config.ts'
 import { loadConnectOauthLoaderData } from './connect-oauth.ts'
 import { setCredentialHosts } from '#app/credential-host-mutation.ts'
 import { setCredentialPlacement } from '#app/credential-placement-mutation.ts'
@@ -1146,12 +1145,11 @@ test('a merged public app prefill saves a connection without selecting a family 
 	const name = 'github-new'
 	const prefill = await loadAccountIntegrationByName(env, teamOwner, name)
 	expect(prefill).toMatchObject({
+		appSlug: '',
 		clientId: githubApp.clientId,
 		tokenUrl: githubApp.tokenUrl,
 		apiBaseUrl: null,
 	})
-	const stored = toStoredIntegrationConfig(prefill!)
-	expect(stored.appSlug).toBeUndefined()
 	expect(
 		await connectAccountOAuth({
 			request: new Request('https://kody.local/connect/oauth'),
@@ -1159,9 +1157,10 @@ test('a merged public app prefill saves a connection without selecting a family 
 			env,
 			user: teamOwner,
 			fields: connectOAuthSchema.parse({
-				...stored,
+				...prefill,
 				provider: name,
-				authorizeUrl: stored.authorization?.authorizeUrl,
+				appSlug: prefill?.appSlug || undefined,
+				authorizeUrl: prefill?.authorization?.authorizeUrl,
 				tokenPayload: { access_token: 'fixture-access-token' },
 			}),
 		}),
