@@ -152,8 +152,10 @@ async function runPackageTransferDryRunJob(input: {
 					)
 					if (result.refused !== undefined)
 						throw new TransferCheckpointRefused(result.refused)
-					let completed = result.completed
-					if (completed === undefined) {
+					let completed: string
+					if (result.completed !== undefined) {
+						completed = result.completed
+					} else {
 						const stored = await getStagedJson<string>({
 							kv: env.BUNDLE_ARTIFACTS_KV,
 							key: result.key,
