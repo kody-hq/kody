@@ -79,12 +79,35 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 	{
 		name: 'account',
 		summary: 'List, switch or add saved Kody accounts',
-		usage: [
-			'kody account list [--json]',
-			'kody account use <account>',
-			'kody account add [--org <slug>] [--no-browser]',
+		usage: ['kody account <command> [flags]'],
+		subcommands: [
+			{
+				name: 'list',
+				summary: 'Show saved accounts and mark the active one',
+				usage: ['kody account list [--json]'],
+				flags: [jsonFlag, mcpUrlFlag, apiUrlFlag],
+			},
+			{
+				name: 'use',
+				summary: 'Switch the default saved account',
+				usage: ['kody account use <account>'],
+				flags: [mcpUrlFlag, apiUrlFlag],
+			},
+			{
+				name: 'add',
+				summary: 'Sign in to another account without removing saved accounts',
+				usage: ['kody account add [--org <slug>] [--no-browser]'],
+				flags: [
+					['--org <slug>', 'Bind the login to this org'],
+					[
+						'--no-browser',
+						'Print the sign-in URL instead of opening a browser',
+					],
+					mcpUrlFlag,
+					apiUrlFlag,
+				],
+			},
 		],
-		flags: [jsonFlag, mcpUrlFlag, apiUrlFlag],
 	},
 	{
 		name: 'logout',
