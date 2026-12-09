@@ -560,6 +560,7 @@ export async function publishCommunityListing(input: {
 	 */
 	actorUserId?: string
 	packageId: string
+	expectedListingId?: string
 }): Promise<CommunityListingRecord> {
 	await assertNotCommunityBanned(input.env.APP_DB, input.userId)
 	if (input.actorUserId && input.actorUserId !== input.userId) {
@@ -586,6 +587,14 @@ export async function publishCommunityListing(input: {
 			packageId: input.packageId,
 		},
 	)
+	if (
+		input.expectedListingId &&
+		existingListing?.id !== input.expectedListingId
+	) {
+		throw new CommunityActionError(
+			'The listing changed before it could be refreshed.',
+		)
+	}
 	if (existingListing?.status === 'delisted') {
 		throw new CommunityActionError(
 			`Catalog entry for package "${input.packageId}" was delisted by an admin and cannot be re-published.`,

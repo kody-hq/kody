@@ -591,6 +591,15 @@ test('unpublishCommunityListing refuses delisted, missing, and unowned listings 
 	expect(mockModule.deleteCommunitySnapshot).not.toHaveBeenCalled()
 })
 
+test('automatic listing refresh cannot recreate a removed listing', async () => {
+	mockPublishable()
+	await expect(
+		publish({ expectedListingId: 'listing-1' }),
+	).rejects.toBeInstanceOf(CommunityActionError)
+	expect(mockModule.insertCommunityListing).not.toHaveBeenCalled()
+	expect(mockModule.loadPackageSourceBySourceId).not.toHaveBeenCalled()
+})
+
 test('publish and adopt treat missing packages as CommunityActionError', async () => {
 	mockModule.getCommunityBan.mockResolvedValue(null)
 	mockModule.getSavedPackageById.mockResolvedValue(null)
