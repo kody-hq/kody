@@ -465,3 +465,60 @@ test('only package app targets can start a device sign-in', async () => {
 		expect(response.headers.getSetCookie()).toEqual([])
 	}
 })
+
+test('on HTTPS only the __Host- device cookie counts, and cross-site navigations cannot finish', async () => {
+	const cookie = await startOnLimitedBrowser(
+		'state-cookie-scope',
+		'198.51.100.31',
+	)
+	expect(cookie).toMatch(/^__Host-kody_pkg_device=/)
+	const plainCookie = cookie.replace(/^__Host-/, '')
+	await expect(
+		loadPackageAppDeviceSignInView({
+			env,
+			request: limitedRequest(plainCookie),
+			error: null,
+		}),
+	).resolves.toMatchObject({ kind: 'none' })
+
+	const { userCode } = await pendingCode(cookie)
+	await decideOnPhone(userCode, 'approve')
+
+	await expect(
+		handlePackageAppDeviceSignInDocument({
+			env,
+			request: limitedRequest(plainCookie),
+		}),
+	).resolves.toEqual({ pending: false })
+	for (const site of ['cross-site', 'same-site']) {
+		for (const method of ['GET', 'HEAD']) {
+			await expect(
+				handlePackageAppDeviceSignInDocument({
+					env,
+					request: new Request(`${appOrigin}${packageAppOauthPaths.device}`, {
+						method,
+						headers: { Cookie: cookie, 'Sec-Fetch-Site': site },
+					}),
+				}),
+			).resolves.toEqual({ pending: false })
+		}
+	}
+
+	const finished = await handlePackageAppDeviceSignInDocument({
+		env,
+		request: new Request(`${appOrigin}${packageAppOauthPaths.device}`, {
+			headers: { Cookie: cookie, 'Sec-Fetch-Site': 'same-origin' },
+		}),
+	})
+	if (!(finished instanceof Response)) throw new Error('Expected a redirect')
+	expect(finished.status).toBe(303)
+	expect(
+		new URL(finished.headers.get('Location') ?? '').searchParams.get('state'),
+	).toBe('state-cookie-scope')
+	await expect(
+		handlePackageAppDeviceSignInDocument({
+			env,
+			request: limitedRequest(cookie),
+		}),
+	).resolves.toEqual({ pending: false })
+})
