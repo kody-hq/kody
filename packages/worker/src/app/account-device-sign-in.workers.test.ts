@@ -15,10 +15,7 @@ import {
 	readParsedAuthSession,
 	setAuthSessionSecret,
 } from '#app/auth-session.ts'
-import {
-	readBackgroundAccounts,
-	writeAddAccountIntent,
-} from '#app/account-switch-cookies.ts'
+import { writeAddAccountIntent } from '#app/account-switch-cookies.ts'
 import {
 	decideDeviceAuthorizationForPerson,
 	lookupDeviceAuthorization,
@@ -66,13 +63,11 @@ async function startOnLimitedBrowser(
 		redirectTo?: string
 		rememberMe?: boolean
 		cookie?: string
-		addAccount?: boolean
 	} = {},
 ) {
 	const body = new URLSearchParams()
 	if (input.redirectTo) body.set('redirectTo', input.redirectTo)
 	if (input.rememberMe) body.set('rememberMe', 'on')
-	if (input.addAccount) body.set('addAccount', 'true')
 	return startAccountDeviceSignIn({
 		env,
 		request: new Request(`${appOrigin}${accountDeviceSignInPath}`, {
@@ -329,16 +324,16 @@ test('the code screen saves Keep this browser signed in on the request', async (
 	).resolves.toMatchObject({ session: { rememberMe: true } })
 })
 
-test('device add requires its original intent and saves the active session on approval', async () => {
+test('device sign-in only starts and finishes on a signed-out browser', async () => {
 	await clearApproveLimit()
 	await env.APP_DB.prepare(
 		"INSERT INTO feature_flags (key, enabled) VALUES ('browser-account-switching', 1)",
 	).run()
-	const activeEmail = 'device-add-active@example.com'
+	const activeEmail = 'device-active@example.com'
 	await seedAccount({
 		db: env.APP_DB,
 		email: activeEmail,
-		username: 'device-add-active',
+		username: 'device-active',
 	})
 	const stableUserId = testStableUserIdFromEmail(activeEmail)
 	const pair = (cookie: string) => cookie.split(';')[0]!
@@ -348,81 +343,43 @@ test('device add requires its original intent and saves the active session on ap
 			true,
 		),
 	)
-	const makeIntent = async (issuedAt: number) =>
-		pair(
-			await writeAddAccountIntent(
-				limitedRequest(active),
-				env.COOKIE_SECRET,
-				stableUserId,
-				issuedAt,
-			),
-		)
-	const now = Date.now()
-	const intent = await makeIntent(now)
-	const cookies = `${active}; ${intent}`
-	for (const [cookie, addAccount, location] of [
-		[active, false, '/account'],
-		[active, true, '/login?intent=add-account&formError=expired'],
-		[cookies, false, '/account'],
-	] as const) {
-		const response = await startOnLimitedBrowser({ cookie, addAccount })
-		expect(response.headers.get('Location')).toBe(location)
-		expect(response.headers.getSetCookie()).toEqual([])
-	}
-	const device = await started({ cookie: cookies, addAccount: true })
-	const { userCode } = await pendingCode(`${device}; ${cookies}`)
+	const intent = pair(
+		await writeAddAccountIntent(
+			limitedRequest(active),
+			env.COOKIE_SECRET,
+			stableUserId,
+		),
+	)
+
+	const device = await started({})
+	const { userCode } = await pendingCode(device)
 	expect(await decide(userCode, 'approve', true)).toEqual({
 		kind: 'approved',
 		account: true,
 	})
-	for (const staleCookies of [
-		active,
-		`${active}; ${await makeIntent(now + 1)}`,
-	]) {
-		const denied = await handleAccountDeviceSignInDocument({
+	for (const cookie of [active, `${active}; ${intent}`]) {
+		const response = await startOnLimitedBrowser({ cookie })
+		expect(response.headers.get('Location')).toBe('/account')
+		expect(response.headers.getSetCookie()).toEqual([])
+
+		const finish = await handleAccountDeviceSignInDocument({
 			env,
-			request: limitedRequest(`${device}; ${staleCookies}`),
+			request: limitedRequest(`${device}; ${cookie}`),
 		})
-		if (!(denied instanceof Response)) throw new Error('Expected a redirect')
-		expect(denied.headers.get('Location')).toContain('formError=expired')
-		expect(denied.headers.getSetCookie()).toEqual([
+		if (!(finish instanceof Response)) throw new Error('Expected a redirect')
+		expect(finish.headers.get('Location')).toBe('/account')
+		expect(finish.headers.getSetCookie()).toEqual([
 			expect.stringMatching(/^__Host-kody_account_device=;/),
 		])
 	}
 	const finished = await handleAccountDeviceSignInDocument({
 		env,
-		request: limitedRequest(`${device}; ${cookies}`),
+		request: limitedRequest(device),
 	})
 	if (!(finished instanceof Response)) throw new Error('Expected a redirect')
-	const signedIn = limitedRequest(
-		finished.headers.getSetCookie().map(pair).join('; '),
-	)
-	await expect(readParsedAuthSession(signedIn)).resolves.toMatchObject({
-		session: { email },
-	})
-	await expect(
-		readBackgroundAccounts(signedIn, env.COOKIE_SECRET),
-	).resolves.toMatchObject([
-		{ stableUserId, email: activeEmail, rememberMe: true },
-	])
-	const deniedDevice = await started({ cookie: cookies, addAccount: true })
-	const deniedCookie = `${deniedDevice}; ${cookies}`
-	const deniedCode = (await pendingCode(deniedCookie)).userCode
-	expect(await decide(deniedCode, 'deny', false)).toEqual({
-		kind: 'denied',
-		account: true,
-	})
-	const denied = await handleAccountDeviceSignInDocument({
-		env,
-		request: limitedRequest(deniedCookie),
-	})
-	if (!(denied instanceof Response)) throw new Error('Expected a redirect')
-	expect(denied.headers.get('Location')).toBe(
-		'/login?intent=add-account&formError=invalid',
-	)
-	expect(denied.headers.getSetCookie()).toEqual([
+	expect(finished.headers.getSetCookie()).toEqual([
 		expect.stringMatching(/^__Host-kody_account_device=;/),
-		expect.stringMatching(/^__Host-kody_add_account=;/),
+		expect.stringMatching(/^kody_session=.+/),
 	])
 })
 

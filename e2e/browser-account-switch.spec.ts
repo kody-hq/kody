@@ -49,6 +49,9 @@ test('adds a password account, scopes organizations to the active account, and s
 		await accounts.getByRole('menuitem', { name: 'Add account' }).click()
 		await expect(page).toHaveURL(/\/login\?intent=add-account$/)
 		await waitForClientHydration(page)
+		await expect(
+			page.getByRole('button', { name: 'Sign in with another device' }),
+		).toHaveCount(0)
 		await page.locator('input[name=email]').fill(second.email)
 		if (testRestart) {
 			const signIn = page.getByRole('button', { name: 'Sign in', exact: true })
@@ -57,6 +60,9 @@ test('adds a password account, scopes organizations to the active account, and s
 			await page.locator('input[name=password]').fill('incorrect-password')
 			await signIn.click()
 			await expect(restart).toBeVisible()
+			await expect(
+				page.getByRole('button', { name: 'Sign in with another device' }),
+			).toHaveCount(0)
 			await expect(page.getByRole('alert')).toContainText(/email or password/i)
 			await expect(signIn).toBeDisabled()
 			await expect(page.locator('input[name=email]')).toHaveValue(second.email)

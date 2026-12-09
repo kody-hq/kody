@@ -478,9 +478,9 @@ export function LoginPage({
 			: null
 	// Any other sign-in can approve this browser for the full Kody account
 	// from a device that is already signed in.
-	const accountDeviceSignIn = !isSignupMode(mode) && !deviceSignInTarget
-	const deviceSignIn =
-		Boolean(deviceSignInTarget) || (accountDeviceSignIn && !requiresRestart)
+	const accountDeviceSignIn =
+		!isAdding && !isSignupMode(mode) && !deviceSignInTarget
+	const deviceSignIn = Boolean(deviceSignInTarget) || accountDeviceSignIn
 	const formErrorMessage =
 		!formErrorDismissed && !message && status === 'idle'
 			? authFormErrorMessage(searchParams.get('formError'), {
@@ -621,12 +621,7 @@ export function LoginPage({
 			{deviceSignInTarget ? (
 				<DeviceSignInOption target={deviceSignInTarget} rise={4} />
 			) : accountDeviceSignIn ? (
-				<AccountDeviceSignInOption
-					redirectTo={redirectTo}
-					rise={4}
-					addAccount={isAdding}
-					disabled={requiresRestart}
-				/>
+				<AccountDeviceSignInOption redirectTo={redirectTo} rise={4} />
 			) : null}
 
 			<AuthFormFallback
