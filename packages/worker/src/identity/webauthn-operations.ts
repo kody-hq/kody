@@ -37,7 +37,7 @@ import {
 	createWebAuthnChallengeCookie,
 	destroyWebAuthnChallengeCookie,
 	getWebAuthnConfig,
-	readWebAuthnChallenge,
+	consumeWebAuthnChallenge,
 	setWebAuthnChallengeSecret,
 } from '#app/webauthn.ts'
 import {
@@ -136,6 +136,7 @@ export async function webauthnRegistrationOptions({
 						stableUserId: user.mcpUser.userId,
 					},
 					secure,
+					env.APP_DB,
 				),
 			},
 		},
@@ -169,7 +170,7 @@ export async function webauthnRegistrationVerify({
 	const secure = isSecureRequest(request)
 
 	const requestIp = getRequestIp(request) ?? undefined
-	const challengeData = await readWebAuthnChallenge(request)
+	const challengeData = await consumeWebAuthnChallenge(request, env.APP_DB)
 	const clearChallengeCookie = await destroyWebAuthnChallengeCookie(secure)
 	// The ceremony must complete for the same user it started for, so a
 	// session swap between GET and POST can't bind the credential to the
@@ -297,6 +298,7 @@ export async function webauthnAuthenticationOptions({
 				'Set-Cookie': await createWebAuthnChallengeCookie(
 					{ challenge: options.challenge },
 					secure,
+					env.APP_DB,
 				),
 			},
 		},
@@ -322,7 +324,7 @@ export async function webauthnAuthenticationVerify({
 	const secure = isSecureRequest(request)
 
 	const requestIp = getRequestIp(request) ?? undefined
-	const challengeData = await readWebAuthnChallenge(request)
+	const challengeData = await consumeWebAuthnChallenge(request, env.APP_DB)
 	const clearChallengeCookie = await destroyWebAuthnChallengeCookie(secure)
 	if (!challengeData) {
 		return authOperationResult(

@@ -84,6 +84,7 @@ export async function startWebsiteOAuth({
 			guestClaim,
 		},
 		isSecureRequest(request),
+		env.APP_DB,
 	)
 	return authOperationResult(
 		{ ok: true, authorizeUrl },
