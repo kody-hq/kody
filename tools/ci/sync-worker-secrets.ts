@@ -209,11 +209,27 @@ function stripQuotesPreservingKind(value: string): {
 	quote: '"' | "'" | null
 } {
 	const trimmed = value.trim()
-	if (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) {
-		return { value: trimmed.slice(1, -1), quote: '"' }
+	const quote = trimmed[0]
+	if (quote !== '"' && quote !== "'") {
+		return { value: trimmed, quote: null }
 	}
-	if (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 2) {
-		return { value: trimmed.slice(1, -1), quote: "'" }
+	for (let index = 1; index < trimmed.length; index += 1) {
+		const char = trimmed[index]
+		if (
+			char === '\\' &&
+			index + 1 < trimmed.length &&
+			(quote === '"' || trimmed[index + 1] === "'")
+		) {
+			index += 1
+			continue
+		}
+		if (char === quote) {
+			const trailing = trimmed.slice(index + 1).trim()
+			if (trailing === '' || trailing.startsWith('#')) {
+				return { value: trimmed.slice(1, index), quote }
+			}
+			break
+		}
 	}
 	return { value: trimmed, quote: null }
 }

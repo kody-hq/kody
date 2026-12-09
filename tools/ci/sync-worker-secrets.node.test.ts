@@ -73,6 +73,36 @@ test('parseDotenv reads escaped multiline PEM values and literal backslash-n', (
 	)
 })
 
+test('parseDotenv strips trailing inline comments after quoted values while preserving hashes inside quotes', () => {
+	expect(
+		parseDotenv(
+			[
+				`ECP_FRAME_SIGNING_KEYS='[{"kid":"ecp-frame-test-1"}]' # local key`,
+				`DOUBLE_QUOTED="hello \\"world\\" # keep" # trailing comment`,
+				`TRAILING_BACKSLASH="ends-with-slash\\\\" # comment`,
+				`SINGLE_ESCAPED='it\\'s # fine' # comment`,
+				`NO_SPACE_COMMENT="value"#comment`,
+				`EMPTY_SINGLE='' # empty`,
+				`EMPTY_DOUBLE="" # empty`,
+				`UNQUOTED_HASH=abc#123`,
+				`TRAILING_GARBAGE="bar" baz`,
+			].join('\n'),
+		),
+	).toEqual(
+		new Map([
+			['ECP_FRAME_SIGNING_KEYS', '[{"kid":"ecp-frame-test-1"}]'],
+			['DOUBLE_QUOTED', 'hello "world" # keep'],
+			['TRAILING_BACKSLASH', 'ends-with-slash\\'],
+			['SINGLE_ESCAPED', "it's # fine"],
+			['NO_SPACE_COMMENT', 'value'],
+			['EMPTY_SINGLE', ''],
+			['EMPTY_DOUBLE', ''],
+			['UNQUOTED_HASH', 'abc#123'],
+			['TRAILING_GARBAGE', '"bar" baz'],
+		]),
+	)
+})
+
 test('buildSpawnEnv preserves optional vars only when they have values', () => {
 	const options = {
 		...baseOptions,
