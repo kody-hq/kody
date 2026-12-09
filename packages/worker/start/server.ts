@@ -83,6 +83,7 @@ export async function renderNativeDocument(
 		nonce,
 		documentFailure,
 	)
+	if (secured.status === 404) return secured
 	applyServerTimingHeader(
 		secured.headers,
 		collectServerTiming(request, [

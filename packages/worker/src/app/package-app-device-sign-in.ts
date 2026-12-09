@@ -2,6 +2,7 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { createCookie } from 'remix/cookie'
 import { create as createQrCode } from 'qrcode/lib/core/qrcode.js'
 import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
+import { buildPackageAppOpenPath } from '@kody-internal/shared/public-urls.ts'
 import {
 	getAuthSessionExpiresAtMs,
 	hostCookiesToRead,
@@ -17,9 +18,14 @@ import {
 	loadConsentPackageMeta,
 	parseAndValidateAuthorizeRequest,
 	readAuthorizeQuery,
+	type AuthorizeQuery,
 } from '#app/package-app-oauth-authorize.ts'
 import { packageAppOauthAppDomain } from '#app/package-app-oauth-consent-copy.ts'
-import { parsePackageAppOauthScopes } from '#app/package-app-oauth-scopes.ts'
+import {
+	parsePackageAppOauthScopes,
+	type PackageAppOauthScope,
+} from '#app/package-app-oauth-scopes.ts'
+import { normalizePackageAppOauthCallbackUrl } from '#app/package-app-oauth-redirect-uris.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { continueNavigationResponse } from '#app/continue-navigation.ts'
 import {
@@ -277,7 +283,11 @@ export async function startPackageAppDeviceSignIn(input: {
 			request,
 		})
 		if (!validated.ok) return validated.response
-		return await createPackageAppDeviceSignIn({ request, env, validated })
+		return await createPackageAppDeviceSignIn({
+			request,
+			env,
+			authorize: validated,
+		})
 	}
 	const packagePath = targetUrl ? parsePackageAppPath(targetUrl.pathname) : null
 	if (!targetUrl || !packagePath) {
@@ -315,24 +325,56 @@ export async function startPackageAppDeviceSignIn(input: {
 	})
 }
 
-type ValidatedAuthorizeRequest = Extract<
-	Awaited<ReturnType<typeof parseAndValidateAuthorizeRequest>>,
-	{ ok: true }
->
-
-/**
- * Store a pending package-app device sign-in for a validated authorize
- * request and send the limited browser to its code page. Shared by the
- * sign-in page's POST and the authorize request that resumes a package-path
- * start.
- */
-export async function createPackageAppDeviceSignIn(input: {
+export async function resumePackageAppDeviceSignIn(input: {
 	request: Request
 	env: Env
-	validated: ValidatedAuthorizeRequest
+	query: AuthorizeQuery
+}): Promise<Response> {
+	const { query } = input
+	const client = parsePackageAppOauthClientId(query.clientIdRaw)
+	const { scopes, error } = parsePackageAppOauthScopes(query.scopeRaw)
+	if (
+		!client ||
+		!query.redirectUri ||
+		!normalizePackageAppOauthCallbackUrl(query.redirectUri) ||
+		query.responseType !== 'code' ||
+		!query.codeChallenge ||
+		query.codeChallengeMethod !== 'S256' ||
+		error
+	) {
+		return seeOther(devicePagePath('invalid_request'))
+	}
+	return await createPackageAppDeviceSignIn({
+		request: input.request,
+		env: input.env,
+		authorize: {
+			client,
+			redirectUri: query.redirectUri,
+			state: query.state,
+			codeChallenge: query.codeChallenge,
+			scopes,
+		},
+		clearIntent: true,
+	})
+}
+
+/**
+ * Store a pending package-app device sign-in and send the limited browser
+ * to its code page. The authenticated approver validates the stored request.
+ */
+async function createPackageAppDeviceSignIn(input: {
+	request: Request
+	env: Env
+	authorize: {
+		client: { clientId: string }
+		redirectUri: string
+		state: string | null
+		codeChallenge: string
+		scopes: ReadonlyArray<PackageAppOauthScope>
+	}
 	clearIntent?: boolean
 }): Promise<Response> {
-	const { request, env, validated } = input
+	const { request, env, authorize } = input
 	const ip = getRequestIp(request) ?? 'unknown'
 	const limit = await checkRateLimit(
 		env.APP_DB,
@@ -347,10 +389,11 @@ export async function createPackageAppDeviceSignIn(input: {
 	const deviceCodeHash = await hashDeviceCode(deviceCode)
 	const requestJson: PackageAppDeviceRequest = {
 		v: 1,
-		state: validated.state,
-		codeChallenge: validated.codeChallenge,
+		state: authorize.state,
+		codeChallenge: authorize.codeChallenge,
 		requester: describeRequestingBrowser(request.headers.get('User-Agent')),
 		rememberMe: true,
+		...(input.clearIntent ? { unverifiedClient: true } : {}),
 	}
 	let inserted = false
 	for (let attempt = 0; attempt < 5 && !inserted; attempt += 1) {
@@ -358,9 +401,9 @@ export async function createPackageAppDeviceSignIn(input: {
 			id: crypto.randomUUID(),
 			device_code_hash: deviceCodeHash,
 			user_code: generateUserCode(),
-			client_id: validated.client.clientId,
-			scope: validated.scopes.join(' '),
-			resource: validated.redirectUri,
+			client_id: authorize.client.clientId,
+			scope: authorize.scopes.join(' '),
+			resource: authorize.redirectUri,
 			requested_org_slug: null,
 			interval_seconds: devicePollIntervalSeconds,
 			created_at: now,
@@ -381,7 +424,7 @@ export async function createPackageAppDeviceSignIn(input: {
 		action: 'device_authorization',
 		result: 'success',
 		ip,
-		clientId: validated.client.clientId,
+		clientId: authorize.client.clientId,
 	})
 	const secure = isSecureRequest(request)
 	return seeOther(devicePagePath(), [
@@ -403,8 +446,12 @@ async function readDeviceRow(request: Request, env: Env) {
 }
 
 /** Where "Start again" sends the visitor: the app's own sign-in start. */
-function appSignInStartUrl(row: DeviceAuthorizationRow) {
+function appSignInStartUrl(
+	row: DeviceAuthorizationRow,
+	unverifiedClient: boolean,
+) {
 	const client = parsePackageAppOauthClientId(row.client_id)
+	if (unverifiedClient) return client ? buildPackageAppOpenPath(client) : '/'
 	try {
 		const url = new URL(packageAppOauthPaths.login, row.resource)
 		if (client) {
@@ -474,13 +521,17 @@ export async function loadPackageAppDeviceSignInView(input: {
 			? input.error
 			: null
 	if (!row || row.status === 'consumed') return { kind: 'none', error }
-	const appName = await appNameFor(input.env, row)
+	const unverifiedClient =
+		parsePackageAppDeviceRequest(row)?.unverifiedClient === true
+	const appName = unverifiedClient
+		? (parsePackageAppOauthClientId(row.client_id)?.kodyId ?? 'this app')
+		: await appNameFor(input.env, row)
 	const expired = row.expires_at <= nowSeconds()
 	if (row.status === 'denied' || expired) {
 		return {
 			kind: row.status === 'denied' ? 'denied' : 'expired',
 			appName,
-			startAgainUrl: appSignInStartUrl(row),
+			startAgainUrl: appSignInStartUrl(row, unverifiedClient),
 		}
 	}
 	const appOrigin = getAppBaseUrl({
