@@ -542,6 +542,7 @@ test('publish records the license the published package declares', async () => {
 	expect(mockModule.insertCommunityListing).toHaveBeenCalledWith(
 		expect.anything(),
 		expect.objectContaining({ license: 'MIT' }),
+		expect.any(Function),
 	)
 })
 
@@ -557,6 +558,7 @@ test('republish replaces a stale empty listing license with the declared one', a
 	expect(mockModule.updateCommunityListing).toHaveBeenCalledWith(
 		expect.anything(),
 		expect.objectContaining({ listingId: 'listing-1', license: 'MIT' }),
+		expect.any(Function),
 	)
 })
 
@@ -588,6 +590,36 @@ test('unpublishCommunityListing refuses delisted, missing, and unowned listings 
 	expect(mockModule.deleteCommunityListing).not.toHaveBeenCalled()
 	expect(mockModule.deleteCommunityRatingsByListingId).not.toHaveBeenCalled()
 	expect(mockModule.deleteCommunitySnapshot).not.toHaveBeenCalled()
+})
+
+test('automatic listing refresh cannot recreate a removed listing', async () => {
+	mockPublishable()
+	await expect(
+		publish({ expectedListingId: 'listing-1' }),
+	).rejects.toBeInstanceOf(CommunityActionError)
+	expect(mockModule.insertCommunityListing).not.toHaveBeenCalled()
+	expect(mockModule.loadPackageSourceBySourceId).not.toHaveBeenCalled()
+})
+
+test('unpublish removes a stranded listing when the package no longer exists', async () => {
+	mockModule.getCommunityListingById.mockResolvedValue(sampleListing())
+	mockModule.updateSavedPackage.mockResolvedValue(false)
+	mockModule.deleteCommunityListing.mockResolvedValue(true)
+	await expect(
+		unpublishCommunityListing({
+			env: createEnv(),
+			userId: ownerIdFromStored('owner-1'),
+			listingId: 'listing-1',
+		}),
+	).resolves.toBeUndefined()
+	expect(mockModule.deleteCommunityListing).toHaveBeenCalledWith(
+		expect.anything(),
+		{
+			listingId: 'listing-1',
+			ownerUserId: 'owner-1',
+			onlyIfPackageMissing: true,
+		},
+	)
 })
 
 test('publish and adopt treat missing packages as CommunityActionError', async () => {
@@ -625,6 +657,7 @@ test('unpublish and hard delete keep the listing row when the legacy snapshot de
 		status: 'open',
 	})
 	mockModule.deleteCommunityListing.mockResolvedValue(true)
+	mockModule.updateSavedPackage.mockResolvedValue(true)
 	mockModule.resolveCommunityReportRow.mockResolvedValue(true)
 	mockModule.deleteCommunitySnapshot.mockRejectedValue(new Error('kv down'))
 	const unpublish = () =>
@@ -655,8 +688,8 @@ test('unpublish and hard delete keep the listing row when the legacy snapshot de
 	).toEqual(['listing-1', 'listing-1'])
 	const [unpublishSnapshot, deleteSnapshot] =
 		mockModule.deleteCommunitySnapshot.mock.invocationCallOrder
-	const [unpublishRow, deleteRow] =
-		mockModule.deleteCommunityListing.mock.invocationCallOrder
+	const [unpublishRow] = mockModule.updateSavedPackage.mock.invocationCallOrder
+	const [deleteRow] = mockModule.deleteCommunityListing.mock.invocationCallOrder
 	expect(unpublishSnapshot).toBeLessThan(unpublishRow ?? 0)
 	expect(deleteSnapshot).toBeLessThan(deleteRow ?? 0)
 	expect(mockModule.resolveCommunityReportRow).toHaveBeenCalledWith(

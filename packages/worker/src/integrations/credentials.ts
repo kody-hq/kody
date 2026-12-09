@@ -19,6 +19,7 @@ import {
 	renameIntegrationConnectionRow,
 	updateIntegrationCredentialCiphertexts,
 	updateOauthAppClientSecretCiphertext,
+	type OauthClientSecretBinding,
 } from './repo.ts'
 import type { IntegrationRefreshPolicy } from './refresh-policy.ts'
 import {
@@ -330,17 +331,17 @@ export async function resolveIntegrationRefreshTokenForLease(input: {
 export async function resolveUserOauthAppClientSecret(input: {
 	env: CredentialEnv
 	userId: OwnerId
-	slug: string
+	app: OauthClientSecretBinding
 }): Promise<string | null> {
 	const encrypted = await getOauthAppClientSecretCiphertext({
 		db: input.env.APP_DB,
 		userId: input.userId,
-		slug: input.slug,
+		app: input.app,
 	})
 	if (!encrypted) return null
 	return decryptUserOauthClientSecret(
 		input.env,
 		encrypted,
-		userOauthAppCredentialContext(input.userId, input.slug),
+		userOauthAppCredentialContext(input.userId, input.app.slug),
 	)
 }

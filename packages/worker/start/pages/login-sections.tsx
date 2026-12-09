@@ -107,6 +107,7 @@ function renderStatusMessage(
 	handleId: string,
 	status: AuthStatus,
 	message: string | null,
+	reserve = false,
 ) {
 	return (
 		<>
@@ -132,8 +133,8 @@ function renderStatusMessage(
 			<p
 				aria-hidden="true"
 				data-tone={status === 'error' ? 'error' : 'info'}
-				hidden={message ? undefined : true}
-				css={formMessageCss}
+				hidden={message || reserve ? undefined : true}
+				css={[formMessageCss, reserve && { minBlockSize: '3lh' }]}
 			>
 				{message ?? ''}
 			</p>
@@ -161,6 +162,8 @@ export function AuthForm(
 		onSignupEmailInput: (value: string) => void
 		submitLabel: string
 		submitBusyLabel: string
+		requiresRestart?: boolean
+		reserveMessage?: boolean
 		onSubmit: (event: FormEvent<HTMLFormElement>) => void
 		onPasskeySignIn: () => void
 	},
@@ -296,7 +299,12 @@ export function AuthForm(
 					<span>Remember me on this device</span>
 				</label>
 			)}
-			{renderStatusMessage(props.handleId, props.status, props.message)}
+			{renderStatusMessage(
+				props.handleId,
+				props.status,
+				props.message,
+				props.reserveMessage,
+			)}
 			{/*
 			 * Sign-in submit works before (or without) hydration: the form posts
 			 * to `/login` as plain HTML (ADR 0094). Sign-up has no plain HTML
@@ -305,7 +313,9 @@ export function AuthForm(
 			<Button
 				type="submit"
 				disabled={
-					props.isSubmitting || (props.isSignup && !props.isInteractive)
+					props.requiresRestart ||
+					props.isSubmitting ||
+					(props.isSignup && !props.isInteractive)
 				}
 				variant="primary"
 				size="lg"
@@ -336,7 +346,9 @@ export function AuthForm(
 			{!props.isSignup ? (
 				<Button
 					type="button"
-					disabled={!props.isInteractive || props.isSubmitting}
+					disabled={
+						props.requiresRestart || !props.isInteractive || props.isSubmitting
+					}
 					variant="secondary"
 					size="lg"
 					onClick={props.onPasskeySignIn}

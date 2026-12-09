@@ -215,7 +215,7 @@ async function readAppForRevoke(
 		const clientSecret = await resolveUserOauthAppClientSecret({
 			env,
 			userId: connection.pinnedOrgId,
-			slug: connection.appSlug,
+			app,
 		})
 		return { app, clientSecret }
 	} catch (error) {

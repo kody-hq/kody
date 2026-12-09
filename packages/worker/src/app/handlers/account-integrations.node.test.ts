@@ -175,9 +175,9 @@ const mockModule = vi.hoisted(() => {
 		listSavedPackagesByUserId: vi.fn<
 			typeof PackageRegistryRepo.listSavedPackagesByUserId
 		>(async () => []),
-		getOauthAppClientSecretCiphertext: vi.fn<
-			typeof IntegrationsRepo.getOauthAppClientSecretCiphertext
-		>(async () => null),
+		getOauthAppBySlug: vi.fn<typeof IntegrationsRepo.getOauthAppBySlug>(
+			async () => null,
+		),
 		encryptUserOauthAppClientSecret: vi.fn<
 			typeof IntegrationsCredentials.encryptUserOauthAppClientSecret
 		>(async () => 'encrypted-client-secret'),
@@ -287,11 +287,9 @@ vi.mock('#worker/integrations/repo.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof IntegrationsRepo>()
 	return {
 		...actual,
-		getOauthAppClientSecretCiphertext: (
-			...args: Parameters<
-				typeof IntegrationsRepo.getOauthAppClientSecretCiphertext
-			>
-		) => mockModule.getOauthAppClientSecretCiphertext(...args),
+		getOauthAppBySlug: (
+			...args: Parameters<typeof IntegrationsRepo.getOauthAppBySlug>
+		) => mockModule.getOauthAppBySlug(...args),
 	}
 })
 

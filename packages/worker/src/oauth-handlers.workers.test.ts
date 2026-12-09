@@ -2265,9 +2265,24 @@ test("reset client revokes only this user's matching grants and deletes only own
 				response_type: 'code',
 				...mismatchParams,
 			}),
+			{ headers: { Cookie: getCookiePair(cookie) } },
 		),
 		createEnv(clientMismatch.helpers, sharedClientDb),
 	)
+	const resetInfo = await authorizeInfoResponse.json()
+	if (
+		resetInfo === null ||
+		typeof resetInfo !== 'object' ||
+		!('expectedActor' in resetInfo) ||
+		typeof resetInfo.expectedActor !== 'string'
+	) {
+		throw new Error('Missing OAuth reset actor')
+	}
+	expect(resetInfo).toMatchObject({
+		ok: false,
+		allowClientReset: true,
+		expectedActor: userId,
+	})
 	const resetVerificationCookie =
 		authorizeInfoResponse.headers.get('Set-Cookie') ?? ''
 	expect(
@@ -2290,7 +2305,10 @@ test("reset client revokes only this user's matching grants and deletes only own
 		authorizeUrl: new URL(exampleOAuthUrl('authorize', mismatchParams)),
 		formData: await new Request('https://example.com', {
 			method: 'POST',
-			body: new URLSearchParams({ decision: 'reset-client' }),
+			body: new URLSearchParams({
+				decision: 'reset-client',
+				expectedActor: resetInfo.expectedActor,
+			}),
 		}).formData(),
 	})
 	expect(rpcReset.status).toBe(200)
@@ -2710,6 +2728,30 @@ test('authorize recovers when a pre-hydration submit clobbers the OAuth query', 
 		ok: false,
 		error: oauthAuthorizeClobberedResubmitMessage,
 	})
+})
+
+test('consent rejects a submission rendered for a different browser account', async () => {
+	const completion = completingWith('https://example.com/callback?code=test')
+	const bindings = createEnv(
+		createHelpers({ completeAuthorization: completion }),
+		await createDatabase('password123'),
+	)
+	const response = await handleAuthorizeRequest(
+		formRequest(
+			{
+				decision: 'approve',
+				expectedActor: testStableUserIdFromEmail('other@example.com'),
+			},
+			{ ...jsonAccept, Cookie: getCookiePair(await sessionCookie()) },
+		),
+		bindings,
+	)
+	expect(response.status).toBe(409)
+	await expect(response.json()).resolves.toMatchObject({
+		ok: false,
+		error: 'Your browser account changed. Reload and review access again.',
+	})
+	expect(completion).not.toHaveBeenCalled()
 })
 
 test('website authorization uses explicit protocol parameters with the original RPC session and cookies', async () => {

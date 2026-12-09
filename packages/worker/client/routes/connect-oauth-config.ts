@@ -66,6 +66,7 @@ export function toStoredIntegrationConfig(
 ): StoredIntegrationConfig {
 	return {
 		name: integration.name,
+		appSlug: integration.appSlug || undefined,
 		tokenUrl: integration.tokenUrl,
 		apiBaseUrl: integration.apiBaseUrl?.trim() || null,
 		...(integration.flow ? { flow: integration.flow } : {}),
@@ -181,6 +182,9 @@ function parseStoredIntegrationConfig(
 					}
 				: {}),
 			name,
+			...(typeof parsed.appSlug === 'string' && parsed.appSlug.trim()
+				? { appSlug: parsed.appSlug.trim() }
+				: {}),
 			tokenUrl,
 			apiBaseUrl:
 				typeof parsed.apiBaseUrl === 'string' && parsed.apiBaseUrl.trim()
@@ -321,13 +325,11 @@ export function mergeConnectOauthConfig(input: {
 			: resolveConnectOauthScopes(input).filter((scope) =>
 					platformAllowedScopes.includes(scope),
 				)
-	const extraAuthorizeParams = {
-		...resolveConnectOauthExtraAuthorizeParams(input),
-	}
 	const loginHint = input.queryConfig.loginHint?.trim()
-	if (loginHint) {
-		extraAuthorizeParams.login_hint = loginHint
-	}
+	const storedAppSlug = input.storedIntegration?.appSlug
+	const storedAuthorizeParams =
+		input.storedIntegration?.authorization?.extraAuthorizeParams ?? {}
+	const queryAuthorizeParams = input.queryConfig.extraAuthorizeParams
 	const allowedHosts = normalizeHosts([
 		tokenHost,
 		...(deviceHost ? [deviceHost] : []),
@@ -336,6 +338,7 @@ export function mergeConnectOauthConfig(input: {
 	])
 	if (allowedHosts.length === 0) return null
 	return {
+		appSlug: storedAppSlug,
 		platformAppSlug,
 		pinnedAppSlug: input.storedIntegration?.pinnedAppSlug ?? null,
 		platformLogoPath: platformAppSlug
@@ -369,7 +372,17 @@ export function mergeConnectOauthConfig(input: {
 			input.queryConfig.scopeSeparator ??
 			input.storedIntegration?.authorization?.scopeSeparator ??
 			' ',
-		extraAuthorizeParams,
+		extraAuthorizeParams: {
+			...(!storedAppSlug &&
+			queryAuthorizeParams &&
+			Object.keys(queryAuthorizeParams).length
+				? queryAuthorizeParams
+				: storedAuthorizeParams),
+		},
+		...(storedAppSlug && queryAuthorizeParams
+			? { authorizeParamOverrides: queryAuthorizeParams }
+			: {}),
+		...(loginHint ? { loginHint } : {}),
 		providerSetupInstructions: input.queryConfig.providerSetupInstructions,
 		dashboardUrl: input.queryConfig.dashboardUrl,
 		clientId: input.storedIntegration?.clientId?.trim() || '',
@@ -411,17 +424,6 @@ function resolveConnectOauthScopes(input: {
 		fillDefaults: true,
 	})
 	return resolved.ok ? resolved.scopes : []
-}
-
-function resolveConnectOauthExtraAuthorizeParams(input: {
-	queryConfig: ConnectOauthQueryConfig
-	storedIntegration: StoredIntegrationConfig | null
-}) {
-	const queryParams = input.queryConfig.extraAuthorizeParams
-	if (queryParams && Object.keys(queryParams).length > 0) {
-		return queryParams
-	}
-	return input.storedIntegration?.authorization?.extraAuthorizeParams ?? {}
 }
 
 /**
@@ -490,6 +492,7 @@ export function parseSessionConnectOauthConfig(
 				? record.deviceAuthorizationUrl
 				: null,
 		hasClientSecret: record.hasClientSecret === true,
+		appSlug: typeof record.appSlug === 'string' ? record.appSlug : undefined,
 		platformAppSlug:
 			typeof record.platformAppSlug === 'string'
 				? record.platformAppSlug

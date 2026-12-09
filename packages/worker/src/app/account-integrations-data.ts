@@ -46,7 +46,7 @@ import type {
 	UserOauthApp,
 	UserOauthAppWithConnectionCount,
 } from '#worker/integrations/types.ts'
-import { getOauthAppClientSecretCiphertext } from '#worker/integrations/repo.ts'
+import { getOauthAppBySlug } from '#worker/integrations/repo.ts'
 import {
 	listSavedPackagesByIds,
 	listSavedPackagesByUserId,
@@ -188,12 +188,10 @@ export function toAppOnlyIntegrationRecord(
 	requestedName: string,
 ): AccountIntegrationRecord {
 	const providerKey =
-		canonicalIntegrationName(requestedName) ||
-		canonicalIntegrationName(prefill.slug) ||
-		prefill.slug
+		canonicalIntegrationName(requestedName) || prefill.slug || prefill.provider
 	return {
 		name: providerKey,
-		appSlug: prefill.slug,
+		appSlug: prefill.slug ?? '',
 		provider: prefill.provider,
 		appLabel: prefill.label,
 		accountLabel: null,
@@ -226,11 +224,13 @@ export function toAppOnlyIntegrationRecord(
 					extraAuthorizeParams: prefill.extraAuthorizeParams ?? {},
 				}
 			: null,
-		...buildUserOauthAppLogoPaths({
-			slug: prefill.slug,
-			logoKey: prefill.logoKey,
-			logoSource: prefill.logoSource,
-		}),
+		...(prefill.slug
+			? buildUserOauthAppLogoPaths({
+					slug: prefill.slug,
+					logoKey: prefill.logoKey,
+					logoSource: prefill.logoSource,
+				})
+			: {}),
 		createdAt: prefill.createdAt,
 		updatedAt: prefill.updatedAt,
 	}
@@ -718,7 +718,7 @@ export async function loadExistingConnectionSummary(
 }
 
 /**
- * True when the user-lane app already stores a client-secret ciphertext
+ * True when the user-lane app already stores a client secret
  * the connect page can reuse.
  */
 export async function hasStoredConnectClientSecret(
@@ -730,10 +730,10 @@ export async function hasStoredConnectClientSecret(
 	void name
 	if (record?.hasClientSecret) return true
 	if (!record?.appSlug || record.platform) return false
-	const storedCiphertext = await getOauthAppClientSecretCiphertext({
+	const app = await getOauthAppBySlug({
 		db: env.APP_DB,
 		userId: ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
 		slug: record.appSlug,
 	})
-	return Boolean(storedCiphertext)
+	return app?.hasClientSecret ?? false
 }

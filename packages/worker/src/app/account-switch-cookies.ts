@@ -1,0 +1,158 @@
+import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
+import { createCookie } from 'remix/cookie'
+import { maxBrowserAccounts } from '#universal/account-switching.ts'
+import {
+	getAuthSessionCookieName,
+	getAuthSessionExpiresAtMs,
+	isSecureRequest,
+	isStoredAuthSession,
+	type AuthSession,
+} from '#app/auth-session.ts'
+
+const intentLifetimeSeconds = 600
+
+export type BackgroundAccount = AuthSession & {
+	issuedAt: number
+	lastActiveAt: number
+	sid?: string
+}
+
+function browserCookie(name: string, request: Request, secret: string) {
+	const secure = isSecureRequest(request)
+	return createCookie(secure ? `__Host-${name}` : name, {
+		httpOnly: true,
+		path: '/',
+		sameSite: 'Lax',
+		secure,
+		secrets: [secret],
+	})
+}
+
+function cookieHeader(request: Request) {
+	return request.headers.get('Cookie') ?? ''
+}
+
+function readJson(value: unknown): unknown {
+	if (typeof value !== 'string') return null
+	try {
+		return JSON.parse(value)
+	} catch {
+		return null
+	}
+}
+
+export async function readBackgroundAccounts(request: Request, secret: string) {
+	const cookie = browserCookie('kody_accounts', request, secret)
+	const rows = readJson(await cookie.parse(cookieHeader(request)))
+	if (!Array.isArray(rows) || rows.length >= maxBrowserAccounts) return []
+	const accounts: Array<BackgroundAccount> = []
+	for (const row of rows) {
+		if (
+			!isStoredAuthSession(row) ||
+			typeof row.issuedAt !== 'number' ||
+			!('lastActiveAt' in row) ||
+			typeof row.lastActiveAt !== 'number' ||
+			!Number.isFinite(row.lastActiveAt) ||
+			accounts.some((entry) => entry.stableUserId === row.stableUserId)
+		)
+			return []
+		accounts.push({
+			stableUserId: row.stableUserId,
+			email: row.email,
+			rememberMe: row.rememberMe === true,
+			issuedAt: row.issuedAt,
+			lastActiveAt: row.lastActiveAt,
+			...(row.sid ? { sid: row.sid } : {}),
+		})
+	}
+	return accounts
+}
+
+export async function writeBackgroundAccounts(
+	request: Request,
+	secret: string,
+	rows: ReadonlyArray<BackgroundAccount>,
+	now = Date.now(),
+) {
+	const accounts = rows.filter(
+		(entry) => getAuthSessionExpiresAtMs(entry) > now,
+	)
+	if (
+		accounts.length >= maxBrowserAccounts ||
+		new Set(accounts.map((entry) => entry.stableUserId)).size !==
+			accounts.length
+	)
+		throw new Error('Invalid background account count.')
+	const cookie = browserCookie('kody_accounts', request, secret)
+	const maxAge = Math.ceil(
+		Math.max(
+			0,
+			...accounts.map((entry) => getAuthSessionExpiresAtMs(entry) - now),
+		) / 1000,
+	)
+	if (!maxAge) return cookie.serialize('', { maxAge: 0, expires: new Date(0) })
+	return cookie.serialize(
+		JSON.stringify(accounts.map((entry) => ({ ...entry, v: 2 }))),
+		{ maxAge },
+	)
+}
+
+async function sessionFingerprint(request: Request) {
+	const name = getAuthSessionCookieName(isSecureRequest(request))
+	const raw = new RegExp(`(?:^|;\\s*)${name}=([^;]+)`).exec(
+		cookieHeader(request),
+	)?.[1]
+	return raw ? sha256Base64Url(raw) : null
+}
+
+export async function writeAddAccountIntent(
+	request: Request,
+	secret: string,
+	personId: string,
+	now = Date.now(),
+) {
+	const fingerprint = await sessionFingerprint(request)
+	if (!fingerprint) throw new Error('An active account is required.')
+	return browserCookie('kody_add_account', request, secret).serialize(
+		JSON.stringify({
+			personId,
+			fingerprint,
+			expiresAt: now + intentLifetimeSeconds * 1000,
+		}),
+		{ maxAge: intentLifetimeSeconds },
+	)
+}
+
+export function hasAddAccountIntent(request: Request) {
+	return /(?:^|;\s*)(?:__Host-)?kody_add_account=/.test(cookieHeader(request))
+}
+
+export async function readAddAccountIntent(
+	request: Request,
+	secret: string,
+	personId: string,
+	now = Date.now(),
+) {
+	const cookie = browserCookie('kody_add_account', request, secret)
+	const value = readJson(await cookie.parse(cookieHeader(request)))
+	if (!value || typeof value !== 'object') return false
+	const fingerprint = await sessionFingerprint(request)
+	// Stateless cookie clearing cannot stop two concurrent requests with the same valid intent.
+	return (
+		'personId' in value &&
+		value.personId === personId &&
+		'expiresAt' in value &&
+		typeof value.expiresAt === 'number' &&
+		value.expiresAt > now &&
+		'fingerprint' in value &&
+		fingerprint !== null &&
+		value.fingerprint === fingerprint
+	)
+}
+
+export async function clearAddAccountIntent(request: Request, secret: string) {
+	return browserCookie('kody_add_account', request, secret).serialize('', {
+		maxAge: 0,
+		expires: new Date(0),
+	})
+}

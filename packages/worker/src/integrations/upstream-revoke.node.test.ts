@@ -35,6 +35,7 @@ test('GitHub OAuth apps revoke through the application token endpoint with app c
 		'https://api.github.com/applications/fixture-client-id/token',
 	)
 	expect(calls[0]!.init.method).toBe('DELETE')
+	expect(calls[0]!.init.redirect).toBe('manual')
 	const headers = new Headers(calls[0]!.init.headers)
 	expect(headers.get('authorization')).toBe(
 		`Basic ${btoa('fixture-client-id:fixture-client-secret')}`,
@@ -73,6 +74,7 @@ test('RFC 7009 providers get a revocation request for the refresh token', async 
 		}),
 	).resolves.toMatchObject({ outcome: 'revoked' })
 	expect(calls[0]!.url).toBe('https://oauth2.googleapis.com/revoke')
+	expect(calls[0]!.init.redirect).toBe('manual')
 	expect(String(calls[0]!.init.body)).toContain('token=fixture-refresh-token')
 })
 

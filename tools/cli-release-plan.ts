@@ -24,6 +24,7 @@ function nextVersion(current: string, bump: ReleaseBump): string {
 	}
 }
 
+/** Choose the largest requested bump, or a patch for a required runtime. */
 export function planNpmRelease(input: {
 	currentVersion: string
 	intents: ReadonlyArray<{ bump: ReleaseBump }>
@@ -96,8 +97,8 @@ export function pickCliReleaseVersion({
 }
 
 /**
- * npm is the record of what shipped. The git tag is a fallback before the
- * first npm release.
+ * Use the npm release's version and gitHead when present. Fall back to the
+ * supplied Git tag only if there is no npm release.
  */
 export function pickReleaseBase(input: {
 	tag: { name: string; version: string }

@@ -352,6 +352,7 @@ export const packageUpdateCapability = defineDomainCapability(
 						userId: owner.ownerUserId,
 						packageId: args.package_id,
 						isPrivate: true,
+						unlist: true,
 						audit: optionalOrgAuditWriter(
 							ctx.env,
 							ctx.callerContext.request ?? null,

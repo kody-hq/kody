@@ -147,9 +147,7 @@ test('a cached community icon is served without D1, KV, or R2 reads', async () =
 	)
 	expect(hit.response.status).toBe(200)
 	expect(hit.response.headers.get('X-Kody-Cache')).toBe('HIT')
-	expect(hit.response.headers.get('Cache-Control')).toBe(
-		'public, max-age=31536000, immutable',
-	)
+	expect(hit.response.headers.get('Cache-Control')).toBe('public, max-age=60')
 	expect(hit.response.headers.get('Content-Type')).toBe('image/webp')
 	expect(hit.response.headers.get('ETag')).toBe('"icon-etag"')
 	expect(hit.bytes).toEqual(iconBytes)
@@ -201,16 +199,16 @@ test('fallback icons and 404s are never stored', async () => {
 	}
 })
 
-test('only 200 responses with the immutable policy are stored, without viewer headers', async () => {
+test('only 200 responses with the short policy are stored, without viewer headers', async () => {
 	const env = { APP_BASE_URL: origin }
-	const immutable = { 'Cache-Control': 'public, max-age=31536000, immutable' }
+	const cacheHeaders = { 'Cache-Control': 'public, max-age=60' }
 	const cases: Array<[string, () => Response, boolean]> = [
 		[
-			'immutable 200',
+			'short-lived 200',
 			() =>
 				new Response(iconBytes, {
 					headers: {
-						...immutable,
+						...cacheHeaders,
 						'Content-Type': 'image/webp',
 						'X-Viewer': 'viewer-a',
 					},
@@ -225,8 +223,8 @@ test('only 200 responses with the immutable policy are stored, without viewer he
 		],
 		['404', () => new Response('Not found', { status: 404 }), false],
 		[
-			'500 with immutable',
-			() => new Response('boom', { status: 500, headers: immutable }),
+			'500 with short policy',
+			() => new Response('boom', { status: 500, headers: cacheHeaders }),
 			false,
 		],
 		[
@@ -234,7 +232,7 @@ test('only 200 responses with the immutable policy are stored, without viewer he
 			() =>
 				new Response(null, {
 					status: 302,
-					headers: { ...immutable, Location: `${origin}/` },
+					headers: { ...cacheHeaders, Location: `${origin}/` },
 				}),
 			false,
 		],
@@ -242,7 +240,7 @@ test('only 200 responses with the immutable policy are stored, without viewer he
 			'Set-Cookie',
 			() =>
 				new Response(iconBytes, {
-					headers: { ...immutable, 'Set-Cookie': 'kody_session=x' },
+					headers: { ...cacheHeaders, 'Set-Cookie': 'kody_session=x' },
 				}),
 			false,
 		],
@@ -271,9 +269,7 @@ test('only 200 responses with the immutable policy are stored, without viewer he
 		expect({ label, stored: Boolean(cached) }).toEqual({ label, stored })
 		if (cached) {
 			expect(cached.headers.get('X-Viewer')).toBeNull()
-			expect(cached.headers.get('Cache-Control')).toBe(
-				'public, max-age=31536000, immutable',
-			)
+			expect(cached.headers.get('Cache-Control')).toBe('public, max-age=60')
 		}
 	}
 })
