@@ -210,6 +210,7 @@ export async function deliverPackageEvent(input: {
 	baseUrl: string
 	message: PackageEventsDispatchQueueMessage
 	deferInProgressInvocations?: boolean
+	subscriptionOnly?: boolean
 	waitUntil?: (promise: Promise<unknown>) => void
 }): Promise<PackageEventDeliveryResult> {
 	const message = input.message
@@ -217,6 +218,7 @@ export async function deliverPackageEvent(input: {
 	// package manifest must not hold webhook delivery hostage (queue retries
 	// and inline dispatch both reach this path).
 	const fanOutMcp = async () => {
+		if (input.subscriptionOnly) return
 		try {
 			await fanOutPackageEventToMcpSubscriptions({
 				env: input.env,
@@ -320,8 +322,8 @@ export async function deliverPackageEvent(input: {
 		}
 	})
 	// Runs before the incomplete-dispatch throw so MCP subscribers are not
-	// held hostage by a package subscriber's infrastructure retry; a queue
-	// redelivery re-sends with the same eventId for receiver dedupe.
+	// held hostage by a package subscriber's infrastructure retry. A
+	// subscription-only continuation skips MCP delivery.
 	await fanOutMcp()
 	const reclaimDeferral = latestInvocationReclaimDeferral(reclaimDeferrals)
 	if (reclaimDeferral) throw reclaimDeferral

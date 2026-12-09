@@ -160,6 +160,21 @@ function seedMatchedSource() {
 	mocks.getUserRepoById.mockResolvedValueOnce(userRepo)
 }
 
+test('subscription-only repo push processing leaves follow ingress and the head cache untouched', async () => {
+	seedMatchedSource()
+	await processCloudflareArtifactsRepoEvent({ env, body: pushEvent() })
+	seedMatchedSource()
+	const result = await processCloudflareArtifactsRepoEvent({
+		env,
+		body: pushEvent(),
+		subscriptionOnly: true,
+	})
+	expect(result.outcome).toBe('dispatched')
+	expect(mocks.recordFollowDefaultBranchPush).toHaveBeenCalledOnce()
+	expect(mocks.applyArtifactSourcePushToHeadCache).toHaveBeenCalledOnce()
+	expect(mocks.resolveArtifactSourceHead).toHaveBeenCalledOnce()
+})
+
 test('repo.pushed fans out only to the owning user packages', async () => {
 	const savedPackage = {
 		id: 'package-1',

@@ -372,6 +372,7 @@ export type ProcessArtifactsRepoEventResult =
 export async function processCloudflareArtifactsRepoEvent(input: {
 	env: Env
 	body: unknown
+	subscriptionOnly?: boolean
 	waitUntil?: (promise: Promise<unknown>) => void
 }): Promise<ProcessArtifactsRepoEventResult> {
 	const providerEvent = parseCloudflareArtifactsRepoEvent(input.body)
@@ -395,7 +396,10 @@ export async function processCloudflareArtifactsRepoEvent(input: {
 		return { outcome: 'ignored', providerEvent }
 	}
 
-	if (providerEvent.type === 'cf.artifacts.repo.pushed') {
+	if (
+		!input.subscriptionOnly &&
+		providerEvent.type === 'cf.artifacts.repo.pushed'
+	) {
 		await applyArtifactSourcePushToHeadCache({
 			env: input.env,
 			repoId: providerEvent.source.repoName,
@@ -412,7 +416,10 @@ export async function processCloudflareArtifactsRepoEvent(input: {
 		return { outcome: 'unmatched', providerEvent }
 	}
 
-	if (providerEvent.type === 'cf.artifacts.repo.pushed') {
+	if (
+		!input.subscriptionOnly &&
+		providerEvent.type === 'cf.artifacts.repo.pushed'
+	) {
 		const after = providerEvent.payload.after
 		const deleted = isDeletedArtifactRefCommit(after)
 		let defaultBranch: string | null = null

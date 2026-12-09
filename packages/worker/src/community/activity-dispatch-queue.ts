@@ -1,3 +1,4 @@
+import { deferPackageInvocationQueueMessage } from '#worker/package-invocations/queue-deferral.ts'
 import { dispatchCommunityActivityRecordedSubscriptionEvent } from './activity-package-subscriptions.ts'
 import type { CommunityActivityDispatchQueueMessage } from './activity-dispatch-queue-producer.ts'
 import { CommunityActivityDispatchCancelledError } from './errors.ts'
@@ -49,6 +50,7 @@ export async function handleCommunityActivityDispatchQueue(
 			})
 			queueMessage.ack()
 		} catch (error) {
+			if (deferPackageInvocationQueueMessage(queueMessage, error)) continue
 			if (error instanceof CommunityActivityDispatchCancelledError) {
 				queueMessage.ack()
 				continue

@@ -471,6 +471,10 @@
 			"queues": {
 				"producers": [
 					{
+						"binding": "ARTIFACTS_REPO_EVENTS_QUEUE",
+						"queue": "kody-artifacts-repo-events",
+					},
+					{
 						"binding": "PLATFORM_FEEDBACK_DISPATCH_QUEUE",
 						"queue": "kody-platform-feedback-dispatch",
 					},
@@ -1187,6 +1191,10 @@
 			"queues": {
 				"producers": [
 					{
+						"binding": "ARTIFACTS_REPO_EVENTS_QUEUE",
+						"queue": "kody-preview-artifacts-repo-events",
+					},
+					{
 						"binding": "PLATFORM_FEEDBACK_DISPATCH_QUEUE",
 						"queue": "kody-preview-platform-feedback-dispatch",
 					},
@@ -1204,6 +1212,13 @@
 					},
 				],
 				"consumers": [
+					{
+						"queue": "kody-preview-artifacts-repo-events",
+						"max_batch_size": 10,
+						"max_batch_timeout": 5,
+						"max_retries": 3,
+						"dead_letter_queue": "kody-preview-artifacts-repo-events-dlq",
+					},
 					{
 						"queue": "kody-preview-platform-feedback-dispatch",
 						"max_batch_size": 10,
@@ -1673,11 +1688,22 @@
 			"queues": {
 				"producers": [
 					{
+						"binding": "ARTIFACTS_REPO_EVENTS_QUEUE",
+						"queue": "kody-test-artifacts-repo-events",
+					},
+					{
 						"binding": "WEBHOOK_DISPATCH_QUEUE",
 						"queue": "kody-test-webhook-dispatch",
 					},
 				],
 				"consumers": [
+					{
+						"queue": "kody-test-artifacts-repo-events",
+						"max_batch_size": 10,
+						"max_batch_timeout": 0,
+						"max_retries": 3,
+						"dead_letter_queue": "kody-test-artifacts-repo-events-dlq",
+					},
 					{
 						"queue": "kody-test-webhook-dispatch",
 						"max_batch_size": 1,

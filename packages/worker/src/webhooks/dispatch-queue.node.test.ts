@@ -408,6 +408,58 @@ test('ack webhooks defer a busy claim until the stale cutoff and ack the replay'
 	expect(mocks.parkDeadLetterMessage).not.toHaveBeenCalled()
 })
 
+test('over-budget invocation recovery waits for owner admission without losing the deferral marker', async () => {
+	const original = createQueueMessage('busy', createMessage())
+	original.attempts = webhookDispatchMaxRetries + 1
+	const send =
+		vi.fn<
+			(
+				body: WebhookDispatchQueueMessage,
+				options: QueueSendOptions,
+			) => Promise<void>
+		>()
+	const env = {
+		...emptyKvEnv,
+		WEBHOOK_DISPATCH_QUEUE: { send },
+	} as unknown as Env
+	mocks.getRunRecord.mockResolvedValue({
+		run: {
+			status: 'running',
+			metadata: { lastError: 'invocation_reclaim_deferred' },
+		},
+	})
+	mocks.startAckWebhookDeliveryAttempt
+		.mockResolvedValueOnce(false)
+		.mockResolvedValueOnce(true)
+	mocks.dispatchWebhookInvocation.mockResolvedValueOnce(handledResponse)
+	mocks.recordWebhookDelivery.mockResolvedValueOnce(undefined)
+
+	await handleWebhookDispatchQueue(createBatch([original]), env)
+	expect(queueOutcome(original)).toEqual(acked)
+	expect(mocks.dispatchWebhookInvocation).not.toHaveBeenCalled()
+	expect(mocks.markAckWebhookDelivery).toHaveBeenCalledWith(
+		expect.objectContaining({
+			attempts: webhookDispatchMaxRetries,
+			lastError: 'invocation_reclaim_deferred',
+		}),
+	)
+	expect(send).toHaveBeenCalledExactlyOnceWith(
+		expect.objectContaining({
+			priorAttempts: webhookDispatchMaxRetries,
+		}),
+		{ delaySeconds: expect.any(Number) },
+	)
+	expect(send.mock.calls[0]?.[1].delaySeconds).toBeGreaterThanOrEqual(3)
+	expect(send.mock.calls[0]?.[1].delaySeconds).toBeLessThanOrEqual(5)
+
+	const resent = createQueueMessage('recovery', send.mock.calls[0]![0])
+	await handleWebhookDispatchQueue(createBatch([resent]), env)
+	expect(queueOutcome(resent)).toEqual(acked)
+	expect(mocks.startAckWebhookDeliveryAttempt).toHaveBeenCalledTimes(2)
+	expect(mocks.dispatchWebhookInvocation).toHaveBeenCalledOnce()
+	expect(mocks.parkDeadLetterMessage).not.toHaveBeenCalled()
+})
+
 test('authorization_unavailable retries inside the queue budget, then parks with its body kept and is never rerun automatically', async () => {
 	const unavailable = {
 		status: 503,

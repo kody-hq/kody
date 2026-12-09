@@ -1,6 +1,12 @@
-import { deferPackageInvocationQueueMessage } from '#worker/package-invocations/queue-deferral.ts'
+import {
+	continueDeferredPackageInvocation,
+	readPackageInvocationContinuation,
+} from '#worker/package-invocations/queue-deferral.ts'
 import { processCloudflareArtifactsRepoEvent } from './package-subscriptions.ts'
-import { artifactsRepoEventsQueueName } from './artifacts-event-queue-names.ts'
+import {
+	artifactsRepoEventsDeadLetterQueueName,
+	artifactsRepoEventsQueueName,
+} from './artifacts-event-queue-names.ts'
 
 const unmatchedRetryDelaySeconds = 30
 export { artifactsRepoEventsQueueName }
@@ -12,12 +18,29 @@ export async function handleArtifactsRepoEventsQueue(
 ) {
 	const waitUntil = (promise: Promise<unknown>) => ctx.waitUntil(promise)
 	for (const queueMessage of batch.messages) {
+		const continuation = readPackageInvocationContinuation(queueMessage.body)
 		try {
 			const result = await processCloudflareArtifactsRepoEvent({
 				env,
-				body: queueMessage.body,
+				body: continuation ? continuation.body : queueMessage.body,
+				subscriptionOnly: continuation !== null,
 				waitUntil,
+			}).catch(async (error: unknown) => {
+				if (
+					await continueDeferredPackageInvocation({
+						error,
+						message: queueMessage,
+						continuation,
+						queue: env.ARTIFACTS_REPO_EVENTS_QUEUE,
+						db: env.APP_DB,
+						sourceQueue: artifactsRepoEventsQueueName,
+						deadLetterQueue: artifactsRepoEventsDeadLetterQueueName,
+					})
+				)
+					return null
+				throw error
 			})
+			if (!result) continue
 			switch (result.outcome) {
 				case 'invalid':
 				case 'ignored':
@@ -50,7 +73,6 @@ export async function handleArtifactsRepoEventsQueue(
 				}
 			}
 		} catch (error) {
-			if (deferPackageInvocationQueueMessage(queueMessage, error)) continue
 			console.error('artifacts-repo-event-processing-failed', {
 				queueMessageId: queueMessage.id,
 				attempts: queueMessage.attempts,

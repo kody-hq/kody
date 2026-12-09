@@ -14,6 +14,10 @@ import {
 	readPreExecutionPackageInvocationInfrastructureCode,
 } from '#worker/package-invocations/admin-package-subscriptions.ts'
 import { invokePackageSubscription } from '#worker/package-invocations/service.ts'
+import {
+	latestInvocationReclaimDeferral,
+	readInvocationReclaimDeferral,
+} from '#worker/package-invocations/queue-deferral.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import {
 	deriveRequestContext,
@@ -370,10 +374,12 @@ export async function dispatchEmailDeliverySubscriptionEvents(input: {
 						idempotencyKey: `email-delivery:${input.providerEvent.payload.eventId}:${savedPackage.id}`,
 						source: 'email',
 						request: { kind: 'platform-event', sourceId: 'email' },
+						deferInProgressInvocations: true,
 						waitUntil: input.waitUntil,
 					})
 					return {
 						response,
+						deferral: readInvocationReclaimDeferral(response),
 						retryableCode:
 							readPreExecutionPackageInvocationInfrastructureCode(response),
 					}
@@ -381,6 +387,10 @@ export async function dispatchEmailDeliverySubscriptionEvents(input: {
 			),
 	)
 	const retryableResult = results.find((result) => result.retryableCode)
+	const deferral = latestInvocationReclaimDeferral(
+		results.flatMap((result) => (result.deferral ? [result.deferral] : [])),
+	)
+	if (deferral) throw deferral
 	if (discoveryErrors.length > 0 || retryableResult) {
 		throw new Error('Email delivery subscription dispatch was incomplete.', {
 			cause:

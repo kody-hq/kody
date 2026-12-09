@@ -468,19 +468,23 @@ async function runAttempt(
 		}
 		return pastBudget(attempt, env)
 	}
-	const started = await withDeadline(runLogDeadline('start attempt'), () =>
-		startAckWebhookDeliveryAttempt({
-			env,
-			delivery: attempt.delivery,
-			attempts: attempt.attempts,
-		}),
-	)
+	const started = await startAttempt(attempt, env)
 	if (!started) return deferForOwnerCap(attempt, env)
 	if (attempt.queueMessage.attempts > 1) {
 		const pending = await parkPending(attempt, env)
 		if (pending) return pending
 	}
 	return dispatchAttempt(attempt, env)
+}
+
+function startAttempt(attempt: DispatchAttempt, env: Env) {
+	return withDeadline(runLogDeadline('start attempt'), () =>
+		startAckWebhookDeliveryAttempt({
+			env,
+			delivery: attempt.delivery,
+			attempts: attempt.attempts,
+		}),
+	)
 }
 
 /**
@@ -516,6 +520,9 @@ async function pastBudget(
 		attempt.attempts === webhookDispatchMaxRetries + 1 &&
 		existing?.run.metadata?.['lastError'] === webhookInvocationDeferred
 	) {
+		if (!(await startAttempt(attempt, env))) {
+			return deferForOwnerCap(attempt, env, webhookInvocationDeferred)
+		}
 		return dispatchAttempt(attempt, env)
 	}
 	return { kind: 'retry', reason: 'retry_budget_exhausted' }
@@ -552,6 +559,7 @@ async function parkPending(
 async function deferForOwnerCap(
 	{ queueMessage, message, delivery, attempts }: DispatchAttempt,
 	env: Env,
+	lastError?: string,
 ): Promise<DispatchDecision> {
 	// Re-send instead of retry(): a retry counts toward max_retries, so a
 	// long wait behind the owner's own backlog would dead-letter it.
@@ -590,6 +598,7 @@ async function deferForOwnerCap(
 				state: 'queued',
 				holdMs: webhookAckQueuedHoldMs,
 				attempts: attempts - 1,
+				lastError,
 			}),
 		)
 	} catch (error) {

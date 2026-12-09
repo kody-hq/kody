@@ -358,13 +358,25 @@ test('platform feedback defers a busy subscription without failure logs', async 
 		ack: vi.fn(),
 		retry: vi.fn(),
 	}
+	const send = vi.fn()
 	await handlePlatformFeedbackDispatchQueue(
 		{ messages: [message] } as unknown as MessageBatch<unknown>,
-		{ APP_BASE_URL: 'https://example.com' } as Env,
+		{
+			APP_BASE_URL: 'https://example.com',
+			PLATFORM_FEEDBACK_DISPATCH_QUEUE: { send },
+		} as unknown as Env,
 		{} as ExecutionContext,
 	)
-	expect(message.retry).toHaveBeenCalledExactlyOnceWith({ delaySeconds: 121 })
-	expect(message.ack).not.toHaveBeenCalled()
+	expect(send).toHaveBeenCalledExactlyOnceWith(
+		{
+			kind: 'package-invocation-continuation',
+			hops: 1,
+			body: message.body,
+		},
+		{ delaySeconds: 121 },
+	)
+	expect(message.retry).not.toHaveBeenCalled()
+	expect(message.ack).toHaveBeenCalledOnce()
 	expect(consoleWarn).not.toHaveBeenCalled()
 	expect(consoleError).not.toHaveBeenCalled()
 })

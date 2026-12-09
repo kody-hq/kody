@@ -7,6 +7,11 @@ import {
 
 const mocks = vi.hoisted(() => ({
 	processCloudflareArtifactsRepoEvent: vi.fn(),
+	parkDeadLetterMessage: vi.fn(),
+}))
+
+vi.mock('#worker/dead-letter/store.ts', () => ({
+	parkDeadLetterMessage: mocks.parkDeadLetterMessage,
 }))
 
 vi.mock('./package-subscriptions.ts', () => ({
@@ -119,12 +124,76 @@ test('a busy subscription defers the queue delivery and later acks its replay', 
 		)
 		.mockResolvedValueOnce({ outcome: 'dispatched' })
 
-	await handleArtifactsRepoEventsQueue(batch, {} as Env, ctx)
-	expect(message.retry).toHaveBeenCalledExactlyOnceWith({ delaySeconds: 841 })
-	expect(message.ack).not.toHaveBeenCalled()
+	const send = vi.fn<
+		(body: unknown, options: QueueSendOptions) => Promise<void>
+	>(async () => {
+		expect(message.ack).not.toHaveBeenCalled()
+	})
+	const env = { ARTIFACTS_REPO_EVENTS_QUEUE: { send } } as unknown as Env
+	await handleArtifactsRepoEventsQueue(batch, env, ctx)
+	expect(send).toHaveBeenCalledExactlyOnceWith(
+		{
+			kind: 'package-invocation-continuation',
+			hops: 1,
+			body: message.body,
+		},
+		{ delaySeconds: 841 },
+	)
 	expect(consoleError).not.toHaveBeenCalled()
+	expect(message.ack).toHaveBeenCalledOnce()
+	expect(message.retry).not.toHaveBeenCalled()
 
-	await handleArtifactsRepoEventsQueue(batch, {} as Env, ctx)
-	expect(message.ack).toHaveBeenCalledTimes(1)
-	expect(message.retry).toHaveBeenCalledTimes(1)
+	const replay = createQueueMessage('q-replay', send.mock.calls[0]?.[0])
+	await handleArtifactsRepoEventsQueue(
+		{ messages: [replay] } as unknown as MessageBatch<unknown>,
+		env,
+		ctx,
+	)
+	expect(mocks.processCloudflareArtifactsRepoEvent).toHaveBeenLastCalledWith(
+		expect.objectContaining({
+			body: message.body,
+			subscriptionOnly: true,
+		}),
+	)
+	expect(replay.ack).toHaveBeenCalledOnce()
+	expect(replay.retry).not.toHaveBeenCalled()
+})
+
+test('an exhausted subscription continuation parks with a clear cause', async () => {
+	consoleError.mockImplementation(() => {})
+	const message = createQueueMessage('q-exhausted', {
+		kind: 'package-invocation-continuation',
+		hops: 3,
+		body: {},
+	})
+	const send = vi.fn()
+	const env = {
+		APP_DB: {},
+		ARTIFACTS_REPO_EVENTS_QUEUE: { send },
+	} as unknown as Env
+	mocks.processCloudflareArtifactsRepoEvent.mockRejectedValueOnce(
+		new InvocationReclaimDeferred(Date.now() + 1000),
+	)
+	await handleArtifactsRepoEventsQueue(
+		{ messages: [message] } as unknown as MessageBatch<unknown>,
+		env,
+		{ waitUntil: vi.fn() } as unknown as ExecutionContext,
+	)
+	expect(mocks.parkDeadLetterMessage).toHaveBeenCalledExactlyOnceWith(
+		env.APP_DB,
+		expect.objectContaining({
+			deadLetterQueue: 'kody-artifacts-repo-events-dlq',
+			messageId: message.id,
+			bodyJson: expect.stringContaining(
+				'Package invocation still in progress after the maximum number of reclaim deferrals.',
+			),
+		}),
+	)
+	expect(message.ack).toHaveBeenCalledOnce()
+	expect(message.retry).not.toHaveBeenCalled()
+	expect(send).not.toHaveBeenCalled()
+	expect(consoleError).toHaveBeenCalledExactlyOnceWith(
+		'package-invocation-deferrals-exhausted',
+		expect.objectContaining({ queueMessageId: message.id }),
+	)
 })

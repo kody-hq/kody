@@ -1,7 +1,15 @@
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { backgroundExecutorTimeoutMs } from '#mcp/executor-budgets.ts'
 import { deliverPackageEvent } from '#worker/package-invocations/service.ts'
-import { deferPackageInvocationQueueMessage } from '#worker/package-invocations/queue-deferral.ts'
+import {
+	continueDeferredPackageInvocation,
+	deferPackageInvocationQueueMessage,
+	readPackageInvocationContinuation,
+} from '#worker/package-invocations/queue-deferral.ts'
+import {
+	packageEventsDispatchDeadLetterQueueName,
+	packageEventsDispatchQueueName,
+} from './dispatch-queue-names.ts'
 import { processInboundDeliveryEffects } from '#worker/email/inbound-effects.ts'
 import {
 	isInboundDeliveryEffectsQueueBody,
@@ -147,10 +155,12 @@ async function handleSessionCategoryMergedQueueMessages(
 			await deliverSessionCategoryMerged({
 				env,
 				event: message.event,
+				deferInProgressInvocations: true,
 				waitUntil: (promise) => ctx.waitUntil(promise),
 			})
 			queueMessage.ack()
 		} catch (error) {
+			if (deferPackageInvocationQueueMessage(queueMessage, error)) continue
 			console.error('session-category-merged-queue-processing-failed', {
 				queueMessageId: queueMessage.id,
 				categoryId: message.event.from.id,
@@ -204,7 +214,7 @@ async function handleInboundDeliveryEffectsQueueMessage(
 
 type DeferredPackageEvent = {
 	original: Message<unknown>
-	body: PackageEventsDispatchQueueMessage
+	body: unknown
 }
 
 async function handlePackageEventsQueueMessages(
@@ -217,7 +227,10 @@ async function handlePackageEventsQueueMessages(
 	const baseUrl = getAppBaseUrl({ env })
 	const deferred: Array<DeferredPackageEvent> = []
 	for (const queueMessage of messages) {
-		const message = parsePackageEventsDispatchQueueMessage(queueMessage.body)
+		const continuation = readPackageInvocationContinuation(queueMessage.body)
+		const message = parsePackageEventsDispatchQueueMessage(
+			continuation ? continuation.body : queueMessage.body,
+		)
 		if (!message) {
 			console.error('package-events-dispatch-message-invalid', {
 				queueMessageId: queueMessage.id,
@@ -233,9 +246,13 @@ async function handlePackageEventsQueueMessages(
 			continue
 		}
 		if (deadlineMs - Date.now() < packageEventDeliveryStartWindowMs) {
+			const body = {
+				...message,
+				...(priorAttempts > 0 ? { priorAttempts } : {}),
+			}
 			deferred.push({
 				original: queueMessage,
-				body: { ...message, ...(priorAttempts > 0 ? { priorAttempts } : {}) },
+				body: continuation ? { ...continuation, body } : body,
 			})
 			continue
 		}
@@ -258,8 +275,28 @@ async function handlePackageEventsQueueMessages(
 				baseUrl,
 				message,
 				deferInProgressInvocations: true,
+				subscriptionOnly: continuation !== null,
 				waitUntil: (promise) => ctx.waitUntil(promise),
+			}).catch(async (error: unknown) => {
+				if (
+					await continueDeferredPackageInvocation({
+						error,
+						message: queueMessage,
+						continuation,
+						queue: env.PACKAGE_EVENTS_DISPATCH_QUEUE,
+						db: env.APP_DB,
+						sourceQueue: packageEventsDispatchQueueName,
+						deadLetterQueue: packageEventsDispatchDeadLetterQueueName,
+						body: {
+							...message,
+							...(priorAttempts > 0 ? { priorAttempts } : {}),
+						},
+					})
+				)
+					return null
+				throw error
 			})
+			if (!result) continue
 			// Terminal handler failures are final for this delivery: the
 			// idempotency ledger would replay the stored failure on retry, so
 			// redelivery cannot help. They stay visible in each subscriber's
@@ -275,7 +312,6 @@ async function handlePackageEventsQueueMessages(
 			}
 			queueMessage.ack()
 		} catch (error) {
-			if (deferPackageInvocationQueueMessage(queueMessage, error)) continue
 			console.error('package-events-dispatch-queue-processing-failed', {
 				queueMessageId: queueMessage.id,
 				topic: message.topic,
@@ -362,6 +398,12 @@ async function deferPackageEvent(
 ) {
 	const deferrals = message.deferrals ?? 0
 	const priorAttempts = failedAttempts(queueMessage, message)
+	const continuation = readPackageInvocationContinuation(queueMessage.body)
+	const body = {
+		...message,
+		deferrals: deferrals + 1,
+		...(priorAttempts > 0 ? { priorAttempts } : {}),
+	} satisfies PackageEventsDispatchQueueMessage
 	try {
 		await withDeadline(
 			{
@@ -370,11 +412,7 @@ async function deferPackageEvent(
 			},
 			() =>
 				env.PACKAGE_EVENTS_DISPATCH_QUEUE.send(
-					{
-						...message,
-						deferrals: deferrals + 1,
-						...(priorAttempts > 0 ? { priorAttempts } : {}),
-					} satisfies PackageEventsDispatchQueueMessage,
+					continuation ? { ...continuation, body } : body,
 					{ delaySeconds: ownerCapDeferralDelaySeconds(deferrals) },
 				),
 		)
