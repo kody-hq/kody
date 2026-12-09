@@ -731,34 +731,44 @@ configuration is missing or unsafe.
 
 ## Account secret reveal
 
+Only org Owners and Admins can reveal a secret's value on the website, and there
+is no password step. Everyone else sees metadata only.
+
 The account secrets page (`loadSecretsPage`) lists secret metadata only. The
-`revealAccountSecret` server function (`readAccountSecretValue` in
-`packages/worker/src/app/account-secrets-data.ts`) returns one decrypted value:
+`revealAccountSecret` server function
+(`packages/worker/start/server/account-collections.ts`) calls
+`readAccountSecretValue` (`packages/worker/src/app/account-secrets-data.ts`),
+which returns one decrypted value:
 
 - Requires an active `kody_session` cookie and a secret in the current org's
   list
-- Requires `secret:read` on that credential (`authorizeSecret`). The permission
-  is never grantable, so only org Owners and Admins pass; a Member who can see
-  or even write the secret gets `notFound`
-- All responses set `Cache-Control: no-store`
+- Requires `secret:read` on that credential (`authorizeSecret`).
+  `isGrantablePermission` (`packages/shared/src/grant-presets.ts`) never stores
+  it on a grant, so only the Owner and Admin role presets
+  (`packages/worker/src/authorization/access-compile.ts`) hold it. A Member who
+  can see or even write the secret gets `notFound`
+  ([test](../../../packages/worker/src/app/account-secrets-approval-write.node.test.ts),
+  "a member who can see an org credential cannot reveal its value")
+- All responses set `Cache-Control: private, no-store` (`loadScopedCollection`)
 - There is **no** separate `/@<slug>/-/secrets/reveal` endpoint and **no**
-  password reauthentication step — revealing a secret is inside the owner's own
-  trust boundary (same-origin, session-authenticated)
+  password reauthentication step — revealing a secret is inside the Owner's or
+  Admin's own trust boundary (same-origin, session-authenticated)
 
 This is an intentional design decision, not an oversight. The exfiltration
-concern (XSS or a stolen session reading the owner's secrets) is mitigated by:
+concern (XSS or a stolen session reading the org's secrets) is mitigated by:
 
 - the strict first-party `Content-Security-Policy` (`script-src 'self'`, no
   `'unsafe-inline'`) plus `HttpOnly` + `SameSite=Lax` session cookies (see
   `docs/contributing/security.md`), which make script-injection theft hard
-- decryption at rest and per-user scoping on every read
+- encryption at rest and the org-scoped `secret:read` check on every reveal
 
-Residual risk: a stolen session cookie can read the owning user's own secrets
-until it expires (sessions are stateless — see the "Accepted residual risks"
-section of `docs/contributing/security.md`). If a future change needs a stronger
-control, the recommended approach is a password-reauthenticated reveal endpoint
-combined with server-side session invalidation. Do not silently reintroduce
-plaintext reveal without also considering that hardening.
+Residual risk: a stolen Owner or Admin session cookie can reveal that org's
+secrets until it expires or the password changes (sessions are stateless — see
+the "Accepted residual risks" section of `docs/contributing/security.md`). If a
+future change needs a stronger control, the recommended approach is a
+password-reauthenticated reveal endpoint combined with server-side session
+invalidation. Do not silently reintroduce plaintext reveal without also
+considering that hardening.
 
 ## Social login (GitHub / Google / X / Discord)
 
