@@ -1,7 +1,30 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { createHash } = require('node:crypto')
-const { browserLogin } = require('../browser-login.cjs')
+const {
+	browserLogin,
+	readDesktopSessionCookie,
+} = require('../browser-login.cjs')
+
+test('only the active website session can be imported', () => {
+	const sideCookies = [
+		'kody_accounts',
+		'kody_add_account',
+		'__Host-kody_accounts',
+		'__Host-kody_add_account',
+	].map((name) => `${name}=side; Path=/; HttpOnly; Secure`)
+	const origin = 'https://example.test'
+	assert.throws(
+		() => readDesktopSessionCookie(sideCookies, origin),
+		/Invalid sign-in session/,
+	)
+	const cookie = readDesktopSessionCookie(
+		[...sideCookies, 'kody_session=active; Path=/; HttpOnly; Secure'],
+		origin,
+	)
+	assert.equal(cookie.name, 'kody_session')
+	assert.equal(cookie.value, 'active')
+})
 function setup(exchange) {
 	let opened
 	const ready = new Promise((resolve) => {
