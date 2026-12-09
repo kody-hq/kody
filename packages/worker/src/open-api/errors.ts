@@ -128,6 +128,7 @@ const platformApiErrorCodes = [
 	'feature_unavailable',
 	'feature_disabled',
 	'not_found',
+	'conflict',
 	'method_not_allowed',
 	'account_deleting',
 	'account_writes_active',
@@ -229,7 +230,8 @@ export function notFound(message: string) {
 
 /**
  * Map a thrown value to the public error envelope. Caller errors become
- * 400 (or 404 when they say something was not found); unknown errors are
+ * 400 (or 404 when they say something was not found, or 409 `conflict` with
+ * `Retry-After` when they carry `retryAfterSeconds`); unknown errors are
  * 500 with a generic message so internals never leak. Exhausted Artifacts
  * git unavailability is 503 `internal_error` with a report id and upstream
  * status class in the message/details (closed OpenAPI code enum — no new
@@ -574,6 +576,23 @@ export function toApiError(
 			status: 409,
 			code: 'invalid_request',
 			message: error.message,
+		})
+	}
+	const callerConflict = getErrorCauseChain(error).find(
+		(entry): entry is McpCallerError =>
+			entry instanceof McpCallerError && entry.retryAfterSeconds !== undefined,
+	)
+	if (callerConflict?.retryAfterSeconds !== undefined) {
+		return new ApiError({
+			status: 409,
+			code: 'conflict',
+			message: callerConflict.message,
+			details: {
+				retryable: true,
+				retry_after_seconds: callerConflict.retryAfterSeconds,
+			},
+			headers: { 'Retry-After': String(callerConflict.retryAfterSeconds) },
+			cause: error,
 		})
 	}
 	if (isMcpCallerError(error) || isJobIntervalFloorError(error)) {

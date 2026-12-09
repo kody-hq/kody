@@ -1,7 +1,7 @@
 import { McpCallerError } from '#mcp/caller-error.ts'
 export class CommunityActionError extends McpCallerError {
-	constructor(message: string) {
-		super(message)
+	constructor(message: string, options?: { retryAfterSeconds?: number }) {
+		super(message, options)
 		this.name = 'CommunityActionError'
 	}
 }
@@ -51,6 +51,8 @@ export class CommunityListingPublishedDispatchCancelledError extends Error {
 	}
 }
 
+const communityForkInProgressRetryAfterSeconds = 15
+
 /**
  * Another request is still creating a fork of this listing for the same
  * account. Nothing new was started; the in-flight fork shows up when it
@@ -61,6 +63,7 @@ export class CommunityForkInProgressError extends CommunityActionError {
 	constructor(startedAt: string | null) {
 		super(
 			'A fork of this listing into this account is already in progress, so a second fork was not started. It shows up in your packages when it finishes (usually within a minute). Check again shortly instead of forking again.',
+			{ retryAfterSeconds: communityForkInProgressRetryAfterSeconds },
 		)
 		this.name = 'CommunityForkInProgressError'
 		this.startedAt = startedAt

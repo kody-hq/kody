@@ -5,7 +5,10 @@ import {
 } from '@kody-internal/shared/d1-retry.ts'
 import { expect, test } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
-import { CommunityActionError } from '#worker/community/errors.ts'
+import {
+	CommunityActionError,
+	CommunityForkInProgressError,
+} from '#worker/community/errors.ts'
 import { buildRepoSessionInactiveMessage } from '#worker/repo/repo-session-caller-error.ts'
 import { TriggerEnablementError } from '#worker/enablements/trigger-enablement-error.ts'
 import { ExecuteRateLimitedError } from '#mcp/execute-admission.ts'
@@ -378,6 +381,22 @@ test('toApiError maps community action refusals to caller errors', () => {
 	expect(
 		toApiError(new CommunityActionError('Rate this package before forking.')),
 	).toMatchObject({ status: 400, code: 'invalid_request' })
+})
+
+test('toApiError maps an in-progress community fork to a retryable 409 conflict', () => {
+	const error = new CommunityForkInProgressError(null)
+	const apiError = toApiError(error)
+	expect(apiError).toMatchObject({
+		status: 409,
+		code: 'conflict',
+		message: error.message,
+		details: { retryable: true, retry_after_seconds: 15 },
+		headers: { 'Retry-After': '15' },
+	})
+	expect(toApiError(new Error('fork failed', { cause: error }))).toMatchObject({
+		status: 409,
+		code: 'conflict',
+	})
 })
 
 test('toApiError maps a published repo session refusal from Durable Object RPC to a 400 with its guidance', () => {

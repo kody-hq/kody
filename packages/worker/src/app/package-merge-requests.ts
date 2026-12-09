@@ -10,11 +10,16 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 import { waitUntil } from 'cloudflare:workers'
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { writeD1OnViewIfChanged } from '#worker/d1-replica-reads.ts'
 import { buildMcpUserContextFromGrantProps } from '#worker/mcp-auth-user-context.ts'
-import { authorize, packageResource } from '#worker/authorization/authorize.ts'
+import {
+	AuthorizationError,
+	authorize,
+	packageResource,
+} from '#worker/authorization/authorize.ts'
 import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import {
@@ -69,7 +74,7 @@ import {
 	loadOrgUsernameFallback,
 } from '#worker/orgs/owner-emails.ts'
 
-class PackageMergeRequestError extends Error {
+class PackageMergeRequestError extends McpCallerError {
 	readonly code:
 		| 'not_found'
 		| 'permission_denied'
@@ -91,6 +96,17 @@ class PackageMergeRequestError extends Error {
 		super(message)
 		this.code = code
 	}
+}
+
+/**
+ * A read that should render as a missing page. A package the viewer cannot
+ * read says "Package not found." too, so the page does not reveal it exists.
+ */
+export function isPackageMergeRequestNotFound(error: unknown) {
+	return (
+		error instanceof PackageMergeRequestError &&
+		(error.code === 'not_found' || error.code === 'permission_denied')
+	)
 }
 
 export async function runProtectedMainMigrationForPackage(input: {
@@ -443,7 +459,8 @@ async function loadPackageAccess(input: {
 			input.permission,
 			packageResource(savedPackage),
 		)
-	} catch {
+	} catch (error) {
+		if (!(error instanceof AuthorizationError)) throw error
 		throw new PackageMergeRequestError(
 			'Package not found.',
 			'permission_denied',
@@ -1057,7 +1074,10 @@ export async function updatePackageMergeRequest(input: {
 		packageId: input.packageId,
 		ownerUserId: input.ownerUserId,
 	})
-	if (!request || request.status !== 'open') {
+	if (!request) {
+		throw new PackageMergeRequestError('Merge request not found.', 'not_found')
+	}
+	if (request.status !== 'open') {
 		throw new PackageMergeRequestError('Merge request is not open.', 'not_open')
 	}
 	if (
