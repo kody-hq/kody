@@ -11,7 +11,10 @@ publish or fork a catalog listing.
 ## What needs a CLA
 
 A pull request needs a signed Contributor License Agreement when any commit on
-it is authored by someone other than Kent C. Dodds or an allowlisted bot.
+it is authored by someone other than Kent C. Dodds or an allowlisted bot, unless
+a bot opened the pull request and its head branch is in `kody-hq/kody`. That
+pull request stays exempt even if a person later pushes commits to it.
+Person-opened pull requests and all fork pull requests still run the CLA check.
 
 The contributor keeps copyright. The CLA is an inbound license so the repository
 can stay a single-licensor tree under the [Kody License](../../LICENSE).
@@ -42,11 +45,11 @@ still checks out only the base branch tip and never runs pull request head code.
 See [0018 — Inbound CLA](./decisions/0018-inbound-cla.md).
 
 Signing once covers past, present, and future contributions from that GitHub
-identity. Unsigned prior contributors sign the same way before their next merge.
-The workflow reads existing signers from the `cla-signatures` branch, not from
-the pull request branch, so adding your own username on the branch does not pass
-the check. Only the GitHub identity that posted the exact signing comment is
-treated as signed.
+identity. Unsigned prior contributors sign the same way before their next merge
+that requires a CLA. The workflow reads existing signers from the
+`cla-signatures` branch, not from the pull request branch, so adding your own
+username on the branch does not pass the check. Only the GitHub identity that
+posted the exact signing comment is treated as signed.
 
 After a pull request merges, the recorder scans it and the most recent 50 merged
 pull requests, so a replaced or missed run is healed by a later run. A
@@ -72,7 +75,7 @@ Licensor records those usernames after accepting the agreement.
 ## Who does not sign
 
 These identities are allowlisted in `cla-signers.json` on the `cla-signatures`
-branch and do not sign:
+branch and do not sign, even on pull requests that require a CLA:
 
 - `kentcdodds` (Licensor)
 - `kody-bot` and other logins listed in that file
