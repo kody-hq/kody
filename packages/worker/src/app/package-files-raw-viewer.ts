@@ -3,6 +3,8 @@ import type {
 	McpCallerContext,
 	McpUserContext,
 } from '@kody-internal/shared/chat.ts'
+import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import type { PackageSourceViewerToken } from '#app/package-viewer-access.ts'
 import { apiTokenScopeIncludes } from '#worker/api-tokens/scopes.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { authenticateApiRequest } from '#worker/open-api/authenticate.ts'
@@ -20,6 +22,7 @@ export type PackageFileRawViewer =
 			kind: 'token'
 			user: McpUserContext | null
 			orgId: string | null
+			viewerToken?: PackageSourceViewerToken
 			callerContext?: McpCallerContext
 	  }
 	| { kind: 'invalid'; error: ApiError }
@@ -51,12 +54,25 @@ export async function resolvePackageFileRawViewer(input: {
 			return { kind: 'token', user: null, orgId: null }
 		}
 		const { token } = context.principal
+		const orgId = token.org_binding === 'user' ? null : token.org_id
 		return {
 			kind: 'token',
 			user: apiTokenScopeIncludes(token.scopes, 'package:read')
 				? context.callerContext.user
 				: null,
-			orgId: token.org_binding === 'user' ? null : token.org_id,
+			orgId,
+			viewerToken: {
+				fixedOrgId: orgId,
+				credential: {
+					kind: 'api-token',
+					id: token.id,
+					orgId: ownerIdFromStored(token.org_id),
+					scopes: token.scopes,
+					profileId: token.profile_id,
+					profileOrgId: ownerIdFromStored(token.org_id),
+					profileChain: context.callerContext.request?.credential.profileChain,
+				},
+			},
 			callerContext: context.callerContext,
 		}
 	} catch (error) {

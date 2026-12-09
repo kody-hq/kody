@@ -259,6 +259,43 @@ test('package tabs keep access flags without loading full owner details', async 
 	)
 })
 
+test('an org-bound or profile-bound source credential cannot inherit the owner session view', async () => {
+	resolvesTo('package', pkg({ isPrivate: true }))
+	mockModule.loadAccountPackageDetail.mockResolvedValue(ownerPackageDetail)
+	const input = {
+		env,
+		request: new Request('https://example.com/@owner/notes'),
+		username: 'owner',
+		kodyId: 'notes',
+		viewer: ownerUser.mcpUser,
+	} as Parameters<typeof loadPackagePage>[0]
+	const token = {
+		kind: 'api-token' as const,
+		id: 'token-1',
+		orgId: ownerIdFromStored('owner-1'),
+		scopes: ['package:read' as const],
+	}
+	await expect(loadPackagePage(input)).resolves.toMatchObject({ kind: 'page' })
+	await expect(
+		loadPackagePage({
+			...input,
+			viewerToken: {
+				fixedOrgId: 'guest-1',
+				credential: { ...token, orgId: ownerIdFromStored('guest-1') },
+			},
+		}),
+	).resolves.toMatchObject({ kind: 'no_access' })
+	await expect(
+		loadPackagePage({
+			...input,
+			viewerToken: {
+				fixedOrgId: 'owner-1',
+				credential: { ...token, id: 'token-2', profileId: 'ungranted-profile' },
+			},
+		}),
+	).resolves.toMatchObject({ kind: 'no_access' })
+})
+
 test('owner profile lookup rejection remains observable after early handling', async () => {
 	mockModule.readAuthenticatedAppUser.mockResolvedValue(ownerUser)
 	mockModule.loadAccountPackageDetail.mockResolvedValue(ownerPackageDetail)

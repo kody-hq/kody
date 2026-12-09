@@ -523,6 +523,38 @@ test('community raw 404s a hex that only has the listing pin snapshot', async ()
 	expect(pinRaw.kind === 'ok' && [...pinRaw.bytes]).toEqual([...pngBytes])
 })
 
+test('community files and raw return not found for an unknown branch', async () => {
+	publishListing({})
+	expect(await loadTree('README.md', 'missing-branch')).toBeNull()
+	expect(await loadRaw('README.md', 'missing-branch')).toEqual({
+		kind: 'not-found',
+	})
+})
+
+test.each(['missing-branch', 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef'])(
+	'plain repo files return not found at the root for missing ref %s',
+	async (ref) => {
+		publishPlainRepo()
+		const readSnapshot =
+			mockModule.readArtifactSourceSnapshot.getMockImplementation()!
+		mockModule.readArtifactSourceSnapshot.mockImplementation((input) =>
+			input.commit === ref ? Promise.resolve(null) : readSnapshot(input),
+		)
+		await expect(
+			loadAccessiblePackageFilesData({
+				env,
+				request: new Request(
+					`https://example.com/@kentcdodds/notes/tree/${ref}`,
+				),
+				username: 'kentcdodds',
+				kodyId: 'notes',
+				selectedPath: '',
+				ref,
+			}),
+		).resolves.toBeNull()
+	},
+)
+
 test('plain repo tree loads live HEAD via entity_sources.repo_id for guests', async () => {
 	publishPlainRepo()
 	const data = await loadAccessiblePackageFilesData({
@@ -845,34 +877,56 @@ test('raw forwards a bearer-authenticated viewer to the package page gate', asyn
 	)
 })
 
-test('an org-bound token reads another org like a signed-out visitor', async () => {
+test('raw forwards an org-bound credential to the package page gate', async () => {
 	publishPrivateSkillsPackage()
 	const tokenViewer = viewer('owner-1').mcpUser
+	const viewerToken = {
+		fixedOrgId: 'owner-1',
+		credential: {
+			kind: 'api-token' as const,
+			id: 'token-1',
+			orgId: ownerIdFromStored('owner-1'),
+			scopes: ['package:read' as const],
+			profileId: 'profile-1',
+		},
+	}
 	const ownOrg = await loadSkillGetRaw({
 		viewer: tokenViewer,
-		viewerOrgId: ownerIdFromStored('owner-1'),
+		viewerToken,
 	})
 	expect(ownOrg).toMatchObject({ kind: 'ok', isPrivate: true })
 	expect(mockModule.loadPackagePage).toHaveBeenCalledTimes(1)
-
-	mockModule.loadPackagePage.mockClear()
-	mockModule.loadPackagePage
-		.mockResolvedValueOnce(
-			plainRepoPage({
-				kodyId: 'skills',
-				hasPackage: true,
-				viewerIsOwner: true,
-				ownerPackage: plainRepoOwnerPackage({ isPrivate: true }),
-			}),
-		)
-		.mockResolvedValueOnce({ kind: 'not_found' })
-	expect(
-		await loadSkillGetRaw({ viewer: tokenViewer, viewerOrgId: 'team-a' }),
-	).toEqual({ kind: 'not-found' })
 	expect(mockModule.loadPackagePage).toHaveBeenLastCalledWith(
-		expect.objectContaining({ viewer: null }),
+		expect.objectContaining({ viewer: tokenViewer, viewerToken }),
 	)
 })
+
+test.each(['missing-branch', 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef'])(
+	'account package files do not use the current snapshot for missing ref %s',
+	async (ref) => {
+		publishPrivateSkillsPackage()
+		mockModule.readPublishedSourceSnapshot.mockResolvedValue(null)
+		mockModule.loadPackageSourceBySourceId.mockResolvedValue({
+			files: { 'src/skill-get.ts': skillGetSource },
+		} as never)
+		await expect(
+			loadAccessiblePackageFilesData({
+				env,
+				request: new Request(
+					`https://example.com/@kentcdodds/skills/tree/${ref}`,
+				),
+				username: 'kentcdodds',
+				kodyId: 'skills',
+				selectedPath: 'src/skill-get.ts',
+				ref,
+			}),
+		).resolves.toBeNull()
+		await expect(loadSkillGetRaw({ ref })).resolves.toEqual({
+			kind: 'not-found',
+		})
+		expect(mockModule.loadPackageSourceBySourceId).not.toHaveBeenCalled()
+	},
+)
 
 test('workspace files use the lightweight package view without repository actions', async () => {
 	publishPlainRepo()

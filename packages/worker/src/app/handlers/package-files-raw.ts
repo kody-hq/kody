@@ -137,7 +137,10 @@ export function createCommunityPackageRawHandler(env: Env) {
 			selectedPath,
 			ref: params.ref,
 			...(viewer.kind === 'token'
-				? { viewer: viewer.user, viewerOrgId: viewer.orgId }
+				? {
+						viewer: viewer.user,
+						viewerToken: viewer.viewerToken,
+					}
 				: {}),
 		})
 		if (result.kind === 'ok')

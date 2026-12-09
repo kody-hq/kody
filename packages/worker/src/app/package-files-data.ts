@@ -11,6 +11,7 @@ import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { getOwnerUsernameFromListingName } from '#worker/community/public-urls.ts'
 import { getCommunityListingById } from '#worker/community/repo.ts'
 import { getUserSocialRowByUsername } from '#worker/community/profile-repo.ts'
+import type { PackageSourceViewerToken } from '#app/package-viewer-access.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import { loadPackageSourceBySourceId } from '#worker/package-registry/source.ts'
 import { readPublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
@@ -273,7 +274,7 @@ async function resolvePublicTreeCommit(input: {
 	publishedCommit: string | null
 	pinnedCommit: string
 	ref: string
-}): Promise<{ commit: string | null; defaultBranch: string }> {
+}): Promise<{ commit: string | null; defaultBranch: string } | null> {
 	const ref = input.ref.trim()
 	let headCommit: string | null = null
 	let defaultBranch = fallbackDefaultBranchName
@@ -312,10 +313,11 @@ async function resolvePublicTreeCommit(input: {
 	if (/^[0-9a-f]{7,40}$/i.test(ref)) {
 		return { commit: ref, defaultBranch }
 	}
-	return {
-		commit: headCommit ?? input.publishedCommit ?? input.pinnedCommit,
-		defaultBranch,
-	}
+	return null
+}
+
+function isDefaultTreeRef(ref: string, defaultBranch: string) {
+	return isPublicTreeDefaultRefAlias(ref) || ref === defaultBranch
 }
 
 export function loadPublicTreeFiles(input: {
@@ -344,6 +346,7 @@ async function loadPublicTreeFilesUncached(input: {
 }): Promise<{
 	files: Record<string, string>
 	fromPinnedSnapshot: boolean
+	found: boolean
 }> {
 	const commit = input.commit
 	if (commit && input.env.BUNDLE_ARTIFACTS_KV) {
@@ -354,7 +357,7 @@ async function loadPublicTreeFilesUncached(input: {
 				publishedCommit: commit,
 			})
 			if (snapshot?.files) {
-				return { files: snapshot.files, fromPinnedSnapshot: false }
+				return { files: snapshot.files, fromPinnedSnapshot: false, found: true }
 			}
 		} catch (error) {
 			reportHandledError(
@@ -373,7 +376,11 @@ async function loadPublicTreeFilesUncached(input: {
 				commit,
 			})
 			if (treeSnapshot?.files) {
-				return { files: treeSnapshot.files, fromPinnedSnapshot: false }
+				return {
+					files: treeSnapshot.files,
+					fromPinnedSnapshot: false,
+					found: true,
+				}
 			}
 		} catch (error) {
 			reportHandledError('load-public-tree-files-artifact-snapshot-read', error)
@@ -392,14 +399,22 @@ async function loadPublicTreeFilesUncached(input: {
 				publishedCommit: input.pinnedCommit,
 			})
 			if (pinnedSnapshot?.files) {
-				return { files: pinnedSnapshot.files, fromPinnedSnapshot: true }
+				return {
+					files: pinnedSnapshot.files,
+					fromPinnedSnapshot: true,
+					found: true,
+				}
 			}
 		} catch (error) {
 			reportHandledError('load-public-tree-files-pinned-snapshot-read', error)
 			// Same empty-tree result as a missing pinned snapshot.
 		}
 	}
-	return { files: {}, fromPinnedSnapshot: Boolean(input.listingId) }
+	return {
+		files: {},
+		fromPinnedSnapshot: Boolean(input.listingId),
+		found: false,
+	}
 }
 
 function pinnedSnapshotMissesRequestedHex(input: {
@@ -439,6 +454,7 @@ async function loadCommunityListingPublicTree(input: {
 		pinnedCommit: input.listing.pinnedCommit,
 		ref: input.treeRef,
 	})
+	if (!resolved) return null
 	const loaded = await loadPublicTreeFiles({
 		env: input.env,
 		request: input.request,
@@ -492,6 +508,7 @@ async function loadAccountPackageFilesData(input: {
 		pinnedCommit: source?.published_commit ?? '',
 		ref: treeRef,
 	})
+	if (!resolved) return null
 	const loaded = await loadPublicTreeFiles({
 		env: input.env,
 		request: input.request,
@@ -501,7 +518,11 @@ async function loadAccountPackageFilesData(input: {
 		pinnedCommit: source?.published_commit ?? '',
 	})
 	let files = loaded.files
-	if (Object.keys(files).length === 0) {
+	if (
+		Object.keys(files).length === 0 &&
+		(isDefaultTreeRef(treeRef, resolved.defaultBranch) ||
+			resolved.commit === source?.published_commit)
+	) {
 		try {
 			const packageSource = await loadPackageSourceBySourceId({
 				env: input.env,
@@ -518,6 +539,13 @@ async function loadAccountPackageFilesData(input: {
 			files = {}
 		}
 	}
+
+	if (
+		!loaded.found &&
+		!isDefaultTreeRef(treeRef, resolved.defaultBranch) &&
+		resolved.commit !== source?.published_commit
+	)
+		return null
 
 	const view = buildPackageFilesView({
 		files,
@@ -611,6 +639,7 @@ export async function loadPlainRepoFilesData(input: {
 		pinnedCommit: liveCommit,
 		ref: treeRef,
 	})
+	if (!resolved) return null
 	const loaded = await loadPublicTreeFiles({
 		env: input.env,
 		request: input.request,
@@ -622,19 +651,25 @@ export async function loadPlainRepoFilesData(input: {
 	// Plain repos are live-at-HEAD and usually have no publish KV snapshot.
 	// When the public tree path is empty, shallow-fetch the Artifacts commit.
 	let files = loaded.files
-	if (Object.keys(files).length === 0 && resolved.commit) {
+	let foundTree = loaded.found
+	if (!foundTree && resolved.commit) {
 		try {
 			const tree = await readArtifactTreeAtCommit({
 				env: input.env,
 				repoId: source.repo_id,
 				commit: resolved.commit,
 			})
-			if (tree) files = tree
+			if (tree) {
+				files = tree
+				foundTree = true
+			}
 		} catch (error) {
 			reportHandledError('load-plain-repo-files-artifact-tree-read', error)
 			files = {}
 		}
 	}
+	if (!foundTree && !isDefaultTreeRef(treeRef, resolved.defaultBranch))
+		return null
 	const view = buildPackageFilesView({
 		files,
 		selectedPath: input.selectedPath,
@@ -1041,7 +1076,7 @@ async function loadOwnerPackageReadmeFromArtifactsHead(input: {
 			pinnedCommit: liveCommit,
 			ref: '',
 		})
-		if (!resolved.commit) return { content: null, commit: null }
+		if (!resolved?.commit) return { content: null, commit: null }
 		const loaded = await loadPublicTreeFiles({
 			env: input.env,
 			request: input.request,
@@ -1192,6 +1227,7 @@ async function loadAccountPackageFileRaw(input: {
 		pinnedCommit: source?.published_commit ?? '',
 		ref: treeRef,
 	})
+	if (!resolved) return { kind: 'not-found' }
 	const loaded = await loadPublicTreeFiles({
 		env: input.env,
 		request: input.request,
@@ -1201,7 +1237,11 @@ async function loadAccountPackageFileRaw(input: {
 		pinnedCommit: source?.published_commit ?? '',
 	})
 	let files = loaded.files
-	if (Object.keys(files).length === 0) {
+	if (
+		Object.keys(files).length === 0 &&
+		(isDefaultTreeRef(treeRef, resolved.defaultBranch) ||
+			resolved.commit === source?.published_commit)
+	) {
 		try {
 			const packageSource = await loadPackageSourceBySourceId({
 				env: input.env,
@@ -1270,6 +1310,7 @@ async function loadPlainRepoFileRaw(input: {
 		pinnedCommit: liveCommit,
 		ref: treeRef,
 	})
+	if (!resolved) return { kind: 'not-found' }
 	const loaded = await loadPublicTreeFiles({
 		env: input.env,
 		request: input.request,
@@ -1312,26 +1353,16 @@ export async function loadAccessiblePackageFileRaw(input: {
 	ref?: string
 	/** See `loadPackagePage`; omit to use the session cookie. */
 	viewer?: McpUserContext | null
-	/** Org an org-bound token is fixed to; other orgs read as anonymous. */
-	viewerOrgId?: string | null
+	viewerToken?: PackageSourceViewerToken
 }): Promise<PackageFileRawResult> {
-	const loadPage = (viewer: McpUserContext | null | undefined) =>
-		loadPackagePage({
-			env: input.env,
-			request: input.request,
-			username: input.username,
-			kodyId: input.kodyId,
-			viewer,
-		})
-	let page = await loadPage(input.viewer)
-	if (
-		input.viewer &&
-		input.viewerOrgId &&
-		page.kind === 'page' &&
-		page.ownerUserId !== input.viewerOrgId
-	) {
-		page = await loadPage(null)
-	}
+	const page = await loadPackagePage({
+		env: input.env,
+		request: input.request,
+		username: input.username,
+		kodyId: input.kodyId,
+		viewer: input.viewer,
+		viewerToken: input.viewerToken,
+	})
 	// Same gate as `loadAccessiblePackageFilesData`. Every denial, including
 	// "sign in to see this unlisted package", is a 404 so raw URLs never
 	// confirm a package exists.
