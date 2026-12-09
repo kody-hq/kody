@@ -546,6 +546,7 @@ export function createAuthProviderCallbackHandler(env: Env) {
 						)
 					: null
 			if (restorable && (supersededAccount || restorable.emailVerified)) {
+				if (adding) return fail('account-deleted', 'account_deleted')
 				return redirect(routes.restoreAccount.href(), [
 					...(await startAccountRecovery({
 						env,

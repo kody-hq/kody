@@ -5,6 +5,7 @@ import { findSoftDeletedAccountsHoldingEmail } from '#worker/identity/deleted-ac
 import { createDeletedAccountReleaseVerification } from '#app/email-claim-release.ts'
 import { authOperationResult } from './auth-operation-result.ts'
 import { isUsablePasswordHash } from '#worker/identity/usable-password.ts'
+import { deletedAccountAddMessage } from '#universal/account-switching.ts'
 import {
 	findRestorableDeletedAccountByEmail,
 	startAccountRecovery,
@@ -850,6 +851,12 @@ async function runWebsiteAuthentication({
 			normalizedEmail,
 		)
 		if (restorable && restorable.id === userRecord.id) {
+			if (adding) {
+				return authOperationResult(
+					{ ok: false, error: deletedAccountAddMessage },
+					403,
+				)
+			}
 			const headers = new Headers()
 			for (const cookie of await startAccountRecovery({
 				env,
@@ -857,7 +864,6 @@ async function runWebsiteAuthentication({
 				account: restorable,
 				proof: 'password',
 				rememberMe,
-				...(adding ? { addAccount: true as const } : {}),
 			})) {
 				headers.append('Set-Cookie', cookie)
 			}

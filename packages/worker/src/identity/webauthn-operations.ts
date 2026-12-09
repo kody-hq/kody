@@ -1,5 +1,6 @@
 import { personalOrgIdFromUserRow } from '#worker/orgs/personal-org-id.ts'
 import { authOperationResult } from './auth-operation-result.ts'
+import { deletedAccountAddMessage } from '#universal/account-switching.ts'
 import {
 	findRestorableDeletedAccountById,
 	startAccountRecovery,
@@ -267,7 +268,7 @@ export function webauthnAuthenticationVerify(input: {
 		input.request,
 		input.env,
 		input.body.addAccount === true,
-		() => finishWebauthnAuthentication(input),
+		(adding) => finishWebauthnAuthentication({ ...input, adding }),
 	)
 }
 
@@ -276,11 +277,13 @@ async function finishWebauthnAuthentication({
 	request,
 	url,
 	body,
+	adding,
 }: {
 	env: Env
 	request: Request
 	url: URL
 	body: { response?: AuthenticationResponseJSON; rememberMe?: unknown }
+	adding: boolean
 }) {
 	const db = createDb(env.APP_DB)
 	setWebAuthnChallengeSecret(env.COOKIE_SECRET)
@@ -377,6 +380,12 @@ async function finishWebauthnAuthentication({
 			userRecord.id,
 		)
 		if (restorable) {
+			if (adding) {
+				return authOperationResult(
+					{ ok: false, error: deletedAccountAddMessage },
+					{ status: 403, headers: { 'Set-Cookie': clearChallengeCookie } },
+				)
+			}
 			const recoveryHeaders = new Headers({ 'Cache-Control': 'no-store' })
 			recoveryHeaders.append('Set-Cookie', clearChallengeCookie)
 			for (const cookie of await startAccountRecovery({
