@@ -419,6 +419,45 @@ test('an unchanged integration save keeps its confidential app over a matching s
 	})
 })
 
+test('an authorization edit keeps the sole connection on its confidential app when a secretless app matches', async () => {
+	const { env, save } = createEnv()
+	const userId = ownerIdFromStored('user-confidential-settings-edit')
+	const config = { ...baseGoogleConfig, flow: 'confidential' as const }
+	await upsertIntegration({
+		env,
+		userId,
+		config,
+		clientSecret: 'current-app-secret',
+		audit: null,
+	})
+	const edited = {
+		...config,
+		authorization: {
+			...config.authorization,
+			extraAuthorizeParams: { access_type: 'offline', prompt: 'consent' },
+		},
+	}
+	const draft = await upsertOauthAppWithoutConnection({
+		env,
+		userId,
+		config: { ...edited, name: 'google-draft' },
+	})
+	expect(draft).toMatchObject({ slug: 'google-draft', hasClientSecret: false })
+
+	await save(userId, edited)
+
+	expect(
+		await getJoinedIntegration({ env, userId, name: config.name }),
+	).toMatchObject({
+		app: {
+			slug: config.name,
+			hasClientSecret: true,
+			extraAuthorizeParams: edited.authorization.extraAuthorizeParams,
+		},
+	})
+	expect(await getOauthApp({ env, userId, slug: draft.slug })).toEqual(draft)
+})
+
 test('a shared confidential connection cannot move to a preferred secretless draft', async () => {
 	const { env, save } = createEnv()
 	const userId = ownerIdFromStored('user-confidential-shared')

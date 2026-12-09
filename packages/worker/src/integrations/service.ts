@@ -1494,9 +1494,7 @@ async function resolveOrCreateOauthApp(input: {
 	const separateAppSecretMessage =
 		'Re-enter the client secret to create a separate OAuth app. Nothing was changed.'
 
-	if (matchedApp) {
-		if (needsSecretForRematch(matchedApp))
-			throw new Error(separateAppSecretMessage)
+	if (matchedApp && !needsSecretForRematch(matchedApp)) {
 		// Additive reuse: attach/return only. Do not rewrite slug-derived
 		// identity (provider), label, created_at, or updated_at on the app.
 		if (clientSecret)
