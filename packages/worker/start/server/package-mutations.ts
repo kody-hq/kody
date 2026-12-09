@@ -114,11 +114,22 @@ export const setPackageVisibility = createServerFn({ method: 'POST' })
 			import('../../src/app/account-package-visibility.ts'),
 			import('@tanstack/react-start/server'),
 		])
-		return withWebsiteMutation({}, async (context) => {
-			const result = await setAccountPackageVisibility({ ...context, ...data })
-			setResponseStatus(result.status)
-			return result.data
-		})
+		return withWebsiteMutation(
+			{
+				guestCapability: {
+					name: 'packageUpdate',
+					args: { changes: { visibility: data.visibility } },
+				},
+			},
+			async (context) => {
+				const result = await setAccountPackageVisibility({
+					...context,
+					...data,
+				})
+				setResponseStatus(result.status)
+				return result.data
+			},
+		)
 	})
 
 export const setPackageCodemodsOptOut = createServerFn({ method: 'POST' })
@@ -193,14 +204,22 @@ export const setPackageInternetVisible = createServerFn({ method: 'POST' })
 			import('../../src/app/account-package-capability-approval.ts'),
 			import('@tanstack/react-start/server'),
 		])
-		return withWebsiteMutation({}, async (context) => {
-			const result = await setAccountPackageInternetVisible({
-				...context,
-				...data,
-			})
-			setResponseStatus(result.status)
-			return result.data
-		})
+		return withWebsiteMutation(
+			{
+				guestCapability: {
+					name: 'packageUpdate',
+					args: { changes: { internet_visible: data.internetVisible } },
+				},
+			},
+			async (context) => {
+				const result = await setAccountPackageInternetVisible({
+					...context,
+					...data,
+				})
+				setResponseStatus(result.status)
+				return result.data
+			},
+		)
 	})
 
 export const approvePackageCapabilities = createServerFn({ method: 'POST' })
@@ -250,14 +269,17 @@ export const approvePackageCapabilitiesAndGoPublic = createServerFn({
 			import('../../src/app/account-package-capability-approval.ts'),
 			import('@tanstack/react-start/server'),
 		])
-		return withWebsiteMutation({}, async (context) => {
-			const result = await approveAccountPackageCapabilitiesAndGoPublic({
-				...context,
-				...data,
-			})
-			setResponseStatus(result.status)
-			return result.data
-		})
+		return withWebsiteMutation(
+			{ guestCapability: { name: 'communityPublish' } },
+			async (context) => {
+				const result = await approveAccountPackageCapabilitiesAndGoPublic({
+					...context,
+					...data,
+				})
+				setResponseStatus(result.status)
+				return result.data
+			},
+		)
 	})
 
 export const approvePackageCredentialNeeds = createServerFn({ method: 'POST' })
@@ -304,14 +326,17 @@ export const approvePackageWentPublic = createServerFn({ method: 'POST' })
 			import('../../src/app/account-package-capability-approval.ts'),
 			import('@tanstack/react-start/server'),
 		])
-		return withWebsiteMutation({}, async (context) => {
-			const result = await approveAccountPackageWentPublic({
-				...context,
-				...data,
-			})
-			setResponseStatus(result.status)
-			return result.data
-		})
+		return withWebsiteMutation(
+			{ guestCapability: { name: 'communityPublish' } },
+			async (context) => {
+				const result = await approveAccountPackageWentPublic({
+					...context,
+					...data,
+				})
+				setResponseStatus(result.status)
+				return result.data
+			},
+		)
 	})
 
 export const mergePackageMergeRequest = createServerFn({ method: 'POST' })

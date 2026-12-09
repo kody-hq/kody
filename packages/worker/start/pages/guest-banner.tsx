@@ -1,12 +1,12 @@
 /** @jsxImportSource @emotion/react */
 import { Button } from '../components/button.tsx'
 import { useNow } from '../lib/use-now.ts'
+import { sessionGuestClaimPath } from '#universal/guest-claim-link.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import { noticeCardCss } from './account-management-components.tsx'
 
 export type GuestBannerInfo = {
 	phase: 'active' | 'hold'
-	claimUrl: string
 	fullAccessUntil: string
 	deleteAt: string
 }
@@ -30,14 +30,6 @@ export function formatGuestDate(iso: string) {
 		hour: 'numeric',
 		minute: '2-digit',
 	}).format(new Date(iso))
-}
-
-function claimPath(claimUrl: string) {
-	try {
-		return new URL(claimUrl).pathname
-	} catch {
-		return claimUrl
-	}
 }
 
 /** Countdown and Claim button shown across the dashboard for guests. */
@@ -91,7 +83,12 @@ export function GuestBanner(props: { guest: GuestBannerInfo }) {
 					{body}
 				</p>
 			</div>
-			<Button href={claimPath(guest.claimUrl)} variant="primary" size="lg">
+			<Button
+				href={sessionGuestClaimPath}
+				variant="primary"
+				size="lg"
+				reloadDocument
+			>
 				Claim account
 			</Button>
 		</section>

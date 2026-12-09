@@ -1,6 +1,22 @@
 import { expect, test } from 'vitest'
 import { parseSessionInfo } from './session.ts'
 
+test('parseSessionInfo keeps guest state without carrying a claim URL', () => {
+	const guest = {
+		phase: 'hold',
+		fullAccessUntil: '2026-12-09T06:00:00Z',
+		deleteAt: '2026-12-16T06:00:00Z',
+	}
+	for (const input of [guest, { ...guest, claimUrl: '/claim/legacy' }]) {
+		expect(
+			parseSessionInfo({
+				ok: true,
+				session: { email: 'guest@example.com', guest: input },
+			})?.guest,
+		).toEqual(guest)
+	}
+})
+
 test('parseSessionInfo keeps organization photos the chooser draws', async () => {
 	const payload = {
 		ok: true,
