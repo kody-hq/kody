@@ -21,6 +21,32 @@ function readDesktopSessionCookie(setCookies, origin) {
 	return cookie
 }
 
+function readDesktopAccountCookies(setCookies, origin) {
+	const secure = new URL(origin).protocol === 'https:'
+	const prefix = secure ? '__Host-' : ''
+	const active = readDesktopSessionCookie(setCookies, origin)
+	const expected = new Set([
+		`${prefix}kody_accounts`,
+		`${prefix}kody_add_account`,
+	])
+	const accountCookies = setCookies
+		.map((value) => parseString(value, { decodeValues: false }))
+		.filter((cookie) => expected.has(cookie.name))
+	if (
+		accountCookies.length !== expected.size ||
+		new Set(accountCookies.map(({ name }) => name)).size !== expected.size ||
+		accountCookies.some(
+			(cookie) =>
+				!cookie.httpOnly ||
+				cookie.domain ||
+				cookie.path !== '/' ||
+				(secure && !cookie.secure),
+		)
+	)
+		throw new Error('Invalid add-account session.')
+	return [...accountCookies, active]
+}
+
 function sendPage(response, kind, done) {
 	const page = renderCallbackPage(kind)
 	if (done) response.once('close', done)
@@ -29,7 +55,7 @@ function sendPage(response, kind, done) {
 
 // The verifier stays in the main process. Intercepting the loopback code alone
 // cannot create a session. Each attempt owns its listener and deadline.
-function browserLogin({ origin, mode, openExternal, exchange }) {
+function browserLogin({ origin, mode, adding, openExternal, exchange }) {
 	const state = secret()
 	const verifier = secret()
 	const challenge = createHash('sha256').update(verifier).digest('base64url')
@@ -128,6 +154,7 @@ function browserLogin({ origin, mode, openExternal, exchange }) {
 			state,
 			mode,
 		}).toString()
+		if (adding) url.searchParams.set('adding', '1')
 		timer = setTimeout(
 			() => finish(new Error('Browser sign-in timed out. Please try again.')),
 			5 * 60_000,
@@ -143,4 +170,25 @@ function browserLogin({ origin, mode, openExternal, exchange }) {
 		cancel: () => finish(new Error('Browser sign-in canceled.')),
 	}
 }
-module.exports = { browserLogin, readDesktopSessionCookie }
+
+function cliLogin({ grant, exchange }) {
+	const controller = new AbortController()
+	const signal = AbortSignal.any([
+		controller.signal,
+		AbortSignal.timeout(25_000),
+	])
+	const verifier = secret()
+	const challenge = createHash('sha256').update(verifier).digest('base64url')
+	return {
+		result: grant(challenge, signal).then((code) =>
+			exchange({ code, verifier, signal }),
+		),
+		cancel: () => controller.abort(new Error('Browser sign-in canceled.')),
+	}
+}
+module.exports = {
+	browserLogin,
+	cliLogin,
+	readDesktopSessionCookie,
+	readDesktopAccountCookies,
+}

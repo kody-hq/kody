@@ -3,8 +3,48 @@ const assert = require('node:assert/strict')
 const { createHash } = require('node:crypto')
 const {
 	browserLogin,
+	cliLogin,
+	readDesktopAccountCookies,
 	readDesktopSessionCookie,
 } = require('../browser-login.cjs')
+
+test('CLI sign-in never passes the verifier to the bundled CLI', async () => {
+	let challenge
+	const attempt = cliLogin({
+		grant: async (value) => {
+			challenge = value
+			return 'c'.repeat(43)
+		},
+		exchange: async ({ code, verifier }) => {
+			assert.equal(code, 'c'.repeat(43))
+			assert.notEqual(challenge, verifier)
+			assert.equal(
+				createHash('sha256').update(verifier).digest('base64url'),
+				challenge,
+			)
+			return 'session'
+		},
+	})
+	assert.equal(await attempt.result, 'session')
+})
+
+test('add account requires the active cookie, background accounts and cleared intent', () => {
+	const headers = [
+		'__Host-kody_session=current; Path=/; HttpOnly; Secure',
+		'__Host-kody_accounts=other; Path=/; HttpOnly; Secure',
+		'__Host-kody_add_account=; Max-Age=0; Path=/; HttpOnly; Secure',
+	]
+	const accounts = readDesktopAccountCookies(headers, 'https://kody.codes')
+	assert.deepEqual(
+		accounts.map(({ name }) => name),
+		['__Host-kody_accounts', '__Host-kody_add_account', '__Host-kody_session'],
+	)
+	assert.equal(accounts[1].maxAge, 0)
+	assert.throws(
+		() => readDesktopAccountCookies(headers.slice(0, 2), 'https://kody.codes'),
+		/Invalid add-account/,
+	)
+})
 
 test('only the active website session can be imported', () => {
 	const sideCookies = [

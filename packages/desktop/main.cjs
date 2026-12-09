@@ -31,12 +31,15 @@ const {
 } = require('./architecture.cjs')
 const {
 	browserLogin,
+	cliLogin,
+	readDesktopAccountCookies,
 	readDesktopSessionCookie,
 } = require('./browser-login.cjs')
 const {
 	approvalNavigation,
 	approvalTarget,
 	canApproveInApp,
+	cliApprovalLink,
 } = require('./in-app-approval.cjs')
 const { supportsIntegratedTitlebar } = require('./site-capabilities.cjs')
 const { attachWindowNavigation } = require('./window-navigation.cjs')
@@ -323,7 +326,7 @@ async function installPagePath(link) {
 }
 let loginAttempt
 let loginWindow
-ipcMain.handle('kody:authentication', async (event, mode) => {
+ipcMain.handle('kody:authentication', async (event, mode, adding = false) => {
 	if (!navigationFor(event))
 		throw new Error('Sign-in is only available to the main Kody document.')
 	const window = BrowserWindow.fromWebContents(event.sender)
@@ -331,30 +334,52 @@ ipcMain.handle('kody:authentication', async (event, mode) => {
 		if (loginWindow === window) loginAttempt?.cancel()
 		return
 	}
-	if (mode !== 'login' && mode !== 'signup')
+	if (!['login', 'signup', 'cli'].includes(mode) || typeof adding !== 'boolean')
 		throw new Error('Invalid sign-in action.')
 	if (loginAttempt) return { error: 'Browser sign-in is already open.' }
 	loginWindow = window
 	const targetSession = window.webContents.session
-	loginAttempt = browserLogin({
-		origin: appOrigin,
-		mode,
-		openExternal: (url) => openInBrowser(url, { app, shell }),
-		exchange: async (data) => {
-			const response = await fetch(`${appOrigin}/desktop/session`, {
-				method: 'POST',
-				redirect: 'error',
-				credentials: 'omit',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ code: data.code, verifier: data.verifier }),
-				signal: AbortSignal.any([data.signal, AbortSignal.timeout(20_000)]),
-			})
-			if (response.status !== 204) throw new Error('Sign-in failed.')
-			const cookie = readDesktopSessionCookie(
-				response.headers.getSetCookie(),
-				appOrigin,
+	const exchange = async (data) => {
+		const headers = { 'Content-Type': 'application/json' }
+		if (adding) {
+			const prefix = new URL(appOrigin).protocol === 'https:' ? '__Host-' : ''
+			const names = new Set(
+				['kody_session', 'kody_accounts', 'kody_add_account'].map(
+					(name) => prefix + name,
+				),
 			)
-			data.signal.throwIfAborted()
+			const cookies = await targetSession.cookies.get({ url: appOrigin })
+			headers.Cookie = cookies
+				.filter(
+					({ name, hostOnly, httpOnly, path }) =>
+						names.has(name) && hostOnly && httpOnly && path === '/',
+				)
+				.map(({ name, value }) => `${name}=${value}`)
+				.join('; ')
+		}
+		const response = await fetch(`${appOrigin}/desktop/session`, {
+			method: 'POST',
+			redirect: 'error',
+			credentials: 'omit',
+			headers,
+			body: JSON.stringify({
+				code: data.code,
+				verifier: data.verifier,
+				adding,
+			}),
+			signal: AbortSignal.any([data.signal, AbortSignal.timeout(20_000)]),
+		})
+		if (response.status !== 204) throw new Error('Sign-in failed.')
+		const setCookies = response.headers.getSetCookie()
+		const cookies = adding
+			? readDesktopAccountCookies(setCookies, appOrigin)
+			: [readDesktopSessionCookie(setCookies, appOrigin)]
+		data.signal.throwIfAborted()
+		for (const cookie of cookies) {
+			if (cookie.maxAge === 0) {
+				await targetSession.cookies.remove(appOrigin, cookie.name)
+				continue
+			}
 			await targetSession.cookies.set({
 				url: appOrigin,
 				name: cookie.name,
@@ -367,17 +392,41 @@ ipcMain.handle('kody:authentication', async (event, mode) => {
 					? Date.now() / 1000 + cookie.maxAge
 					: cookie.expires?.getTime() / 1000,
 			})
-		},
-	})
+		}
+	}
+	loginAttempt =
+		mode === 'cli'
+			? cliLogin({
+					grant: (challenge, signal) =>
+						runner.desktopGrant(appOrigin, challenge, signal),
+					exchange,
+				})
+			: browserLogin({
+					origin: appOrigin,
+					mode,
+					adding,
+					openExternal: (url) => openInBrowser(url, { app, shell }),
+					exchange,
+				})
 	try {
 		await loginAttempt.result
 		const resume = pendingInstallLink
 		const path = (resume && (await installPagePath(resume))) || '/account'
 		if (!quitting && !window.isDestroyed()) await showApp(path, window)
+		if (adding) {
+			for (const other of windows.keys()) {
+				if (other !== window && !other.isDestroyed()) other.webContents.reload()
+			}
+		}
 		return {}
 	} catch (error) {
 		if (error.message === 'Browser sign-in canceled.') return {}
-		return { error: error.message }
+		return {
+			error:
+				mode === 'cli'
+					? 'Could not use your CLI login. Run kody login and try again.'
+					: 'Could not complete browser sign-in. Please try again.',
+		}
 	} finally {
 		loginAttempt = null
 		loginWindow = null
@@ -471,6 +520,22 @@ async function approveSignIn(value, signal) {
 			if (!finished && error.code !== 'ERR_ABORTED') leave()
 		})
 	})
+}
+let cliApprovalPending = false
+function approveCliLink(value) {
+	const target = cliApprovalLink(value, appOrigin)
+	if (!target) return false
+	if (!cliApprovalPending && !quitting) {
+		cliApprovalPending = true
+		void app
+			.whenReady()
+			.then(() => approveSignIn(target, AbortSignal.timeout(15 * 60_000)))
+			.catch(() => {})
+			.finally(() => {
+				cliApprovalPending = false
+			})
+	}
+	return true
 }
 const runner = new Runner()
 let quitting = false
@@ -1014,9 +1079,11 @@ else {
 		return true
 	}
 	app.on('open-url', (event, url) => {
-		if (receivePackageAppLink(url)) event.preventDefault()
+		if (approveCliLink(url) || receivePackageAppLink(url))
+			event.preventDefault()
 	})
 	app.on('second-instance', (_event, argv) => {
+		if (argv.some(approveCliLink)) return
 		const link = packageAppLinkFromArgv(argv)
 		if (link && openPackageAppLink(link)) return
 		if (link) void offerInstall(link)
@@ -1072,7 +1139,8 @@ else {
 			loadState()
 			presence.start()
 			updateMenu()
-			if (process.platform === 'linux') app.setAsDefaultProtocolClient('kody')
+			if (process.platform !== 'darwin') app.setAsDefaultProtocolClient('kody')
+			process.argv.some(approveCliLink)
 			const argvLink = packageAppLinkFromArgv(process.argv)
 			const launchApps = [
 				...(argvLink ? [argvLink] : []),
