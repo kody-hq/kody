@@ -251,11 +251,15 @@ an app acts as: publish again as that person. Contracts:
 
 - A literal `kody.mcp.<server>.<tool>(input)` counts as `mcp:<server>:<tool>`.
   Run-time server or tool names, unresolved package imports and computed
-  `import()` make the scan uncertain (`kody dev check` counts each). For
-  internet-visible apps or uncertain scans, new profile grants join that
-  publish's capability approval. A private app's pending access gives people who
-  may publish the package an `app-access-approval` waiting item and an approval
-  item; denying keeps the access it already has.
+  `import()` make the scan uncertain (`kody dev check` counts each).
+  Internet-visible apps use the publish's capability approval. An
+  [uncertain private publish](../../packages/worker/src/package-runtime/package-app-profile.node.test.ts)
+  asks for review when it needs access its profile lacks. People with
+  `package:publish` see an
+  [`app-access-approval` waiting item](../../packages/worker/src/mcp/waiting/derive-waiting.ts)
+  and can open the approval item.
+  [Denying the review](../../packages/worker/src/package-runtime/package-app-profile.node.test.ts)
+  leaves the profile's existing grants in place.
 - A call the profile does not cover gives Owners an `app-call-denied` waiting
   item and fails with a profile denial error. A `credential(key)` the profile
   lacks fails with `credential_denied`.
