@@ -129,6 +129,7 @@ function redirectToLoginWithError(
 	cookies: Array<string> = [],
 	redirectTo: string | null = null,
 	adding = false,
+	reauthIndex?: number,
 ) {
 	// Keep the deep-link target alive across failures so retrying from the
 	// login page still lands the user where they were headed.
@@ -136,8 +137,10 @@ function redirectToLoginWithError(
 		? `&redirectTo=${encodeURIComponent(redirectTo)}`
 		: ''
 	const addSuffix = adding ? '&intent=add-account' : ''
+	const reauthSuffix =
+		adding && reauthIndex !== undefined ? `&index=${reauthIndex}` : ''
 	return redirect(
-		`/login?oauthError=${code}${redirectToSuffix}${addSuffix}`,
+		`/login?oauthError=${code}${redirectToSuffix}${addSuffix}${reauthSuffix}`,
 		cookies,
 	)
 }
@@ -272,7 +275,13 @@ export function createAuthProviderCallbackHandler(env: Env) {
 					failureCookies,
 				)
 			}
-			return redirectToLoginWithError(code, failureCookies, redirectTo, adding)
+			return redirectToLoginWithError(
+				code,
+				failureCookies,
+				redirectTo,
+				adding,
+				loginState?.reauthIndex,
+			)
 		}
 
 		const providerParam = params.provider

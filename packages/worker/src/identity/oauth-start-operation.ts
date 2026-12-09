@@ -102,6 +102,7 @@ async function beginWebsiteOAuth({
 	setOauthLoginStateSecret(env.COOKIE_SECRET)
 	const state = generateOauthRandomValue()
 	const codeVerifier = generateOauthRandomValue()
+	const { reauthIndex } = body
 	const authorizeUrl = await buildAuthorizeRedirectUrl({
 		env,
 		provider: providerParam,
@@ -117,7 +118,14 @@ async function beginWebsiteOAuth({
 			redirectTo,
 			guestClaim,
 			...(adding
-				? { addAccount: true }
+				? {
+						addAccount: true,
+						...(typeof reauthIndex === 'number' &&
+						Number.isSafeInteger(reauthIndex) &&
+						reauthIndex >= 0
+							? { reauthIndex }
+							: {}),
+					}
 				: session || (await browserAccountSwitchingEnabled(env))
 					? { linkPersonId: session?.stableUserId ?? null }
 					: {}),

@@ -260,6 +260,7 @@ export const startWebsiteOAuth = createServerFn({ method: 'POST' })
 			search: z.string(),
 			body: z.object({
 				addAccount: z.boolean().optional(),
+				reauthIndex: z.number().int().nonnegative().optional(),
 				kody_hp: z.string().optional(),
 				turnstileToken: z.string().optional(),
 			}),

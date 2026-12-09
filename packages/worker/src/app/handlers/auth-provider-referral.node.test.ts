@@ -6,7 +6,9 @@ import {
 import {
 	readBackgroundAccounts,
 	writeAddAccountIntent,
+	writeBackgroundAccounts,
 } from '#app/account-switch-cookies.ts'
+import { startBrowserAccountAdd } from '#app/browser-account-switch.ts'
 import { startWebsiteOAuth } from '#worker/identity/oauth-start-operation.ts'
 import { setOauthPendingSignupSecret } from '#app/oauth-pending-signup.ts'
 import { rewardReferralForPaidInvoice } from '#worker/entitlements/referral-program.ts'
@@ -160,6 +162,100 @@ test.each([false, true, 'abandoned intent'] as const)(
 		).toBe(true)
 	},
 )
+
+test('a provider denial preserves the reauth row index so Start again works at the cap', async () => {
+	const { sqlite, db } = createMigratedDb()
+	const env = createEnv(db)
+	sqlite.exec(
+		"INSERT INTO feature_flags (key, enabled) VALUES ('browser-account-switching', 1)",
+	)
+	const active = await seedPerson(sqlite, 1, 'active-account', true)
+	const now = Date.now()
+	const url = new URL('http://example.com/auth/google')
+	const request = (...cookies: Array<string>) =>
+		new Request(url, {
+			headers: {
+				Cookie: cookies.map((cookie) => cookie.split(';')[0]).join('; '),
+			},
+		})
+	const saved = []
+	for (let index = 0; index < 4; index++) {
+		const user = await seedPerson(
+			sqlite,
+			index + 2,
+			`saved-account-${index}`,
+			true,
+		)
+		saved.push({
+			...user,
+			rememberMe: false,
+			issuedAt: now - (index === 0 ? 8 * 86_400_000 : 500),
+			lastActiveAt: now - 500,
+		})
+	}
+	const activeCookie = await createAuthCookie(
+		{ ...active, rememberMe: false },
+		false,
+	)
+	const background = await writeBackgroundAccounts(
+		request(),
+		testCookieSecret,
+		saved,
+		now - 2 * 86_400_000,
+	)
+	const roster = request(activeCookie, background)
+	const intent = await startBrowserAccountAdd(
+		roster,
+		env,
+		active.stableUserId,
+		0,
+	)
+	const start = await startWebsiteOAuth({
+		env,
+		provider: 'google',
+		url,
+		request: request(activeCookie, background, intent),
+		body: { addAccount: true, reauthIndex: 0 },
+	})
+	if (!('authorizeUrl' in start.data))
+		throw new Error('Expected authorization URL')
+	const state = new URL(String(start.data.authorizeUrl)).searchParams.get(
+		'state',
+	)
+	const callback = await runHandler(
+		createAuthProviderCallbackHandler(env),
+		new Request(
+			`http://example.com/auth/google/callback?error=access_denied&state=${state}&index=3`,
+			{
+				headers: request(
+					activeCookie,
+					background,
+					intent,
+					...start.headers.getSetCookie(),
+				).headers,
+			},
+		),
+		{ provider: 'google' },
+	)
+	expect(callback.headers.getSetCookie()).toContainEqual(
+		expect.stringMatching(/^kody_add_account=.*Max-Age=0/),
+	)
+	const redirect = new URL(callback.headers.get('Location')!, url)
+	expect(redirect.searchParams.get('oauthError')).toBe('denied')
+	expect(redirect.searchParams.get('intent')).toBe('add-account')
+	expect(redirect.searchParams.get('index')).toBe('0')
+	await expect(
+		startBrowserAccountAdd(roster, env, active.stableUserId, undefined),
+	).rejects.toThrow('Sign out of an account')
+	await expect(
+		startBrowserAccountAdd(
+			roster,
+			env,
+			active.stableUserId,
+			Number(redirect.searchParams.get('index')),
+		),
+	).resolves.toMatch(/^kody_add_account=/)
+})
 
 // Linking a provider to an unverified account revokes its OAuth grants first.
 function createEnv(db: D1Database) {

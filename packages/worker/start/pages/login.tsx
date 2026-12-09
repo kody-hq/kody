@@ -376,6 +376,7 @@ export function LoginPage({
 				protection,
 				lifecycle.current?.signal,
 				isAdding,
+				addIndex,
 			)
 			if (errorMessage) {
 				setSubmitError(errorMessage)

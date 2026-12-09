@@ -18,6 +18,7 @@ export type OauthLoginState = {
 	codeVerifier: string
 	redirectTo: string | null
 	addAccount?: true
+	reauthIndex?: number
 	linkPersonId?: string | null
 	/** Set when the round trip claims a guest account from `/claim/<code>`. */
 	guestClaim?: { code: string; username: string | null } | null
@@ -67,6 +68,11 @@ function isOauthLoginState(value: unknown): value is OauthLoginState {
 		record.codeVerifier.length > 0 &&
 		(record.redirectTo === null || typeof record.redirectTo === 'string') &&
 		(record.addAccount === undefined || record.addAccount === true) &&
+		(record.reauthIndex === undefined ||
+			(record.addAccount === true &&
+				typeof record.reauthIndex === 'number' &&
+				Number.isSafeInteger(record.reauthIndex) &&
+				record.reauthIndex >= 0)) &&
 		(record.linkPersonId == null || typeof record.linkPersonId === 'string') &&
 		isGuestClaimField(record.guestClaim)
 	)
