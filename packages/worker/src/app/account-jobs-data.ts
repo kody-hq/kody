@@ -268,17 +268,13 @@ export async function loadAccountJobList(input: {
 	})
 	const page = Math.max(1, Math.floor(input.page ?? 1))
 	const offset = (page - 1) * accountJobsPageSize
-	const visibleJobIds = input.visibleJobIds
-	const records = visibleJobIds
-		? (await listJobs({ env: input.env, userId }))
-				.filter((job) => visibleJobIds.has(job.id))
-				.slice(offset, offset + accountJobsPageSize + 1)
-		: await listJobs({
-				env: input.env,
-				userId,
-				limit: accountJobsPageSize + 1,
-				offset,
-			})
+	const records = await listJobs({
+		env: input.env,
+		userId,
+		limit: accountJobsPageSize + 1,
+		offset,
+		...(input.visibleJobIds ? { visibleJobIds: input.visibleJobIds } : {}),
+	})
 	const jobs = records.slice(0, accountJobsPageSize)
 	const selected = input.jobId
 		? (records.find((job) => job.id === input.jobId) ??

@@ -329,23 +329,18 @@ test('a job-scoped reader pages through only the jobs they can read', async () =
 		env,
 	)
 	if (!user) throw new Error('Missing test user')
-	const hidden = Array.from({ length: 120 }, (_, index) => ({
-		...packageJob,
-		id: `${packageJob.id}-hidden-${index}`,
-	}))
-	mockModule.listJobs.mockResolvedValue([...hidden, packageJob])
+	mockModule.listJobs.mockResolvedValue([packageJob])
 	mockModule.listJobs.mockClear()
+	const visibleJobIds = new Set([packageJob.id])
 
-	const page = await loadAccountJobList({
-		env,
-		user,
-		visibleJobIds: new Set([packageJob.id]),
-	})
+	const page = await loadAccountJobList({ env, user, visibleJobIds })
 	expect(page.jobs.map((job) => job.id)).toEqual([packageJob.id])
-	expect(page.hasNextPage).toBe(false)
 	expect(mockModule.listJobs).toHaveBeenCalledWith({
 		env,
 		userId: expect.anything(),
+		limit: 101,
+		offset: 0,
+		visibleJobIds,
 	})
 })
 
