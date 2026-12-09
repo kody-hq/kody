@@ -17,11 +17,26 @@ const svgBytes = new TextEncoder().encode(
 	'<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"></svg>',
 )
 
+test('accepts non-rendering Inkscape RDF metadata in a README image', () => {
+	const bytes = new TextEncoder().encode(
+		'<svg xmlns="http://www.w3.org/2000/svg" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:cc="http://creativecommons.org/ns#" xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><rdf:RDF><cc:Work rdf:about=""><dc:title>Diagram</dc:title></cc:Work></rdf:RDF></metadata><path d="M0 0h1"/></svg>',
+	)
+	expect(sniffPackageReadmeImageContentType(bytes, 'diagram.svg')).toBe(
+		'image/svg+xml',
+	)
+})
+
 test.each([
 	'<foreignObject><input xmlns="http://www.w3.org/1999/xhtml"/></foreignObject>',
 	'<a href="https://example.test/"><text>Link</text></a>',
 	'<path onload="run()"/>',
 	'<x:script xmlns:x="http://www.w3.org/2000/svg"/>',
+	'<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"/>',
+	'<metadata><input xmlns="http://www.w3.org/1999/xhtml"/></metadata>',
+	'<metadata><foreignObject/></metadata>',
+	'<metadata><script/></metadata>',
+	'<metadata><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" onload="run()"/></metadata>',
+	'<metadata><path id="renderable" d="M0 0h1"/></metadata><use href="#renderable"/>',
 ])('rejects active SVG markup: %s', (markup) => {
 	expect(
 		sniffPackageReadmeImageContentType(

@@ -42,6 +42,11 @@ function extensionOfPath(path: string) {
 
 function isSvgMarkup(bytes: Uint8Array) {
 	const svgNamespace = 'http://www.w3.org/2000/svg'
+	const metadataNamespaces = new Set([
+		'http://www.w3.org/1999/02/22-rdf-syntax-ns#',
+		'http://creativecommons.org/ns#',
+		'http://purl.org/dc/elements/1.1/',
+	])
 	try {
 		const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
 		if (/<!DOCTYPE/i.test(text)) return false
@@ -61,15 +66,20 @@ function isSvgMarkup(bytes: Uint8Array) {
 			if (node.nodeType === 7 && node.nodeName !== 'xml') return false
 		}
 		const elements = doc.getElementsByTagName('*')
+		const metadata = new Set<unknown>()
 		for (let i = 0; i < elements.length; i++) {
 			const element = elements.item(i)!
 			const name = element.localName.toLowerCase()
+			const inMetadata = metadata.has(element.parentNode)
 			if (
-				element.namespaceURI !== svgNamespace ||
+				(inMetadata
+					? !metadataNamespaces.has(element.namespaceURI ?? '')
+					: element.namespaceURI !== svgNamespace) ||
 				['foreignobject', 'script', 'set', 'discard'].includes(name) ||
 				name.startsWith('animate')
 			)
 				return false
+			if (inMetadata || name === 'metadata') metadata.add(element)
 			for (let j = 0; j < element.attributes.length; j++) {
 				const attr = element.attributes.item(j)!
 				const name = attr.localName.toLowerCase()
