@@ -958,10 +958,12 @@ export const loadSecretProvidersPage = createServerFn({ method: 'GET' })
 			{ loadScopedCollection },
 			{ loadAccountSecretProvidersData },
 			{ loadDocumentHead },
+			{ canReadOrgSecretProviders },
 		] = await Promise.all([
 			import('./collection-context.ts'),
 			import('../../src/app/account-secret-providers-data.ts'),
 			import('./document-head.ts'),
+			import('../../src/app/secret-provider-access.ts'),
 		])
 		const pathname =
 			routes.orgSecretProviders.href({ orgSlug: data.orgSlug }) +
@@ -977,6 +979,13 @@ export const loadSecretProvidersPage = createServerFn({ method: 'GET' })
 			section: 'secret-providers',
 			returnTo: pathname + search,
 		})
+		if (
+			!(await canReadOrgSecretProviders({
+				env: bindings,
+				request: user.request,
+			}))
+		)
+			throw notFound()
 		const payload = await loadAccountSecretProvidersData({
 			env: bindings,
 			userId: ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
@@ -1005,12 +1014,23 @@ export const loadSecretProviderBindingOptions = createServerFn({
 		}),
 	)
 	.handler(async ({ data }) => {
-		const { loadScopedCollection } = await import('./collection-context.ts')
+		const [{ loadScopedCollection }, { canReadOrgSecretProviders }] =
+			await Promise.all([
+				import('./collection-context.ts'),
+				import('../../src/app/secret-provider-access.ts'),
+			])
 		const { bindings, user } = await loadScopedCollection({
 			orgSlug: data.orgSlug,
 			section: 'secret-providers',
 			returnTo: routes.orgSecretProviders.href(data),
 		})
+		if (
+			!(await canReadOrgSecretProviders({
+				env: bindings,
+				request: user.request,
+			}))
+		)
+			throw notFound()
 		const userId = ownerIdFromCaller({
 			request: user.request,
 			user: user.mcpUser,
