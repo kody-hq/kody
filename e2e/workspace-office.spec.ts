@@ -4310,7 +4310,8 @@ test('pastes workbook values and paints cell formatting', async ({
 	await page.reload()
 	await waitForClientHydration(page)
 	await expect(sheetTab).toHaveCSS('border-bottom-color', 'rgb(29, 78, 216)')
-	await pivots.click()
+	await expect(cell('A1')).toBeEditable()
+	await pivots.press('Enter')
 	await page
 		.getByRole('menuitem', { name: 'Pivot · A8:D12', exact: true })
 		.click()
@@ -4664,8 +4665,8 @@ test('pastes workbook values and paints cell formatting', async ({
 	await expect(page.getByText('Saved', { exact: true })).toBeVisible()
 	await page.reload()
 	await waitForClientHydration(page)
-	await expect(cell('A12')).toBeVisible()
-	await filterViews.click()
+	await expect(cell('A12')).toBeEditable()
+	await filterViews.press('Enter')
 	await page.getByRole('menuitem', { name: 'North teams', exact: true }).click()
 	await expect(cell('A12')).toBeHidden()
 	await expect(cell('A8')).toBeVisible()
@@ -7327,6 +7328,9 @@ test('whole workbook print uses filters from sheets outside the active tab', asy
 		.getByRole('menuitem', { name: 'New workbook', exact: true })
 		.click()
 	const grid = page.getByRole('table', { name: 'Sheet 1', exact: true })
+	await expect(
+		grid.getByRole('textbox', { name: 'A1', exact: true }),
+	).toBeEditable()
 	await grid
 		.getByRole('textbox', { name: 'A1', exact: true })
 		.evaluate((input) => {
@@ -7513,6 +7517,7 @@ test('randomizes a selected range without separating row values', async ({
 	const grid = page.getByRole('table', { name: 'Sheet 1', exact: true })
 	const cell = (name: string) =>
 		grid.getByRole('textbox', { name, exact: true })
+	await expect(cell('A1')).toBeEditable()
 	await cell('A1').evaluate((element) => {
 		const data = new DataTransfer()
 		data.setData('text/plain', 'Team\tAmount\nAlpha\t11\nBeta\t22\nGamma\t33')
@@ -8381,6 +8386,8 @@ test('Option arrows switch sheets and open cell dropdowns from the grid', async 
 	await options.getByRole('menuitem', { name: 'Queued', exact: true }).click()
 	await sourceOption.fill('Reviewing')
 	await sourceOption.press('Enter')
+	await sourceOption.focus()
+	await expect(sourceOption).toBeFocused()
 	await page.mouse.move(0, 0)
 	await expect(rangeChoices).toHaveCSS('opacity', '0')
 	await expect(
@@ -8396,7 +8403,11 @@ test('Option arrows switch sheets and open cell dropdowns from the grid', async 
 		name: 'D1',
 		exact: true,
 	})
-	await presetCell.click()
+	await presetCell.focus()
+	await expect(presetCell).toBeFocused()
+	await expect(page.getByRole('textbox', { name: 'Cell address' })).toHaveValue(
+		'D1',
+	)
 	await page
 		.getByRole('button', { name: 'Data validation', exact: true })
 		.click()
