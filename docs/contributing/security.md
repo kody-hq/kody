@@ -449,7 +449,9 @@ with `Retry-After`.
 Password reset (`requestWebsitePasswordReset` / `confirmWebsitePasswordReset`)
 and `verifyWebsiteTwoFactor` consume `auth:ip` from Start functions; two-factor
 management adds per-user `auth:2fa-manage`; signed-in `changePassword` uses only
-per-user `password-change`.
+per-user `password-change`. Signed-in passkey registration options and verify
+each consume a per-user `passkey-registration:<step>:user` budget (10 per 15
+min) before minting a challenge or validating a response.
 
 **Turnstile:** production refuses to boot without both `TURNSTILE_SITE_KEY` and
 `TURNSTILE_SECRET_KEY`; a key missing at request time makes public forms `503`

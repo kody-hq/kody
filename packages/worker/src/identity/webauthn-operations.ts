@@ -40,12 +40,65 @@ import {
 	readWebAuthnChallenge,
 	setWebAuthnChallengeSecret,
 } from '#app/webauthn.ts'
+import {
+	checkRateLimit,
+	passkeyRegistrationRateLimitConfig,
+} from '#app/rate-limit.ts'
 import { createDb, usersTable } from '#worker/db.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+
+async function limitPasskeyRegistration({
+	env,
+	request,
+	url,
+	email,
+	userId,
+	step,
+}: {
+	env: Env
+	request: Request
+	url: URL
+	email: string
+	userId: number
+	step: 'options' | 'verify'
+}) {
+	const rateLimit = await checkRateLimit(
+		env.APP_DB,
+		`passkey-registration:${step}:user:${String(userId)}`,
+		passkeyRegistrationRateLimitConfig,
+	)
+	if (rateLimit.allowed) return null
+	deferAuditEvent({
+		db: auditDatabaseFromEnv(env),
+		category: 'account',
+		action: 'passkey_register',
+		result: 'rate_limited',
+		email,
+		ip: getRequestIp(request) ?? undefined,
+		path: url.pathname,
+		reason: step,
+	})
+	return authOperationResult(
+		{
+			ok: false,
+			error: 'Too many passkey registration attempts. Please try again later.',
+		},
+		{
+			status: 429,
+			headers: {
+				'Retry-After': String(
+					rateLimit.retryAfterSeconds ??
+						passkeyRegistrationRateLimitConfig.windowSeconds,
+				),
+			},
+		},
+	)
+}
 
 export async function webauthnRegistrationOptions({
 	env,
 	request,
+	url,
 }: {
 	env: Env
 	request: Request
@@ -57,6 +110,15 @@ export async function webauthnRegistrationOptions({
 	if (!user) {
 		return authOperationResult({ ok: false, error: 'Unauthorized.' }, 401)
 	}
+	const rateLimited = await limitPasskeyRegistration({
+		env,
+		request,
+		url,
+		email: user.email,
+		userId: user.userId,
+		step: 'options',
+	})
+	if (rateLimited) return rateLimited
 
 	const config = getWebAuthnConfig(request)
 	const secure = isSecureRequest(request)
@@ -114,6 +176,15 @@ export async function webauthnRegistrationVerify({
 	if (!user) {
 		return authOperationResult({ ok: false, error: 'Unauthorized.' }, 401)
 	}
+	const rateLimited = await limitPasskeyRegistration({
+		env,
+		request,
+		url,
+		email: user.email,
+		userId: user.userId,
+		step: 'verify',
+	})
+	if (rateLimited) return rateLimited
 
 	const config = getWebAuthnConfig(request)
 	const secure = isSecureRequest(request)
