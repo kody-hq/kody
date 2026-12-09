@@ -57,7 +57,7 @@ export function findReservedClientNameField(metadata: unknown) {
 	return null
 }
 
-export function officialCliClientId(origin: string) {
+function officialCliClientId(origin: string) {
 	return `${new URL(origin).origin}${cliClientIdMetadataPath}`
 }
 
