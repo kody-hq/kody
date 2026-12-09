@@ -416,12 +416,17 @@ export async function stageRenamedTransferRelease(input: {
 					]),
 				)
 			: input.packageId
-		const checkpoint: TransferStageCheckpoint = async (name, work) => {
+		const checkpoint = async <T>(
+			name: string,
+			work: () => Promise<T>,
+			onError?: (error: unknown) => void,
+		) => {
 			if (!input.checkpoint) return await work()
 			try {
 				return await input.checkpoint(name, work)
 			} catch (error) {
 				input.signal?.throwIfAborted()
+				onError?.(error)
 				if (error instanceof TransferCheckpointRefused) throw error
 				throw new TransferCheckpointRefused(
 					'Transfer refused: a staging checkpoint did not finish. No fingerprint was issued.',
@@ -445,15 +450,20 @@ export async function stageRenamedTransferRelease(input: {
 			string,
 			{ sourceId: string; publishedCommit: string; transitive?: true }
 		>()
-		const finishBuild = input.timings?.start('builds', input.packageId)
+		const waves = input.checkpoint
+			? chunkArtifactTargetsPerIsolate(targets, backgroundTransferWaveBuilds)
+			: [targets]
+		const build = input.checkpoint
+			? input.timings?.startBuilds(input.packageId, waves.length)
+			: undefined
+		const finishBuild =
+			build?.finish ?? input.timings?.start('builds', input.packageId)
 		try {
 			input.signal?.throwIfAborted()
-			const waves = input.checkpoint
-				? chunkArtifactTargetsPerIsolate(targets, backgroundTransferWaveBuilds)
-				: [targets]
 			const pinned = new Map<string, string>()
 			for (const [index, waveTargets] of waves.entries()) {
 				input.signal?.throwIfAborted()
+				const step = build?.startStep(index + 1)
 				const wave = await checkpoint(
 					`${prefix}-build-wave-${index}`,
 					async () => {
@@ -497,7 +507,11 @@ export async function stageRenamedTransferRelease(input: {
 								if (!input.checkpoint) return
 								graphs.push(...(credentialImportGraphs ?? []))
 							},
+						}).catch((error: unknown) => {
+							step?.recordError(error)
+							throw error
 						})
+						if (!result.ok) step?.recordError(result.message)
 						if (!result.ok && unverified.size > 0) {
 							const diagnostic = renamedBuildFailure(
 								result.message,
@@ -508,13 +522,24 @@ export async function stageRenamedTransferRelease(input: {
 						}
 						return { result, completed, pins, graphs }
 					},
+					(error) => {
+						step?.recordError(error)
+						step?.finish(false)
+					},
 				)
-				if (!wave.result.ok) return renamedBuildFailure(wave.result.message)
+				if (!wave.result.ok) {
+					step?.recordError(wave.result.message)
+					step?.finish(false)
+					return renamedBuildFailure(wave.result.message)
+				}
 				if (input.checkpoint && wave.completed.length !== waveTargets.length) {
+					step?.recordError('The wave did not stage every artifact target.')
+					step?.finish(false)
 					return renamedBuildFailure(
 						'The wave did not stage every artifact target.',
 					)
 				}
+				step?.finish(true)
 				for (const {
 					sourceId,
 					publishedCommit,

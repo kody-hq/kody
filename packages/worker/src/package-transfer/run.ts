@@ -670,6 +670,7 @@ type PackageTransferInput = {
 			typeof defaultOrgTransferEffects
 		>[0]['stageCheckpoint']
 		deadline: number
+		timings?: PackageTransferTimings
 	}
 }
 
@@ -677,7 +678,7 @@ type PackageTransferInput = {
 export async function runPackageTransfer(input: PackageTransferInput) {
 	if (input.mode !== 'dry-run')
 		return { ...(await runPackageTransferPlan(input)), timings: null }
-	const timings = createPackageTransferTimings()
+	const timings = input.background?.timings ?? createPackageTransferTimings()
 	const label = 'package_transfer.dry_run'
 	try {
 		const timeoutMs = input.background
@@ -690,6 +691,7 @@ export async function runPackageTransfer(input: PackageTransferInput) {
 	} catch (error) {
 		if (!(error instanceof DeadlineExceededError) || error.label !== label)
 			throw error
+		timings.markPlanningDeadlineExceeded()
 		throw new McpCallerError(
 			`Transfer refused: the dry run did not complete within the ${input.background ? 'background' : `${packageTransferDryRunBudgetMs / 1000}s`} planning budget. No fingerprint was issued. Phase timings: ${JSON.stringify(timings.report())}`,
 		)
