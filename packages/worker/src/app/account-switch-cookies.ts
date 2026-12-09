@@ -2,6 +2,7 @@ import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
 import { createCookie } from 'remix/cookie'
 import { maxBrowserAccounts } from '#universal/account-switching.ts'
 import {
+	getAuthSessionCookieName,
 	getAuthSessionExpiresAtMs,
 	isSecureRequest,
 	isStoredAuthSession,
@@ -95,7 +96,10 @@ export async function writeBackgroundAccounts(
 }
 
 async function sessionFingerprint(request: Request) {
-	const raw = /(?:^|;\s*)kody_session=([^;]+)/.exec(cookieHeader(request))?.[1]
+	const name = getAuthSessionCookieName(isSecureRequest(request))
+	const raw = new RegExp(`(?:^|;\\s*)${name}=([^;]+)`).exec(
+		cookieHeader(request),
+	)?.[1]
 	return raw ? sha256Base64Url(raw) : null
 }
 

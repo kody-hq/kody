@@ -37,6 +37,10 @@ export type AuthSessionResult = {
 const secureAuthSessionCookieName = '__Host-kody_session'
 const insecureAuthSessionCookieName = 'kody_session'
 
+export function getAuthSessionCookieName(secure: boolean) {
+	return secure ? secureAuthSessionCookieName : insecureAuthSessionCookieName
+}
+
 const session = isolateState(() => ({
 	secureCookie: null as ReturnType<typeof createCookie> | null,
 	insecureCookie: null as ReturnType<typeof createCookie> | null,

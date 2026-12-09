@@ -379,7 +379,7 @@ test('device sign-in only starts and finishes on a signed-out browser', async ()
 	if (!(finished instanceof Response)) throw new Error('Expected a redirect')
 	expect(finished.headers.getSetCookie()).toEqual([
 		expect.stringMatching(/^__Host-kody_account_device=;/),
-		expect.stringMatching(/^kody_session=.+/),
+		expect.stringMatching(/^__Host-kody_session=.+/),
 	])
 })
 

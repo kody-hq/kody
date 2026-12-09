@@ -66,7 +66,7 @@ test('the side cookie is bounded, signed, prunes expired entries and keeps their
 })
 
 test('add intent is bound to the exact active session and is absent after clearing', async () => {
-	const active = 'kody_session=original'
+	const active = '__Host-kody_session=original'
 	const cookie = pair(
 		await writeAddAccountIntent(browser(active), secret, personId, now),
 	)
@@ -75,7 +75,7 @@ test('add intent is bound to the exact active session and is absent after cleari
 	).toBe(true)
 	expect(
 		await readAddAccountIntent(
-			browser('kody_session=reissued', cookie),
+			browser('__Host-kody_session=reissued', 'kody_session=original', cookie),
 			secret,
 			personId,
 			now,
