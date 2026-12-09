@@ -29,6 +29,13 @@ await kody.adminPackageTransfer({
 })
 ```
 
+For staging that needs more time, start `adminPackageTransferDryRunJob` with two
+distinct org IDs and up to 16 package IDs. Poll the same capability with
+`{ instanceId }` alone, using the returned `instance_id`. Review `result` when
+the job is complete. To apply a successful plan, call `adminPackageTransfer`
+with `mode: 'apply'`, the same selection and options, the instance ID as
+`dryRunJobId`, and `result.plan.fingerprint` as `expectedFingerprint`.
+
 For the shared transfer engine, see
 [org resource transfer](./org-resource-transfer.md).
 
@@ -119,7 +126,10 @@ source org. Like a GitHub repo transfer:
   to scan the next batch. The scan is advisory and not part of the fingerprint.
 - `event_edge_broken`: a subscriber and its emitter would end up in different
   orgs, or a platform-topic subscriber would leave a first-party org for one
-  that is not. Move emitters with their subscribers.
+  that is not. Move emitters with their subscribers, or use
+  [`subscriptionRepoints`](../../packages/worker/src/package-transfer/subscription-repoints.ts)
+  on the dry run and apply to point a moving subscriber at a published topic
+  from a destination package or a package moving in the same batch.
 - `enabler_not_target_member`: add the named enabler to the target org or turn
   off the listed trigger before applying.
 - `enablements_left_live_in_source`: `enablements: 'leave'` would leave an on or
@@ -177,14 +187,12 @@ refs and artifacts are cleaned up after expiry.
 
 The
 [release stager](../../packages/worker/src/package-transfer/stage-release.ts)
-uses the published source snapshot, rewrites the manifest and imports, and
-builds under the target org. It keeps the rewritten files and staged bundles for
-apply and stores the staged commit's credential needs before pushing its Git
-ref. Unavailable or unresolved needs are reported as
+builds the rewritten published source for the target org. If it cannot resolve
+or record the staged credential needs, it reports
 `staged_credential_needs_unavailable`. The
 [Git stager](../../packages/worker/src/repo/published-source-sync.ts) requires
-the default branch tip to match the published commit and pushes the renamed
-commit to a dedicated staging ref, without advancing the default branch.
+the default branch tip to match the published commit and pushes to a staging ref
+instead of advancing the default branch.
 
 ### Source branch reconciliation
 
@@ -322,50 +330,19 @@ packages that cannot be read are listed in `unknown`.
 
 Apply does not rescan inside the request. It checks the plan against
 `expectedFingerprint` (refusing `plan_drifted` right away), then starts an
-`OrgTransferApplyWorkflow` instance on `kody-platform`
-(`ORG_TRANSFER_WORKFLOWS`; the origin worker binds it cross-script, so CLI calls
-through `api.kody.codes` start and poll it too) and returns `outcome: started`
-with `workflow.instance_id`. Poll `adminOrgTransferApplyStatus({ instanceId })`
-until `status` is `complete` or `errored`. The workflow runs:
+`OrgTransferApplyWorkflow` instance and returns `outcome: started` with
+`workflow.instance_id`. Poll `adminOrgTransferApplyStatus({ instanceId })` until
+`status` is `complete` or `errored`. The
+[workflow](../../packages/worker/src/package-transfer/apply-workflow.ts) checks
+the plan again, pages the credential use scan for selective credential moves,
+and rechecks changed scan inputs and the acting admin's authorization under both
+write leases before moving resources.
 
-1. `plan`: the same plan and fingerprint check.
-2. `scan page N`: one durable step per page of the scan, following `next_cursor`
-   up to `orgTransferApplyMaxScanPages` (500 pages). Each page returns only ids,
-   findings, each package's input digest, how many came from the cache, and the
-   package the page stopped at. Dry runs and the workflow page with the same
-   scanner (`scanCredentialSourceUsage`) and the workflow drives it with
-   `driveCredentialSourceUsageScan`, the same loop synchronous apply uses. A
-   page's first package reads past the page budget (up to `leadBudgetMs` and
-   `maxReads`), so one large package always moves the cursor; a package that
-   still does not fit is `unknown` with a `too large to scan` reason that names
-   it. A page that makes no progress anyway refuses with the package, cursor and
-   reason, and says to report it rather than apply again, since a retry would
-   stall the same way.
-3. `apply`: under both write leases, recomputes every staying package's digest
-   from D1 and rescans only the ones that changed (or appeared) since their
-   page, rechecks that the admin who started it is still a site admin and Owner
-   of both orgs (`actor_not_authorized`), then moves in one D1 batch. The batch
-   writes a `package_transfers` row keyed by the instance id, even for a
-   credential-only move, so a replayed step returns that row's backup key
-   instead of mistaking someone else's move for its own.
-
-It ends refused on any use (`credential_used_in_source`), unknown package
-(`credential_use_unknown`), or unfinished scan (`credential_use_unscanned`),
-unless those packages move in the same batch, and on drift. Scan steps retry
-transient failures 3 times; the `apply` step never retries, and an errored
-instance never re-runs on its own. Workflow payloads, step outputs and results
-hold ids, cursors and digests only, never credential values.
-
-Each package's result is cached in `CREDENTIAL_USE_CACHE_KV` for
-`credentialUseCacheTtlSeconds` (24h), keyed by a digest of every D1 input the
-scan reads: the serving commit, its artifact rows and their stamps, the resolved
-dependency bundles, the package's mappings and Keys, the org's credential ids,
-names and expiry, and `credentialUseScannerVersion` (bump it when the scanner
-changes). Only resolved results are cached; unknowns are rescanned every time.
-Entries hold results only, never values. The cache only skips work inside the
-workflow's steps; a miss rescans the bundles. `kody-platform`, where the
-workflow runs, binds the same namespace as the origin worker, so unchanged
-results cached by a dry run can be reused (`scan.cached` in the status result).
+A scan refuses on use (`credential_used_in_source`), unknown package
+(`credential_use_unknown`), or unfinished scan (`credential_use_unscanned`), for
+packages staying in the source. Report a scan that cannot advance its cursor
+rather than retrying the same plan. The status result's `scan.cached` counts
+eligible cached scan results, including ones from the dry run.
 
 Package-only transfers (`adminPackageTransfer`) also apply through the workflow,
 but skip the whole-source credential scan.

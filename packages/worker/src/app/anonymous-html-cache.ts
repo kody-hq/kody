@@ -2,11 +2,10 @@
  * Shared Cache-Control for anonymous marketing HTML, auth entry pages, and the
  * viewer-independent `/llms.txt` / `/docs/llms.txt` plain-text indexes. Session
  * pages and any response that sets a cookie stay `no-store`. The origin Worker
- * stores cookie-less GET responses in `caches.default` keyed on canonical
- * origin + pathname + search plus a `__accept=html` marker; markdown-preferring
- * `Accept` values (`prefersMarkdown`) bypass the store. Native routes opt in
- * through their cache policy. Hits restore the miss `Vary` (`Cookie`, plus `Accept` on
- * negotiated routes) so intermediary caches still split on the session cookie.
+ * stores eligible GET responses in `caches.default` using a versioned key
+ * from `anonymous-html-edge-cache.ts`. Native routes opt in through their
+ * cache policy. Hits restore the miss `Vary` (`Cookie`, plus `Accept` on
+ * negotiated routes).
  */
 
 export type AnonymousDocumentCachePolicy = 'marketing' | 'visibility'
