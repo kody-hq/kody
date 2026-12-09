@@ -10,13 +10,19 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
  * `@cloudflare/workers-oauth-provider` redeems a code by reading the grant from
  * `OAUTH_KV`, checking the code is unused and writing the consumed grant back,
  * so two concurrent exchanges can both pass the check and both mint tokens.
- * Before the provider sees an `authorization_code` exchange, `/oauth/token`
- * claims the code's hash in D1 (`oauth_authorization_code_claims`); only the
- * INSERT winner is forwarded. A success marks the claim consumed (KV may still
- * serve the unconsumed grant to other colos for a while); a rejection releases
- * it so a wrong verifier cannot burn a code. A loser gets `invalid_grant`, and
- * a replay of a consumed code revokes the grant like the provider's own replay
- * check (RFC 6749 section 4.1.2).
+ * Before the provider sees an `authorization_code` exchange whose code matches
+ * a live grant, `/oauth/token` claims the code's hash in D1
+ * (`oauth_authorization_code_claims`); only the claim holder is forwarded.
+ *
+ * - A provider 4xx releases the claim, so a wrong verifier cannot burn a code.
+ *   A success, 5xx or throw marks it consumed: the provider may already have
+ *   written the consumed grant, which KV can serve stale to other colos.
+ * - A loser to a pending claim gets `invalid_grant`. A replay of a consumed
+ *   code goes to the provider, which authenticates the client and revokes the
+ *   grant (RFC 6749 section 4.1.2); if stale KV lets it mint again, those tokens
+ *   are revoked with the grant and never returned.
+ * - A holder whose lease expired mid-exchange (another request took over) does
+ *   not return its tokens either.
  */
 
 /** How long a pending claim blocks other exchanges if its isolate dies. */
@@ -25,6 +31,11 @@ const pendingClaimLeaseMs = 60_000
 const consumedClaimRetentionMs = 60 * 60 * 1000
 
 type AuthorizationCodeParts = { userId: string; grantId: string }
+
+type ClaimResult =
+	| { kind: 'won'; claimId: string }
+	| { kind: 'pending' }
+	| { kind: 'consumed' }
 
 function parseAuthorizationCode(code: string): AuthorizationCodeParts | null {
 	const parts = code.split(':')
@@ -41,78 +52,116 @@ function codeAlreadyUsedResponse() {
 	return oauthErrorResponse('invalid_grant', 'Authorization code already used')
 }
 
+function temporarilyUnavailableResponse() {
+	return oauthErrorResponse(
+		'temporarily_unavailable',
+		'Authorization code exchange is temporarily unavailable. Try again.',
+		503,
+	)
+}
+
+/**
+ * Whether `code` is the current code of a stored grant, so codes that cannot
+ * redeem anything never write a claim. Same check as the provider's
+ * `authCodeId` (SHA-256 hex of the code).
+ */
+async function codeMatchesStoredGrant(
+	env: Env,
+	code: AuthorizationCodeParts,
+	codeHash: string,
+) {
+	if (!env.OAUTH_KV) throw new Error('OAUTH_KV is not bound')
+	const grant = await env.OAUTH_KV.get<{ authCodeId?: unknown }>(
+		`grant:${code.userId}:${code.grantId}`,
+		{ type: 'json' },
+	)
+	return grant?.authCodeId === codeHash
+}
+
 async function claimAuthorizationCode(input: {
 	db: D1Database
 	codeHash: string
 	now: number
-}) {
+}): Promise<ClaimResult> {
 	const nowIso = isoAt(input.now)
+	const claimId = crypto.randomUUID()
 	const claimed = await input.db
 		.prepare(
 			`INSERT INTO oauth_authorization_code_claims
-			 (code_hash, state, expires_at, created_at)
-			 VALUES (?, 'pending', ?, ?)
+			 (code_hash, claim_id, state, expires_at, created_at)
+			 VALUES (?, ?, 'pending', ?, ?)
 			 ON CONFLICT (code_hash) DO UPDATE SET
+				claim_id = excluded.claim_id,
 				state = excluded.state,
 				expires_at = excluded.expires_at,
 				created_at = excluded.created_at
 			 WHERE oauth_authorization_code_claims.expires_at <= ?
-			 RETURNING code_hash`,
+			 RETURNING claim_id`,
 		)
 		.bind(
 			input.codeHash,
+			claimId,
 			isoAt(input.now + pendingClaimLeaseMs),
 			nowIso,
 			nowIso,
 		)
-		.first<{ code_hash: string }>()
-	return claimed !== null
-}
-
-async function readClaimState(db: D1Database, codeHash: string) {
-	const row = await db
+		.first<{ claim_id: string }>()
+	if (claimed?.claim_id === claimId) return { kind: 'won', claimId }
+	const row = await input.db
 		.prepare(
 			`SELECT state FROM oauth_authorization_code_claims WHERE code_hash = ?`,
 		)
-		.bind(codeHash)
+		.bind(input.codeHash)
 		.first<{ state: string }>()
-	return row?.state ?? null
+	return row?.state === 'consumed' ? { kind: 'consumed' } : { kind: 'pending' }
 }
 
-async function revokeReplayedGrant(env: Env, code: AuthorizationCodeParts) {
+async function revokeGrant(env: Env, code: AuthorizationCodeParts) {
 	try {
 		const helpers = await resolveOAuthHelpers<OAuthGrantHelpers>(env)
 		if (!helpers) return
 		const { revokeOAuthGrant } = await import('#worker/oauth-grants.ts')
 		await revokeOAuthGrant(helpers, code.grantId, code.userId, env.APP_DB)
 	} catch (error) {
-		reportHandledError('oauth-authorization-code-replay-revoke', error)
+		reportHandledError('oauth-authorization-code-revoke', error)
 	}
 }
 
+/**
+ * Settles a won claim. Returns false when the lease was lost to another
+ * request, so the caller must not hand out what its exchange minted.
+ */
 async function settleClaim(input: {
 	db: D1Database
 	codeHash: string
+	claimId: string
 	consumed: boolean
 	now: number
 }) {
+	let held = true
 	try {
 		if (input.consumed) {
-			await input.db
+			const row = await input.db
 				.prepare(
 					`UPDATE oauth_authorization_code_claims
 					 SET state = 'consumed', expires_at = ?
-					 WHERE code_hash = ?`,
+					 WHERE code_hash = ? AND claim_id = ?
+					 RETURNING code_hash`,
 				)
-				.bind(isoAt(input.now + consumedClaimRetentionMs), input.codeHash)
-				.run()
+				.bind(
+					isoAt(input.now + consumedClaimRetentionMs),
+					input.codeHash,
+					input.claimId,
+				)
+				.first<{ code_hash: string }>()
+			held = row !== null
 		} else {
 			await input.db
 				.prepare(
 					`DELETE FROM oauth_authorization_code_claims
-					 WHERE code_hash = ? AND state = 'pending'`,
+					 WHERE code_hash = ? AND claim_id = ?`,
 				)
-				.bind(input.codeHash)
+				.bind(input.codeHash, input.claimId)
 				.run()
 		}
 		await input.db
@@ -122,13 +171,15 @@ async function settleClaim(input: {
 			.bind(isoAt(input.now))
 			.run()
 	} catch (error) {
+		// The pending claim then blocks the code until its lease expires.
 		reportHandledError('oauth-authorization-code-claim-settle', error)
 	}
+	return held
 }
 
 /**
- * Runs `exchange` only if this request wins the code's claim. Requests without
- * a well-formed code go straight to `exchange` so the provider answers them.
+ * Runs `exchange` only if this request may redeem the code. Requests without a
+ * well-formed code go straight to `exchange` so the provider answers them.
  */
 export async function runSingleUseAuthorizationCodeExchange(input: {
 	env: Env
@@ -145,36 +196,50 @@ export async function runSingleUseAuthorizationCodeExchange(input: {
 	const now = input.now ?? Date.now
 	const db = input.env.APP_DB
 	const codeHash = await sha256Hex(input.code)
-	let claimed: boolean
+	let claim: ClaimResult
 	try {
-		claimed = await claimAuthorizationCode({ db, codeHash, now: now() })
+		if (!(await codeMatchesStoredGrant(input.env, parsed, codeHash))) {
+			return reject(
+				oauthErrorResponse('invalid_grant', 'Invalid authorization code'),
+			)
+		}
+		claim = await claimAuthorizationCode({ db, codeHash, now: now() })
 	} catch (error) {
 		reportHandledError('oauth-authorization-code-claim', error)
-		return reject(
-			oauthErrorResponse(
-				'temporarily_unavailable',
-				'Authorization code exchange is temporarily unavailable. Try again.',
-				503,
-			),
-		)
+		return reject(temporarilyUnavailableResponse())
 	}
-	if (!claimed) {
-		const state = await readClaimState(db, codeHash).catch((error: unknown) => {
-			reportHandledError('oauth-authorization-code-claim-read', error)
-			return null
-		})
-		// A pending winner may still be writing its grant; revoking now could be
-		// overwritten by that write, so only a settled replay revokes.
-		if (state === 'consumed') await revokeReplayedGrant(input.env, parsed)
+	// The holder may still be writing its grant; nothing to revoke safely yet.
+	if (claim.kind === 'pending') return reject(codeAlreadyUsedResponse())
+	if (claim.kind === 'consumed') {
+		const response = await input.exchange()
+		if (!response.ok) return response
+		await revokeGrant(input.env, parsed)
 		return reject(codeAlreadyUsedResponse())
 	}
 	let response: Response
 	try {
 		response = await input.exchange()
 	} catch (error) {
-		await settleClaim({ db, codeHash, consumed: false, now: now() })
+		await settleClaim({
+			db,
+			codeHash,
+			claimId: claim.claimId,
+			consumed: true,
+			now: now(),
+		})
 		throw error
 	}
-	await settleClaim({ db, codeHash, consumed: response.ok, now: now() })
+	const rejectedByProvider = response.status >= 400 && response.status < 500
+	const held = await settleClaim({
+		db,
+		codeHash,
+		claimId: claim.claimId,
+		consumed: !rejectedByProvider,
+		now: now(),
+	})
+	if (!held && response.ok) {
+		await revokeGrant(input.env, parsed)
+		return reject(codeAlreadyUsedResponse())
+	}
 	return response
 }

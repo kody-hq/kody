@@ -886,10 +886,13 @@ client (`connection_pruned` audit), never pruning by age.
 **Single-use authorization codes** (`oauth-authorization-code-claim.ts`): the
 provider redeems a code with a KV read, unused check and write back, so
 `/oauth/token` first claims the code's SHA-256 in D1
-(`oauth_authorization_code_claims`, INSERT wins). Only the winner reaches the
-provider; concurrent exchanges get `invalid_grant`. Success marks the claim
-consumed for 1 hour and a replay revokes the grant; a rejection releases the
-claim; a pending claim expires after 60 seconds.
+(`oauth_authorization_code_claims`, INSERT wins) when it matches a stored grant.
+Only the claim holder reaches the provider; requests that lose to a pending
+claim get `invalid_grant`. A provider 4xx releases the claim; success, 5xx or a
+throw marks it consumed for 1 hour. A replay of a consumed code goes to the
+provider, which authenticates the client and revokes the grant; tokens a stale
+KV read lets it mint are revoked, not returned. A pending claim expires after 60
+seconds, and a holder that lost its lease does not return its tokens.
 
 **Refresh families** (`oauth-refresh-family.ts` intercepts refresh grants):
 
