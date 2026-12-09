@@ -66,6 +66,30 @@ test('nested aggregates and cause chains unwrap to their leaf causes', () => {
 	expect(classifyRetryableD1Error(nestedMixed)).toBeNull()
 })
 
+test('an aggregate is judged by its causes, not its own message or cause', () => {
+	const busyMessage = busy().message
+	const mixedWithD1Message = new AggregateError(
+		[busy(), realBug()],
+		busyMessage,
+	)
+	expect(isRetryableD1LockError(mixedWithD1Message)).toBe(false)
+	expect(
+		isRetryableD1LockError(
+			new AggregateError([busy(), mixedWithD1Message], 'outer'),
+		),
+	).toBe(false)
+	expect(
+		isRetryableD1LockError(
+			new AggregateError([realBug()], 'outer', { cause: busy() }),
+		),
+	).toBe(false)
+	expect(
+		isBareRetryableD1LockAggregateError(
+			new AggregateError([busy(), mixedWithD1Message], 'outer'),
+		),
+	).toBe(false)
+})
+
 test('the same transient error repeated in an aggregate still counts', () => {
 	const shared = overloaded()
 	expect(
