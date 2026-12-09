@@ -48,8 +48,10 @@ await kody.adminCredentialCopy({
 Review the plan before applying. Each copy has a new identity, with an audit
 entry in both orgs. Kind, provider, allowed hosts, and fill placement carry
 over. Allowed package IDs carry over only if the same ID belongs to a live
-package in the target. The plan lists each omitted ID. Source grants do not
-carry over, and values are never returned.
+package in the target. The plan lists each omitted ID. If none of a locked
+credential's allowed packages exist in the target, the plan reports
+`allowed_packages_unavailable` and apply is refused. Source grants do not carry
+over, and values are never returned.
 
 The dry run explains why platform OAuth, bring-your-own OAuth, external OAuth
 app connections, MCP servers, vault-backed credentials, package-scoped keys,

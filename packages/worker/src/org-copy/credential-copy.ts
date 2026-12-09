@@ -42,7 +42,7 @@ import { prepareUpsertCredentialSecretEntryStatement } from '#mcp/secrets/repo.t
 import type { StoredCredentialKind } from '#mcp/secrets/types.ts'
 import { readVaultItemConfig } from '#mcp/secrets/vault-item-config.ts'
 
-export const credentialCopyAccess =
+const credentialCopyAccess =
 	'The copier gets normal target creator access. No source grants are copied. Allowed hosts and placement are retained; only allowed package IDs that exist in the target are retained.'
 
 export const credentialCopyFindingCodes = [
@@ -55,6 +55,7 @@ export const credentialCopyFindingCodes = [
 	'not_copyable',
 	'vault_backed',
 	'package_scoped',
+	'allowed_packages_unavailable',
 	'composition_requires_reconfiguration',
 	'name_collision',
 	'plan_drifted',
@@ -73,6 +74,7 @@ type Finding = {
 	source_id?: string
 	name?: string
 	message: string
+	skipped_allowed_package_ids?: Array<string>
 }
 
 type StoredRow = {
@@ -421,18 +423,33 @@ async function planCredentialCopy(
 			})
 		).map((pkg) => pkg.id),
 	)
-	const creates = rows.map((row) => {
+	const copyableRows: Array<StoredRow> = []
+	const creates = rows.flatMap((row) => {
 		const packages = parseAllowedPackages(row.allowed_packages)
-		return {
-			source_id: row.id,
-			name: row.name,
-			kind: row.kind,
-			expires_at: row.expires_at,
-			allowed_package_ids: packages.filter((id) => targetPackageIds.has(id)),
-			skipped_allowed_package_ids: packages.filter(
-				(id) => !targetPackageIds.has(id),
-			),
+		const allowedPackages = packages.filter((id) => targetPackageIds.has(id))
+		const skippedPackages = packages.filter((id) => !targetPackageIds.has(id))
+		if (packages.length && !allowedPackages.length) {
+			findings.push({
+				...asFinding(
+					'allowed_packages_unavailable',
+					'None of the allowed packages exist in the target organization. This credential cannot be copied without removing its package lock.',
+					row,
+				),
+				skipped_allowed_package_ids: skippedPackages,
+			})
+			return []
 		}
+		copyableRows.push(row)
+		return [
+			{
+				source_id: row.id,
+				name: row.name,
+				kind: row.kind,
+				expires_at: row.expires_at,
+				allowed_package_ids: allowedPackages,
+				skipped_allowed_package_ids: skippedPackages,
+			},
+		]
 	})
 	const plan = {
 		from_org_id: fromOrgId,
@@ -445,7 +462,7 @@ async function planCredentialCopy(
 	const fingerprint = await sha256Hex(
 		JSON.stringify([plan, actor.userId, ids, rows, to?.role]),
 	)
-	return { plan, fingerprint, rows, targetBucket, from, to }
+	return { plan, fingerprint, rows: copyableRows, targetBucket, from, to }
 }
 
 export async function runCredentialCopy(input: CopyInput) {

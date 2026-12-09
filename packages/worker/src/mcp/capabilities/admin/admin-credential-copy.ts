@@ -64,6 +64,7 @@ export const adminCredentialCopyCapability = defineDomainCapability(
 					source_id: z.string().optional(),
 					name: z.string().optional(),
 					message: z.string(),
+					skipped_allowed_package_ids: z.array(z.string()).optional(),
 				}),
 			),
 			created: z.array(

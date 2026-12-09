@@ -40536,6 +40536,7 @@ export const capabilityManifest = {
 												"not_copyable",
 												"vault_backed",
 												"package_scoped",
+												"allowed_packages_unavailable",
 												"composition_requires_reconfiguration",
 												"name_collision",
 												"plan_drifted"
@@ -40549,6 +40550,12 @@ export const capabilityManifest = {
 										},
 										"message": {
 											"type": "string"
+										},
+										"skipped_allowed_package_ids": {
+											"type": "array",
+											"items": {
+												"type": "string"
+											}
 										}
 									},
 									"required": [
@@ -40599,7 +40606,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminCredentialCopyInput = {\n\tfromOrgId: string\n\ttoOrgId: string\n\tcredentialIds: Array<string>\n\tmode: \"dry-run\"\n} | {\n\tfromOrgId: string\n\ttoOrgId: string\n\tcredentialIds: Array<string>\n\tmode: \"apply\"\n\texpectedFingerprint: string\n}",
-					"outputTypeDefinition": "type AdminCredentialCopyOutput = {\n\toutcome: \"planned\" | \"refused\" | \"applied\"\n\tfrom_org_id: string\n\tto_org_id: string\n\tfingerprint: string\n\taccess: string\n\tcreates: Array<{\n\tsource_id: string\n\tname: string\n\tkind: string\n\texpires_at: string | null\n\tallowed_package_ids: Array<string>\n\tskipped_allowed_package_ids: Array<string>\n}>\n\treconnect: Array<{\n\tsource_id: string\n\tname: string\n\tcode: \"platform_oauth\" | \"byo_oauth\" | \"external_oauth\" | \"mcp_server\" | \"rotating_login\"\n\tmessage: string\n}>\n\tfindings: Array<{\n\tcode: \"source_access_denied\" | \"target_create_denied\" | \"target_storage_unavailable\" | \"private_vault\" | \"reveal_required\" | \"not_found\" | \"not_copyable\" | \"vault_backed\" | \"package_scoped\" | \"composition_requires_reconfiguration\" | \"name_collision\" | \"plan_drifted\"\n\tsource_id?: string\n\tname?: string\n\tmessage: string\n}>\n\tcreated: Array<{\n\tsource_id: string\n\ttarget_id: string\n}>\n\twarnings: Array<string>\n}"
+					"outputTypeDefinition": "type AdminCredentialCopyOutput = {\n\toutcome: \"planned\" | \"refused\" | \"applied\"\n\tfrom_org_id: string\n\tto_org_id: string\n\tfingerprint: string\n\taccess: string\n\tcreates: Array<{\n\tsource_id: string\n\tname: string\n\tkind: string\n\texpires_at: string | null\n\tallowed_package_ids: Array<string>\n\tskipped_allowed_package_ids: Array<string>\n}>\n\treconnect: Array<{\n\tsource_id: string\n\tname: string\n\tcode: \"platform_oauth\" | \"byo_oauth\" | \"external_oauth\" | \"mcp_server\" | \"rotating_login\"\n\tmessage: string\n}>\n\tfindings: Array<{\n\tcode: \"source_access_denied\" | \"target_create_denied\" | \"target_storage_unavailable\" | \"private_vault\" | \"reveal_required\" | \"not_found\" | \"not_copyable\" | \"vault_backed\" | \"package_scoped\" | \"allowed_packages_unavailable\" | \"composition_requires_reconfiguration\" | \"name_collision\" | \"plan_drifted\"\n\tsource_id?: string\n\tname?: string\n\tmessage: string\n\tskipped_allowed_package_ids?: Array<string>\n}>\n\tcreated: Array<{\n\tsource_id: string\n\ttarget_id: string\n}>\n\twarnings: Array<string>\n}"
 				},
 				{
 					"name": "adminCredentialTransfer",

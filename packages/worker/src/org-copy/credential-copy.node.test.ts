@@ -277,6 +277,26 @@ test('the fingerprint changes when the source value rotates', async () => {
 	expect(t.getRow(t.target)).toBeUndefined()
 })
 
+test('copy cannot remove a package lock when no allowed packages exist in the target', async () => {
+	const t = await setup()
+	t.sqlite
+		.prepare('UPDATE secret_entries SET allowed_packages = ? WHERE id = ?')
+		.run('["missing-a","missing-b"]', t.sourceId)
+	const plan = await t.plan()
+	expect(plan.creates).toEqual([])
+	expect(plan.findings).toMatchObject([
+		{
+			code: 'allowed_packages_unavailable',
+			source_id: t.sourceId,
+			skipped_allowed_package_ids: ['missing-a', 'missing-b'],
+		},
+	])
+	const result = await t.apply(plan.fingerprint)
+	expect(result.outcome).toBe('refused')
+	expect(result.created).toEqual([])
+	expect(t.getRow(t.target)).toBeUndefined()
+})
+
 test('copy is independent, preserves credential settings, grants creator access, and audits both orgs', async () => {
 	const t = await setup()
 	await t.grant(['secret:use'])
