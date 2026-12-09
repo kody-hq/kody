@@ -7,6 +7,8 @@ import {
 import { runPackageTransfer } from './run.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import { TransferCheckpointRefused } from './stage-release.ts'
+import { packageTransferPlanningWindows } from './planning-windows.ts'
+import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 
 vi.mock('@sentry/cloudflare', async (importOriginal) => ({
 	...(await importOriginal<typeof import('@sentry/cloudflare')>()),
@@ -54,6 +56,9 @@ test('dry-run workflow rechecks ownership for every new checkpoint and does not 
 			expect(await checkpoint('first', work)).toBe('staged')
 			const build = background!.timings!.startBuilds('package', 2)
 			build.startStep(1).finish(true)
+			const failed = build.startStep(2)
+			failed.recordError('Cannot resolve package; api_key=fixture-not-a-secret')
+			failed.finish(false)
 			build.finish()
 			owned = ['to']
 			await checkpoint('next', work)
@@ -80,6 +85,11 @@ test('dry-run workflow rechecks ownership for every new checkpoint and does not 
 				build_progress: expect.objectContaining({
 					steps_completed: 1,
 					steps_total: 2,
+					steps: expect.arrayContaining([
+						expect.objectContaining({
+							last_error_message: 'Cannot resolve package; api_key=[redacted]',
+						}),
+					]),
 				}),
 			}),
 		],
@@ -184,3 +194,36 @@ test('oversized checkpoint results replay from a bounded reference and determini
 		refused: expect.stringContaining('No fingerprint'),
 	})
 })
+
+test.each([false, true])(
+	'planning has a hard stop with recent checkpoint progress = %s',
+	async (progress) => {
+		vi.useFakeTimers()
+		try {
+			const startedAt = Date.now()
+			const { deadline, clock, checkpointCompleted } =
+				packageTransferPlanningWindows(startedAt, 900_000)
+			const result = withDeadline(
+				{ label: 'planning', timeoutMs: deadline - startedAt, clock },
+				() => new Promise<never>(() => {}),
+			)
+			const settled = vi.fn()
+			const failure = result.catch(settled)
+			await vi.advanceTimersByTimeAsync(599_000)
+			if (progress) checkpointCompleted()
+			await vi.advanceTimersByTimeAsync(1_000)
+			if (progress) {
+				expect(settled).not.toHaveBeenCalled()
+				await vi.advanceTimersByTimeAsync(179_999)
+				checkpointCompleted()
+				expect(settled).not.toHaveBeenCalled()
+				await vi.advanceTimersByTimeAsync(1)
+			}
+			await failure
+			expect(settled).toHaveBeenCalledOnce()
+			expect(Date.now() - startedAt).toBe(progress ? 780_000 : 600_000)
+		} finally {
+			vi.useRealTimers()
+		}
+	},
+)
