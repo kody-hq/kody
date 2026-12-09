@@ -382,7 +382,8 @@ vi.mock('#worker/integrations/credentials.ts', async (importOriginal) => {
 
 vi.mock('#worker/integrations/repo.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof IntegrationsRepo>()),
-	listOauthAppsByTokenEndpoint: async () => [],
+	getJoinedIntegrationByName: async () => null,
+	getOauthAppBySlug: async () => null,
 	recordIntegrationGrantedScopes: async () => {},
 }))
 
@@ -528,11 +529,11 @@ test('save_oauth_app persists the app (client id + endpoints) before authorize r
 	)
 
 	expect(slackResponse.status).toBe(200)
-	expect(mockModule.persistUserOauthAppClientSecret).toHaveBeenCalledWith(
+	expect(mockModule.upsertOauthAppWithoutConnection).toHaveBeenCalledWith(
 		expect.objectContaining({
 			userId: ownerIdFromStored('stable-user-1'),
-			slug: 'slack',
-			value: 'slack-client-secret',
+			clientSecret: 'slack-client-secret',
+			config: expect.objectContaining({ name: 'slack' }),
 		}),
 	)
 	expect(mockModule.deleteSecret).not.toHaveBeenCalled()
@@ -1368,6 +1369,10 @@ test('oauth_exchange maps provider failures and forwards exchange styles', async
 		refresh_token: 'notion-refresh',
 	})
 	expect(fetchMock).toHaveBeenCalledTimes(1)
+	expect(fetchMock).toHaveBeenCalledWith(
+		notionTokenUrl,
+		expect.objectContaining({ redirect: 'manual' }),
+	)
 
 	fetchMock.mockResolvedValueOnce(
 		jsonResponse({ access_token: 'slack-access' }),

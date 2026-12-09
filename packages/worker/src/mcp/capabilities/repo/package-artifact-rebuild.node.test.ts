@@ -1104,3 +1104,44 @@ test('a failed uploaded-build batch keeps the commit off serving, and a retry re
 	expect(mockModule.finishPublishBuild).toHaveBeenCalledTimes(1)
 	expect(advanceEntitySourceServingCommit).toHaveBeenCalledTimes(1)
 })
+
+test('uploaded build skips already-stored targets before fanning out to throwaway isolates', async () => {
+	const persistUploaded = vi.fn(
+		async (input: { targets: Array<ManyExportTarget> }) => ({
+			ok: true,
+			message: 'stored',
+			results: storedResults(input.targets),
+		}),
+	)
+	const { discard } = setup({ persistUploaded })
+	stageManyExports()
+	mockModule.isPublishedPackageArtifactBuiltForCommit.mockResolvedValue(true)
+
+	await expect(rebuild({ uploadedBuild })).resolves.toEqual({
+		rebuiltTargetCount: 0,
+	})
+	expect(persistUploaded).not.toHaveBeenCalled()
+	expect(discard).toHaveBeenCalledWith(stagingKey)
+	expect(mockModule.finishPublishBuild).toHaveBeenCalledWith(
+		expect.objectContaining({
+			buildId: uploadedBuild.buildId,
+			status: 'committed',
+		}),
+	)
+	expect(advanceEntitySourceServingCommit).toHaveBeenCalledTimes(1)
+
+	// Partial: only unbuilt targets are persisted in throwaway isolates.
+	persistUploaded.mockClear()
+	const missingTarget = manyExportTargets[0]!
+	mockModule.isPublishedPackageArtifactBuiltForCommit.mockImplementation(
+		async ({ target }: { target: ManyExportTarget }) =>
+			target.entryPoint !== missingTarget.entryPoint ||
+			target.bundleKind !== missingTarget.bundleKind,
+	)
+
+	await expect(rebuild({ uploadedBuild })).resolves.toEqual({
+		rebuiltTargetCount: 1,
+	})
+	expect(persistUploaded).toHaveBeenCalledTimes(1)
+	expect(persistUploaded.mock.calls[0]?.[0]?.targets).toEqual([missingTarget])
+})

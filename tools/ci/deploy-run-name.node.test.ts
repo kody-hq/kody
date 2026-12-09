@@ -67,6 +67,8 @@ test('production probe measurements run only from main, never a pull request', (
 	expect(probe.match(/environment: production/g)).toHaveLength(1)
 	expect(probe).toContain('group: deploy-production')
 	expect(probe).toContain('node tools/ci/deploy-package-probe.ts --measure')
+	expect(probe).toContain('EVENT_NAME: ${{ github.event_name }}')
+	expect(probe).toContain('if [[ "$EVENT_NAME" == "schedule" ]]; then')
 	expect(probe).not.toMatch(/pull_request|premerge_probe|CLOUDFLARE|wrangler/)
 })
 

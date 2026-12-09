@@ -587,7 +587,7 @@ test('MCP servers OAuth callback ignores HEAD and redirects with the auth outcom
 	expect(failure.response.status).toBe(303)
 	expect(failure.location.pathname).toBe('/@test-user/-/mcp-servers')
 	expect(failure.location.searchParams.get('auth')).toBe('error')
-	expect(failure.location.searchParams.get('reason')).toBe('Invalid state.')
+	expect(failure.location.searchParams.has('reason')).toBe(false)
 
 	mockModule.handleOAuthCallback.mockResolvedValueOnce({
 		serverId: 'server-1',
@@ -600,8 +600,15 @@ test('MCP servers OAuth callback ignores HEAD and redirects with the auth outcom
 	const originFailure = await callback('error=invalid_origin')
 	expect(originFailure.response.status).toBe(303)
 	expect(originFailure.location.searchParams.get('auth')).toBe('error')
-	expect(originFailure.location.searchParams.get('reason')).toContain(
-		'https://example.com/oauth/client-metadata.json',
+	expect(originFailure.location.searchParams.has('reason')).toBe(false)
+	expect(mockModule.setMcpServerLastError).toHaveBeenLastCalledWith(
+		expect.objectContaining({
+			lastError: expect.objectContaining({
+				message: expect.stringContaining(
+					'https://example.com/oauth/client-metadata.json',
+				),
+			}),
+		}),
 	)
 
 	mockModule.handleOAuthCallback.mockResolvedValueOnce({
@@ -614,15 +621,20 @@ test('MCP servers OAuth callback ignores HEAD and redirects with the auth outcom
 		lastError: discoveryFailure('attempt-secret').lastError,
 	})
 	const secretFailure = await callback('error=access_denied')
-	const secretReason = secretFailure.location.searchParams.get('reason') ?? ''
 	expect(secretFailure.location.searchParams.get('auth')).toBe('error')
-	expect(secretReason).toContain('client_secret=[redacted]')
+	expect(secretFailure.location.searchParams.has('reason')).toBe(false)
 	expect(secretFailure.location.href).not.toMatch(/FAKE_(AT|RT|CS|BEARER)/)
 	expect(mockModule.setMcpServerLastError).toHaveBeenLastCalledWith(
 		expect.objectContaining({
-			lastError: expect.objectContaining({ message: secretReason }),
+			lastError: expect.objectContaining({
+				message: expect.stringContaining('client_secret=[redacted]'),
+			}),
 		}),
 	)
+	const storedSecretError =
+		mockModule.setMcpServerLastError.mock.calls.at(-1)?.[0]?.lastError
+			?.message ?? ''
+	expect(storedSecretError).not.toMatch(/FAKE_(AT|RT|CS|BEARER)/)
 
 	const authorizationNeeded =
 		'Authorization needed. Reconnect the MCP server and approve access once more.'
@@ -667,15 +679,14 @@ test('MCP servers OAuth callback ignores HEAD and redirects with the auth outcom
 	})
 	const settleFailure = await callback('code=abc&state=ok.server-1')
 	expect(settleFailure.location.searchParams.get('auth')).toBe('error')
-	expect(settleFailure.location.searchParams.get('reason')).toContain(
-		"tool discovery didn't finish",
-	)
+	expect(settleFailure.location.searchParams.has('reason')).toBe(false)
 	expect(mockModule.setMcpServerLastError).toHaveBeenCalledWith(
 		expect.objectContaining({
 			...userScope,
 			lastError: expect.objectContaining({
 				phase: 'server/discover',
 				attemptId: 'attempt-1',
+				message: expect.stringContaining("tool discovery didn't finish"),
 			}),
 		}),
 	)

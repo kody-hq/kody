@@ -12,7 +12,6 @@ export const mcpOAuthChannelName = 'kody-mcp-oauth'
 export type McpOAuthDoneMessage = {
 	type: typeof mcpOAuthMessageType
 	auth: string | null
-	reason: string | null
 	server: string | null
 }
 
@@ -25,7 +24,6 @@ export function readMcpOAuthDoneMessage(
 	return {
 		type: mcpOAuthMessageType,
 		auth: typeof record.auth === 'string' ? record.auth : null,
-		reason: typeof record.reason === 'string' ? record.reason : null,
 		server: typeof record.server === 'string' ? record.server : null,
 	}
 }

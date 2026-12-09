@@ -16,7 +16,6 @@ import {
 import {
 	fitIconRaster,
 	iconFitCustomMetadata,
-	publicFittedIconCacheControl,
 } from '#worker/community/icon-fit.ts'
 import { identityIconLeafName } from '#universal/identity-icon-leaf.ts'
 import { readFirstArtifactFileAtCommit } from './artifact-file.ts'
@@ -35,7 +34,7 @@ import {
 
 const identityIconVersion = 1 as const
 const identityIconDescriptorTtlMs = 30 * 24 * 60 * 60 * 1000
-export const identityIconCacheControl = publicFittedIconCacheControl
+export const identityIconCacheControl = 'public, max-age=60'
 
 type IdentityIconContentType = 'image/png' | 'image/webp' | 'image/jpeg'
 

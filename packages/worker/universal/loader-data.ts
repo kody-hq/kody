@@ -3451,6 +3451,7 @@ export type OAuthAuthorizeLoaderData =
 			emailVerified: boolean | null
 			/** When true, authorize UI must collect credentials (prompt=login / max_age). */
 			requireCredentials: boolean
+			expectedActor?: string
 			orgs: Array<OAuthAuthorizeConsentOrg>
 			/** From `?org=`, the sole accessible org, or null when multi and unspecified. */
 			selectedOrgSlug: string | null
@@ -3464,6 +3465,7 @@ export type OAuthAuthorizeLoaderData =
 			ok: false
 			error: string
 			allowClientReset: boolean
+			expectedActor?: string
 			code?: 'email_verification_required'
 			/** Set when the OAuth client itself did not resolve. */
 			clientFailure?: OAuthAuthorizeClientFailure

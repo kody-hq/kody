@@ -7,6 +7,7 @@ import {
 	collectPreviewPullRequestNumbers,
 	dispatchIdlePrCleanup,
 	hasBudgetForAnotherCleanup,
+	inventoryPreviewNamespaces,
 	isPreviewDeployInProgress,
 	listBranchPullRequests,
 	listPreviewCandidateNames,
@@ -19,6 +20,7 @@ import {
 	previewBranchWorkerName,
 	previewPullRequestNumber,
 	readPullRequestState,
+	reclaimClosedPreviewNamespaces,
 	type PullRequestState,
 } from './preview-sweep.ts'
 
@@ -475,7 +477,7 @@ test('hasBudgetForAnotherCleanup requires room for a full cleanup before the dea
 	).toBe(false)
 })
 
-test('readPullRequestState maps GitHub responses and treats 404 as unknown', async () => {
+test('readPullRequestState maps GitHub responses and treats 403 and 404 as unknown', async () => {
 	const read = (response: Response) =>
 		readPullRequestState({
 			repository: 'kody-hq/kody',
@@ -485,8 +487,109 @@ test('readPullRequestState maps GitHub responses and treats 404 as unknown', asy
 		})
 	await expect(read(jsonResponse({ state: 'closed' }))).resolves.toBe('closed')
 	await expect(read(jsonResponse({ state: 'open' }))).resolves.toBe('open')
+	await expect(read(jsonResponse({}, 403))).resolves.toBe('unknown')
 	await expect(read(jsonResponse({}, 404))).resolves.toBe('unknown')
 	await expect(read(jsonResponse({}, 502))).rejects.toThrow(/502/)
+})
+
+test('namespace inventory counts only unambiguous exact PR script ownership', () => {
+	const id = (digit: string) => digit.repeat(32)
+	const result = inventoryPreviewNamespaces(
+		[
+			{ id: id('1'), script: 'kody-pr-12-rehearsal-gate-runtime' },
+			{ id: id('2'), script: 'kody-pr-13-platform' },
+			{ id: id('3'), script: 'kody-pr-14' },
+			{ id: id('4'), name: 'kody-pr-12' },
+			{ id: id('5'), script: 'kody-pr-012-platform' },
+			{ id: id('6'), script: 'kody-pr-12-custom' },
+			{ id: id('7'), script: 'kody-pr-12-runtime' },
+			{ id: id('7'), script: 'kody-pr-13-runtime' },
+			{ id: id('8'), script: 'kody-branch-test-platform' },
+		],
+		new Map([
+			[12, 'closed'],
+			[13, 'open'],
+			[14, 'unknown'],
+		]),
+	)
+	expect(result.counts).toEqual({
+		total: 9,
+		open: 1,
+		closed: 1,
+		unknown: 1,
+		unclassified: 6,
+	})
+	expect(result.closed).toEqual(
+		new Map([
+			[12, [{ id: id('1'), script: 'kody-pr-12-rehearsal-gate-runtime' }]],
+		]),
+	)
+})
+
+test.each(['open', 'unknown'] as const)(
+	'namespace cleanup stops when the exact PR recheck is %s',
+	async (state) => {
+		const namespaces = [
+			{ id: 'a'.repeat(32), script: 'kody-pr-12-api' },
+			{ id: 'b'.repeat(32), script: 'kody-pr-12-platform' },
+			{ id: 'c'.repeat(32), script: 'kody-pr-12-runtime' },
+		]
+		const actions: Array<string> = []
+		const result = await reclaimClosedPreviewNamespaces({
+			client: {
+				accountId: 'account',
+				apiToken: 'token',
+				fetcher: async (input, init) => {
+					if (init?.method === 'GET') {
+						return jsonResponse({
+							success: true,
+							result: [
+								{ ...namespaces[0], script: 'kody-pr-12-platform' },
+								...namespaces.slice(1),
+							],
+						})
+					}
+					actions.push(
+						`${init?.method} ${new URL(String(input)).pathname.split('/').at(-1)}`,
+					)
+					return jsonResponse({ success: true })
+				},
+			},
+			number: 12,
+			namespaces,
+			readState: async (number) => {
+				actions.push(`read PR ${String(number)}`)
+				return actions.length === 1 ? 'closed' : state
+			},
+			dryRun: false,
+			hasBudget: () => true,
+		})
+		expect(actions).toEqual([
+			'read PR 12',
+			`DELETE ${'b'.repeat(32)}`,
+			'read PR 12',
+		])
+		expect(result).toEqual({ reclaimed: 1, failed: 0 })
+	},
+)
+
+test('namespace cleanup never sends requests on a dry run', async () => {
+	await expect(
+		reclaimClosedPreviewNamespaces({
+			client: {
+				accountId: 'account',
+				apiToken: 'token',
+				fetcher: async () => {
+					throw new Error('Unexpected Cloudflare request')
+				},
+			},
+			number: 12,
+			namespaces: [{ id: 'a'.repeat(32), script: 'kody-pr-12-platform' }],
+			readState: async () => 'closed',
+			dryRun: true,
+			hasBudget: () => true,
+		}),
+	).resolves.toEqual({ reclaimed: 0, failed: 0 })
 })
 
 test('previewBranchSlug matches the preview.yml slug step', () => {

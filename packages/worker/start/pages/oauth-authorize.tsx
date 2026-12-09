@@ -642,6 +642,8 @@ export function OAuthAuthorizeRoute({
 		try {
 			const body = new URLSearchParams()
 			body.set('decision', decision)
+			if (data.expectedActor !== undefined)
+				body.set('expectedActor', data.expectedActor)
 			if (decision === 'approve' && form) {
 				const formData = new FormData(form)
 				const org = String(formData.get('org') ?? '').trim()
@@ -1040,6 +1042,13 @@ export function OAuthAuthorizeRoute({
 						name="decision"
 						value={oauthAuthorizeConsentDecision}
 					/>
+					{info?.expectedActor !== undefined ? (
+						<input
+							type="hidden"
+							name="expectedActor"
+							value={info.expectedActor}
+						/>
+					) : null}
 					<AuthorizeOrgField
 						orgs={info?.orgs ?? []}
 						selectedOrgSlug={displayedOrgSlug}

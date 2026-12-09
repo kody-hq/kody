@@ -1075,7 +1075,8 @@ test('durable re-entry finalizes an uploaded build without the upload bucket bin
 			row = { enabled: 1 }
 		} else if (
 			sql.includes('FROM feature_flags') ||
-			sql.includes('FROM feature_flag_org_overrides')
+			sql.includes('FROM feature_flag_org_overrides') ||
+			sql.includes('FROM published_bundle_artifacts')
 		) {
 			row = null
 		} else if (sql.includes('experiments_opt_in')) {

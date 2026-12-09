@@ -124,6 +124,12 @@ it starts a stopped one, restarts one on an older version or with a changed
 service file, and leaves a running, current one alone. It exits 0 once the
 service runs this CLI's version.
 
+On macOS, `kody daemon status` distinguishes a disabled service from one
+installed but not loaded in launchd. For an unloaded service, use
+`kody daemon restart` or `kody daemon install`. If the GUI session is
+unreachable (for example, over SSH with nobody logged in at the Mac), run
+`kody daemon install` from a logged-in Mac session.
+
 | Command                                        | What it does                                           |
 | ---------------------------------------------- | ------------------------------------------------------ |
 | `kody daemon status` (`--json`)                | Names each problem with the command that fixes it      |

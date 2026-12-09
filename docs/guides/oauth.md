@@ -142,6 +142,10 @@ denied, or expired. The provider `device_code` and any client secret stay on the
 server. Public device clients need only a client ID; confidential device clients
 may also store a client secret.
 
+A saved client secret stays with its OAuth app. Re-enter it to change the app's
+browser authorization, device authorization, or token URL, or to change the
+token exchange style. Saving a different app does not copy an existing secret.
+
 Agents can drive the same backend with MCP `integrationDeviceConnectStart` /
 `integrationDeviceConnectPoll` (outputs never include token values or
 `device_code`). Prefer `/connect/oauth` for interactive browser users.

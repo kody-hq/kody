@@ -2,6 +2,7 @@ import { expect, test } from 'vitest'
 import {
 	defaultPostVerificationRedirect,
 	normalizeRedirectTo,
+	oauthAuthorizeRequiresFreshAuth,
 	resolvePostAuthLandingPath,
 	resolvePostVerificationRedirect,
 	resolveVerifyEmailSuccessCta,
@@ -31,6 +32,25 @@ test('normalizeRedirectTo accepts same-origin paths and rejects open redirects',
 		'',
 	]) {
 		expect(normalizeRedirectTo(rejected)).toBeNull()
+	}
+})
+
+test('identifies OAuth resumes that require authentication instead of a saved session', () => {
+	for (const path of [
+		'/oauth/authorize?prompt=consent+login',
+		'/oauth/authorize?max_age=0',
+		'/oauth/authorize?max_age=300',
+		'/prefix/../oauth/authorize/?prompt=login',
+	]) {
+		expect(oauthAuthorizeRequiresFreshAuth(path), path).toBe(true)
+	}
+	for (const path of [
+		'/account?prompt=login',
+		'/oauth/authorize?prompt=consent',
+		'https://other.test/oauth/authorize?prompt=login',
+		null,
+	]) {
+		expect(oauthAuthorizeRequiresFreshAuth(path), String(path)).toBe(false)
 	}
 })
 

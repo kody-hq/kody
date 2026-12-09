@@ -50,12 +50,15 @@ import {
 	listJoinedIntegrationsForUser,
 	listOauthAppsByProvider,
 	listOauthAppsWithConnectionCounts,
+	oauthClientSecretReentryMessage,
 	updateIntegrationUsage,
 	updateOauthAppClientCredentials,
 	upsertIntegrationConnection,
 	upsertOauthApp,
 } from './repo.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { encryptUserOauthAppClientSecret } from './credentials.ts'
+import { resolveTokenExchangeStyle } from './oauth-token-exchange.ts'
 import { providerFromSlug } from './provider-from-slug.ts'
 import {
 	listPinnedConnectionsForOrg,
@@ -431,6 +434,9 @@ export async function upsertIntegration(
 		env: IntegrationWriteEnv
 		userId: string
 		config: IntegrationConfig
+		appSlug?: string | null
+		connecting?: boolean
+		clientSecret?: string | null
 		description?: string | null
 		accountLabel?: string | null
 		audit: OrgAuditWriter | null
@@ -446,6 +452,7 @@ export async function upsertIntegration(
 		userId: input.userId,
 		config: oauthAppWriteConfigFromIntegration(config),
 		guard: input.liveConnectionGuard,
+		appSlug: input.connecting ? input.appSlug : undefined,
 	})
 	const existing = await getJoinedIntegrationByName({
 		db: input.env.APP_DB,
@@ -453,13 +460,29 @@ export async function upsertIntegration(
 		name: config.name,
 	})
 	assertLocallyManagedIntegration(existing)
-	// Before the connection points at the new app: a refresh that reads the
-	// new token endpoint must never find the old provider's refresh token.
-	if (
+	const resetRefreshToken = Boolean(
 		existing &&
 		(existing.lane !== 'user' ||
 			existing.app.tokenUrl !== config.tokenUrl ||
-			existing.app.clientId !== config.clientId)
+			existing.app.clientId !== config.clientId),
+	)
+
+	const { appSlug } = await resolveOrCreateOauthApp({
+		env: input.env,
+		userId: input.userId,
+		config: oauthAppWriteConfigFromIntegration(config),
+		existingConnectionApp: existing?.lane === 'user' ? existing.app : null,
+		appSlug: input.appSlug,
+		connecting: input.connecting,
+		clientSecret: input.clientSecret,
+		resetRefreshToken,
+	})
+
+	// Repoint only after clearing the old app's refresh token. In-place app
+	// edits instead clear it atomically with the app write.
+	if (
+		resetRefreshToken &&
+		(existing?.lane !== 'user' || existing.app.slug !== appSlug)
 	) {
 		await clearIntegrationRefreshToken({
 			db: input.env.APP_DB,
@@ -467,14 +490,6 @@ export async function upsertIntegration(
 			name: config.name,
 		})
 	}
-
-	const { appSlug } = await resolveOrCreateOauthApp({
-		db: input.env.APP_DB,
-		userId: input.userId,
-		config: oauthAppWriteConfigFromIntegration(config),
-		existingConnectionApp: existing?.lane === 'user' ? existing.app : null,
-	})
-
 	await upsertIntegrationConnection({
 		db: input.env.APP_DB,
 		row: {
@@ -565,6 +580,8 @@ export async function upsertOauthAppWithoutConnection(
 		env: IntegrationWriteEnv
 		userId: string
 		config: OauthAppConfigInput
+		appSlug?: string | null
+		clientSecret?: string | null
 		/** Website setup: refuse to swap a live connection's app unconfirmed. */
 		liveConnectionGuard?: LiveConnectionGuard
 	} & LogoWriteInput,
@@ -577,10 +594,13 @@ export async function upsertOauthAppWithoutConnection(
 		guard: input.liveConnectionGuard,
 	})
 	const { appSlug } = await resolveOrCreateOauthApp({
-		db: input.env.APP_DB,
+		env: input.env,
 		userId: input.userId,
 		config,
 		existingConnectionApp: null,
+		appSlug: input.appSlug,
+		newApp: input.liveConnectionGuard?.newConnection,
+		clientSecret: input.clientSecret,
 	})
 	await applyUserOauthAppLogoWrite({
 		env: input.env,
@@ -868,7 +888,7 @@ export async function getOauthApp(input: {
  */
 export type OauthAppSetupPrefill = {
 	userId: string
-	slug: string
+	slug: string | null
 	provider: string
 	label: string | null
 	clientId: string | null
@@ -972,13 +992,11 @@ function mergeOauthAppFamilyPrefill(input: {
 	}
 	return {
 		userId,
-		slug: family,
+		slug: null,
 		provider: family,
 		label: null,
 		clientId: agreedSetupValue(candidates.map((app) => app.clientId)),
-		hasClientSecret: agreedSetupValue(
-			candidates.map((app) => app.hasClientSecret),
-		),
+		hasClientSecret: null,
 		tokenUrl: agreedSetupValue(candidates.map((app) => app.tokenUrl)),
 		authorizeUrl: agreedSetupValue(candidates.map((app) => app.authorizeUrl)),
 		deviceAuthorizationUrl: agreedSetupValue(
@@ -1331,7 +1349,7 @@ function normalizeOauthAppConfig(
  * `upsertOauthAppWithoutConnection` (setup with zero connections).
  */
 /**
- * The saved app a connect would reuse unchanged (full-tuple match), or null
+ * The saved app a connect would reuse unchanged, or null
  * when saving this config would create or rewrite an app row in the org.
  * Invalid configs return null, so callers fail closed.
  */
@@ -1339,6 +1357,7 @@ export async function findOauthAppReusedByConfig(input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: string
 	config: OauthAppConfigInput
+	appSlug?: string | null
 }): Promise<UserOauthApp | null> {
 	let config: OauthAppWriteConfig
 	try {
@@ -1350,6 +1369,7 @@ export async function findOauthAppReusedByConfig(input: {
 		db: input.env.APP_DB,
 		userId: input.userId,
 		config,
+		appSlug: input.appSlug,
 	})
 }
 
@@ -1357,6 +1377,8 @@ async function findOauthAppMatchingConfig(input: {
 	db: D1Database
 	userId: string
 	config: OauthAppWriteConfig
+	appSlug?: string | null
+	preferredSlug?: string
 }) {
 	const now = new Date().toISOString()
 	const appTupleFields = buildOauthAppRow({
@@ -1367,9 +1389,20 @@ async function findOauthAppMatchingConfig(input: {
 		createdAt: now,
 		updatedAt: now,
 	})
+	if (input.appSlug) {
+		const app = await getOauthAppBySlug({
+			db: input.db,
+			userId: input.userId,
+			slug: canonicalizeOauthAppSlug(input.appSlug),
+		})
+		return app && !oauthClientSecretBindingChanged(app, appTupleFields)
+			? app
+			: null
+	}
 	return await findOauthAppByAppTuple({
 		db: input.db,
 		userId: input.userId,
+		preferredSlug: input.preferredSlug,
 		clientId: appTupleFields.client_id,
 		tokenUrl: appTupleFields.token_url,
 		authorizeUrl: appTupleFields.authorize_url,
@@ -1384,90 +1417,177 @@ async function findOauthAppMatchingConfig(input: {
 }
 
 async function resolveOrCreateOauthApp(input: {
-	db: D1Database
+	env: IntegrationWriteEnv
 	userId: string
 	config: OauthAppWriteConfig
 	existingConnectionApp: UserOauthApp | null
+	appSlug?: string | null
+	connecting?: boolean
+	newApp?: boolean
+	clientSecret?: string | null
+	resetRefreshToken?: boolean
 }): Promise<{ appSlug: string }> {
+	const db = input.env.APP_DB
 	const now = new Date().toISOString()
-	const matchedApp = await findOauthAppMatchingConfig(input)
+	const clientSecret = input.clientSecret?.trim()
+	const buildRow = (slug: string, app?: UserOauthApp) =>
+		buildOauthAppRow({
+			userId: input.userId,
+			slug,
+			config: input.config,
+			label: app?.label ?? null,
+			createdAt: app?.createdAt ?? now,
+			updatedAt: now,
+		})
+	const save = async (slug: string, app?: UserOauthApp, reuse = false) => {
+		const key = input.env.SECRET_STORE_KEY
+		if (clientSecret && !key) throw new Error('Secret storage is unavailable.')
+		const clientSecretEncrypted =
+			clientSecret && key
+				? await encryptUserOauthAppClientSecret({
+						env: { SECRET_STORE_KEY: key },
+						userId: ownerIdFromStored(input.userId),
+						slug,
+						value: clientSecret,
+					})
+				: undefined
+		const row = buildRow(slug, app)
+		if (reuse && app) {
+			row.api_base_url = app.apiBaseUrl
+			row.flow = app.flow
+			row.use_pkce = app.usePkce == null ? null : Number(app.usePkce)
+			row.token_exchange_style = app.tokenExchangeStyle
+			row.scope_separator = app.scopeSeparator
+			row.extra_authorize_params_json = JSON.stringify(app.extraAuthorizeParams)
+		}
+		await upsertOauthApp({
+			db,
+			row,
+			clientSecretEncrypted,
+			clearRefreshTokenFor:
+				input.resetRefreshToken && slug === input.existingConnectionApp?.slug
+					? input.config.name
+					: undefined,
+		})
+		return { appSlug: slug }
+	}
+	const create = async () =>
+		save(
+			await allocateAppSlug({
+				db,
+				userId: input.userId,
+				preferredSlug: input.config.name,
+			}),
+		)
+	if (input.appSlug && !input.connecting) {
+		const app = await getOauthAppBySlug({
+			db,
+			userId: input.userId,
+			slug: canonicalizeOauthAppSlug(input.appSlug),
+		})
+		if (!app)
+			throw new Error(
+				'The selected OAuth app no longer exists. Nothing was changed.',
+			)
+		if (
+			oauthClientSecretBindingChanged(app, buildRow(app.slug, app)) &&
+			(await countConnectionsForApp({
+				db,
+				userId: input.userId,
+				appSlug: app.slug,
+			})) > 0
+		) {
+			if (
+				!clientSecret &&
+				(app.hasClientSecret || input.config.flow === 'confidential')
+			)
+				throw new Error(oauthClientSecretReentryMessage)
+			return create()
+		}
+		return save(app.slug, app)
+	}
+	if (input.newApp) return create()
 
-	if (matchedApp) {
+	const match = (appSlug?: string | null) =>
+		findOauthAppMatchingConfig({
+			db,
+			userId: input.userId,
+			config: input.config,
+			appSlug,
+			preferredSlug: input.existingConnectionApp?.slug,
+		})
+	const selectedSlug =
+		input.appSlug ||
+		(input.connecting ? input.existingConnectionApp?.slug : null)
+	const selected = selectedSlug ? await match(selectedSlug) : null
+	const matchedApp = selected ?? (input.appSlug ? null : await match())
+	const needsSecretForRematch = (app: UserOauthApp) =>
+		!input.appSlug &&
+		input.existingConnectionApp?.hasClientSecret &&
+		!clientSecret &&
+		!app.hasClientSecret
+	const separateAppSecretMessage =
+		'Re-enter the client secret to create a separate OAuth app. Nothing was changed.'
+
+	if (matchedApp && !needsSecretForRematch(matchedApp)) {
 		// Additive reuse: attach/return only. Do not rewrite slug-derived
 		// identity (provider), label, created_at, or updated_at on the app.
+		if (clientSecret)
+			return save(matchedApp.slug, matchedApp, Boolean(selected))
 		return { appSlug: matchedApp.slug }
+	}
+	if (input.appSlug) {
+		throw new Error(
+			'The selected OAuth app no longer matches this configuration. Restart the connection from setup. Nothing was changed.',
+		)
+	}
+
+	const preferred = await getOauthAppBySlug({
+		db,
+		userId: input.userId,
+		slug: input.config.name,
+	})
+	const current = input.existingConnectionApp ?? preferred
+
+	if (
+		current?.hasClientSecret &&
+		!clientSecret &&
+		oauthClientSecretBindingChanged(current, buildRow(current.slug, current))
+	) {
+		throw new Error(oauthClientSecretReentryMessage)
 	}
 
 	if (input.existingConnectionApp) {
 		const siblingCount = await countConnectionsForApp({
-			db: input.db,
+			db,
 			userId: input.userId,
 			appSlug: input.existingConnectionApp.slug,
 		})
 		if (siblingCount <= 1) {
 			// Sole owner: update app-level fields in place, keeping slug identity.
-			await upsertOauthApp({
-				db: input.db,
-				row: buildOauthAppRow({
-					userId: input.userId,
-					slug: input.existingConnectionApp.slug,
-					config: input.config,
-					label: input.existingConnectionApp.label,
-					createdAt: input.existingConnectionApp.createdAt,
-					updatedAt: now,
-				}),
-			})
-			return { appSlug: input.existingConnectionApp.slug }
+			return save(input.existingConnectionApp.slug, input.existingConnectionApp)
 		}
 	}
 
-	const preferred = await getOauthAppBySlug({
-		db: input.db,
-		userId: input.userId,
-		slug: input.config.name,
-	})
 	if (preferred) {
 		const connectionCount = await countConnectionsForApp({
-			db: input.db,
+			db,
 			userId: input.userId,
 			appSlug: preferred.slug,
 		})
 		// An unfinished setup leaves an app with zero connections. Reuse that
 		// slug when the user re-runs setup (or connects) for the same provider
 		// key so we do not pile up orphan apps as they edit the client id.
-		if (connectionCount === 0) {
-			await upsertOauthApp({
-				db: input.db,
-				row: buildOauthAppRow({
-					userId: input.userId,
-					slug: preferred.slug,
-					config: input.config,
-					label: preferred.label,
-					createdAt: preferred.createdAt,
-					updatedAt: now,
-				}),
-			})
-			return { appSlug: preferred.slug }
+		if (connectionCount === 0 && !needsSecretForRematch(preferred)) {
+			return save(preferred.slug, preferred)
 		}
 	}
 
-	const appSlug = await allocateAppSlug({
-		db: input.db,
-		userId: input.userId,
-		preferredSlug: input.config.name,
-	})
-	await upsertOauthApp({
-		db: input.db,
-		row: buildOauthAppRow({
-			userId: input.userId,
-			slug: appSlug,
-			config: input.config,
-			label: null,
-			createdAt: now,
-			updatedAt: now,
-		}),
-	})
-	return { appSlug }
+	if (current?.hasClientSecret && !clientSecret) {
+		throw new Error(separateAppSecretMessage)
+	}
+
+	return create()
 }
 
 /**
@@ -1481,7 +1601,7 @@ export class LiveOauthAppReplaceError extends Error {
 	readonly appName: string
 	constructor(connectionName: string, appName: string) {
 		super(
-			`Connection "${connectionName}" is connected through the "${appName}" OAuth app. Saving a different client ID or endpoints replaces that app, and the connection must reconnect. Confirm the replacement, or save it as a new connection under another name.`,
+			`Connection "${connectionName}" is connected through the "${appName}" OAuth app. Saving a different client ID or endpoints replaces that app, and the connection must reconnect. Confirm the replacement, or save it as a new connection under another name. Nothing was changed.`,
 		)
 		this.name = 'LiveOauthAppReplaceError'
 		this.connectionName = connectionName
@@ -1510,7 +1630,7 @@ export type LiveConnectionGuard = {
 	newConnection?: boolean
 }
 
-function oauthAppIdentityChanged(
+function oauthAppEndpointsChanged(
 	app: UserOauthApp,
 	next: ReturnType<typeof buildOauthAppRow>,
 ) {
@@ -1518,8 +1638,21 @@ function oauthAppIdentityChanged(
 		app.clientId !== next.client_id ||
 		app.tokenUrl !== next.token_url ||
 		(app.authorizeUrl ?? null) !== next.authorize_url ||
-		(app.deviceAuthorizationUrl ?? null) !== next.device_authorization_url ||
-		app.flow !== next.flow
+		(app.deviceAuthorizationUrl ?? null) !== next.device_authorization_url
+	)
+}
+
+function oauthClientSecretBindingChanged(
+	app: UserOauthApp,
+	next: ReturnType<typeof buildOauthAppRow>,
+) {
+	return (
+		oauthAppEndpointsChanged(app, next) ||
+		resolveTokenExchangeStyle(app) !==
+			resolveTokenExchangeStyle({
+				tokenUrl: next.token_url,
+				tokenExchangeStyle: next.token_exchange_style,
+			})
 	)
 }
 
@@ -1528,6 +1661,7 @@ async function assertLiveConnectionReplaceConfirmed(input: {
 	userId: string
 	config: OauthAppWriteConfig
 	guard: LiveConnectionGuard | undefined
+	appSlug?: string | null
 }) {
 	if (!input.guard) return
 	if (!input.guard.newConnection && input.guard.confirmed) return
@@ -1550,7 +1684,14 @@ async function assertLiveConnectionReplaceConfirmed(input: {
 		createdAt: '',
 		updatedAt: '',
 	})
-	if (!oauthAppIdentityChanged(existing.app, next)) return
+	const reusingSelectedApp =
+		input.appSlug &&
+		canonicalizeOauthAppSlug(input.appSlug) === existing.app.slug
+	if (
+		!oauthAppEndpointsChanged(existing.app, next) &&
+		(reusingSelectedApp || existing.app.flow === next.flow)
+	)
+		return
 	throw new LiveOauthAppReplaceError(
 		existing.connection.name,
 		existing.app.label ?? existing.app.slug,
@@ -1604,12 +1745,11 @@ function buildOauthAppRow(input: {
 					? 1
 					: 0
 				: null,
-		// 'form' is the default exchange style; store NULL so migrated rows and
-		// connect-flow writes share one tuple shape.
 		token_exchange_style:
-			tokenExchangeStyle && tokenExchangeStyle !== 'form'
-				? tokenExchangeStyle
-				: null,
+			tokenExchangeStyle === 'form' &&
+			resolveTokenExchangeStyle({ tokenUrl: input.config.tokenUrl }) === 'form'
+				? null
+				: tokenExchangeStyle,
 		scope_separator: authorization?.scopeSeparator ?? null,
 		extra_authorize_params_json: JSON.stringify(
 			authorization?.extraAuthorizeParams ?? {},

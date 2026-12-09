@@ -1,5 +1,6 @@
 import { personalOrgIdFromUserRow } from '#worker/orgs/personal-org-id.ts'
 import { authOperationResult } from './auth-operation-result.ts'
+import { deletedAccountAddMessage } from '#universal/account-switching.ts'
 import {
 	findRestorableDeletedAccountById,
 	startAccountRecovery,
@@ -18,11 +19,11 @@ import {
 	getRequestIp,
 	deferAuditEvent,
 } from '#worker/audit-log.ts'
+import { isSecureRequest, setAuthSessionSecret } from '#app/auth-session.ts'
 import {
-	createAuthCookie,
-	isSecureRequest,
-	setAuthSessionSecret,
-} from '#app/auth-session.ts'
+	issueBrowserSession,
+	withBrowserAccountAdd,
+} from '#app/browser-account-switch.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { buildDefaultPasskeyName } from '#app/passkey-label.ts'
 import {
@@ -303,16 +304,36 @@ export async function webauthnAuthenticationOptions({
 	)
 }
 
-export async function webauthnAuthenticationVerify({
+export function webauthnAuthenticationVerify(input: {
+	env: Env
+	request: Request
+	url: URL
+	body: {
+		response?: AuthenticationResponseJSON
+		rememberMe?: unknown
+		addAccount?: unknown
+	}
+}) {
+	return withBrowserAccountAdd(
+		input.request,
+		input.env,
+		input.body.addAccount === true,
+		(adding) => finishWebauthnAuthentication({ ...input, adding }),
+	)
+}
+
+async function finishWebauthnAuthentication({
 	env,
 	request,
 	url,
 	body,
+	adding,
 }: {
 	env: Env
 	request: Request
 	url: URL
 	body: { response?: AuthenticationResponseJSON; rememberMe?: unknown }
+	adding: boolean
 }) {
 	const db = createDb(env.APP_DB)
 	setWebAuthnChallengeSecret(env.COOKIE_SECRET)
@@ -409,6 +430,12 @@ export async function webauthnAuthenticationVerify({
 			userRecord.id,
 		)
 		if (restorable) {
+			if (adding) {
+				return authOperationResult(
+					{ ok: false, error: deletedAccountAddMessage },
+					{ status: 403, headers: { 'Set-Cookie': clearChallengeCookie } },
+				)
+			}
 			const recoveryHeaders = new Headers({ 'Cache-Control': 'no-store' })
 			recoveryHeaders.append('Set-Cookie', clearChallengeCookie)
 			for (const cookie of await startAccountRecovery({
@@ -442,17 +469,12 @@ export async function webauthnAuthenticationVerify({
 	// user verification), so skip the TOTP challenge even when 2FA is
 	// enabled. Password and social logins still require it.
 	const stableUserId = personIdFromStored(userRecord.stable_user_id)
-	headers.append(
-		'Set-Cookie',
-		await createAuthCookie(
-			{
-				stableUserId,
-				email: userRecord.email,
-				rememberMe,
-			},
-			secure,
-		),
-	)
+	for (const cookie of await issueBrowserSession(request, env, {
+		stableUserId,
+		email: userRecord.email,
+		rememberMe,
+	}))
+		headers.append('Set-Cookie', cookie)
 	await touchLastActiveAt(env.APP_DB, {
 		stableUserId,
 	})

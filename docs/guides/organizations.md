@@ -15,13 +15,20 @@ audience: agents
 Use a personal org for your own resources and a team org to manage access for
 members and teams. Each connection and resource belongs to one org.
 
-| You want to                                    | Use                                                                                                                     |
-| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| Add people to the org or a team                | [Invites](#invites)                                                                                                     |
-| Let all or selected members create resources   | [Member permissions](#member-permissions)                                                                               |
-| Grant access across a resource type            | [Org-wide read](#org-wide-read-access) or [org-wide package and app management](#org-wide-manage-for-packages-and-apps) |
-| Share or fork one package                      | [Package sharing](./package-sharing.md)                                                                                 |
-| Run one shared package with different accounts | [Shared packages](./shared-packages.md)                                                                                 |
+- **Bring people in:** [Invites](#invites) or [invite links](#invite-links).
+- **Set access:** [Roles](#roles), [member permissions](#member-permissions),
+  [org-wide read](#org-wide-read-access), or
+  [org-wide package and app management](#org-wide-manage-for-packages-and-apps).
+  For a single package, see [Package sharing](./package-sharing.md) and
+  [Shared packages](./shared-packages.md).
+- **Run in the right org:**
+  [Automation identity](#automation-runs-as-the-person-who-turned-it-on),
+  [execute limits](#execute-limits-one-org-wide-pool), or
+  [connect one client to two orgs](#connect-one-client-to-two-orgs).
+- **Manage billing:** [Free org limits](#free-team-org-limits),
+  [paid seats](#paid-seats), or [Pro checkout](#help-someone-check-out-pro).
+
+## Roles
 
 | Role                 | Access                                                                                                                     |
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------- |
@@ -83,9 +90,11 @@ grant, with its past `expires_at`, until you rewrite or revoke it.
 | `email:read`       | Every inbox and message, including sign-in codes they get                                   |
 
 These are read only. Running, editing, triaging runs, sharing, and using a
-credential still need their own grant. Without `job:read`, `job:execute` still
-lets you `runGet` a manual run you started (the `run_id` from `jobRunNow`).
-Secret values and memories are never grantable org-wide.
+credential still need their own grant. Without `job:read`, you can still use
+[`runGet`](../../packages/worker/src/mcp/capabilities/runs/run-get.ts) with the
+`run_id` from `jobRunNow` if you started the manual run and still have
+`job:execute` on its job. Secret values and memories are never grantable
+org-wide.
 
 ## Org-wide manage for packages and apps
 
@@ -187,13 +196,17 @@ Links expire in 7 days by default (maximum 365), can have a use limit, and
 display the full URL only once; Kody stores its hash. Members links also support
 labels, default teams, and verified email domains. List active links with uses
 and expiry (Members also shows last used). Revoke ends access to the link
-immediately, as does an inactive org, deleted target, or lost creator access.
-Someone already in the org gets a membership link's default teams only when its
-creator or they hold `team:write`, and that spends a use. A removed member can
-rejoin with a live membership link; team/package links are spent per person and
-cannot restore removed access. Audit events: `invite_link.created`,
-`invite_link.revoked`, `invite_link.joined` (kind, team/package, label, teams,
-preset).
+immediately, as does an inactive org, deleted target, or lost creator access. A
+membership link can add an existing member to its default teams only if the link
+creator or redeemer has team management authority (`team:write` or Owner
+access), as covered by the
+[invite-link tests](../../packages/worker/src/orgs/invite-link-targets.node.test.ts).
+Adding missing teams spends a use if the member has not already redeemed the
+link. A removed member can rejoin with a live membership link; team and package
+links already redeemed by that person cannot restore removed access
+([redemption rules](../../packages/worker/src/orgs/invite-link-redeem.ts)).
+Audit events: `invite_link.created`, `invite_link.revoked`, `invite_link.joined`
+(kind, team/package, label, teams, preset).
 
 ## Automation runs as the person who turned it on
 

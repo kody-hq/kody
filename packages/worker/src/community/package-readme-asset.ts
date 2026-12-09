@@ -1,4 +1,5 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { DOMParser } from '@xmldom/xmldom'
 import { snapshotStringToBytes } from '#universal/package-file-media.ts'
 import { packageReadmeImageMaxBytes } from '#universal/package-readme-images.ts'
 import { readPublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
@@ -9,9 +10,10 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 
-export const packageReadmeAssetCacheControl = 'public, max-age=3600'
+export const packageReadmeAssetCacheControl = 'public, max-age=60'
 export const packageReadmeAssetPrivateCacheControl = 'private, no-store'
-const packageReadmeAssetSvgContentSecurityPolicy = "default-src 'none'; sandbox"
+export const packageReadmeAssetSvgContentSecurityPolicy =
+	"default-src 'none'; sandbox"
 
 export type PackageReadmeImageContentType =
 	| 'image/png'
@@ -39,13 +41,81 @@ function extensionOfPath(path: string) {
 }
 
 function isSvgMarkup(bytes: Uint8Array) {
-	const text = new TextDecoder('utf-8', { fatal: false })
-		.decode(bytes)
-		.replace(/^\uFEFF/, '')
-		.trimStart()
-	if (!text.startsWith('<svg') && !text.startsWith('<?xml')) return false
-	if (/<script[\s>]/i.test(text)) return false
-	return /<svg[\s>]/i.test(text)
+	if (bytes.byteLength > 512 * 1024) return false
+	// Bound xmldom's per-tag source scans before parsing.
+	let tagStarts = 0
+	for (const byte of bytes) {
+		if (byte === 0x3c && ++tagStarts > 2048) return false
+	}
+	const svgNamespace = 'http://www.w3.org/2000/svg'
+	const sodipodiNamespace = 'http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd'
+	const inkscapeNamespace = 'http://www.inkscape.org/namespaces/inkscape'
+	const metadataNamespaces = new Set([
+		'http://www.w3.org/1999/02/22-rdf-syntax-ns#',
+		'http://creativecommons.org/ns#',
+		'http://purl.org/dc/elements/1.1/',
+	])
+	try {
+		const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+		if (/<!DOCTYPE/i.test(text)) return false
+		let malformed = false
+		const doc = new DOMParser({
+			errorHandler: () => {
+				malformed = true
+			},
+		}).parseFromString(text, 'image/svg+xml')
+		if (
+			malformed ||
+			doc.documentElement?.localName !== 'svg' ||
+			doc.documentElement.namespaceURI !== svgNamespace
+		)
+			return false
+		for (let node = doc.firstChild; node; node = node.nextSibling) {
+			if (node.nodeType === 7 && node.nodeName !== 'xml') return false
+		}
+		const elements = doc.getElementsByTagName('*')
+		const metadata = new Set<unknown>()
+		const namedViews = new Set<unknown>()
+		for (let i = 0; i < elements.length; i++) {
+			const element = elements.item(i)!
+			const name = element.localName.toLowerCase()
+			const inMetadata = metadata.has(element.parentNode)
+			const isNamedView =
+				element.parentNode === doc.documentElement &&
+				element.namespaceURI === sodipodiNamespace &&
+				name === 'namedview'
+			const isNamedViewChild =
+				namedViews.has(element.parentNode) &&
+				((element.namespaceURI === sodipodiNamespace && name === 'guide') ||
+					(element.namespaceURI === inkscapeNamespace && name === 'page'))
+			if (
+				(inMetadata
+					? !metadataNamespaces.has(element.namespaceURI ?? '')
+					: namedViews.has(element.parentNode)
+						? !isNamedViewChild
+						: element.namespaceURI !== svgNamespace && !isNamedView) ||
+				['foreignobject', 'script', 'set', 'discard'].includes(name) ||
+				name.startsWith('animate')
+			)
+				return false
+			if (inMetadata || name === 'metadata') metadata.add(element)
+			if (isNamedView) namedViews.add(element)
+			if (isNamedViewChild && element.firstChild) return false
+			for (let j = 0; j < element.attributes.length; j++) {
+				const attr = element.attributes.item(j)!
+				const name = attr.localName.toLowerCase()
+				if (
+					name.startsWith('on') ||
+					(name === 'href' && !attr.value.startsWith('#')) ||
+					(name === 'base' && attr.prefix === 'xml')
+				)
+					return false
+			}
+		}
+		return true
+	} catch {
+		return false
+	}
 }
 
 /**

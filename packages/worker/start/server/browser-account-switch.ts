@@ -1,0 +1,133 @@
+import { createServerFn } from '@tanstack/react-start'
+import { z } from 'zod'
+import {
+	normalizeRedirectTo,
+	oauthAuthorizeRequiresFreshAuth,
+} from '#universal/safe-redirect.ts'
+
+const actor = z
+	.string()
+	.regex(/^[0-9a-f]{64}$/)
+	.nullable()
+const index = z.number().int().nonnegative()
+
+async function accountSwitchContext(mutation: boolean) {
+	const [
+		{ getRequest, setResponseHeader },
+		{ getStartRequestEnv },
+		{ isSameOriginFormPost },
+		operations,
+	] = await Promise.all([
+		import('@tanstack/react-start/server'),
+		import('./request-env.ts'),
+		import('./auth-document-protocol.ts'),
+		import('#app/browser-account-switch.ts'),
+	])
+	const request = getRequest()
+	const env = getStartRequestEnv()
+	if (mutation && !isSameOriginFormPost(request))
+		throw new Error('Cross-origin account changes are not allowed.')
+	if (!(await operations.browserAccountSwitchingEnabled(env)))
+		throw new Error('Account switching is unavailable.')
+	setResponseHeader('Cache-Control', 'private, no-store')
+	const publish = (cookies: Array<string>) =>
+		setResponseHeader('Set-Cookie', cookies)
+	return { request, env, operations, publish }
+}
+
+export const loadAccountPicker = createServerFn({ method: 'GET' }).handler(
+	async () => {
+		const { request, env, operations } = await accountSwitchContext(false)
+		return operations.loadBrowserAccountPicker(request, env)
+	},
+)
+
+export const switchAccount = createServerFn({ method: 'POST' })
+	.validator(
+		z.object({
+			expectedActor: actor,
+			index,
+			targetId: actor.unwrap(),
+			redirectTo: z.string().nullish(),
+		}),
+	)
+	.handler(async ({ data }) => {
+		const { request, env, operations, publish } =
+			await accountSwitchContext(true)
+		const location =
+			data.expectedActor === null ? normalizeRedirectTo(data.redirectTo) : null
+		if (oauthAuthorizeRequiresFreshAuth(location))
+			throw new Error('Sign in to continue authorization.')
+		publish(
+			await operations.switchBrowserAccount(
+				request,
+				env,
+				data.expectedActor,
+				data.index,
+				data.targetId,
+			),
+		)
+		return { location: location ?? '/account' }
+	})
+
+export const startAddAccount = createServerFn({ method: 'POST' })
+	.validator(
+		z.object({ expectedActor: actor.unwrap(), index: index.optional() }),
+	)
+	.handler(async ({ data }) => {
+		const { request, env, operations, publish } =
+			await accountSwitchContext(true)
+		publish([
+			await operations.startBrowserAccountAdd(
+				request,
+				env,
+				data.expectedActor,
+				data.index,
+			),
+		])
+		return {
+			location:
+				data.index === undefined
+					? '/login?intent=add-account'
+					: `/login?intent=add-account&index=${data.index}`,
+		}
+	})
+
+export const cancelAddAccount = createServerFn({ method: 'POST' }).handler(
+	async () => {
+		const [
+			{ getRequest, setResponseHeader },
+			{ getStartRequestEnv },
+			{ clearAddAccountIntent },
+			{ isSameOriginFormPost },
+		] = await Promise.all([
+			import('@tanstack/react-start/server'),
+			import('./request-env.ts'),
+			import('#app/account-switch-cookies.ts'),
+			import('./auth-document-protocol.ts'),
+		])
+		const request = getRequest()
+		if (!isSameOriginFormPost(request))
+			throw new Error('Cross-origin account changes are not allowed.')
+		setResponseHeader(
+			'Set-Cookie',
+			await clearAddAccountIntent(request, getStartRequestEnv().COOKIE_SECRET),
+		)
+		return { location: '/account' }
+	},
+)
+
+export const signOutAllAccounts = createServerFn({ method: 'POST' })
+	.validator(z.object({ expectedActor: actor }))
+	.handler(async ({ data }) => {
+		const { request, env, operations, publish } =
+			await accountSwitchContext(true)
+		const result = await operations.signOutBrowserAccount(
+			request,
+			env,
+			data.expectedActor,
+			true,
+		)
+		publish(result.cookies)
+		return { location: result.location }
+	})

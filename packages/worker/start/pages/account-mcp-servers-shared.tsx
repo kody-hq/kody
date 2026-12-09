@@ -207,11 +207,8 @@ export function readOAuthResultFromHref(href: string): {
 		}
 	}
 	if (auth === 'error') {
-		const reason = url.searchParams.get('reason')
 		return {
-			message: reason
-				? `MCP server authorization failed: ${reason}`
-				: 'MCP server authorization failed.',
+			message: 'MCP server authorization failed.',
 			tone: 'error',
 		}
 	}
