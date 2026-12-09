@@ -688,6 +688,7 @@ export async function countActiveCommunityListingsByCategory(
 			`SELECT category, COUNT(*) AS listing_count
 			FROM community_listings
 			WHERE status = 'active'${andLiveDeletedAtSql()}
+				${publicListingPackageClause}
 			GROUP BY category`,
 		)
 		.all<{ category: string; listing_count: number }>()
@@ -789,6 +790,7 @@ export async function listCommunityIndexOverviewCandidates(
 				FROM community_listings
 				WHERE status = 'active'
 					AND deleted_at IS NULL
+					${publicListingPackageClause}
 					${categoryFilter}
 			)
 			SELECT ${communityListingSelectColumns}
