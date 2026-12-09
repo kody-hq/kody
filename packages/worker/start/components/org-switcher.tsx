@@ -55,7 +55,8 @@ function LogoutRow({ menu = false }: { menu?: boolean }) {
 		onSuccess: async ({ location }) => {
 			await queryClient.cancelQueries()
 			queryClient.clear()
-			navigateAfterAccountChange(location)
+			if (location === '/login') window.location.assign(location)
+			else navigateAfterAccountChange(location)
 		},
 	})
 	const button = (
