@@ -3442,6 +3442,7 @@ export type OAuthAuthorizeLoaderData =
 			ok: false
 			error: string
 			allowClientReset: boolean
+			expectedActor?: string
 			code?: 'email_verification_required'
 			/** Set when the OAuth client itself did not resolve. */
 			clientFailure?: OAuthAuthorizeClientFailure

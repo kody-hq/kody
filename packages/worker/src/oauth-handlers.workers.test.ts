@@ -2139,9 +2139,16 @@ test("reset client revokes only this user's matching grants and deletes only own
 				response_type: 'code',
 				...mismatchParams,
 			}),
+			{ headers: { Cookie: getCookiePair(cookie) } },
 		),
 		createEnv(clientMismatch.helpers, sharedClientDb),
 	)
+	const resetInfo = await authorizeInfoResponse.json()
+	expect(resetInfo).toMatchObject({
+		ok: false,
+		allowClientReset: true,
+		expectedActor: userId,
+	})
 	const resetVerificationCookie =
 		authorizeInfoResponse.headers.get('Set-Cookie') ?? ''
 	expect(
@@ -2164,7 +2171,10 @@ test("reset client revokes only this user's matching grants and deletes only own
 		authorizeUrl: new URL(exampleOAuthUrl('authorize', mismatchParams)),
 		formData: await new Request('https://example.com', {
 			method: 'POST',
-			body: new URLSearchParams({ decision: 'reset-client' }),
+			body: new URLSearchParams({
+				decision: 'reset-client',
+				expectedActor: resetInfo.expectedActor,
+			}),
 		}).formData(),
 	})
 	expect(rpcReset.status).toBe(200)

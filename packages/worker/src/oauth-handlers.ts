@@ -1092,6 +1092,13 @@ export async function loadOAuthAuthorizeData(
 				ok: false,
 				error: resolution.error ?? 'Unable to parse OAuth request.',
 				allowClientReset,
+				...(allowClientReset
+					? {
+							expectedActor:
+								(await resolveAuthorizeSession(request, env)).stableUserId ??
+								'',
+						}
+					: {}),
 				...(resolution.clientFailure
 					? { clientFailure: resolution.clientFailure }
 					: {}),
@@ -1231,6 +1238,9 @@ export async function handleAuthorizeInfo(
 				ok: false,
 				error: data.error,
 				allowClientReset: data.allowClientReset,
+				...(data.expectedActor !== undefined
+					? { expectedActor: data.expectedActor }
+					: {}),
 				...(data.clientFailure ? { clientFailure: data.clientFailure } : {}),
 			},
 			{

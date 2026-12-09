@@ -616,8 +616,8 @@ export function OAuthAuthorizeRoute({
 		try {
 			const body = new URLSearchParams()
 			body.set('decision', decision)
-			if (info?.expectedActor !== undefined)
-				body.set('expectedActor', info.expectedActor)
+			if (data.expectedActor !== undefined)
+				body.set('expectedActor', data.expectedActor)
 			if (decision === 'approve' && form) {
 				const formData = new FormData(form)
 				const org = String(formData.get('org') ?? '').trim()
