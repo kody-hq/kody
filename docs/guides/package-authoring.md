@@ -35,8 +35,9 @@ Which lane, validation gates and local testing:
   registers a stub and returns an authenticated remote and `setup_commands`.
   Push, then `packagePublishExternalPush`, or open a merge request for a
   protected package
-  (`kody package mr open <package-id> --branch <branch> --title "<title>"`);
-  `published_commit` confirms publication.
+  (`kody package mr open <package> --branch <branch> --title "<title>"`, using
+  the scoped package name or saved package ID); `published_commit` confirms
+  publication.
 - **Tool-only lane.** `packageSave`, then `repoOpenSession`, `repoEditFiles`,
   `repoCommit`, `repoRunChecks`, `repoPublishSession`. A `publish:bundle`
   failure usually means
