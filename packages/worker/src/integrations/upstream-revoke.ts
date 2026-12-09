@@ -64,6 +64,7 @@ async function revokeGithub(input: {
 		`https://api.github.com/applications/${encodeURIComponent(input.app.clientId)}/token`,
 		{
 			method: 'DELETE',
+			redirect: 'error',
 			headers: {
 				Accept: 'application/vnd.github+json',
 				Authorization: basicAuth(input.app.clientId, input.clientSecret),
@@ -107,6 +108,7 @@ async function revokeRfc7009(input: {
 	}
 	const response = await input.fetchImpl(input.url, {
 		method: 'POST',
+		redirect: 'error',
 		headers,
 		body,
 		signal: AbortSignal.timeout(revokeTimeoutMs),

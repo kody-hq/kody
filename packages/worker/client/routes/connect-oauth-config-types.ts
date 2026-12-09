@@ -44,6 +44,7 @@ export type ConnectOauthConfig = {
 	dashboardUrl: string | null
 	clientId: string
 	hasClientSecret: boolean
+	appSlug?: string
 	allowedHosts: Array<string>
 	/**
 	 * Set when connecting through a platform (built-in) OAuth app: the

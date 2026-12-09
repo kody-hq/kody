@@ -39,7 +39,7 @@ import {
 	listPlatformProviderMarks,
 } from '#worker/integrations/provider-marks.ts'
 import type { JoinedIntegration } from '#worker/integrations/types.ts'
-import { getOauthAppClientSecretCiphertext } from '#worker/integrations/repo.ts'
+import { getOauthAppBySlug } from '#worker/integrations/repo.ts'
 import {
 	listSavedPackagesByIds,
 	listSavedPackagesByUserId,
@@ -632,7 +632,7 @@ export async function loadExistingConnectionSummary(
 }
 
 /**
- * True when the user-lane app already stores a client-secret ciphertext
+ * True when the user-lane app already stores a client secret
  * the connect page can reuse.
  */
 export async function hasStoredConnectClientSecret(
@@ -644,10 +644,10 @@ export async function hasStoredConnectClientSecret(
 	void name
 	if (record?.hasClientSecret) return true
 	if (!record?.appSlug || record.platform) return false
-	const storedCiphertext = await getOauthAppClientSecretCiphertext({
+	const app = await getOauthAppBySlug({
 		db: env.APP_DB,
 		userId: ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
 		slug: record.appSlug,
 	})
-	return Boolean(storedCiphertext)
+	return app?.hasClientSecret ?? false
 }

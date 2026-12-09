@@ -617,7 +617,11 @@ export function ConnectOauthRoute({
 				setStatus(result.error, 'error')
 				return
 			}
-			const saved = { ...nextConfig, clientId: result.clientId }
+			const saved = {
+				...nextConfig,
+				clientId: result.clientId,
+				appSlug: result.appSlug,
+			}
 			persistConnectOauthConfig(saved)
 			update({
 				config: saved,

@@ -51,6 +51,7 @@ export const connectOAuthSchema = z.object({
 })
 export const exchangeOAuthTokenSchema = z.object({
 	params: z.string(),
+	appSlug: text,
 	platformAppSlug: text,
 	/** Personal connection through the scoped org's OAuth app (ADR 0068). */
 	pinnedAppSlug: text,

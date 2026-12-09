@@ -490,6 +490,7 @@ export function parseSessionConnectOauthConfig(
 				? record.deviceAuthorizationUrl
 				: null,
 		hasClientSecret: record.hasClientSecret === true,
+		appSlug: typeof record.appSlug === 'string' ? record.appSlug : undefined,
 		platformAppSlug:
 			typeof record.platformAppSlug === 'string'
 				? record.platformAppSlug

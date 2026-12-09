@@ -765,7 +765,12 @@ test('a device poll rechecks connect access before persisting tokens', async () 
 test('a device poll does not write a start-time app secret over a rotated one', async () => {
 	const { env: baseEnv, teamId, teamOwner } = await setup()
 	const env = { ...baseEnv, OAUTH_KV: createMemoryKvNamespace().kv } as Env
-	await saveAccountOAuthApp({ env, user: teamOwner, fields: githubApp })
+	const deviceAuthorizationUrl = 'https://github.com/login/device/code'
+	await saveAccountOAuthApp({
+		env,
+		user: teamOwner,
+		fields: { ...githubApp, flow: 'device', deviceAuthorizationUrl },
+	})
 	const sessionId = 'owner-device-session'
 	await storeDevicePendingSession({
 		env,
@@ -780,8 +785,8 @@ test('a device poll does not write a start-time app secret over a rotated one', 
 			platformAppSlug: null,
 			tokenUrl: githubApp.tokenUrl,
 			apiBaseUrl: githubApp.apiBaseUrl,
-			authorizeUrl: null,
-			deviceAuthorizationUrl: 'https://github.com/login/device/code',
+			authorizeUrl: githubApp.authorizeUrl,
+			deviceAuthorizationUrl,
 			flow: 'device',
 			usePkce: null,
 			clientId: githubApp.clientId,
@@ -809,6 +814,7 @@ test('a device poll does not write a start-time app secret over a rotated one', 
 			provider: 'github',
 			clientId: githubApp.clientId,
 			tokenUrl: githubApp.tokenUrl,
+			deviceAuthorizationUrl,
 		}),
 	).toBe(githubApp.clientSecret)
 })
@@ -905,7 +911,7 @@ test('Members add team secrets and OAuth connections unless an Owner turns membe
 	})
 })
 
-test('a stored client secret only resolves for its own client id and token URL', async () => {
+test('a stored client secret only resolves for its own app, client ID, endpoints, and exchange style', async () => {
 	const { env, teamId, teamOwner } = await setup()
 	await saveAccountOAuthApp({ env, user: teamOwner, fields: githubApp })
 	const resolve = (fields: {
@@ -913,6 +919,7 @@ test('a stored client secret only resolves for its own client id and token URL',
 		clientId?: string
 		tokenUrl?: string
 		clientSecret?: string
+		tokenExchangeStyle?: 'basic-form'
 	}) =>
 		resolveTokenEndpointClientSecret({
 			env,
@@ -921,6 +928,7 @@ test('a stored client secret only resolves for its own client id and token URL',
 			clientId: fields.clientId ?? githubApp.clientId,
 			tokenUrl: fields.tokenUrl ?? githubApp.tokenUrl,
 			clientSecret: fields.clientSecret ?? null,
+			tokenExchangeStyle: fields.tokenExchangeStyle,
 		})
 
 	expect(await resolve({})).toBe(githubApp.clientSecret)
@@ -928,9 +936,8 @@ test('a stored client secret only resolves for its own client id and token URL',
 		null,
 	)
 	expect(await resolve({ clientId: 'other-client' })).toBe(null)
-	expect(await resolve({ provider: 'github-work' })).toBe(
-		githubApp.clientSecret,
-	)
+	expect(await resolve({ provider: 'github-work' })).toBe(null)
+	expect(await resolve({ tokenExchangeStyle: 'basic-form' })).toBe(null)
 	expect(await resolve({ clientSecret: 'inline-secret' })).toBe('inline-secret')
 	// The app was saved with no device authorization endpoint, so its secret
 	// never goes to one.
@@ -994,7 +1001,12 @@ async function setupStoredSecret() {
 			})
 		).data
 	expect(await save(githubApp)).toMatchObject({ ok: true })
-	return { secretFor, save, connect, rotate }
+	const appRows = () =>
+		ctx.db
+			.prepare('SELECT * FROM user_oauth_apps WHERE user_id = ?')
+			.bind(ctx.teamId)
+			.all()
+	return { secretFor, save, connect, rotate, appRows }
 }
 
 test('re-saving an unchanged OAuth app keeps its stored client secret', async () => {
@@ -1006,41 +1018,81 @@ test('re-saving an unchanged OAuth app keeps its stored client secret', async ()
 	expect(await secretFor(githubApp.tokenUrl)).toBe(githubApp.clientSecret)
 })
 
-test('changing a saved app token URL drops its stored secret until it is entered again', async () => {
-	const { secretFor, save } = await setupStoredSecret()
-	expect(
-		await save({ ...githubAppWithoutSecret, tokenUrl: otherTokenUrl }),
-	).toMatchObject({ ok: true, app: { slug: 'github', hasClientSecret: false } })
-	expect(await secretFor(otherTokenUrl)).toBe(null)
+test.each([
+	{ tokenUrl: otherTokenUrl },
+	{ deviceAuthorizationUrl: 'https://other.example/device' },
+	{ authorizeUrl: 'https://other.example/authorize' },
+	{ tokenExchangeStyle: 'basic-form' },
+])(
+	'changing a saved OAuth app endpoint or exchange style requires the secret again (%j)',
+	async (change) => {
+		const { secretFor, save, appRows } = await setupStoredSecret()
+		const before = await appRows()
+		expect(await save({ ...githubAppWithoutSecret, ...change })).toMatchObject({
+			ok: false,
+			error: expect.stringContaining('Nothing was changed.'),
+		})
+		expect(await appRows()).toEqual(before)
+		expect(await secretFor(githubApp.tokenUrl)).toBe(githubApp.clientSecret)
+		const original = await save(githubAppWithoutSecret)
+		expect(original).toMatchObject({
+			ok: true,
+			app: {
+				slug: 'github',
+				hasClientSecret: true,
+				tokenUrl: githubApp.tokenUrl,
+				authorizeUrl: githubApp.authorizeUrl,
+				deviceAuthorizationUrl: null,
+				tokenExchangeStyle: null,
+			},
+		})
+		expect(
+			await save({
+				...githubApp,
+				...change,
+				clientSecret: 'replacement-secret',
+			}),
+		).toMatchObject({
+			ok: true,
+			app: { slug: 'github', hasClientSecret: true, ...change },
+		})
+	},
+)
 
-	expect(await save(githubApp)).toMatchObject({
+test('an Admin cannot reuse another app secret when saving a new device app', async () => {
+	const { env, teamId, teamOwner, teamAdmin } = await setup()
+	await saveAccountOAuthApp({ env, user: teamOwner, fields: githubApp })
+	const deviceAuthorizationUrl = 'https://other.example/device'
+	const fields = {
+		...githubAppWithoutSecret,
+		provider: 'other-device',
+		flow: 'device',
+		deviceAuthorizationUrl,
+	}
+	const saved = await saveAccountOAuthApp({ env, user: teamAdmin, fields })
+	expect(saved.data).toMatchObject({
 		ok: true,
-		app: { slug: 'github', hasClientSecret: true },
+		app: { slug: fields.provider, hasClientSecret: false },
 	})
-	expect(await secretFor(githubApp.tokenUrl)).toBe(githubApp.clientSecret)
-})
-
-test('a new app saved under a provider name does not inherit another app secret', async () => {
-	const { secretFor, save, connect } = await setupStoredSecret()
-	expect(await connect({})).toMatchObject({ ok: true })
 	expect(
-		await save({
-			...githubAppWithoutSecret,
-			tokenUrl: otherTokenUrl,
-			replaceLiveConnection: true,
+		await resolveTokenEndpointClientSecret({
+			env,
+			userId: teamId,
+			provider: fields.provider,
+			clientId: fields.clientId,
+			tokenUrl: fields.tokenUrl,
+			deviceAuthorizationUrl,
 		}),
-	).toMatchObject({ ok: true, app: { hasClientSecret: false } })
-	expect(await secretFor(otherTokenUrl)).toBe(null)
-	expect(await secretFor(githubApp.tokenUrl)).toBe(githubApp.clientSecret)
+	).toBeNull()
 })
 
 test('connecting through another token URL does not copy a stored secret onto that app', async () => {
 	const { secretFor, connect } = await setupStoredSecret()
 	expect(await connect({})).toMatchObject({ ok: true })
 	expect(await connect({ provider: 'github-two' })).toMatchObject({ ok: true })
-	expect(
-		await connect({ tokenUrl: otherTokenUrl, replaceLiveConnection: true }),
-	).toMatchObject({ ok: true })
+	await expect(
+		connect({ tokenUrl: otherTokenUrl, replaceLiveConnection: true }),
+	).rejects.toThrow('Nothing was changed.')
 	expect(await secretFor(otherTokenUrl)).toBe(null)
 	expect(await secretFor(githubApp.tokenUrl)).toBe(githubApp.clientSecret)
 })

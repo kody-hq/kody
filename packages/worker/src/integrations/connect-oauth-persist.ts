@@ -27,7 +27,8 @@ import {
 } from '#worker/integrations/service.ts'
 import type { PlatformOauthApp } from '#worker/integrations/platform-apps.ts'
 import {
-	listOauthAppsByTokenEndpoint,
+	getJoinedIntegrationByName,
+	getOauthAppBySlug,
 	recordIntegrationGrantedScopes,
 } from '#worker/integrations/repo.ts'
 import {
@@ -37,7 +38,6 @@ import {
 } from '#worker/integrations/granted-scopes.ts'
 import {
 	persistIntegrationTokens,
-	persistUserOauthAppClientSecret,
 	resolveUserOauthAppClientSecret,
 } from '#worker/integrations/credentials.ts'
 import { dispatchIntegrationAuthSucceededSubscriptionEvents } from '#worker/integrations/package-subscriptions.ts'
@@ -193,6 +193,7 @@ export async function persistConnectOauthTokens(
 					flow: input.flow,
 					usePkce: input.usePkce,
 					clientId: input.clientId,
+					clientSecret: input.clientSecret,
 					tokenExchangeStyle: resolveTokenExchangeStyle({
 						tokenUrl: input.tokenUrl,
 						tokenExchangeStyle: input.tokenExchangeStyle,
@@ -246,24 +247,6 @@ export async function persistConnectOauthTokens(
 		tokenRecord: input.tokenRecord,
 		requestedScopes: connected?.connection.scopes ?? input.scopes,
 	})
-	if (!input.platformApp && connected?.lane === 'user') {
-		const clientSecret = await resolveTokenEndpointClientSecret({
-			env: input.env,
-			userId: ownerId,
-			provider: integrationName,
-			clientId: connected.app.clientId,
-			tokenUrl: connected.app.tokenUrl,
-			clientSecret: input.clientSecret,
-		})
-		if (clientSecret) {
-			await persistUserOauthAppClientSecret({
-				env: input.env,
-				userId: ownerId,
-				slug: connected.app.slug,
-				value: clientSecret,
-			})
-		}
-	}
 	const hostApprovalLinks: Array<ConnectOauthHostApprovalLink> = []
 	const nextSteps = buildConnectOauthNextSteps({
 		integrationName,
@@ -318,13 +301,11 @@ export async function resolveTokenEndpointClientSecret(input: {
 	env: Env
 	userId: OwnerId
 	provider: string
+	appSlug?: string | null
 	clientId: string | null
 	tokenUrl: string
 	clientSecret?: string | null
-	/**
-	 * Set when the secret also goes to a device authorization endpoint: only
-	 * an app stored with this same endpoint may supply it.
-	 */
+	tokenExchangeStyle?: TokenExchangeStyle | null
 	deviceAuthorizationUrl?: string | null
 }): Promise<string | null> {
 	const inline = input.clientSecret?.trim()
@@ -332,33 +313,39 @@ export async function resolveTokenEndpointClientSecret(input: {
 	const clientId = input.clientId?.trim()
 	const tokenUrl = input.tokenUrl.trim()
 	if (!clientId || !tokenUrl) return null
-	const apps = await listOauthAppsByTokenEndpoint({
-		db: input.env.APP_DB,
-		userId: input.userId,
-		clientId,
-		tokenUrl,
-	})
-	const deviceAuthorizationUrl = input.deviceAuthorizationUrl?.trim()
-	if (deviceAuthorizationUrl) {
-		for (let index = apps.length - 1; index >= 0; index -= 1) {
-			if (apps[index]!.deviceAuthorizationUrl !== deviceAuthorizationUrl) {
-				apps.splice(index, 1)
-			}
-		}
-	}
-	const preferred = canonicalIntegrationName(input.provider)
-	apps.sort(
-		(a, b) => Number(b.slug === preferred) - Number(a.slug === preferred),
+	const name = canonicalIntegrationName(input.provider)
+	const explicitSlug = canonicalIntegrationName(input.appSlug ?? '')
+	if (input.appSlug && !explicitSlug) return null
+	if (!explicitSlug && !name) return null
+	const joined = explicitSlug
+		? null
+		: await getJoinedIntegrationByName({
+				db: input.env.APP_DB,
+				userId: input.userId,
+				name,
+			})
+	const app =
+		joined?.lane === 'user' && joined.app.userId === input.userId
+			? joined.app
+			: await getOauthAppBySlug({
+					db: input.env.APP_DB,
+					userId: input.userId,
+					slug: explicitSlug || name,
+				})
+	if (
+		!app ||
+		app.clientId !== clientId ||
+		app.tokenUrl !== tokenUrl ||
+		app.deviceAuthorizationUrl !==
+			(input.deviceAuthorizationUrl?.trim() || null) ||
+		resolveTokenExchangeStyle(app) !== resolveTokenExchangeStyle(input)
 	)
-	for (const app of apps) {
-		const fromApp = await resolveUserOauthAppClientSecret({
-			env: input.env,
-			userId: input.userId,
-			slug: app.slug,
-		})
-		if (fromApp) return fromApp
-	}
-	return null
+		return null
+	return resolveUserOauthAppClientSecret({
+		env: input.env,
+		userId: input.userId,
+		app,
+	})
 }
 
 async function saveIntegrationConfig(input: {
@@ -370,6 +357,7 @@ async function saveIntegrationConfig(input: {
 	flow: 'pkce' | 'confidential' | 'device'
 	usePkce: boolean | null
 	clientId: string
+	clientSecret?: string | null
 	tokenExchangeStyle: TokenExchangeStyle | null
 	deviceAuthorizationUrl?: string | null
 	allowedHosts: Array<string>
@@ -409,6 +397,7 @@ async function saveIntegrationConfig(input: {
 		env: input.env,
 		userId: input.userId,
 		config: normalizeIntegrationConfig(parsed.data),
+		clientSecret: input.clientSecret,
 		waitUntil,
 		audit: input.audit,
 		liveConnectionGuard: input.liveConnectionGuard,

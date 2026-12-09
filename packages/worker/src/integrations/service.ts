@@ -49,12 +49,14 @@ import {
 	listJoinedIntegrationsForUser,
 	listOauthAppsByProvider,
 	listOauthAppsWithConnectionCounts,
+	oauthClientSecretReentryMessage,
 	updateIntegrationUsage,
 	updateOauthAppClientCredentials,
 	upsertIntegrationConnection,
 	upsertOauthApp,
 } from './repo.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { encryptUserOauthAppClientSecret } from './credentials.ts'
 import { providerFromSlug } from './provider-from-slug.ts'
 import {
 	listPinnedConnectionsForOrg,
@@ -430,6 +432,7 @@ export async function upsertIntegration(
 		env: IntegrationWriteEnv
 		userId: string
 		config: IntegrationConfig
+		clientSecret?: string | null
 		description?: string | null
 		accountLabel?: string | null
 		audit: OrgAuditWriter | null
@@ -454,10 +457,11 @@ export async function upsertIntegration(
 	assertLocallyManagedIntegration(existing)
 
 	const { appSlug } = await resolveOrCreateOauthApp({
-		db: input.env.APP_DB,
+		env: input.env,
 		userId: input.userId,
 		config: oauthAppWriteConfigFromIntegration(config),
 		existingConnectionApp: existing?.lane === 'user' ? existing.app : null,
+		clientSecret: input.clientSecret,
 	})
 
 	await upsertIntegrationConnection({
@@ -550,6 +554,7 @@ export async function upsertOauthAppWithoutConnection(
 		env: IntegrationWriteEnv
 		userId: string
 		config: OauthAppConfigInput
+		clientSecret?: string | null
 		/** Website setup: refuse to swap a live connection's app unconfirmed. */
 		liveConnectionGuard?: LiveConnectionGuard
 	} & LogoWriteInput,
@@ -562,10 +567,11 @@ export async function upsertOauthAppWithoutConnection(
 		guard: input.liveConnectionGuard,
 	})
 	const { appSlug } = await resolveOrCreateOauthApp({
-		db: input.env.APP_DB,
+		env: input.env,
 		userId: input.userId,
 		config,
 		existingConnectionApp: null,
+		clientSecret: input.clientSecret,
 	})
 	await applyUserOauthAppLogoWrite({
 		env: input.env,
@@ -1359,51 +1365,91 @@ async function findOauthAppMatchingConfig(input: {
 }
 
 async function resolveOrCreateOauthApp(input: {
-	db: D1Database
+	env: IntegrationWriteEnv
 	userId: string
 	config: OauthAppWriteConfig
 	existingConnectionApp: UserOauthApp | null
+	clientSecret?: string | null
 }): Promise<{ appSlug: string }> {
+	const db = input.env.APP_DB
 	const now = new Date().toISOString()
-	const matchedApp = await findOauthAppMatchingConfig(input)
+	const clientSecret = input.clientSecret?.trim()
+	const buildRow = (slug: string, app?: UserOauthApp) =>
+		buildOauthAppRow({
+			userId: input.userId,
+			slug,
+			config: input.config,
+			label: app?.label ?? null,
+			createdAt: app?.createdAt ?? now,
+			updatedAt: now,
+		})
+	const save = async (slug: string, app?: UserOauthApp) => {
+		const key = input.env.SECRET_STORE_KEY
+		if (clientSecret && !key) throw new Error('Secret storage is unavailable.')
+		const clientSecretEncrypted =
+			clientSecret && key
+				? await encryptUserOauthAppClientSecret({
+						env: { SECRET_STORE_KEY: key },
+						userId: ownerIdFromStored(input.userId),
+						slug,
+						value: clientSecret,
+					})
+				: undefined
+		await upsertOauthApp({
+			db,
+			row: buildRow(slug, app),
+			clientSecretEncrypted,
+		})
+		return { appSlug: slug }
+	}
+	const preferred = await getOauthAppBySlug({
+		db,
+		userId: input.userId,
+		slug: input.config.name,
+	})
+	const current = input.existingConnectionApp ?? preferred
+	const matchedApp = await findOauthAppMatchingConfig({
+		db,
+		userId: input.userId,
+		config: input.config,
+	})
 
 	if (matchedApp) {
 		// Additive reuse: attach/return only. Do not rewrite slug-derived
 		// identity (provider), label, created_at, or updated_at on the app.
+		if (clientSecret) return save(matchedApp.slug, matchedApp)
 		return { appSlug: matchedApp.slug }
+	}
+
+	if (current?.hasClientSecret && !clientSecret) {
+		const next = buildRow(current.slug, current)
+		if (
+			current.clientId !== next.client_id ||
+			current.tokenUrl !== next.token_url ||
+			current.authorizeUrl !== next.authorize_url ||
+			current.deviceAuthorizationUrl !== next.device_authorization_url ||
+			(current.tokenExchangeStyle ?? 'form') !==
+				(next.token_exchange_style ?? 'form')
+		) {
+			throw new Error(oauthClientSecretReentryMessage)
+		}
 	}
 
 	if (input.existingConnectionApp) {
 		const siblingCount = await countConnectionsForApp({
-			db: input.db,
+			db,
 			userId: input.userId,
 			appSlug: input.existingConnectionApp.slug,
 		})
 		if (siblingCount <= 1) {
 			// Sole owner: update app-level fields in place, keeping slug identity.
-			await upsertOauthApp({
-				db: input.db,
-				row: buildOauthAppRow({
-					userId: input.userId,
-					slug: input.existingConnectionApp.slug,
-					config: input.config,
-					label: input.existingConnectionApp.label,
-					createdAt: input.existingConnectionApp.createdAt,
-					updatedAt: now,
-				}),
-			})
-			return { appSlug: input.existingConnectionApp.slug }
+			return save(input.existingConnectionApp.slug, input.existingConnectionApp)
 		}
 	}
 
-	const preferred = await getOauthAppBySlug({
-		db: input.db,
-		userId: input.userId,
-		slug: input.config.name,
-	})
 	if (preferred) {
 		const connectionCount = await countConnectionsForApp({
-			db: input.db,
+			db,
 			userId: input.userId,
 			appSlug: preferred.slug,
 		})
@@ -1411,38 +1457,16 @@ async function resolveOrCreateOauthApp(input: {
 		// slug when the user re-runs setup (or connects) for the same provider
 		// key so we do not pile up orphan apps as they edit the client id.
 		if (connectionCount === 0) {
-			await upsertOauthApp({
-				db: input.db,
-				row: buildOauthAppRow({
-					userId: input.userId,
-					slug: preferred.slug,
-					config: input.config,
-					label: preferred.label,
-					createdAt: preferred.createdAt,
-					updatedAt: now,
-				}),
-			})
-			return { appSlug: preferred.slug }
+			return save(preferred.slug, preferred)
 		}
 	}
 
 	const appSlug = await allocateAppSlug({
-		db: input.db,
+		db,
 		userId: input.userId,
 		preferredSlug: input.config.name,
 	})
-	await upsertOauthApp({
-		db: input.db,
-		row: buildOauthAppRow({
-			userId: input.userId,
-			slug: appSlug,
-			config: input.config,
-			label: null,
-			createdAt: now,
-			updatedAt: now,
-		}),
-	})
-	return { appSlug }
+	return save(appSlug)
 }
 
 /**

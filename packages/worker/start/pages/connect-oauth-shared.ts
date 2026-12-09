@@ -95,7 +95,7 @@ type OAuthExchangeResult =
 	| { ok: false; status: number; error: string }
 
 type SaveOauthAppResult =
-	| { ok: true; clientId: string }
+	| { ok: true; clientId: string; appSlug: string }
 	| { ok: false; error: string }
 
 export type OAuthCallback =
@@ -591,6 +591,7 @@ async function exchangeConnectOauthCode(
 				flow: nextConfig.flow,
 				tokenExchangeStyle: nextConfig.tokenExchangeStyle,
 				provider: nextConfig.provider,
+				appSlug: nextConfig.appSlug,
 				allowedHosts: nextConfig.allowedHosts,
 				...(nextConfig.platformAppSlug
 					? { platformAppSlug: nextConfig.platformAppSlug }
@@ -636,17 +637,18 @@ async function saveConnectOauthApp(
 		},
 	})) as Record<string, unknown>
 
-	const savedClientId =
-		payload.app &&
-		typeof payload.app === 'object' &&
-		'clientId' in payload.app &&
-		typeof payload.app.clientId === 'string'
-			? payload.app.clientId
-			: null
-	if (!savedClientId) {
+	const app = payload.app
+	if (
+		!app ||
+		typeof app !== 'object' ||
+		!('clientId' in app) ||
+		typeof app.clientId !== 'string' ||
+		!('slug' in app) ||
+		typeof app.slug !== 'string'
+	) {
 		return { ok: false, error: 'Unable to save OAuth app configuration.' }
 	}
-	return { ok: true, clientId: savedClientId }
+	return { ok: true, clientId: app.clientId, appSlug: app.slug }
 }
 
 /**
@@ -663,6 +665,7 @@ export async function startConnectOauthDevice(input: {
 				orgSlug: orgSlug ?? undefined,
 				fields: {
 					provider: config.provider,
+					appSlug: config.appSlug,
 					...(config.platformAppSlug
 						? { platformAppSlug: config.platformAppSlug }
 						: {}),

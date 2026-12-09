@@ -658,7 +658,7 @@ async function exchangeRefreshTokenWithLease({
 				clientSecret = await resolveUserOauthAppClientSecret({
 					env: input.env,
 					userId: ownerIdFromStored(joined.app.userId),
-					slug: joined.app.slug,
+					app: joined.app,
 				})
 				break
 			}
@@ -702,6 +702,7 @@ async function exchangeRefreshTokenWithLease({
 	try {
 		response = await fetch(app.tokenUrl, {
 			method: 'POST',
+			redirect: 'error',
 			headers: exchangeRequest.headers,
 			body: exchangeRequest.body,
 			signal: AbortSignal.timeout(30_000),

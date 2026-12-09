@@ -39,6 +39,7 @@ export type DeviceConnectStartInput = {
 	request: RequestContext
 	mcpUser: McpUserContext
 	provider: string
+	appSlug?: string | null
 	platformAppSlug?: string | null
 	tokenUrl?: string | null
 	apiBaseUrl?: string | null
@@ -176,6 +177,12 @@ export async function startIntegrationDeviceConnect(
 		user: input.mcpUser,
 	})
 	let clientSecret: string | null = null
+	const tokenExchangeStyle = resolveTokenExchangeStyle({
+		tokenUrl,
+		tokenExchangeStyle: platformApp
+			? platformApp.tokenExchangeStyle
+			: (input.tokenExchangeStyle ?? null),
+	})
 	if (platformApp) {
 		clientSecret = await getPlatformOauthAppClientSecret({
 			db: input.env.APP_DB,
@@ -187,10 +194,12 @@ export async function startIntegrationDeviceConnect(
 			env: input.env,
 			userId: ownerId,
 			provider,
+			appSlug: input.appSlug,
 			clientId,
 			tokenUrl,
 			clientSecret: input.clientSecret,
 			deviceAuthorizationUrl,
+			tokenExchangeStyle,
 		})
 	}
 
@@ -211,12 +220,7 @@ export async function startIntegrationDeviceConnect(
 		provider,
 		platformAppSlug: platformApp?.slug ?? null,
 		usePkce: usePkce ?? null,
-		tokenExchangeStyle: resolveTokenExchangeStyle({
-			tokenUrl,
-			tokenExchangeStyle: platformApp
-				? platformApp.tokenExchangeStyle
-				: (input.tokenExchangeStyle ?? null),
-		}),
+		tokenExchangeStyle,
 		...(platformApp || !input.liveConnectionGuard
 			? {}
 			: { liveConnectionGuard: input.liveConnectionGuard }),
@@ -332,9 +336,9 @@ export async function pollIntegrationDeviceConnect(
 			tokenRecord: polled.tokenPayload,
 			// A secret read from the saved app at start may be stale after a rotation.
 			clientSecret:
-				polled.session.clientSecretFromInput === false
-					? null
-					: polled.clientSecret,
+				polled.session.clientSecretFromInput === true
+					? polled.clientSecret
+					: null,
 			liveConnectionGuard: polled.session.liveConnectionGuard,
 		})
 	} catch (error) {

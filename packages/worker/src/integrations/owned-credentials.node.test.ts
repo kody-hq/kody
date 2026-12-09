@@ -95,7 +95,15 @@ function createHarness(userId: string) {
 		resolveUserOauthAppClientSecret({
 			env,
 			userId: ownerIdFromStored(userId),
-			slug: 'google',
+			app: {
+				slug: 'google',
+				clientId: googleConfig.clientId,
+				tokenUrl: googleConfig.tokenUrl,
+				authorizeUrl: googleConfig.authorization.authorizeUrl,
+				deviceAuthorizationUrl: null,
+				tokenExchangeStyle: null,
+				flow: googleConfig.flow,
+			},
 		})
 	const accessToken = async () =>
 		(
