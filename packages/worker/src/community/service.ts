@@ -108,6 +108,7 @@ import {
 	listOrphanedCommunityForks,
 	insertCommunityBan,
 	insertCommunityReport,
+	getOpenCommunityReportByListingAndReporter,
 	countActiveCommunityListingsByCategory,
 	listCommunityIndexOverviewCandidates,
 	listCommunityListingCandidates,
@@ -2804,7 +2805,7 @@ export async function reportCommunityListing(input: {
 	}
 
 	const reportId = crypto.randomUUID()
-	await insertCommunityReport(input.env.APP_DB, {
+	const inserted = await insertCommunityReport(input.env.APP_DB, {
 		id: reportId,
 		listing_id: listing.id,
 		listing_name: listing.name,
@@ -2817,9 +2818,15 @@ export async function reportCommunityListing(input: {
 		resolution_note: null,
 	})
 
-	const report = await getCommunityReportById(input.env.APP_DB, reportId)
+	// A repeat report from the same reporter returns their open report.
+	const report = inserted
+		? await getCommunityReportById(input.env.APP_DB, reportId)
+		: await getOpenCommunityReportByListingAndReporter(input.env.APP_DB, {
+				listingId: listing.id,
+				reporterUserId: input.userId,
+			})
 	if (!report) {
-		throw new Error(`Community report "${reportId}" could not be loaded.`)
+		throw new Error(`Community report for "${listing.id}" could not be loaded.`)
 	}
 	return report
 }

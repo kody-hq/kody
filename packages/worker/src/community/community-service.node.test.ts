@@ -41,6 +41,7 @@ const { mockModule, pickMocks } = vi.hoisted(() => {
 		upsertCommunityRating: vi.fn(),
 		insertCommunityReport: vi.fn(),
 		getCommunityReportById: vi.fn(),
+		getOpenCommunityReportByListingAndReporter: vi.fn(),
 		resolveSavedPackageRef: vi.fn(),
 		getSavedPackageByName: vi.fn(),
 		updateSavedPackage: vi.fn(),
@@ -170,6 +171,7 @@ vi.mock('./repo.ts', async (importOriginal) => {
 			'upsertCommunityRating',
 			'insertCommunityReport',
 			'getCommunityReportById',
+			'getOpenCommunityReportByListingAndReporter',
 			'insertCommunityFork',
 			'deleteCommunityForksForPackage',
 			'deleteCommunityListing',
@@ -199,6 +201,7 @@ const {
 	publishCommunityListing,
 	unpublishCommunityListing,
 	resolveCommunityReport,
+	reportCommunityListing,
 	rateCommunityListing,
 	forkCommunityListing,
 	adoptCommunityFork,
@@ -662,6 +665,36 @@ test('unpublish and hard delete keep the listing row when the legacy snapshot de
 		expect.anything(),
 		expect.objectContaining({ reportId: 'report-1', status: 'resolved' }),
 	)
+})
+
+test('reportCommunityListing returns the open report instead of filing a duplicate', async () => {
+	const openReport = {
+		id: 'report-1',
+		listingId: 'listing-1',
+		status: 'open',
+	}
+	mockModule.getCommunityListingById.mockResolvedValue(sampleListing())
+	mockModule.insertCommunityReport.mockResolvedValue(false)
+	mockModule.getOpenCommunityReportByListingAndReporter.mockResolvedValue(
+		openReport,
+	)
+	mockModule.getCommunityReportById.mockClear()
+
+	const report = await reportCommunityListing({
+		env: createEnv(),
+		userId: ownerIdFromStored('reporter-1'),
+		listingId: 'listing-1',
+		reason: 'spam',
+	})
+
+	expect(report).toBe(openReport)
+	expect(
+		mockModule.getOpenCommunityReportByListingAndReporter,
+	).toHaveBeenCalledWith(expect.anything(), {
+		listingId: 'listing-1',
+		reporterUserId: 'reporter-1',
+	})
+	expect(mockModule.getCommunityReportById).not.toHaveBeenCalled()
 })
 
 test('rateCommunityListing finds a fork owned by the rater org when it differs from the person id', async () => {
