@@ -167,6 +167,7 @@ test('platform-lane refresh uses the decrypted shared client secret and persists
 			RequestInit,
 		]
 		expect(tokenUrl).toBe('https://github.com/login/oauth/access_token')
+		expect(init.redirect).toBe('manual')
 		const body = String(init.body)
 		for (const part of [
 			'grant_type=refresh_token',

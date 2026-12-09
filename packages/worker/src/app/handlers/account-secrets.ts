@@ -1116,7 +1116,7 @@ async function exchangeOAuthToken(input: {
 		(signal) =>
 			fetch(input.tokenUrl, {
 				method: 'POST',
-				redirect: 'error',
+				redirect: 'manual',
 				headers: exchangeRequest.headers,
 				body: exchangeRequest.body,
 				signal,

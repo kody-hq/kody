@@ -702,7 +702,7 @@ async function exchangeRefreshTokenWithLease({
 	try {
 		response = await fetch(app.tokenUrl, {
 			method: 'POST',
-			redirect: 'error',
+			redirect: 'manual',
 			headers: exchangeRequest.headers,
 			body: exchangeRequest.body,
 			signal: AbortSignal.timeout(30_000),

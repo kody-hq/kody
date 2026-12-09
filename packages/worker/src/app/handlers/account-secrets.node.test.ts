@@ -1369,6 +1369,10 @@ test('oauth_exchange maps provider failures and forwards exchange styles', async
 		refresh_token: 'notion-refresh',
 	})
 	expect(fetchMock).toHaveBeenCalledTimes(1)
+	expect(fetchMock).toHaveBeenCalledWith(
+		notionTokenUrl,
+		expect.objectContaining({ redirect: 'manual' }),
+	)
 
 	fetchMock.mockResolvedValueOnce(
 		jsonResponse({ access_token: 'slack-access' }),
