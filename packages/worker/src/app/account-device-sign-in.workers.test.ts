@@ -439,3 +439,59 @@ test('locations read as city, region, country', () => {
 	).toBe('US')
 	expect(formatDeviceLocation(null)).toBeNull()
 })
+
+test('on HTTPS only the __Host- device cookie counts, and cross-site navigations cannot finish', async () => {
+	await clearApproveLimit()
+	const cookie = await started({})
+	const plainCookie = cookie.replace(/^__Host-/, '')
+	await expect(
+		loadAccountDeviceSignInView({
+			env,
+			request: limitedRequest(plainCookie),
+			error: null,
+		}),
+	).resolves.toMatchObject({ kind: 'none' })
+
+	const { userCode } = await pendingCode(cookie)
+	await decide(userCode, 'approve', true)
+
+	await expect(
+		handleAccountDeviceSignInDocument({
+			env,
+			request: limitedRequest(plainCookie),
+		}),
+	).resolves.toEqual({ refreshSeconds: null })
+	for (const site of ['cross-site', 'same-site']) {
+		for (const method of ['GET', 'HEAD']) {
+			await expect(
+				handleAccountDeviceSignInDocument({
+					env,
+					request: new Request(`${appOrigin}${accountDeviceSignInPath}`, {
+						method,
+						headers: {
+							Cookie: cookie,
+							'CF-Connecting-IP': freshIp(),
+							'Sec-Fetch-Site': site,
+						},
+					}),
+				}),
+			).resolves.toEqual({ refreshSeconds: null })
+		}
+	}
+
+	const finished = await handleAccountDeviceSignInDocument({
+		env,
+		request: new Request(`${appOrigin}${accountDeviceSignInPath}`, {
+			headers: {
+				Cookie: cookie,
+				'CF-Connecting-IP': freshIp(),
+				'Sec-Fetch-Site': 'same-origin',
+			},
+		}),
+	})
+	if (!(finished instanceof Response)) throw new Error('Expected a redirect')
+	expect(finished.status).toBe(303)
+	await expect(
+		handleAccountDeviceSignInDocument({ env, request: limitedRequest(cookie) }),
+	).resolves.toEqual({ refreshSeconds: null })
+})

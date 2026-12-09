@@ -196,7 +196,7 @@ test('a deployment cannot replay previous assets or accept a caller-selected ver
 		'v2',
 		`${url}&__worker_version=v1&__worker_version=v1`,
 	)
-	expect(forged.lookup).toBe('HIT')
+	expect(forged.lookup).toBe('MISS')
 	expect(forged.body).toContain('/assets/v2.js')
 	expect((await fetchVersion('v2', `${url}&content=different`)).lookup).toBe(
 		'MISS',
@@ -205,6 +205,33 @@ test('a deployment cannot replay previous assets or accept a caller-selected ver
 	expect(missing.lookup).toBeNull()
 	expect(missing.body).toContain('/assets/uncached.js')
 	expect((await fetchVersion(undefined)).lookup).toBeNull()
+})
+
+test('raw query aliases never share an entry the router would render differently', async () => {
+	const id = crypto.randomUUID()
+	const base = `https://test.kody.dev/blog?ck=${id}`
+	const attacker = await serve(
+		new Request(
+			`${base}&x=redteam%7E${id}&__worker_version=version-1&__accept=html`,
+		),
+		() => storeableHtml(`<html><body>attacker-${id}</body></html>`),
+	)
+	expect(attacker.response.headers.get(anonymousHtmlEdgeCacheHeader)).toBe(
+		'MISS',
+	)
+	for (const victimUrl of [
+		`${base}&x=redteam~${id}`,
+		`${base}&x=redteam%7E${id}`,
+		`${base}&x=redteam%7E${id}&__worker_version=version-1`,
+	]) {
+		const victim = await serve(new Request(victimUrl), () =>
+			storeableHtml(`<html><body>victim</body></html>`),
+		)
+		expect(victim.response.headers.get(anonymousHtmlEdgeCacheHeader)).toBe(
+			'MISS',
+		)
+		expect(victim.text).not.toContain(`attacker-${id}`)
+	}
 })
 
 test('personalized and referral requests bypass a populated native cache', async () => {

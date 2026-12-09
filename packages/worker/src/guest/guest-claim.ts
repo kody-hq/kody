@@ -1,4 +1,5 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { createFlowCompletionCookie } from '#app/flow-completion-cookie.ts'
 import { recordMarketingVerifiedAccount } from '#worker/newsletter/consent-outbox.ts'
 import { onEmailVerified } from '#worker/identity/email-verified.ts'
 import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
@@ -920,14 +921,27 @@ export async function guestComesWithCounts(
 	return { packages, memories, jobs, runs }
 }
 
-export function guestClaimDonePath(
-	claimCode: string,
-	mode: 'new' | 'merge',
-	comesWith: GuestComesWith,
-) {
-	const params = new URLSearchParams({ result: 'claimed', mode })
-	for (const [key, value] of Object.entries(comesWith)) {
-		if (value > 0) params.set(key, String(value))
-	}
-	return `/claim/${encodeURIComponent(claimCode)}?${params}`
+/** The claimed page; its content comes from the flow completion cookie. */
+export function guestClaimDonePath(claimCode: string) {
+	return `/claim/${encodeURIComponent(claimCode)}?result=claimed`
+}
+
+/** One-time proof for the claimed page that this browser just claimed. */
+export async function createGuestClaimDoneCookie(input: {
+	env: Env
+	secure: boolean
+	claimCode: string
+	mode: 'new' | 'merge'
+	comesWith: GuestComesWith
+}) {
+	return await createFlowCompletionCookie({
+		env: input.env,
+		secure: input.secure,
+		completion: {
+			flow: 'guest_claim',
+			code: input.claimCode,
+			mode: input.mode,
+			comesWith: input.comesWith,
+		},
+	})
 }

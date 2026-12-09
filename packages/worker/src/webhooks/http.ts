@@ -185,12 +185,21 @@ async function retirePreviousWebhookUrlIfConfirmed(input: {
 	) {
 		return
 	}
-	await clearWebhookEndpointPreviousUrlSecret({
-		db: input.env.APP_DB,
-		userId: input.endpoint.userId,
-		endpointId: input.endpoint.id,
-		urlSecretHash: input.endpoint.urlSecretHash,
-	})
+	try {
+		await clearWebhookEndpointPreviousUrlSecret({
+			db: input.env.APP_DB,
+			userId: input.endpoint.userId,
+			endpointId: input.endpoint.id,
+			urlSecretHash: input.endpoint.urlSecretHash,
+		})
+	} catch (error) {
+		// Bookkeeping only: never change the delivery outcome after dispatch
+		// was accepted. The overlap still expires on its own.
+		console.error('webhook-previous-url-retire-failed', {
+			endpointId: input.endpoint.id,
+			error,
+		})
+	}
 }
 
 /**
@@ -1136,11 +1145,6 @@ export async function handleWebhookIngressRequest(
 	}
 
 	try {
-		await retirePreviousWebhookUrlIfConfirmed({
-			env,
-			endpoint: liveEndpoint,
-			secretMatch,
-		})
 		const response = await withDeadline(
 			{
 				label: 'webhook.sync_invocation',
@@ -1216,8 +1220,13 @@ export async function handleWebhookIngressRequest(
 			)
 		}
 		// Sync: retire only after a successful invocation. A 409/502/timeout
-		// must leave previous_* so providers still retrying the old key keep
+		// must leave previous_* so senders still on the old URL or key keep
 		// working for the rest of the grace window.
+		await retirePreviousWebhookUrlIfConfirmed({
+			env,
+			endpoint: liveEndpoint,
+			secretMatch,
+		})
 		await retirePreviousWebhookHmacIfConfirmed({
 			env,
 			endpoint: liveEndpoint,

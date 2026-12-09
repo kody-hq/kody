@@ -898,9 +898,26 @@ export const inviteRevokeCapability = defineDomainCapability(
 				}
 				const kind = invite.kind
 				switch (kind) {
-					case 'membership':
+					case 'membership': {
 						await authorize({ env: ctx.env, request }, 'member:write')
+						if (
+							invite.role &&
+							inviteRoleDenial({
+								actor: await computeEffectivePermissions({
+									env: ctx.env,
+									request,
+								}),
+								role: invite.role,
+							})
+						) {
+							throw new McpCallerError(
+								invite.role === 'owner'
+									? 'Only an Owner can revoke an Owner invite.'
+									: 'Only an Owner or Admin can revoke an Admin invite.',
+							)
+						}
 						break
+					}
 					case 'grant': {
 						if (!invite.resourceType || !invite.resourceId) {
 							throw new McpCallerError(

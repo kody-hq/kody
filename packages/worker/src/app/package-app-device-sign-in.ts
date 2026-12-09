@@ -4,6 +4,7 @@ import { create as createQrCode } from 'qrcode/lib/core/qrcode.js'
 import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
 import {
 	getAuthSessionExpiresAtMs,
+	hostCookiesToRead,
 	isSecureRequest,
 } from '#app/auth-session.ts'
 import {
@@ -151,7 +152,10 @@ export async function readPackageAppDeviceIntent(request: Request, env: Env) {
 	const header = request.headers.get('Cookie')
 	if (!header) return null
 	const cookies = await getCookies(env)
-	for (const cookie of [cookies.intentSecure, cookies.intentInsecure]) {
+	for (const cookie of hostCookiesToRead(request, {
+		secure: cookies.intentSecure,
+		insecure: cookies.intentInsecure,
+	})) {
 		const value = await cookie.parse(header)
 		if (typeof value === 'string' && value) return value
 	}
@@ -188,11 +192,22 @@ async function readDeviceCode(request: Request, env: Env) {
 	const header = request.headers.get('Cookie')
 	if (!header) return null
 	const cookies = await getCookies(env)
-	for (const cookie of [cookies.secure, cookies.insecure]) {
+	for (const cookie of hostCookiesToRead(request, cookies)) {
 		const value = await cookie.parse(header)
 		if (typeof value === 'string' && value.startsWith('kody_dc_')) return value
 	}
 	return null
+}
+
+/**
+ * Whether a document request may finish an approved device sign-in (account
+ * or package app). A cross-site or same-site navigation must not consume the
+ * one-time row; the limited browser's own refresh is `same-origin`, a typed
+ * or reloaded URL is `none`, and old browsers send no Fetch Metadata.
+ */
+export function mayCompleteDeviceSignIn(request: Request) {
+	const site = request.headers.get('Sec-Fetch-Site')
+	return site === null || site === 'same-origin' || site === 'none'
 }
 
 function isSameOriginPost(request: Request, env: Env) {
@@ -508,6 +523,7 @@ export async function handlePackageAppDeviceSignInDocument(input: {
 		return { pending: true }
 	}
 	if (row.status !== 'approved') return { pending: false }
+	if (!mayCompleteDeviceSignIn(request)) return { pending: false }
 	const secure = isSecureRequest(request)
 	if (!(await consumeApprovedDeviceAuthorization(env.APP_DB, row.id, now))) {
 		return { pending: false }

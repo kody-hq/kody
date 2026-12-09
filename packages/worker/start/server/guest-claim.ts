@@ -70,11 +70,6 @@ export type GuestClaimPageData =
 			error: GuestClaimPageError | null
 	  }
 
-function readCount(params: URLSearchParams, key: string) {
-	const value = Number(params.get(key))
-	return Number.isFinite(value) && value > 0 ? Math.floor(value) : undefined
-}
-
 function nonZero(counts: Record<string, number>): GuestComesWithCounts {
 	const out: GuestComesWithCounts = {}
 	for (const key of ['packages', 'memories', 'jobs', 'runs'] as const) {
@@ -96,11 +91,12 @@ export const loadGuestClaimPage = createServerFn({ method: 'GET' })
 	.handler(async ({ data }): Promise<GuestClaimPageData> => {
 		const [
 			{ getRequest, setResponseHeader },
-			{ setAuthSessionSecret },
+			{ setAuthSessionSecret, isSecureRequest },
 			{ readAuthenticatedAppUser },
 			{ readGuestAccountByClaimCode, guestPhase, guestEmailDomain },
 			{ guestComesWithCounts },
 			{ getOauthClientConfig },
+			{ readFlowCompletion, destroyFlowCompletionCookie },
 		] = await Promise.all([
 			import('@tanstack/react-start/server'),
 			import('../../src/app/auth-session.ts'),
@@ -108,6 +104,7 @@ export const loadGuestClaimPage = createServerFn({ method: 'GET' })
 			import('../../src/guest/guest-accounts.ts'),
 			import('../../src/guest/guest-claim.ts'),
 			import('../../src/app/oauth-providers.ts'),
+			import('../../src/app/flow-completion-cookie.ts'),
 		])
 		const env = getStartRequestEnv()
 		const request = getRequest()
@@ -116,20 +113,28 @@ export const loadGuestClaimPage = createServerFn({ method: 'GET' })
 		setResponseHeader('Referrer-Policy', 'no-referrer')
 		const params = new URLSearchParams(data.search)
 		const user = await readAuthenticatedAppUser(request, env)
-		if (params.get('result') === 'claimed') {
+		// `?result=claimed` only asks for the claimed screen; what it shows
+		// comes from the one-time cookie the claim set on this browser.
+		const done =
+			params.get('result') === 'claimed'
+				? await readFlowCompletion({ env, request, flow: 'guest_claim' })
+				: null
+		if (done && done.code === data.code) {
+			setResponseHeader(
+				'Set-Cookie',
+				await destroyFlowCompletionCookie({
+					env,
+					secure: isSecureRequest(request),
+				}),
+			)
 			return {
 				kind: 'claimed',
-				mode: params.get('mode') === 'merge' ? 'merge' : 'new',
+				mode: done.mode,
 				username:
 					user && !user.email.endsWith(`@${guestEmailDomain}`)
 						? user.username
 						: null,
-				comesWith: {
-					packages: readCount(params, 'packages'),
-					memories: readCount(params, 'memories'),
-					jobs: readCount(params, 'jobs'),
-					runs: readCount(params, 'runs'),
-				},
+				comesWith: done.comesWith,
 			}
 		}
 		const guest = await readGuestAccountByClaimCode(env, data.code)
