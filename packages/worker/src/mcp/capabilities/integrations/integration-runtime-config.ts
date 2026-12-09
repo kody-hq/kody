@@ -28,7 +28,8 @@ export type IntegrationRuntimeConfig = {
 	name: string
 	apiBaseUrl: string | null
 	requiredHosts: Array<string>
-	editHostsHref?: string
+	/** Null for a built-in connection whose hosts cannot be edited. */
+	editHostsHref?: string | null
 }
 
 async function toRuntimeConfig(
@@ -37,6 +38,7 @@ async function toRuntimeConfig(
 		apiBaseUrl?: string | null
 		requiredHosts?: Array<string>
 		credentialId?: string
+		platform?: boolean
 	} | null,
 	callerContext: McpCallerContext,
 	db: D1Database,
@@ -50,13 +52,14 @@ async function toRuntimeConfig(
 				credentialId: integration.credentialId,
 				request: callerContext.request,
 				baseUrl: callerContext.baseUrl,
+				builtIn: integration.platform === true,
 			})
 		: undefined
 	return {
 		name: integration.name,
 		apiBaseUrl: integration.apiBaseUrl ?? null,
 		requiredHosts: [...(integration.requiredHosts ?? [])],
-		...(editHostsHref ? { editHostsHref } : {}),
+		...(editHostsHref !== undefined ? { editHostsHref } : {}),
 	}
 }
 

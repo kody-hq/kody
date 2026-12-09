@@ -1,3 +1,5 @@
+import { builtInOAuthHostsGuidance } from '#universal/credential-host-link.ts'
+
 function normalizeHost(host: string) {
 	return host.trim().toLowerCase()
 }
@@ -5,10 +7,11 @@ function normalizeHost(host: string) {
 type IntegrationAllowlistInput = {
 	apiBaseUrl?: string | null
 	requiredHosts?: Array<string>
-	editHostsHref?: string
+	editHostsHref?: string | null
 }
 
-export function oauthEditHostsHint(href?: string) {
+export function oauthEditHostsHint(href?: string | null) {
+	if (href === null) return builtInOAuthHostsGuidance
 	return href
 		? `Open Edit hosts for this OAuth connection: ${href}`
 		: 'In Credentials, open this OAuth connection and select Edit hosts.'
@@ -27,7 +30,7 @@ export class IntegrationHostNotAllowedError extends Error {
 	constructor(
 		integrationName: string,
 		disallowedHost: string,
-		editHostsHref?: string,
+		editHostsHref?: string | null,
 	) {
 		super(
 			`Integration "${integrationName}" does not allow requests to host "${disallowedHost}". ` +

@@ -6,6 +6,7 @@ import {
 	IntegrationHostNotAllowedError,
 } from './integration-host-allowlist.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { builtInOAuthHostsGuidance } from '#universal/credential-host-link.ts'
 
 export { IntegrationHostNotAllowedError }
 
@@ -24,7 +25,7 @@ export type IntegrationConfig = {
 	name: string
 	apiBaseUrl?: string | null
 	requiredHosts?: Array<string>
-	editHostsHref?: string
+	editHostsHref?: string | null
 }
 
 /**
@@ -427,7 +428,7 @@ export function getExecuteHelperCapabilityNames() {
 
 export function createExecuteHelperPrelude() {
 	return `
-const __kodyOauthEditHostsHint = (href) => href ? 'Open Edit hosts for this OAuth connection: ' + href : 'In Credentials, open this OAuth connection and select Edit hosts.';
+const __kodyOauthEditHostsHint = (href) => href === null ? ${JSON.stringify(builtInOAuthHostsGuidance)} : href ? 'Open Edit hosts for this OAuth connection: ' + href : 'In Credentials, open this OAuth connection and select Edit hosts.';
 class IntegrationHostNotAllowedError extends Error {
   constructor(integrationName, disallowedHost, editHostsHref) {
     super(

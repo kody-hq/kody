@@ -255,6 +255,7 @@ export const integrationTokenResolver: CredentialResolver<'integration-token'> =
 										credentialId: lookup.credentialId,
 										request: input.actor,
 										baseUrl: input.baseUrl,
+										builtIn: joined.lane === 'platform',
 									})
 								: undefined,
 						},
