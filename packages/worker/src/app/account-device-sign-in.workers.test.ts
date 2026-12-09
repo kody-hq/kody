@@ -11,9 +11,11 @@ import {
 	startAccountDeviceSignIn,
 } from '#app/account-device-sign-in.ts'
 import {
+	createAuthCookie,
 	readParsedAuthSession,
 	setAuthSessionSecret,
 } from '#app/auth-session.ts'
+import { writeAddAccountIntent } from '#app/account-switch-cookies.ts'
 import {
 	decideDeviceAuthorizationForPerson,
 	lookupDeviceAuthorization,
@@ -56,7 +58,12 @@ function freshIp() {
 
 /** The limited browser presses "Sign in with another device" on `/login`. */
 async function startOnLimitedBrowser(
-	input: { ip?: string; redirectTo?: string; rememberMe?: boolean } = {},
+	input: {
+		ip?: string
+		redirectTo?: string
+		rememberMe?: boolean
+		cookie?: string
+	} = {},
 ) {
 	const body = new URLSearchParams()
 	if (input.redirectTo) body.set('redirectTo', input.redirectTo)
@@ -70,6 +77,7 @@ async function startOnLimitedBrowser(
 				'Content-Type': 'application/x-www-form-urlencoded',
 				'User-Agent': kindleUserAgent,
 				'CF-Connecting-IP': input.ip ?? freshIp(),
+				...(input.cookie ? { Cookie: input.cookie } : {}),
 			},
 			body,
 			cf: { city: 'Lehi', region: 'Utah', country: 'US' },
@@ -314,6 +322,65 @@ test('the code screen saves Keep this browser signed in on the request', async (
 			}),
 		),
 	).resolves.toMatchObject({ session: { rememberMe: true } })
+})
+
+test('device sign-in only starts and finishes on a signed-out browser', async () => {
+	await clearApproveLimit()
+	await env.APP_DB.prepare(
+		"INSERT INTO feature_flags (key, enabled) VALUES ('browser-account-switching', 1)",
+	).run()
+	const activeEmail = 'device-active@example.com'
+	await seedAccount({
+		db: env.APP_DB,
+		email: activeEmail,
+		username: 'device-active',
+	})
+	const stableUserId = testStableUserIdFromEmail(activeEmail)
+	const pair = (cookie: string) => cookie.split(';')[0]!
+	const active = pair(
+		await createAuthCookie(
+			{ stableUserId, email: activeEmail, rememberMe: true },
+			true,
+		),
+	)
+	const intent = pair(
+		await writeAddAccountIntent(
+			limitedRequest(active),
+			env.COOKIE_SECRET,
+			stableUserId,
+		),
+	)
+
+	const device = await started({})
+	const { userCode } = await pendingCode(device)
+	expect(await decide(userCode, 'approve', true)).toEqual({
+		kind: 'approved',
+		account: true,
+	})
+	for (const cookie of [active, `${active}; ${intent}`]) {
+		const response = await startOnLimitedBrowser({ cookie })
+		expect(response.headers.get('Location')).toBe('/account')
+		expect(response.headers.getSetCookie()).toEqual([])
+
+		const finish = await handleAccountDeviceSignInDocument({
+			env,
+			request: limitedRequest(`${device}; ${cookie}`),
+		})
+		if (!(finish instanceof Response)) throw new Error('Expected a redirect')
+		expect(finish.headers.get('Location')).toBe('/account')
+		expect(finish.headers.getSetCookie()).toEqual([
+			expect.stringMatching(/^__Host-kody_account_device=;/),
+		])
+	}
+	const finished = await handleAccountDeviceSignInDocument({
+		env,
+		request: limitedRequest(device),
+	})
+	if (!(finished instanceof Response)) throw new Error('Expected a redirect')
+	expect(finished.headers.getSetCookie()).toEqual([
+		expect.stringMatching(/^__Host-kody_account_device=;/),
+		expect.stringMatching(/^__Host-kody_session=.+/),
+	])
 })
 
 test('a denied full-account sign-in leaves the browser signed out', async () => {

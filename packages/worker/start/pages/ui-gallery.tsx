@@ -1,6 +1,11 @@
 /** @jsxImportSource @emotion/react */
 import { useState, type ReactNode } from 'react'
 import { Alert } from '../components/alert.tsx'
+import {
+	AccountPickerPreview,
+	AccountsPicker,
+} from '../components/account-picker.tsx'
+import { AccountMenu, PhoneAccountGroups } from '../components/org-switcher.tsx'
 import { Badge } from '../components/badge.tsx'
 import { Button } from '../components/button.tsx'
 import { Checkbox, Radio, Switch } from '../components/choice-controls.tsx'
@@ -342,6 +347,61 @@ const uiGallerySections: ReadonlyArray<{
 		id: 'install-app',
 		title: 'Install package app',
 		render: () => <InstallAppDemo />,
+	},
+	{
+		id: 'account-switcher',
+		title: 'Account menu and picker',
+		render: () => (
+			<AccountPickerPreview
+				value={[
+					{
+						index: -1,
+						targetId: 'current',
+						name: 'Gallery Member',
+						username: 'gallery-member',
+						avatarUrl: null,
+						status: 'current',
+					},
+					{
+						index: 0,
+						targetId: 'ready',
+						name: 'Second Account',
+						username: 'gallery-second',
+						avatarUrl: null,
+						status: 'ready',
+					},
+					{
+						index: 1,
+						targetId: 'expired',
+						name: 'Expired Account',
+						username: 'gallery-expired',
+						avatarUrl: null,
+						status: 'sign-in-again',
+					},
+				]}
+			>
+				<GalleryRow label="avatar menu">
+					<AccountMenu
+						username="gallery-member"
+						displayName="Gallery Member"
+						avatarUrl={null}
+					/>
+				</GalleryRow>
+				<GalleryRow label="mobile menu">
+					<PhoneAccountGroups
+						session={{
+							organizations: [],
+							inviteCount: 0,
+							username: 'gallery-member',
+						}}
+						currentPathname="/dev/ui"
+					/>
+				</GalleryRow>
+				<GalleryRow label="picker">
+					<AccountsPicker expectedActor={null} onBack={() => {}} />
+				</GalleryRow>
+			</AccountPickerPreview>
+		),
 	},
 	{
 		id: 'menu',
