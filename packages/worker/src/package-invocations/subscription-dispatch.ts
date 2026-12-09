@@ -39,6 +39,11 @@ import {
 } from './subscription-envelope.ts'
 import { readPreExecutionPackageInvocationInfrastructureCode } from './infrastructure-codes.ts'
 import {
+	type InvocationReclaimDeferred,
+	latestInvocationReclaimDeferral,
+	readInvocationReclaimDeferral,
+} from './queue-deferral.ts'
+import {
 	internalEmailSubscriptionTokenId,
 	internalPackageEventSubscriptionTokenId,
 	maxPackageRuntimeInvokeDepth,
@@ -204,6 +209,8 @@ export async function deliverPackageEvent(input: {
 	env: Env
 	baseUrl: string
 	message: PackageEventsDispatchQueueMessage
+	deferInProgressInvocations?: boolean
+	subscriptionOnly?: boolean
 	waitUntil?: (promise: Promise<unknown>) => void
 }): Promise<PackageEventDeliveryResult> {
 	const message = input.message
@@ -211,6 +218,7 @@ export async function deliverPackageEvent(input: {
 	// package manifest must not hold webhook delivery hostage (queue retries
 	// and inline dispatch both reach this path).
 	const fanOutMcp = async () => {
+		if (input.subscriptionOnly) return
 		try {
 			await fanOutPackageEventToMcpSubscriptions({
 				env: input.env,
@@ -254,6 +262,7 @@ export async function deliverPackageEvent(input: {
 	}) as Record<string, unknown>
 	const subscribers: PackageEventDeliveryResult['subscribers'] = []
 	const retryableInfrastructureErrors: Array<Error> = []
+	const reclaimDeferrals: Array<InvocationReclaimDeferred> = []
 	await runQueueableDynamicWorkerWork(async () => {
 		for (const { savedPackage, subscription } of subscriptions) {
 			const response = await invokePackageSubscription({
@@ -272,11 +281,19 @@ export async function deliverPackageEvent(input: {
 				actorTokenId: `${internalPackageEventSubscriptionTokenId}:${message.source.packageId}`,
 				request: packageEventRequestSource(message),
 				runtimeInvokeDepth: message.invokeDepth,
+				deferInProgressInvocations: input.deferInProgressInvocations,
 				resourceEventDepth: message.resourceEventDepth,
 				waitUntil: input.waitUntil,
 			})
 			const retryableCode =
 				readPreExecutionPackageInvocationInfrastructureCode(response)
+			const deferral = input.deferInProgressInvocations
+				? readInvocationReclaimDeferral(response)
+				: null
+			if (deferral) {
+				reclaimDeferrals.push(deferral)
+				continue
+			}
 			if (retryableCode) {
 				retryableInfrastructureErrors.push(
 					new Error(
@@ -305,9 +322,11 @@ export async function deliverPackageEvent(input: {
 		}
 	})
 	// Runs before the incomplete-dispatch throw so MCP subscribers are not
-	// held hostage by a package subscriber's infrastructure retry; a queue
-	// redelivery re-sends with the same eventId for receiver dedupe.
+	// held hostage by a package subscriber's infrastructure retry. A
+	// subscription-only continuation skips MCP delivery.
 	await fanOutMcp()
+	const reclaimDeferral = latestInvocationReclaimDeferral(reclaimDeferrals)
+	if (reclaimDeferral) throw reclaimDeferral
 	if (retryableInfrastructureErrors.length > 0) {
 		throw new Error('Package event dispatch was incomplete.', {
 			cause: retryableInfrastructureErrors[0],
@@ -570,6 +589,7 @@ export type SubscriptionInvocationInput = {
 	inboundFromAddress?: string | null
 	inboundFromAuthenticated?: boolean
 	runtimeInvokeDepth?: number
+	deferInProgressInvocations?: boolean
 	/** Resource change event chain depth the handler run carries on. */
 	resourceEventDepth?: number
 	/**
@@ -654,7 +674,8 @@ function isSuccessfulInvocation(response: PackageInvocationResponse) {
  * scope, each as its enabler with its own
  * idempotency key; with none, the event is dropped (the smoke test gets a
  * 409 telling the caller to turn the subscription on for themselves).
- * Returns the first failed run's response, else the last run's.
+ * Returns the latest busy claim for queue dispatch, otherwise the first
+ * failed run's response or the last successful run's response.
  */
 export async function invokePackageSubscription(
 	input: SubscriptionInvocationInput,
@@ -718,6 +739,8 @@ export async function invokePackageSubscription(
 	}
 	const sourceId = input.actorTokenId ?? internalEmailSubscriptionTokenId
 	let selected: PackageInvocationResponse | null = null
+	let deferred: PackageInvocationResponse | null = null
+	let reclaimAtMs = -Infinity
 	for (const run of runs) {
 		const response = await invokeSubscriptionOnce(
 			input.paramsForRun
@@ -732,9 +755,16 @@ export async function invokePackageSubscription(
 			`${idempotencyKey}:enablement:${run.id}`,
 		)
 		if (!selected || isSuccessfulInvocation(selected)) selected = response
+		const deferral = input.deferInProgressInvocations
+			? readInvocationReclaimDeferral(response)
+			: null
+		if (deferral && deferral.reclaimAtMs > reclaimAtMs) {
+			deferred = response
+			reclaimAtMs = deferral.reclaimAtMs
+		}
 	}
 	if (!selected) throw new Error('Expected at least one enablement run.')
-	return selected
+	return deferred ?? selected
 }
 
 async function invokeSubscriptionOnce(
