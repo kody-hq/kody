@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -44,12 +44,14 @@ async function withTempKodyHome<T>(run: () => Promise<T>): Promise<T> {
 	const previousHome = process.env.HOME
 	const previousXdg = process.env.XDG_CONFIG_HOME
 	const previousToken = process.env.KODY_API_TOKEN
+	const previousOrg = process.env.KODY_ORG
 	const previousAppData = process.env.APPDATA
 	process.env.HOME = home
 	process.env.XDG_CONFIG_HOME = home
 	// Windows keeps CLI config under %APPDATA%.
 	process.env.APPDATA = home
 	delete process.env.KODY_API_TOKEN
+	delete process.env.KODY_ORG
 	try {
 		return await run()
 	} finally {
@@ -61,6 +63,9 @@ async function withTempKodyHome<T>(run: () => Promise<T>): Promise<T> {
 		else process.env.XDG_CONFIG_HOME = previousXdg
 		if (previousToken === undefined) delete process.env.KODY_API_TOKEN
 		else process.env.KODY_API_TOKEN = previousToken
+		if (previousOrg === undefined) delete process.env.KODY_ORG
+		else process.env.KODY_ORG = previousOrg
+		rmSync(home, { recursive: true, force: true })
 	}
 }
 
@@ -455,29 +460,33 @@ test('resolveLocalExecuteBearer prefers API token over login OAuth', async () =>
 })
 
 test('resolveLocalExecuteBearer uses login OAuth when no API token is set', async () => {
-	const token = await resolveLocalExecuteBearer({
-		tokenValues: {},
-		env: {},
-		loadApiToken: () => null,
-		ensureCredentials: async () => sampleLoginCredentials(),
+	await withTempKodyHome(async () => {
+		const token = await resolveLocalExecuteBearer({
+			tokenValues: {},
+			env: {},
+			loadApiToken: () => null,
+			ensureCredentials: async () => sampleLoginCredentials(),
+		})
+		assert.equal(token, 'oauth-access-from-login')
 	})
-	assert.equal(token, 'oauth-access-from-login')
 })
 
 test('default paired API and MCP URLs allow login OAuth', async () => {
-	let ensureCalls = 0
-	const token = await resolveLocalExecuteBearer({
-		tokenValues: {},
-		env: {},
-		loadApiToken: () => null,
-		ensureCredentials: async () => {
-			ensureCalls += 1
-			return sampleLoginCredentials()
-		},
+	await withTempKodyHome(async () => {
+		let ensureCalls = 0
+		const token = await resolveLocalExecuteBearer({
+			tokenValues: {},
+			env: {},
+			loadApiToken: () => null,
+			ensureCredentials: async () => {
+				ensureCalls += 1
+				return sampleLoginCredentials()
+			},
+		})
+		assert.equal(token, 'oauth-access-from-login')
+		assert.equal(ensureCalls, 1)
+		assert.equal(isPairedApiUrl(), true)
 	})
-	assert.equal(token, 'oauth-access-from-login')
-	assert.equal(ensureCalls, 1)
-	assert.equal(isPairedApiUrl(), true)
 })
 
 test('mismatched API origin rejects login OAuth before ensure or fetch', async () => {
@@ -553,53 +562,57 @@ test('explicit and stored API tokens remain usable on mismatched origins', async
 })
 
 test('paired preview and loopback API origins allow login OAuth', async () => {
-	for (const [apiUrl, mcpUrl] of [
-		[
-			'https://kody-pr-42-api.kody.workers.dev',
-			'https://kody-pr-42.kody.workers.dev/mcp',
-		],
-		['http://localhost:8788', 'http://127.0.0.1:8787/mcp'],
-	]) {
-		assert.equal(isPairedApiUrl(apiUrl, mcpUrl), true)
-		const token = await resolveLocalExecuteBearer({
-			tokenValues: {},
-			env: {},
-			apiUrl,
-			mcpUrl,
-			loadApiToken: () => null,
-			ensureCredentials: async () => sampleLoginCredentials({ mcpUrl }),
-		})
-		assert.equal(token, 'oauth-access-from-login')
-	}
-	assert.equal(
-		isPairedApiUrl(
-			'https://api.kody-pr-42.kody.workers.dev',
-			'https://kody-pr-42.kody.workers.dev/mcp',
-		),
-		false,
-	)
-	assert.equal(
-		isPairedApiUrl(
-			'https://unrelated-api.workers.dev',
-			'https://kody-pr-42.kody.workers.dev/mcp',
-		),
-		false,
-	)
+	await withTempKodyHome(async () => {
+		for (const [apiUrl, mcpUrl] of [
+			[
+				'https://kody-pr-42-api.kody.workers.dev',
+				'https://kody-pr-42.kody.workers.dev/mcp',
+			],
+			['http://localhost:8788', 'http://127.0.0.1:8787/mcp'],
+		]) {
+			assert.equal(isPairedApiUrl(apiUrl, mcpUrl), true)
+			const token = await resolveLocalExecuteBearer({
+				tokenValues: {},
+				env: {},
+				apiUrl,
+				mcpUrl,
+				loadApiToken: () => null,
+				ensureCredentials: async () => sampleLoginCredentials({ mcpUrl }),
+			})
+			assert.equal(token, 'oauth-access-from-login')
+		}
+		assert.equal(
+			isPairedApiUrl(
+				'https://api.kody-pr-42.kody.workers.dev',
+				'https://kody-pr-42.kody.workers.dev/mcp',
+			),
+			false,
+		)
+		assert.equal(
+			isPairedApiUrl(
+				'https://unrelated-api.workers.dev',
+				'https://kody-pr-42.kody.workers.dev/mcp',
+			),
+			false,
+		)
+	})
 })
 
 test('resolveLocalExecuteBearer fails clearly when neither login nor token is available', async () => {
-	await assert.rejects(
-		() =>
-			resolveLocalExecuteBearer({
-				tokenValues: {},
-				env: {},
-				loadApiToken: () => null,
-				ensureCredentials: async () => {
-					throw new Error('Not logged in')
-				},
-			}),
-		/execute --local: not authenticated[\s\S]*cliCredentialBootstrap[\s\S]*cli_command[\s\S]*never ask a human to paste a token[\s\S]*kody login[\s\S]*tokenCreate/,
-	)
+	await withTempKodyHome(async () => {
+		await assert.rejects(
+			() =>
+				resolveLocalExecuteBearer({
+					tokenValues: {},
+					env: {},
+					loadApiToken: () => null,
+					ensureCredentials: async () => {
+						throw new Error('Not logged in')
+					},
+				}),
+			/execute --local: not authenticated[\s\S]*cliCredentialBootstrap[\s\S]*cli_command[\s\S]*never ask a human to paste a token[\s\S]*kody login[\s\S]*tokenCreate/,
+		)
+	})
 })
 
 test('resolveApiToken falls back to a stored bootstrap token', () => {

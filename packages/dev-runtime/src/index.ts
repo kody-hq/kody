@@ -500,6 +500,8 @@ function miniflareD1SqlitePath(persistDir: string, databaseId: string) {
 	)
 }
 
+const localD1BusyTimeoutMs = 10_000
+
 /**
  * Apply pending D1 SQL migrations directly to Miniflare's local SQLite file.
  * Running `wrangler d1 migrations apply` over 250+ files takes ~2 minutes per
@@ -513,7 +515,7 @@ function applyLocalD1Migrations(input: {
 }) {
 	const dbPath = miniflareD1SqlitePath(input.persistDir, input.databaseId)
 	mkdirSync(dirname(dbPath), { recursive: true })
-	const db = new DatabaseSync(dbPath)
+	const db = new DatabaseSync(dbPath, { timeout: localD1BusyTimeoutMs })
 	try {
 		db.exec(`CREATE TABLE IF NOT EXISTS d1_migrations(
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -563,7 +565,7 @@ function executeLocalD1Sql(input: {
 }) {
 	const dbPath = miniflareD1SqlitePath(input.persistDir, input.databaseId)
 	mkdirSync(dirname(dbPath), { recursive: true })
-	const db = new DatabaseSync(dbPath)
+	const db = new DatabaseSync(dbPath, { timeout: localD1BusyTimeoutMs })
 	try {
 		db.exec(input.sql)
 	} finally {
