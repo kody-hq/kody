@@ -57,6 +57,7 @@ import {
 } from './repo.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { encryptUserOauthAppClientSecret } from './credentials.ts'
+import { resolveTokenExchangeStyle } from './oauth-token-exchange.ts'
 import { providerFromSlug } from './provider-from-slug.ts'
 import {
 	listPinnedConnectionsForOrg,
@@ -1428,8 +1429,11 @@ async function resolveOrCreateOauthApp(input: {
 			current.tokenUrl !== next.token_url ||
 			current.authorizeUrl !== next.authorize_url ||
 			current.deviceAuthorizationUrl !== next.device_authorization_url ||
-			(current.tokenExchangeStyle ?? 'form') !==
-				(next.token_exchange_style ?? 'form')
+			resolveTokenExchangeStyle(current) !==
+				resolveTokenExchangeStyle({
+					tokenUrl: next.token_url,
+					tokenExchangeStyle: next.token_exchange_style,
+				})
 		) {
 			throw new Error(oauthClientSecretReentryMessage)
 		}
@@ -1603,12 +1607,11 @@ function buildOauthAppRow(input: {
 					? 1
 					: 0
 				: null,
-		// 'form' is the default exchange style; store NULL so migrated rows and
-		// connect-flow writes share one tuple shape.
 		token_exchange_style:
-			tokenExchangeStyle && tokenExchangeStyle !== 'form'
-				? tokenExchangeStyle
-				: null,
+			tokenExchangeStyle === 'form' &&
+			resolveTokenExchangeStyle({ tokenUrl: input.config.tokenUrl }) === 'form'
+				? null
+				: tokenExchangeStyle,
 		scope_separator: authorization?.scopeSeparator ?? null,
 		extra_authorize_params_json: JSON.stringify(
 			authorization?.extraAuthorizeParams ?? {},

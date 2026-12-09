@@ -1,4 +1,5 @@
 import { integrationAppOwnerSql } from './connected.ts'
+import { resolveTokenExchangeStyle } from './oauth-token-exchange.ts'
 import {
 	chunkArray,
 	maxD1BoundParameters,
@@ -305,7 +306,7 @@ export async function findOauthAppByAppTuple(input: {
 				AND api_base_url IS ?
 				AND flow = ?
 				AND use_pkce IS ?
-				AND token_exchange_style IS ?
+				AND COALESCE(token_exchange_style, ?) = ?
 				AND scope_separator IS ?
 				AND extra_authorize_params_json = ?${andLiveDeletedAtSql()}
 			LIMIT 1`,
@@ -319,7 +320,8 @@ export async function findOauthAppByAppTuple(input: {
 			input.apiBaseUrl,
 			input.flow,
 			input.usePkce,
-			input.tokenExchangeStyle,
+			resolveTokenExchangeStyle({ tokenUrl: input.tokenUrl }),
+			resolveTokenExchangeStyle(input),
 			input.scopeSeparator,
 			input.extraAuthorizeParamsJson,
 		)
@@ -416,6 +418,9 @@ export async function upsertOauthApp(input: {
 	}
 }): Promise<void> {
 	const now = new Date().toISOString()
+	const defaultExchangeStyle = resolveTokenExchangeStyle({
+		tokenUrl: input.row.token_url,
+	})
 	const result = await input.db
 		.prepare(
 			`INSERT INTO user_oauth_apps (
@@ -447,7 +452,7 @@ export async function upsertOauthApp(input: {
 					AND user_oauth_apps.token_url IS excluded.token_url
 					AND user_oauth_apps.authorize_url IS excluded.authorize_url
 					AND user_oauth_apps.device_authorization_url IS excluded.device_authorization_url
-					AND COALESCE(user_oauth_apps.token_exchange_style, 'form') = COALESCE(excluded.token_exchange_style, 'form')
+					AND COALESCE(user_oauth_apps.token_exchange_style, ?) = COALESCE(excluded.token_exchange_style, ?)
 				)`,
 		)
 		.bind(
@@ -468,6 +473,8 @@ export async function upsertOauthApp(input: {
 			input.row.created_at ?? now,
 			input.row.updated_at ?? now,
 			input.clientSecretEncrypted ?? null,
+			defaultExchangeStyle,
+			defaultExchangeStyle,
 		)
 		.run()
 	if (result.meta.changes === 0) {

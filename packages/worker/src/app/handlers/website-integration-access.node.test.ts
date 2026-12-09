@@ -1019,6 +1019,48 @@ test('re-saving an unchanged OAuth app keeps its stored client secret', async ()
 })
 
 test.each([
+	['canva', 'https://api.canva.com/rest/v1/oauth/token', 'basic-form'],
+	['notion', 'https://api.notion.com/v1/oauth/token', 'basic-json'],
+] as const)(
+	'%s keeps an explicit form exchange distinct from its host default',
+	async (provider, tokenUrl, defaultStyle) => {
+		const { env, teamId, teamOwner } = await setup()
+		const fields = { ...githubAppWithoutSecret, provider, tokenUrl }
+		expect(
+			await saveAccountOAuthApp({
+				env,
+				user: teamOwner,
+				fields: {
+					...fields,
+					tokenExchangeStyle: 'form',
+					clientSecret: 'fixture-secret',
+				},
+			}),
+		).toMatchObject({ data: { ok: true, app: { tokenExchangeStyle: 'form' } } })
+		const resolve = (tokenExchangeStyle: 'form' | typeof defaultStyle) =>
+			resolveTokenEndpointClientSecret({
+				env,
+				userId: teamId,
+				provider,
+				clientId: fields.clientId,
+				tokenUrl,
+				tokenExchangeStyle,
+			})
+		expect(await resolve('form')).toBe('fixture-secret')
+		expect(await resolve(defaultStyle)).toBeNull()
+		expect(
+			await saveAccountOAuthApp({ env, user: teamOwner, fields }),
+		).toMatchObject({
+			data: {
+				ok: false,
+				error: expect.stringContaining('Nothing was changed.'),
+			},
+		})
+		expect(await resolve('form')).toBe('fixture-secret')
+	},
+)
+
+test.each([
 	{ tokenUrl: otherTokenUrl },
 	{ deviceAuthorizationUrl: 'https://other.example/device' },
 	{ authorizeUrl: 'https://other.example/authorize' },
