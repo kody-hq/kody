@@ -34,8 +34,8 @@ export type AuthSessionResult = {
  * fixation). Plain HTTP (local dev) cannot set `__Host-`, so it keeps the
  * unprefixed name. HTTPS reads never accept the unprefixed name.
  */
-export const secureAuthSessionCookieName = '__Host-kody_session'
-export const insecureAuthSessionCookieName = 'kody_session'
+const secureAuthSessionCookieName = '__Host-kody_session'
+const insecureAuthSessionCookieName = 'kody_session'
 
 const session = isolateState(() => ({
 	secureCookie: null as ReturnType<typeof createCookie> | null,
