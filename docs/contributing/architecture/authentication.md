@@ -883,6 +883,14 @@ because OpenAI surfaces share one `client_id`; the default would 401 the
 sibling. `pruneUserClientOAuthGrants` keeps the newest 10 grants per user and
 client (`connection_pruned` audit), never pruning by age.
 
+**Single-use authorization codes** (`oauth-authorization-code-claim.ts`): the
+provider redeems a code with a KV read, unused check and write back, so
+`/oauth/token` first claims the code's SHA-256 in D1
+(`oauth_authorization_code_claims`, INSERT wins). Only the winner reaches the
+provider; concurrent exchanges get `invalid_grant`. Success marks the claim
+consumed for 1 hour and a replay revokes the grant; a rejection releases the
+claim; a pending claim expires after 60 seconds.
+
 **Refresh families** (`oauth-refresh-family.ts` intercepts refresh grants):
 
 - Reusing the previous refresh token returns the stored current tokens without
