@@ -104,7 +104,10 @@ type PickerAction =
 	| { type: 'add'; index?: number }
 	| { type: 'sign-out' }
 
-function usePickerActions(expectedActor: string | null) {
+function usePickerActions(
+	expectedActor: string | null,
+	redirectTo?: string | null,
+) {
 	const add = useServerFn(startAddAccount)
 	const activate = useServerFn(switchAccount)
 	const signOut = useServerFn(signOutAllAccounts)
@@ -120,6 +123,7 @@ function usePickerActions(expectedActor: string | null) {
 							expectedActor,
 							index: action.index,
 							targetId: action.targetId,
+							redirectTo,
 						},
 					})
 				case 'sign-out':
@@ -233,10 +237,12 @@ export function AccountsPicker({
 
 export function ContinueBrowserAccounts({
 	picker,
+	redirectTo,
 }: {
 	picker: AccountPickerData
+	redirectTo: string | null
 }) {
-	const actions = usePickerActions(null)
+	const actions = usePickerActions(null, redirectTo)
 	if (!picker.rows.length) return null
 	return (
 		<div role="group" aria-label="Continue as" aria-busy={actions.isPending}>

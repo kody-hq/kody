@@ -1,5 +1,6 @@
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
+import { resolvePostAuthLandingPath } from '#universal/safe-redirect.ts'
 
 const actor = z
 	.string()
@@ -40,7 +41,12 @@ export const loadAccountPicker = createServerFn({ method: 'GET' }).handler(
 
 export const switchAccount = createServerFn({ method: 'POST' })
 	.validator(
-		z.object({ expectedActor: actor, index, targetId: actor.unwrap() }),
+		z.object({
+			expectedActor: actor,
+			index,
+			targetId: actor.unwrap(),
+			redirectTo: z.string().nullish(),
+		}),
 	)
 	.handler(async ({ data }) => {
 		const { request, env, operations, publish } =
@@ -54,7 +60,12 @@ export const switchAccount = createServerFn({ method: 'POST' })
 				data.targetId,
 			),
 		)
-		return { location: '/account' }
+		return {
+			location:
+				(data.expectedActor === null
+					? resolvePostAuthLandingPath(data.redirectTo)
+					: null) ?? '/account',
+		}
 	})
 
 export const startAddAccount = createServerFn({ method: 'POST' })

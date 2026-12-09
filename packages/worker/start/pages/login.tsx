@@ -527,7 +527,10 @@ export function LoginPage({
 			) : null}
 
 			{continueAccounts ? (
-				<ContinueBrowserAccounts picker={continueAccounts} />
+				<ContinueBrowserAccounts
+					picker={continueAccounts}
+					redirectTo={redirectTo}
+				/>
 			) : null}
 			<AuthForm
 				handleId={handleId}
