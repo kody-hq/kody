@@ -390,6 +390,27 @@ test('the MCP Servers page only reads the package named by an approval link', as
 	expect(listSavedPackagesByUserId).not.toHaveBeenCalled()
 })
 
+test('MCP approval links trim the package ID before looking it up', async () => {
+	const { loadAccountMcpServersData } =
+		await import('#app/account-mcp-servers-data.ts')
+	const { getSavedPackageById } =
+		await import('#worker/package-registry/repo.ts')
+	const user = await mockModule.readAuthenticatedAppUser(
+		new Request(apiUrl),
+		env,
+	)
+	if (!user) throw new Error('Missing test user')
+	await loadAccountMcpServersData({
+		env,
+		user,
+		packageOptions: { approvalPackageId: ' pkg-drafts ' },
+	})
+	expect(getSavedPackageById).toHaveBeenLastCalledWith(env.APP_DB, {
+		userId: userScope.userId,
+		packageId: 'pkg-drafts',
+	})
+})
+
 test('MCP servers API lists, adds, reconnects, disables, and deletes with user scope', async () => {
 	const { get, post } = createApiClient()
 

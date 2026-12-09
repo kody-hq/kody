@@ -40,13 +40,14 @@ export async function loadAccountMcpServersData(input: {
 		env: input.env,
 		requestUrl: input.requestUrl,
 	})
+	const approvalPackageId = input.packageOptions?.approvalPackageId?.trim()
 	const [settings, savedPackages] = await Promise.all([
 		listMcpServerSettings({ env: input.env, userId }),
 		input.packageOptions
-			? input.packageOptions.approvalPackageId
+			? approvalPackageId
 				? getSavedPackageById(input.env.APP_DB, {
 						userId,
-						packageId: input.packageOptions.approvalPackageId,
+						packageId: approvalPackageId,
 					}).then((entry) => (entry ? [entry] : []))
 				: []
 			: listSavedPackagesByUserId(input.env.APP_DB, { userId }),
