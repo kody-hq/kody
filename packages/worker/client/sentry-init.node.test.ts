@@ -1,10 +1,13 @@
 import type { ErrorEvent, EventHint } from '@sentry/browser'
 import { afterEach, expect, test, vi } from 'vitest'
 
-const init = vi.hoisted(() => vi.fn())
+const { init, replayIntegration } = vi.hoisted(() => ({
+	init: vi.fn(),
+	replayIntegration: vi.fn(() => ({})),
+}))
 vi.mock('@sentry/browser', () => ({
 	init,
-	replayIntegration: () => ({}),
+	replayIntegration,
 	captureException: vi.fn(),
 }))
 
@@ -27,6 +30,30 @@ afterEach(() => {
 	restoreGlobals()
 	vi.resetModules()
 	init.mockClear()
+	replayIntegration.mockClear()
+})
+
+test('claim pages do not record replay and browser event strings redact bearer links', async () => {
+	const href = `https://kody.codes/claim/${'a'.repeat(24)}`
+	globalThis.window = { location: new URL(href) } as unknown as Window &
+		typeof globalThis
+	const { initBrowserSentry } = await import('./sentry-init.ts')
+	initBrowserSentry({
+		dsn: 'https://key@o1.ingest.sentry.io/2',
+		environment: 'production',
+		tunnel: '/sentry-tunnel',
+	})
+	expect(replayIntegration).not.toHaveBeenCalled()
+	expect(init).toHaveBeenCalledWith(
+		expect.objectContaining({ replaysOnErrorSampleRate: 0 }),
+	)
+	const beforeSend = init.mock.calls[0]?.[0]?.beforeSend as (
+		event: ErrorEvent,
+		hint: EventHint,
+	) => ErrorEvent | null
+	expect(beforeSend({ message: href } as ErrorEvent, {})).toMatchObject({
+		message: 'https://kody.codes/claim/[REDACTED]',
+	})
 })
 
 function installSessionStorage(store: Map<string, string>) {

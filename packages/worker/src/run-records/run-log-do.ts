@@ -28,6 +28,10 @@ import type {
 	PackageAppCpuSummary,
 } from '#universal/package-app-cpu-samples.ts'
 import type { WorkspaceRunBucket } from '#universal/workspace-charts.ts'
+import {
+	redactGuestClaimLinks,
+	redactGuestClaimLinksInPayload,
+} from '#universal/guest-claim-link.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { DurableObject } from 'cloudflare:workers'
 import {
@@ -687,13 +691,17 @@ function mapRunRow(
 			row['duration_ms'] == null ? null : Number(row['duration_ms']) || 0,
 		errorName: row['error_name'] == null ? null : String(row['error_name']),
 		errorMessage:
-			row['error_message'] == null ? null : String(row['error_message']),
+			row['error_message'] == null
+				? null
+				: redactGuestClaimLinks(String(row['error_message'])),
 		errorTriage: rawTriage && isRunErrorTriage(rawTriage) ? rawTriage : null,
 		triageNote: row['triage_note'] == null ? null : String(row['triage_note']),
 		triagedAt: row['triaged_at'] == null ? null : String(row['triaged_at']),
 		triagedBy: row['triaged_by'] == null ? null : String(row['triaged_by']),
 		startedBy: mapStartedByColumns(row),
-		metadata: parseJsonRecord(row['metadata_json']),
+		metadata: redactGuestClaimLinksInPayload(
+			parseJsonRecord(row['metadata_json']),
+		),
 		logCount,
 	}
 }
@@ -742,9 +750,11 @@ function mapLogRow(row: Record<string, SqlStorageValue>): RunRecordLog {
 		runId: String(row['run_id']),
 		sequence: Number(row['sequence']) || 0,
 		level: String(row['level']) as RunLogLevel,
-		message: String(row['message']),
+		message: redactGuestClaimLinks(String(row['message'])),
 		fields:
-			row['fields_json'] == null ? null : parseJsonRecord(row['fields_json']),
+			row['fields_json'] == null
+				? null
+				: redactGuestClaimLinksInPayload(parseJsonRecord(row['fields_json'])),
 	}
 }
 

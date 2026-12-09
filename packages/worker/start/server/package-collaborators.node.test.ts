@@ -188,7 +188,9 @@ test('addressed invite mutations use the authenticated shared write context and 
 	const created = await createPackageCollaboratorInvite({
 		data: { ...input.data, invitee: ' @outside ', preset: 'contribute' },
 	})
-	expect(state.mutation).toHaveBeenCalledWith({})
+	expect(state.mutation).toHaveBeenCalledWith({
+		guestCapability: { name: 'inviteCreate' },
+	})
 	expect(state.createInvite).toHaveBeenCalledWith(
 		expect.objectContaining({
 			...input.data,

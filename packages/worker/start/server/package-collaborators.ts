@@ -144,16 +144,19 @@ export const grantPackageCollaborator = createServerFn({ method: 'POST' })
 				import('./mutation-context.ts'),
 				import('../../src/app/handlers/package-collaborators.ts'),
 			])
-		return withWebsiteMutation({}, async ({ request, env, user }) => {
-			const result = await grantPackageCollaborator({
-				request,
-				env,
-				user,
-				...data,
-			})
-			if (!result.data.ok) throw new Error(result.data.error)
-			return result.data
-		})
+		return withWebsiteMutation(
+			{ guestCapability: { name: 'packageCollaboratorSet' } },
+			async ({ request, env, user }) => {
+				const result = await grantPackageCollaborator({
+					request,
+					env,
+					user,
+					...data,
+				})
+				if (!result.data.ok) throw new Error(result.data.error)
+				return result.data
+			},
+		)
 	})
 export const revokePackageCollaborator = createServerFn({ method: 'POST' })
 	.validator(revokePackageCollaboratorInput)
@@ -163,16 +166,19 @@ export const revokePackageCollaborator = createServerFn({ method: 'POST' })
 				import('./mutation-context.ts'),
 				import('../../src/app/handlers/package-collaborators.ts'),
 			])
-		return withWebsiteMutation({}, async ({ request, env, user }) => {
-			const result = await revokePackageCollaborator({
-				request,
-				env,
-				user,
-				...data,
-			})
-			if (!result.data.ok) throw new Error(result.data.error)
-			return result.data
-		})
+		return withWebsiteMutation(
+			{ guestCapability: { name: 'packageCollaboratorSet' } },
+			async ({ request, env, user }) => {
+				const result = await revokePackageCollaborator({
+					request,
+					env,
+					user,
+					...data,
+				})
+				if (!result.data.ok) throw new Error(result.data.error)
+				return result.data
+			},
+		)
 	})
 
 export const createPackageCollaboratorInvite = createServerFn({
@@ -185,16 +191,19 @@ export const createPackageCollaboratorInvite = createServerFn({
 				import('./mutation-context.ts'),
 				import('../../src/app/handlers/package-collaborators.ts'),
 			])
-		return withWebsiteMutation({}, async ({ request, env, user }) => {
-			const result = await createPackageCollaboratorInvite({
-				request,
-				env,
-				user,
-				...data,
-			})
-			if (!result.data.ok) throw new Error(result.data.error)
-			return result.data
-		})
+		return withWebsiteMutation(
+			{ guestCapability: { name: 'inviteCreate' } },
+			async ({ request, env, user }) => {
+				const result = await createPackageCollaboratorInvite({
+					request,
+					env,
+					user,
+					...data,
+				})
+				if (!result.data.ok) throw new Error(result.data.error)
+				return result.data
+			},
+		)
 	})
 
 export const revokePackageCollaboratorInvite = createServerFn({
@@ -207,14 +216,17 @@ export const revokePackageCollaboratorInvite = createServerFn({
 				import('./mutation-context.ts'),
 				import('../../src/app/handlers/package-collaborators.ts'),
 			])
-		return withWebsiteMutation({}, async ({ request, env, user }) => {
-			const result = await revokePackageCollaboratorInvite({
-				request,
-				env,
-				user,
-				...data,
-			})
-			if (!result.data.ok) throw new Error(result.data.error)
-			return result.data
-		})
+		return withWebsiteMutation(
+			{ guestCapability: { name: 'inviteCreate' } },
+			async ({ request, env, user }) => {
+				const result = await revokePackageCollaboratorInvite({
+					request,
+					env,
+					user,
+					...data,
+				})
+				if (!result.data.ok) throw new Error(result.data.error)
+				return result.data
+			},
+		)
 	})

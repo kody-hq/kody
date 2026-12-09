@@ -268,6 +268,45 @@ function getAlarm(userId: string) {
 	)
 }
 
+test('claim bearer links are redacted before persisting run history', async () => {
+	const userId = uniqueUserId('guest-claim-redaction')
+	const handle = handleFor(userId, crypto.randomUUID(), { surface: 'execute' })
+	const code = 'a'.repeat(24)
+	const link = `https://kody.test/claim/${code}`
+	await finishRunRecord({
+		env,
+		handle,
+		status: 'error',
+		error: new Error(`Claim account: ${link}`),
+		logs: [{ message: link, fields: { claim_url: link } }],
+		result: { claim_url: link },
+	})
+	await runInDurableObject(
+		runLogStub(userId),
+		async (_instance: RunLog, state) => {
+			const run = state.storage.sql
+				.exec(
+					'SELECT error_message, metadata_json FROM runs WHERE id = ?',
+					handle.id,
+				)
+				.one()
+			const log = state.storage.sql
+				.exec(
+					'SELECT message, fields_json FROM run_logs WHERE run_id = ?',
+					handle.id,
+				)
+				.one()
+			expect(JSON.stringify({ run, log })).not.toContain(code)
+		},
+	)
+	const detail = await getRun(userId, handle.id)
+	expect(detail?.run.errorMessage).toBe(
+		'Claim account: https://kody.test/claim/[REDACTED]',
+	)
+	expect(detail?.logs[0]?.message).toBe('https://kody.test/claim/[REDACTED]')
+	expect(JSON.stringify(detail)).not.toContain(code)
+})
+
 test('write surfaces journey', async () => {
 	// --- eager begin/finish → success with log count ---
 	const userId = uniqueUserId('write-surfaces')

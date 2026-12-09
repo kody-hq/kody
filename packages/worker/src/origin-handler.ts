@@ -17,6 +17,7 @@ import { getWorkerSentryOptions } from './sentry-options.ts'
 import { handleRequest } from '../start/http-entry.ts'
 import { setAuthSessionSecret } from '#app/auth-session.ts'
 import { loadResolvedRequestAuth } from '#app/request-auth-cache.ts'
+import { sessionGuestClaimPath } from '#universal/guest-claim-link.ts'
 import { recordClientVersion } from '#worker/usage/client-version-telemetry.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
@@ -223,6 +224,12 @@ const appHandler = withCors({
 	},
 	async handler(request, env, ctx) {
 		const url = new URL(request.url)
+		if (request.method === 'GET' && url.pathname === sessionGuestClaimPath) {
+			const { handleSessionGuestClaim } =
+				await import('#worker/guest/session-guest-claim.ts')
+			setAuthSessionSecret(env.COOKIE_SECRET)
+			return handleSessionGuestClaim(request, env)
+		}
 		// Limited browsers (ADR 0094) get sign-in pages without the app bundle.
 		// The flag lives in the URL so cached documents never mix the two.
 		if (
