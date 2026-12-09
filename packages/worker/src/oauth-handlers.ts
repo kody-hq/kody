@@ -4,6 +4,7 @@ import {
 } from '#worker/guest/guest-accounts.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { jsonResponse } from '#worker/json-response.ts'
+import { describeOAuthClientForConsent } from '#worker/oauth-client-identity.ts'
 import { scheduleUserCreatedEvent } from '#worker/identity/schedule-user-lifecycle-event.ts'
 import {
 	type AuthRequest,
@@ -1206,7 +1207,11 @@ export async function loadOAuthAuthorizeData(
 			ok: true,
 			client: {
 				id: client.clientId,
-				name: client.clientName ?? client.clientId,
+				...describeOAuthClientForConsent({
+					clientId: client.clientId,
+					clientName: client.clientName,
+					origin: authorizeUrl.origin,
+				}),
 			},
 			scopes: resolvedScopes,
 			emailVerified,
