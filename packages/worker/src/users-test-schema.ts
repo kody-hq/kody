@@ -190,8 +190,26 @@ export async function ensureUsersTestSchema(input: {
 	}
 	await ensureCreditWalletsTestTable(input.db)
 	await ensureOrgLimitOverridesTestTable(input.db)
+	await ensureRevokedAuthSessionsTestTable(input.db)
 	await ensureOrgsTestSchema(input.db)
 	await ensureSoftDeleteTestColumns(input.db)
+}
+
+/**
+ * Mirrors `0390-revoked-auth-sessions.sql`. Every website session resolution
+ * reads it, so it is created with `users`.
+ */
+async function ensureRevokedAuthSessionsTestTable(db: D1Database) {
+	await db
+		.prepare(
+			`CREATE TABLE IF NOT EXISTS revoked_auth_sessions (
+				person_id TEXT NOT NULL,
+				session_id TEXT NOT NULL,
+				expires_at INTEGER NOT NULL,
+				PRIMARY KEY (person_id, session_id)
+			)`,
+		)
+		.run()
 }
 
 /**

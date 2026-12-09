@@ -39,6 +39,12 @@ Session cookie behavior is implemented in
   lifetime: a cookie whose `issuedAt` plus TTL is in the past is treated as
   signed out and the cookie is cleared. A cookie that omits `issuedAt` is
   rejected the same way.
+- sign-out (`signOut` in `start/server/security-mutations.ts` and
+  `/oauth/logout`) records the cookie's session id in D1 `revoked_auth_sessions`
+  (`app/auth-session-revocation.ts`) as well as clearing it, and
+  `resolveRequestAuth` refuses any copy of a revoked id. The id survives
+  remember-me renewal, so a copy that renews itself is still revoked. Rows are
+  pruned 30 days after sign-out, past the longest cookie lifetime.
 
 Referral share links set a separate last-wins `kody_ref` cookie (one week, not
 `httpOnly`) so a later `?ref=` on any page (for example `/?ref=<username>`)
@@ -60,6 +66,8 @@ The cookie payload stores:
 - `email`
 - `issuedAt` (epoch ms when the cookie was issued or last renewed)
 - `rememberMe` when the login used remember-me
+- `sid` (random session id, kept across renewal; cookies minted before it use
+  `legacy-<issuedAt>` as their revocation key)
 
 Password reset confirmation and signed-in password change revoke every MCP OAuth
 grant for that user, write `users.password_changed_at`, then revoke again so a

@@ -2,7 +2,11 @@ import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { beforeAll, expect, test, vi } from 'vitest'
 import type * as CloudflareEmail from '#app/email/cloudflare-email.ts'
-import { createAuthCookie, setAuthSessionSecret } from '#app/auth-session.ts'
+import {
+	createAuthCookie,
+	readParsedAuthSession,
+	setAuthSessionSecret,
+} from '#app/auth-session.ts'
 import { hashVerificationToken } from '#app/email-verification.ts'
 import { createPasswordHash } from '@kody-internal/shared/password-hash.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -121,6 +125,7 @@ test('successful email change notifies the previous address with masked new emai
 	const token = 'a'.repeat(64)
 	const tokenHash = await hashVerificationToken(token)
 	const expiresAt = Date.now() + 60_000
+	const sessionId = 'b'.repeat(32)
 	sqlite.exec(`
 		INSERT INTO pending_email_changes (user_id, new_email, token_hash, expires_at)
 		VALUES (1, ${quoteSqlString(newEmail)}, ${quoteSqlString(tokenHash)}, ${expiresAt});
@@ -136,7 +141,9 @@ test('successful email change notifies the previous address with masked new emai
 						email: oldEmail,
 						rememberMe: false,
 					},
-					false,
+					true,
+					Date.now(),
+					sessionId,
 				),
 				'CF-Connecting-IP': '203.0.113.10',
 				'User-Agent': 'KodySecurityTest/1.0',
@@ -159,6 +166,17 @@ test('successful email change notifies the previous address with masked new emai
 	expect(sqlite.prepare(`SELECT email FROM users WHERE id = 1`).get()).toEqual({
 		email: newEmail,
 	})
+	// The re-minted cookie keeps the session id, so sign-out still revokes
+	// copies of the pre-change cookie.
+	const setCookie = 'setCookie' in result ? result.setCookie : undefined
+	expect(setCookie).toEqual(expect.any(String))
+	const reissued = await readParsedAuthSession(
+		new Request('https://kody.codes/', {
+			headers: { Cookie: String(setCookie).split(';')[0]! },
+		}),
+	)
+	expect(reissued?.session.email).toBe(newEmail)
+	expect(reissued?.sessionId).toBe(sessionId)
 	expect(mockSendCloudflareEmail).toHaveBeenCalledTimes(1)
 	const [, message] = mockSendCloudflareEmail.mock.calls[0]!
 	expect(message).toMatchObject({
