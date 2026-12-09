@@ -45,6 +45,7 @@ const connectYourAgentDocHref = docHref('connect-your-agent')
 const emptyConnections: AccountConnectedAgentsLoaderData = {
 	ok: true,
 	agents: [],
+	agentTokens: [],
 	mcpServerUrl: '',
 }
 

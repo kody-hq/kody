@@ -828,8 +828,11 @@ compatibility flag for SSRF safety.
 `listUserGrants` joined with `lookupClient`, grouped by display name. Last used
 comes from UserMeter `inbound_mcp_connection_last_used` (stamped on successful
 `/mcp` validation, 5-minute DO debounce, `waitUntil`); "never" is the revoke
-signal. Revoke deletes that row with the grant. Onboarding step 3 counts two
-known agent ecosystems, not grants or client ids.
+signal. Revoke deletes that row with the grant. The same page lists active
+`kody-agent` API tokens minted by auth.md agent claims
+(`created_via = agent-registration`) for that org under Agent API tokens; the
+claim consent page links there, and revoke sets `revoked_at` on the token.
+Onboarding step 3 counts two known agent ecosystems, not grants or client ids.
 
 **CIMD resilience** (the patch adds three options):
 
