@@ -2966,6 +2966,7 @@ export type AccountSecretsLoaderData = {
 		name: string
 		names: Array<string>
 		scope: 'package' | 'session' | 'user'
+		storageBoundary?: { id: string; title: string | null }
 		requestedHost: string
 		requestedHosts: Array<string>
 		rejectedHosts: Array<{

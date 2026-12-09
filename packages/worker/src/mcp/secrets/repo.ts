@@ -417,6 +417,7 @@ function prepareUpsertSecretEntryStatement(input: {
 	newCredentialPlacementJson: string | null
 	/** Set only on insert with placement; conflict leaves existing origin. */
 	newCredentialPlacementOrigin?: CredentialPlacementOrigin | null
+	preserveAllowedHosts?: boolean
 }): D1PreparedStatement {
 	const now = new Date().toISOString()
 	return input.db
@@ -429,7 +430,7 @@ function prepareUpsertSecretEntryStatement(input: {
 			DO UPDATE SET
 				description = excluded.description,
 				encrypted_value = excluded.encrypted_value,
-				allowed_hosts = excluded.allowed_hosts,
+				allowed_hosts = ${input.preserveAllowedHosts ? 'secret_entries.allowed_hosts' : 'excluded.allowed_hosts'},
 				allowed_packages = excluded.allowed_packages,
 				expires_at = excluded.expires_at,
 				updated_at = excluded.updated_at`,
@@ -472,6 +473,7 @@ export function prepareUpsertCredentialSecretEntryStatement(input: {
 	}
 	credential: SecretEntryCredentialColumns
 	createOnly?: boolean
+	preserveAllowedHosts?: boolean
 }): D1PreparedStatement {
 	return input.db
 		.prepare(
@@ -487,7 +489,11 @@ export function prepareUpsertCredentialSecretEntryStatement(input: {
 			DO UPDATE SET
 				description = excluded.description,
 				encrypted_value = excluded.encrypted_value,
-				allowed_hosts = excluded.allowed_hosts,
+				allowed_hosts = ${
+					input.preserveAllowedHosts
+						? "CASE WHEN secret_entries.kind = excluded.kind THEN secret_entries.allowed_hosts ELSE '[]' END"
+						: 'excluded.allowed_hosts'
+				},
 				allowed_packages = excluded.allowed_packages,
 				expires_at = excluded.expires_at,
 				updated_at = excluded.updated_at,
@@ -532,12 +538,14 @@ export async function upsertSecretEntry(input: {
 	 */
 	placementOnInsert?: CredentialFillPlacement | null
 	placementOriginOnInsert?: CredentialPlacementOrigin | null
+	preserveAllowedHosts?: boolean
 	/** Statements committed in the same D1 batch, after the upsert. */
 	alsoRun?: Array<D1PreparedStatement>
 }): Promise<void> {
 	const upsert = prepareUpsertSecretEntryStatement({
 		db: input.db,
 		row: input.row,
+		preserveAllowedHosts: input.preserveAllowedHosts,
 		newCredentialPlacementJson:
 			'placementOnInsert' in input
 				? serializeCredentialFillPlacement(input.placementOnInsert ?? null)
@@ -561,6 +569,7 @@ export async function upsertSecretEntry(input: {
  */
 export async function upsertSecretEntriesAtomically(input: {
 	db: D1Database
+	preserveAllowedHosts?: boolean
 	rows: Array<
 		Omit<SecretEntryRow, 'id' | 'created_at' | 'updated_at'> & {
 			created_at?: string
@@ -583,6 +592,7 @@ export async function upsertSecretEntriesAtomically(input: {
 			return prepareUpsertSecretEntryStatement({
 				db: input.db,
 				row: entry,
+				preserveAllowedHosts: input.preserveAllowedHosts,
 				newCredentialPlacementJson:
 					placementOnInsert !== undefined
 						? serializeCredentialFillPlacement(placementOnInsert ?? null)
@@ -592,6 +602,61 @@ export async function upsertSecretEntriesAtomically(input: {
 		}),
 		...(input.alsoRun ?? []),
 	])
+}
+
+export async function updateSecretHostLists(input: {
+	db: D1Database
+	bucketId: string
+	updates: Array<{ name: string; hostsJson: string; removedHostsJson?: string }>
+	updatedAt: string
+}) {
+	const names = JSON.stringify(input.updates.map((entry) => entry.name))
+	const results = await input.db.batch<Record<string, unknown>>(
+		input.updates.flatMap(({ name, hostsJson, removedHostsJson }) => [
+			input.db
+				.prepare(`SELECT ${secretEntryColumns}, kind, config_json
+				FROM secret_entries WHERE bucket_id = ? AND name = ?${andLiveDeletedAtSql()}`)
+				.bind(input.bucketId, name),
+			input.db
+				.prepare(`UPDATE secret_entries
+				SET allowed_hosts = ${
+					removedHostsJson === undefined
+						? '?'
+						: `(
+					SELECT json_group_array(host) FROM (
+						SELECT value AS host FROM json_each(
+							CASE WHEN json_valid(allowed_hosts) THEN allowed_hosts ELSE '[]' END
+						) WHERE type = 'text' AND lower(trim(value)) NOT IN (SELECT value FROM json_each(?))
+						UNION SELECT value FROM json_each(?)
+						ORDER BY host
+					)
+				)`
+				}, updated_at = ?
+				WHERE bucket_id = ? AND name = ?${andLiveDeletedAtSql()}
+					AND NOT EXISTS (
+						SELECT 1 FROM json_each(?) AS requested
+						WHERE NOT EXISTS (
+							SELECT 1 FROM secret_entries AS existing
+							WHERE existing.bucket_id = secret_entries.bucket_id
+								AND existing.name = requested.value${andLiveDeletedAtSql('existing')}
+						)
+					)
+				RETURNING ${secretEntryColumns}, kind, config_json`)
+				.bind(
+					...(removedHostsJson === undefined
+						? [hostsJson]
+						: [removedHostsJson, hostsJson]),
+					input.updatedAt,
+					input.bucketId,
+					name,
+					names,
+				),
+		]),
+	)
+	return input.updates.map((_, index) => ({
+		before: mapSecretEntryLookup(results[index * 2]?.results[0] ?? null),
+		after: mapSecretEntryLookup(results[index * 2 + 1]?.results[0] ?? null),
+	}))
 }
 
 function prepareUpdateApprovedUserSecretEntryForPackageStatement(input: {

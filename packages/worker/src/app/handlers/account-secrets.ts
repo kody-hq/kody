@@ -1397,6 +1397,29 @@ async function handleApprovalAction(input: {
 			requestedHostScope: scope,
 			requestedHostStorageContext: storageContext,
 		})
+		if (
+			input.action === 'approve' &&
+			(approval.kind === 'host' || approval.kind === 'host_bulk') &&
+			approval.scope === 'package'
+		) {
+			const packages = await listSavedPackagesByUserId(input.env.APP_DB, {
+				userId: ownerIdFromCaller({
+					request: input.user.request,
+					user: input.user.mcpUser,
+				}),
+			})
+			if (
+				!packages.some(
+					(entry) =>
+						entry.id === approval.storageContext?.packageId && entry.name,
+				)
+			) {
+				return operationResult(
+					{ ok: false, error: 'Owning package not found for approval.' },
+					404,
+				)
+			}
+		}
 
 		if (approval.kind === 'package_bulk') {
 			if (input.action === 'approve') {
@@ -1591,10 +1614,8 @@ async function handleApprovalAction(input: {
 					}),
 					name: approval.name,
 					scope: approval.scope,
-					allowedHosts: normalizeAllowedHosts([
-						...secret.allowedHosts,
-						...hostsToGrant,
-					]),
+					allowedHosts: hostsToGrant,
+					removedHosts: [],
 					storageContext: approval.storageContext,
 				})
 			}
@@ -1637,6 +1658,7 @@ async function handleApprovalAction(input: {
 				const updates: Array<{
 					name: string
 					allowedHosts: Array<string>
+					removedHosts: Array<string>
 				}> = []
 				for (const name of approval.names) {
 					const secret = byName.get(name)
@@ -1646,10 +1668,8 @@ async function handleApprovalAction(input: {
 					}
 					updates.push({
 						name,
-						allowedHosts: normalizeAllowedHosts([
-							...secret.allowedHosts,
-							...hostsToGrant,
-						]),
+						allowedHosts: hostsToGrant,
+						removedHosts: [],
 					})
 				}
 				if (missingNames.length === approval.names.length) {
@@ -2174,6 +2194,9 @@ export async function saveAccountSecret(input: {
 			}
 		}
 		if (setsKeyHosts) {
+			const baseline = samePlacement
+				? (credential?.allowedHosts ?? currentSecret?.allowedHosts)
+				: undefined
 			await setSecretAllowedHosts({
 				env: input.env,
 				audit: orgAuditWriterFromRequest(input.env, input.user.request),
@@ -2183,7 +2206,12 @@ export async function saveAccountSecret(input: {
 				}),
 				name,
 				scope,
-				allowedHosts,
+				allowedHosts: baseline
+					? allowedHosts.filter((host) => !baseline.includes(host))
+					: allowedHosts,
+				...(baseline && {
+					removedHosts: baseline.filter((host) => !allowedHosts.includes(host)),
+				}),
 				storageContext: getSecretContextForAccountSecret({
 					scope,
 					packageId,
