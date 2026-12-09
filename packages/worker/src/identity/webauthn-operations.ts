@@ -41,8 +41,46 @@ import {
 	readWebAuthnChallenge,
 	setWebAuthnChallengeSecret,
 } from '#app/webauthn.ts'
+import {
+	checkRateLimit,
+	passkeyRegistrationRateLimitConfig,
+} from '#app/rate-limit.ts'
 import { createDb, usersTable } from '#worker/db.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+
+async function limitPasskeyRegistration({
+	env,
+	userId,
+	step,
+}: {
+	env: Env
+	userId: number
+	step: 'options' | 'verify'
+}) {
+	const rateLimit = await checkRateLimit(
+		env.APP_DB,
+		`passkey-registration:${step}:user:${String(userId)}`,
+		passkeyRegistrationRateLimitConfig,
+	)
+	// Blocked requests write nothing (no audit row) so a flood past the
+	// limit costs one indexed count, not a D1 write per attempt.
+	if (rateLimit.allowed) return null
+	return authOperationResult(
+		{
+			ok: false,
+			error: 'Too many passkey registration attempts. Please try again later.',
+		},
+		{
+			status: 429,
+			headers: {
+				'Retry-After': String(
+					rateLimit.retryAfterSeconds ??
+						passkeyRegistrationRateLimitConfig.windowSeconds,
+				),
+			},
+		},
+	)
+}
 
 export async function webauthnRegistrationOptions({
 	env,
@@ -58,6 +96,12 @@ export async function webauthnRegistrationOptions({
 	if (!user) {
 		return authOperationResult({ ok: false, error: 'Unauthorized.' }, 401)
 	}
+	const rateLimited = await limitPasskeyRegistration({
+		env,
+		userId: user.userId,
+		step: 'options',
+	})
+	if (rateLimited) return rateLimited
 
 	const config = getWebAuthnConfig(request)
 	const secure = isSecureRequest(request)
@@ -115,6 +159,12 @@ export async function webauthnRegistrationVerify({
 	if (!user) {
 		return authOperationResult({ ok: false, error: 'Unauthorized.' }, 401)
 	}
+	const rateLimited = await limitPasskeyRegistration({
+		env,
+		userId: user.userId,
+		step: 'verify',
+	})
+	if (rateLimited) return rateLimited
 
 	const config = getWebAuthnConfig(request)
 	const secure = isSecureRequest(request)

@@ -27,6 +27,11 @@ manage them with these Open API operations.
 Scopes apply when the caller is itself an API token. The MCP `api` tool runs as
 you, so it can list and revoke any of your tokens.
 
+In an org where your role lacks `token:read` or `token:delete`, `tokenList`,
+`tokenGet`, and `tokenRevoke` still reach the tokens bound to your own
+[profiles](./profiles.md) in that org, so you can find and revoke one without
+revoking the profile.
+
 ## Revoke a token
 
 1. List tokens and find the one to revoke by `name`, `scopes`, or

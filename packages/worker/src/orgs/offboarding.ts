@@ -45,6 +45,7 @@ export type OffboardingResult = {
 	grantsSoftDeleted: number
 	budgetsSoftDeleted: number
 	accessEpochBumped: boolean
+	revokedInvites: number
 	revokedOAuthGrants: number
 	revokedApiTokens: number
 	revokedCliBootstrapCodes: number
@@ -170,6 +171,7 @@ async function softDeleteMembershipGraph(input: {
 	grantsSoftDeleted: number
 	budgetsSoftDeleted: number
 	accessEpochBumped: boolean
+	revokedInvites: number
 }> {
 	// One D1 batch (one transaction): the tombstone, the dependent cleanups
 	// and the access_epoch bump commit together, so no reader can observe the
@@ -186,7 +188,7 @@ async function softDeleteMembershipGraph(input: {
 		input.memberUserId,
 		...tombstonedAt,
 	]
-	const [membership, teamMembers, grants, budgets, epoch] =
+	const [membership, teamMembers, grants, budgets, revokedInvites, epoch] =
 		await input.appDb.batch([
 			input.appDb
 				.prepare(
@@ -249,6 +251,25 @@ async function softDeleteMembershipGraph(input: {
 					input.memberUserId,
 					...tombstonedMembershipBindings,
 				),
+			// A pending invite addressed to the removed person would let them
+			// rejoin (or regain grants) without a new invitation.
+			input.appDb
+				.prepare(
+					`UPDATE invites
+			 SET status = 'revoked'
+			 WHERE org_id = ?
+			   AND status = 'pending'
+			   AND EXISTS (
+			     SELECT 1 FROM users u
+			     WHERE u.stable_user_id = ?
+			       AND (
+			         lower(COALESCE(invites.invitee_email, '')) = lower(u.email)
+			         OR lower(COALESCE(invites.invitee_username, '')) = lower(u.username)
+			       )
+			   )
+			   AND ${tombstonedMembershipSql}`,
+				)
+				.bind(input.orgId, input.memberUserId, ...tombstonedMembershipBindings),
 			input.appDb
 				.prepare(
 					`UPDATE orgs
@@ -282,6 +303,7 @@ async function softDeleteMembershipGraph(input: {
 		grantsSoftDeleted: grants?.meta.changes ?? 0,
 		budgetsSoftDeleted: budgets?.meta.changes ?? 0,
 		accessEpochBumped: (epoch?.meta.changes ?? 0) > 0,
+		revokedInvites: revokedInvites?.meta.changes ?? 0,
 	}
 }
 

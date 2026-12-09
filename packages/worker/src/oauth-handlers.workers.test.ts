@@ -2308,6 +2308,36 @@ test('worker entrypoint rejects unsupported implicit response_type on authorize-
 	})
 })
 
+test('silent authorize HTML errors escape reflected request parameters', async () => {
+	const payload = '<h1 style="color:red">INJECTED</h1>'
+	const helpers = createHelpers({
+		parseAuthRequest: async (request) => {
+			const responseType = new URL(request.url).searchParams.get(
+				'response_type',
+			)
+			throw new Error(`Unsupported response_type: ${responseType}`)
+		},
+	})
+	const response = await tryHandleSilentOidcAuthorize(
+		new Request(
+			exampleOAuthUrl('authorize', {
+				...baseAuthorizeParams,
+				response_type: `x${payload}`,
+				scope: 'openid',
+				prompt: 'none',
+			}),
+		),
+		createEnv(helpers),
+	)
+	expect(response?.status).toBe(400)
+	expect(response?.headers.get('Content-Type')).toMatch(/text\/html/)
+	const html = (await response?.text()) ?? ''
+	expect(html).not.toContain(payload)
+	expect(html).toContain(
+		'&lt;h1 style=&quot;color:red&quot;&gt;INJECTED&lt;/h1&gt;',
+	)
+})
+
 test('worker entrypoint returns id_token when openid scope is granted and serves userinfo for the bearer token', async () => {
 	const email = `oidc-oauth-${crypto.randomUUID()}@example.com`
 	await seedWorkerUser(email)
@@ -2378,6 +2408,97 @@ test('worker entrypoint returns id_token when openid scope is granted and serves
 		email,
 		email_verified: true,
 	})
+})
+
+test('silent authorization reuses consent only for the redirect URI it was granted for', async () => {
+	const email = `silent-redirect-${crypto.randomUUID()}@example.com`
+	await seedWorkerUser(email)
+	const webRedirectUri = 'https://silent-client.example/callback'
+	const loopbackRedirectUri = 'http://127.0.0.1:8765/callback'
+	const clientId = await registerClient({
+		redirect_uris: [webRedirectUri, loopbackRedirectUri],
+		client_name: 'Silent redirect client',
+		token_endpoint_auth_method: 'none',
+		grant_types: ['authorization_code', 'refresh_token'],
+		response_types: ['code'],
+	})
+	const verifier = 'silent-redirect-verifier-0123456789'
+	const authorizeUrlFor = (redirectUri: string, state: string) =>
+		heykodyAuthorizeUrl(
+			{
+				client_id: clientId,
+				redirect_uri: redirectUri,
+				scope: 'openid',
+				state,
+			},
+			verifier,
+		)
+	await workerApprove(await authorizeUrlFor(webRedirectUri, 'approve'), email)
+	setAuthSessionSecret(env.COOKIE_SECRET)
+	const cookie = await createAuthCookie(
+		{
+			stableUserId: testStableUserIdFromEmail(email),
+			email,
+			rememberMe: false,
+		},
+		false,
+	)
+	const silent = async (redirectUri: string, state: string) => {
+		const url = await authorizeUrlFor(redirectUri, state)
+		url.searchParams.set('prompt', 'none')
+		const response = await tryHandleSilentOidcAuthorize(
+			new Request(url, { headers: { Cookie: cookie } }),
+			env,
+		)
+		expect(response?.status).toBe(302)
+		return new URL(response?.headers.get('Location') ?? '')
+	}
+
+	const web = await silent(webRedirectUri, 'web')
+	expect(`${web.origin}${web.pathname}`).toBe(webRedirectUri)
+	expect(web.searchParams.get('code')).toBeTruthy()
+
+	const loopback = await silent(loopbackRedirectUri, 'loopback')
+	expect(`${loopback.origin}${loopback.pathname}`).toBe(loopbackRedirectUri)
+	expect(loopback.searchParams.get('error')).toBe('consent_required')
+	expect(loopback.searchParams.get('code')).toBeNull()
+	expect(loopback.searchParams.get('state')).toBe('loopback')
+})
+
+test('silent authorization requires fresh consent for a grant without a stored redirect URI', async () => {
+	const userId = testStableUserIdFromEmail('user@example.com')
+	const completeAuthorization = completingWith(
+		'https://example.com/callback?code=should-not-happen',
+	)
+	const helpers = createHelpers({
+		parseAuthRequest: async () => ({ ...baseAuthRequest, scope: ['openid'] }),
+		completeAuthorization,
+		listUserGrants: async () => ({
+			items: [
+				{
+					id: 'legacy-grant',
+					clientId: baseClient.clientId,
+					userId,
+					scope: ['openid'],
+					metadata: { orgId: userId, personId: userId },
+					createdAt: 0,
+				},
+			],
+		}),
+	})
+	const silent = await tryHandleSilentOidcAuthorize(
+		new Request(
+			`${exampleOAuthUrl('authorize', { ...baseAuthorizeParams, scope: 'openid' })}&prompt=none`,
+			{ headers: { Cookie: await sessionCookie() } },
+		),
+		createEnv(helpers, await createDatabase('password123')),
+	)
+	expect(silent?.status).toBe(302)
+	expectRedirect(silent?.headers.get('Location') ?? '', callbackUri, {
+		error: 'consent_required',
+		state: 'demo',
+	})
+	expect(completeAuthorization).not.toHaveBeenCalled()
 })
 
 test('malformed max_age returns an OAuth error for silent authorization', async () => {

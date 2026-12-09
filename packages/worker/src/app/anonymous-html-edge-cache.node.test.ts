@@ -5,7 +5,7 @@ import {
 } from '#app/anonymous-html-cache.ts'
 import {
 	anonymousHtmlCacheAcceptHtml,
-	anonymousHtmlCacheAcceptParam,
+	anonymousHtmlCacheKeyPathPrefix,
 	buildAnonymousHtmlCacheKey,
 	isAnonymousHtmlCacheRequest,
 	isAnonymousHtmlCacheStoreable,
@@ -114,13 +114,27 @@ test('anonymous HTML Cache API stores only cookie-less 200 HTML with the shared 
 	)
 	expect(htmlKey.method).toBe('GET')
 	expect(htmlKey.url).toBe(
-		`https://kody.codes/pricing?utm=1&__worker_version=version-1&${anonymousHtmlCacheAcceptParam}=${anonymousHtmlCacheAcceptHtml}`,
+		`https://kody.codes${anonymousHtmlCacheKeyPathPrefix}/version-1/${anonymousHtmlCacheAcceptHtml}/pricing?utm=1`,
 	)
-	const defaultAcceptKey = buildAnonymousHtmlCacheKey(
-		new Request('https://preview.example.workers.dev/pricing?utm=1'),
-		{ ...version, APP_BASE_URL: 'https://kody.codes' },
+	const keyFor = (url: string) =>
+		buildAnonymousHtmlCacheKey(new Request(url), {
+			...version,
+			APP_BASE_URL: 'https://kody.codes',
+		}).url
+	expect(keyFor('https://preview.example.workers.dev/pricing?utm=1')).toBe(
+		htmlKey.url,
 	)
-	expect(defaultAcceptKey.url).toBe(htmlKey.url)
+	// Each raw query the router can render gets its own entry.
+	const rawQueryKeys = [
+		'https://kody.codes/blog?x=a~b',
+		'https://kody.codes/blog?x=a%7Eb',
+		'https://kody.codes/blog?x=a~b&__worker_version=version-1',
+		'https://kody.codes/blog?x=a~b&__accept=html',
+		'https://kody.codes/blog?__accept=html&x=a~b',
+		'https://kody.codes/blog?x=a+b',
+		'https://kody.codes/blog?x=a%20b',
+	].map(keyFor)
+	expect(new Set(rawQueryKeys).size).toBe(rawQueryKeys.length)
 
 	const storeableCases: Array<[Parameters<typeof htmlResponse>[0], boolean]> = [
 		[{}, true],

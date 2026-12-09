@@ -211,13 +211,46 @@ test('team repositories list what each member role can see', async () => {
 		new Map([
 			// Execute-only + public listing → link (canonical URL resolves).
 			['listed', { canOpenDetail: undefined, hasPackage: true }],
-			// Plain repos have no grant surface; every member sees them.
-			['plain-notes', { canOpenDetail: undefined, hasPackage: false }],
+			// Private plain repos need org-wide package:read, not membership.
 			// Execute-only, no listing → no link (owner page needs package:read).
 			['run', { canOpenDetail: false, hasPackage: true }],
 			['shared', { canOpenDetail: undefined, hasPackage: true }],
 		]),
 	)
+
+	// Org-wide package:read is the one decision that lists private plain repos.
+	await env.APP_DB.prepare(
+		`INSERT INTO grants (
+			id, org_id, resource_type, resource_id, subject_type, subject_id,
+			preset, created_by_user_id, created_at, updated_at, deleted_at
+		) VALUES ('grant-member-org-read', ?, 'org', ?, 'user', ?, NULL, ?, ?, ?, NULL)`,
+	)
+		.bind(teamId, teamId, memberId, ownerId, now, now)
+		.run()
+	await env.APP_DB.prepare(
+		`INSERT INTO grant_permissions (grant_id, permission)
+		 VALUES ('grant-member-org-read', 'package:read')`,
+	).run()
+	await env.APP_DB.prepare(
+		`UPDATE orgs SET access_epoch = access_epoch + 1 WHERE id = ?`,
+	)
+		.bind(teamId)
+		.run()
+	const reader = await listAs(env, memberId)
+	expect(
+		reader.body.packages?.find((pkg) => pkg.kodyId === 'plain-notes'),
+	).toMatchObject({ hasPackage: false })
+	await env.APP_DB.prepare(
+		`DELETE FROM grant_permissions WHERE grant_id = 'grant-member-org-read'`,
+	).run()
+	await env.APP_DB.prepare(
+		`DELETE FROM grants WHERE id = 'grant-member-org-read'`,
+	).run()
+	await env.APP_DB.prepare(
+		`UPDATE orgs SET access_epoch = access_epoch + 1 WHERE id = ?`,
+	)
+		.bind(teamId)
+		.run()
 
 	// The newest org package is one the member cannot see. The cap applies
 	// after the visibility filter, so it does not crowd out theirs.

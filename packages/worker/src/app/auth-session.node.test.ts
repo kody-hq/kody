@@ -6,6 +6,7 @@ import {
 	getAuthSessionExpiresAtMs,
 	isAuthSessionExpired,
 	isAuthSessionInvalidatedByPasswordChange,
+	isSecureRequest,
 	readParsedAuthSession,
 	setAuthSessionSecret,
 } from '#app/auth-session.ts'
@@ -129,4 +130,21 @@ test('password-change invalidation covers legacy cookies, second-precision SQLit
 			}),
 		),
 	).toEqual(invalidationCases.map(([, , invalidated]) => invalidated))
+})
+
+test('isSecureRequest ignores client-supplied forwarding headers', () => {
+	const spoofed = {
+		forwarded: 'proto=http',
+		'x-forwarded-proto': 'http',
+	}
+	expect(
+		isSecureRequest(new Request('https://example.com/', { headers: spoofed })),
+	).toBe(true)
+	expect(
+		isSecureRequest(
+			new Request('http://localhost/', {
+				headers: { forwarded: 'proto=https', 'x-forwarded-proto': 'https' },
+			}),
+		),
+	).toBe(false)
 })

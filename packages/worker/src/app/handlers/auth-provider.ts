@@ -92,6 +92,7 @@ import {
 	findClaimTargetByEmail,
 	GuestClaimError,
 	guestClaimDonePath,
+	createGuestClaimDoneCookie,
 	guestComesWithCounts,
 } from '#worker/guest/guest-claim.ts'
 
@@ -357,6 +358,8 @@ export function createAuthProviderCallbackHandler(env: Env) {
 				issuedAt?: number
 				/** Drop the last-wins share cookie after a new account is created. */
 				clearReferralCookie?: boolean
+				/** Set alongside the session cookie on a completed login. */
+				extraCookies?: Array<string>
 			} = {},
 		) {
 			// Authentication sessions are person-owned.
@@ -442,7 +445,11 @@ export function createAuthProviderCallbackHandler(env: Env) {
 				path: url.pathname,
 				reason: `provider=${provider}`,
 			})
-			const cookies = [...sessionCookies, clearStateCookie]
+			const cookies = [
+				...sessionCookies,
+				clearStateCookie,
+				...(options.extraCookies ?? []),
+			]
 			if (options.clearReferralCookie) {
 				cookies.push(serializeReferralCookie({ code: null, secure }))
 			}
@@ -524,7 +531,16 @@ export function createAuthProviderCallbackHandler(env: Env) {
 					requireVerifiedEmail: true,
 				})
 				return issueLogin(user, claimPath, {
-					destination: guestClaimDonePath(claim.code, 'new', comesWith),
+					destination: guestClaimDonePath(claim.code),
+					extraCookies: [
+						await createGuestClaimDoneCookie({
+							env,
+							secure,
+							claimCode: claim.code,
+							mode: 'new',
+							comesWith,
+						}),
+					],
 				})
 			} catch (error) {
 				if (error instanceof GuestClaimError) return back(error.code)

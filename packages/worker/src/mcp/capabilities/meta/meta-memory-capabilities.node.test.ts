@@ -222,6 +222,59 @@ test('memory capabilities support a verify-first mutation workflow', async () =>
 	})
 })
 
+test('metaMemoryDelete force hard-deletes an already soft-deleted memory', async () => {
+	const softDeleted = {
+		id: 'memory-soft-deleted',
+		category: 'preference',
+		status: 'deleted',
+		subject: 'Preferred editor theme',
+		summary: 'User prefers a dark editor theme.',
+		details: '',
+		tags: ['theme'],
+		sourceUris: [],
+		dedupeKey: 'pref:editor-theme',
+		createdAt: '2026-01-01T00:00:00.000Z',
+		updatedAt: '2026-01-03T00:00:00.000Z',
+		lastAccessedAt: null,
+		deletedAt: '2026-01-03T00:00:00.000Z',
+	}
+	mockModule.getMemory.mockReset()
+	mockModule.deleteMemory.mockReset()
+	mockModule.getMemory.mockImplementation(
+		async (input: { includeDeleted?: boolean }) =>
+			input.includeDeleted === true ? softDeleted : null,
+	)
+	mockModule.deleteMemory.mockResolvedValueOnce(softDeleted)
+
+	const result = await metaMemoryDeleteCapability.handler(
+		{
+			memory_id: 'memory-soft-deleted',
+			force: true,
+			verified_by_agent: true,
+		},
+		createSignedInCapabilityContext(),
+	)
+
+	expect(mockModule.getMemory).toHaveBeenCalledWith(
+		expect.objectContaining({
+			memoryId: 'memory-soft-deleted',
+			includeDeleted: true,
+		}),
+	)
+	expect(mockModule.deleteMemory).toHaveBeenCalledWith(
+		expect.objectContaining({
+			memoryId: 'memory-soft-deleted',
+			force: true,
+		}),
+	)
+	expect(result).toMatchObject({
+		ok: true,
+		force: true,
+		memory: { id: 'memory-soft-deleted', status: 'deleted' },
+	})
+	mockModule.getMemory.mockReset()
+})
+
 test('metaMemoryDelete with an unknown memory id is a caller not-found', async () => {
 	mockModule.getMemory.mockResolvedValueOnce(null)
 	mockModule.deleteMemory.mockClear()
