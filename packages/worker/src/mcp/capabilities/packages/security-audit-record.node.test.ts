@@ -566,3 +566,40 @@ test('packageSecurityAuditRecord redacts token-shaped strings from the summary, 
 	})
 	expect(record.model).toBe('model [REDACTED]')
 })
+
+test('packageSecurityAuditRecord redacts Slack and AWS secret shapes alongside the sk_live control', async () => {
+	mockCurrentVersion()
+	const awsSecret = 'Ab3dEf6Gh9Ik2Lm5No8Pq1Rs4Tu7Vw0Xy/123456'
+	const slackToken = 'xoxb-123456789012-123456789012-rtauditcanary12345678901'
+	const control = 'sk_live_abcdefghijklmnop1234'
+	const text = `aws ${awsSecret} slack ${slackToken} key ${control}`
+
+	await packageSecurityAuditRecordCapability.handler(
+		{
+			...validArgs,
+			summary: text,
+			criteria: packageSecurityAuditGrades({
+				secrets: { grade: 'fail', evidence: text, fix: text, note: text },
+			}),
+			metadata: { model: `m ${awsSecret}`, harness_name: `h ${slackToken}` },
+		},
+		createCtx(),
+	)
+
+	const [, record] = mockModule.insertPackageSecurityAudit.mock.calls[0]!
+	const redacted = 'aws [REDACTED] slack [REDACTED] key [REDACTED]'
+	expect(record.summary).toBe(redacted)
+	expect(record.grades).toContainEqual({
+		id: 'secrets',
+		grade: 'fail',
+		evidence: redacted,
+		fix: redacted,
+		note: redacted,
+	})
+	expect(record.model).toBe('m [REDACTED]')
+	expect(record.harnessName).toBe('h [REDACTED]')
+	const stored = JSON.stringify(record)
+	for (const secret of [awsSecret, slackToken, control]) {
+		expect(stored).not.toContain(secret)
+	}
+})

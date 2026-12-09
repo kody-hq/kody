@@ -56,6 +56,59 @@ test('redactErrorAgentPromptText strips bearer, jwt, keys, and query secrets', (
 	).toBe('[REDACTED]')
 })
 
+test('redactErrorAgentPromptText strips Slack, AWS, and base64-alphabet credentials', () => {
+	const awsSecret = 'Ab3dEf6Gh9Ik2Lm5No8Pq1Rs4Tu7Vw0Xy/123456'
+	const lowercaseOpaque = 'k9/zq2+wm4nx7tb1yv3ce8ra5fs0gh6dj2lp9oux'
+	const slackTokens = [
+		'xoxb-123456789012-123456789012-rtauditcanary12345678901',
+		'xoxp-1234567890-1234567890-abcdefabcdef',
+		'xapp-1-A0123456789-1234567890123-abcdef0123456789',
+		'xoxe.xoxp-1-Mi0yLTEyMzQ1Njc4OTAtMTIz',
+		'github_pat_11ABCDEFG0123456789_abcdefghij',
+		'sk-proj-abcdefghijklmnop1234',
+		'AIzaSyA-abcdefghijklmnopqrstuvwxyz01',
+	]
+	for (const token of [...slackTokens, awsSecret, lowercaseOpaque]) {
+		const redacted = redactErrorAgentPromptText(`found ${token} here`)
+		expect(redacted).toBe('found [REDACTED] here')
+	}
+	expect(redactErrorAgentPromptText(`id AKIAIOSFODNN7EXAMPLE`)).toBe(
+		'id [REDACTED]',
+	)
+	expect(
+		redactErrorAgentPromptText(
+			'aws_secret_access_key = "wJalrXUtnFEMIbKxEXAMPLEKEYcannotleak"',
+		),
+	).toBe('aws_secret_access_key = "[REDACTED]"')
+	expect(
+		redactErrorAgentPromptText(
+			'https://bucket.s3.amazonaws.com/a.txt?X-Amz-Signature=abc123&X-Amz-Credential=AKID%2F2026',
+		),
+	).not.toMatch(/abc123|AKID/)
+	expect(
+		redactErrorAgentPromptText(
+			'https://api.example.com/cb?oauth_token=tok-value&oauth_verifier=ver-value',
+		),
+	).toBe(
+		'https://api.example.com/cb?oauth_token=[REDACTED]&oauth_verifier=[REDACTED]',
+	)
+	expect(
+		redactErrorAgentPromptText(`base64 ${awsSecret.slice(0, 39)}+Q== padded`),
+	).toBe('base64 [REDACTED] padded')
+	expect(redactErrorAgentPromptText('key sk_live_abcdefghijklmnop1234')).toBe(
+		'key [REDACTED]',
+	)
+	// Readable text, paths, and digitless identifiers stay legible.
+	for (const text of [
+		'packages/worker/src/mcp/capabilities/packages/security-audit-record.ts:3',
+		'PackageSecurityAuditRecordInputSchemaValidatorFactory',
+		'https://kody.codes/@kody/mau-chart/approve-capabilities',
+		'bdc2f958-c419-49b5-a7c7-e4fcd0feeeed',
+	]) {
+		expect(redactErrorAgentPromptText(text)).toBe(text)
+	}
+})
+
 test('buildErrorAgentPrompt redacts secrets inside free-form fields', () => {
 	const prompt = buildErrorAgentPrompt({
 		activity: 'Opened callback with access_token=super-secret-token-value-here',

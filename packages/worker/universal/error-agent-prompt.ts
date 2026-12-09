@@ -69,6 +69,26 @@ const secretQueryNames = [
 	'session',
 	'private_key',
 	'privatekey',
+	'oauth_token',
+	'oauth_token_secret',
+	'oauth_verifier',
+	'client_assertion',
+	'secret',
+	'signature',
+	'sig',
+	'x-amz-signature',
+	'x-amz-credential',
+	'x-amz-security-token',
+]
+
+/** `name: value` / `name=value` keys whose value is always a secret. */
+const secretAssignmentNames = [
+	'client_secret',
+	'password',
+	'aws_secret_access_key',
+	'aws_session_token',
+	'secret_access_key',
+	'secretaccesskey',
 ]
 
 const bearerPattern = /\bBearer\s+[A-Za-z0-9\-._~+/]+=*/gi
@@ -76,9 +96,17 @@ const jwtPattern =
 	/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g
 const skStyleKeyPattern =
 	/\b(?:sk|pk|rk|ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{16,}\b/g
+const slackTokenPattern =
+	/\b(?:xox[a-z](?:\.xox[a-z])?|xapp)-[A-Za-z0-9-]{10,}(?![A-Za-z0-9-])/gi
+const awsAccessKeyIdPattern = /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g
+const providerTokenPattern =
+	/\b(?:github_pat_[A-Za-z0-9_]{20,}|kody_(?:at|bc)_[A-Za-z0-9_-]{16,}|sk-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{30,})/g
 const longHexPattern = /\b[A-Fa-f0-9]{40,}\b/g
+// Base64/base64url credential alphabets (AWS secret keys carry `/` and `+`).
+// A letter and a digit anywhere in a 40+ run, so lowercase-only or
+// mixed-case-only shapes are caught while digitless identifiers stay legible.
 const mixedOpaqueTokenPattern =
-	/\b(?=[A-Za-z0-9_-]*[A-Z])(?=[A-Za-z0-9_-]*[a-z])(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{40,}\b/g
+	/(?<![A-Za-z0-9_\-/+])(?=[A-Za-z0-9_\-/+]*[A-Za-z])(?=[A-Za-z0-9_\-/+]*\d)[A-Za-z0-9_\-/+]{40,}(?![A-Za-z0-9_\-/+])=*/g
 
 function redactSecretQueryParams(text: string) {
 	let next = text
@@ -88,8 +116,13 @@ function redactSecretQueryParams(text: string) {
 		const barePattern = new RegExp(`(\\b${name}=)([^&\\s]*)`, 'gi')
 		next = next.replace(barePattern, `$1${REDACTED}`)
 	}
-	next = next.replace(/(client_secret\s*[:=]\s*)([^\s,;]+)/gi, `$1${REDACTED}`)
-	next = next.replace(/(password\s*[:=]\s*)([^\s,;]+)/gi, `$1${REDACTED}`)
+	for (const name of secretAssignmentNames) {
+		const assignmentPattern = new RegExp(
+			`(\\b${name}["']?\\s*[:=]\\s*["']?)([^\\s,;"']+)`,
+			'gi',
+		)
+		next = next.replace(assignmentPattern, `$1${REDACTED}`)
+	}
 	return next
 }
 
@@ -102,6 +135,9 @@ function redactPlainErrorAgentPromptText(text: string) {
 	next = next.replace(bearerPattern, `Bearer ${REDACTED}`)
 	next = next.replace(jwtPattern, REDACTED)
 	next = next.replace(skStyleKeyPattern, REDACTED)
+	next = next.replace(slackTokenPattern, REDACTED)
+	next = next.replace(awsAccessKeyIdPattern, REDACTED)
+	next = next.replace(providerTokenPattern, REDACTED)
 	next = redactSecretQueryParams(next)
 	next = next.replace(longHexPattern, REDACTED)
 	next = next.replace(mixedOpaqueTokenPattern, REDACTED)

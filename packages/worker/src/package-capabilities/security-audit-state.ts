@@ -1,3 +1,4 @@
+import { redactErrorAgentPromptText } from '#universal/error-agent-prompt.ts'
 import type { AccountPackageSecurityAudit } from '#universal/loader-data.ts'
 import { buildPackageSecurityAuditPrompt } from '#universal/package-security-audit-prompt.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
@@ -25,6 +26,43 @@ async function lookupRecorderUsername(db: D1Database, personId: string) {
 		.first<{ username: string | null }>()
 	const username = row?.username?.trim()
 	return username ? `@${username}` : null
+}
+
+/**
+ * Re-redact free text on read, so rows stored before a redactor improvement
+ * never show a credential the current redactor would catch.
+ */
+function redactStoredAudit(
+	audit: PackageSecurityAuditRecord,
+): PackageSecurityAuditRecord {
+	const redactOptional = (value: string | undefined) =>
+		value === undefined ? undefined : redactErrorAgentPromptText(value)
+	return {
+		...audit,
+		summary: redactErrorAgentPromptText(audit.summary),
+		auditorLabel:
+			audit.auditorLabel === null
+				? null
+				: redactErrorAgentPromptText(audit.auditorLabel),
+		grades:
+			audit.grades?.map((grade) => {
+				const evidence = redactOptional(grade.evidence)
+				const fix = redactOptional(grade.fix)
+				const note = redactOptional(grade.note)
+				return {
+					id: grade.id,
+					grade: grade.grade,
+					...(evidence === undefined ? {} : { evidence }),
+					...(fix === undefined ? {} : { fix }),
+					...(note === undefined ? {} : { note }),
+				}
+			}) ?? null,
+		packageVersion: redactErrorAgentPromptText(audit.packageVersion),
+		model: redactErrorAgentPromptText(audit.model),
+		harnessName: redactErrorAgentPromptText(audit.harnessName),
+		harnessVersion: redactErrorAgentPromptText(audit.harnessVersion),
+		startedAt: redactErrorAgentPromptText(audit.startedAt),
+	}
 }
 
 /** Grades and every metadata field, no summary or recorder. */
@@ -66,8 +104,9 @@ export async function loadCurrentPackageSecurityAudit(
 		fingerprint: string
 	},
 ): Promise<OwnerPackageSecurityAuditView | null> {
-	const audit = await getLatestPackageSecurityAudit(db, input)
-	if (!audit) return null
+	const stored = await getLatestPackageSecurityAudit(db, input)
+	if (!stored) return null
+	const audit = redactStoredAudit(stored)
 	const recorder =
 		(await lookupRecorderUsername(db, audit.recordedByUserId)) ??
 		'a former member'
@@ -133,7 +172,9 @@ export async function loadPublicPackageSecurityAudit(
 		publishedCommit: served.publishedCommit,
 		fingerprint: served.fingerprint,
 	})
-	return audit ? toPublicPackageSecurityAuditView(audit) : null
+	return audit
+		? toPublicPackageSecurityAuditView(redactStoredAudit(audit))
+		: null
 }
 
 /** Approval-page state, with a prompt if unaudited or recorded without grades. */
