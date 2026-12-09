@@ -14,10 +14,14 @@ import {
 	switcherRowTextCss,
 	type SwitcherRow,
 } from './switcher-menu.tsx'
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useContext, useRef, useState } from 'react'
 import { useLoaderData, useRouteContext } from '@tanstack/react-router'
 import { useServerFn } from '@tanstack/react-start'
-import { AccountsPicker, PickerButton } from './account-picker.tsx'
+import {
+	AccountPickerPreview,
+	AccountsPicker,
+	PickerButton,
+} from './account-picker.tsx'
 import { navigateAfterAccountChange } from '../account-change.ts'
 import { useShellData } from '../routes/__root.tsx'
 import { useHydrated } from './use-hydrated.ts'
@@ -47,6 +51,7 @@ import {
 } from '#universal/styles/tokens.ts'
 import { hoverMq } from '#universal/styles/style-primitives.ts'
 function LogoutRow({ menu = false }: { menu?: boolean }) {
+	const preview = useContext(AccountPickerPreview)
 	const queryClient = useQueryClient()
 	const logout = useServerFn(signOut)
 	const { actorKey } = useRouteContext({ from: '__root__' })
@@ -78,7 +83,7 @@ function LogoutRow({ menu = false }: { menu?: boolean }) {
 			method="post"
 			onSubmit={(event) => {
 				event.preventDefault()
-				mutation.mutate()
+				if (!preview) mutation.mutate()
 			}}
 			css={{ margin: 0, display: 'grid' }}
 		>
@@ -289,10 +294,12 @@ function renderManageGroup(input: {
 
 function useAccountPicker(menu = false) {
 	const [open, setOpen] = useState(false)
+	const preview = useContext(AccountPickerPreview)
 	const { accountSwitching } = useShellData()
 	const { actorKey } = useRouteContext({ from: '__root__' })
 	const hydrated = useHydrated()
-	const enabled = accountSwitching && hydrated && !window.kodyDesktop
+	const enabled =
+		Boolean(preview) || (accountSwitching && hydrated && !window.kodyDesktop)
 	const trigger = useRef<HTMLButtonElement>(null)
 	return {
 		open: enabled && open,

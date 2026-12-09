@@ -2,7 +2,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useServerFn } from '@tanstack/react-start'
 import { spacing } from '#universal/styles/tokens.ts'
-import type { ReactNode, Ref } from 'react'
+import { createContext, useContext, type ReactNode, type Ref } from 'react'
 import {
 	loadAccountPicker,
 	signOutAllAccounts,
@@ -28,6 +28,9 @@ import {
 	switcherRowTextCss,
 } from './switcher-menu.tsx'
 import { UserAvatar } from './user-avatar.tsx'
+
+export const AccountPickerPreview =
+	createContext<Array<AccountPickerRow> | null>(null)
 
 export function PickerButton(props: {
 	children: ReactNode
@@ -151,20 +154,26 @@ export function AccountsPicker({
 	menu?: boolean
 }) {
 	const load = useServerFn(loadAccountPicker)
+	const previewRows = useContext(AccountPickerPreview)
 	const query = useQuery({
 		queryKey: ['browser-account-picker', expectedActor],
 		queryFn: () => load(),
 		gcTime: 0,
+		enabled: !previewRows,
 	})
 	const actions = usePickerActions(expectedActor)
-	const rows = query.data?.rows
+	const rows = previewRows ?? query.data?.rows
+	const pending = !previewRows && query.isPending
+	const dispatch = (action: PickerAction) => {
+		if (!previewRows) actions.mutate(action)
+	}
 	const atCapacity = (rows?.length ?? 0) >= maxBrowserAccounts
 	const error = actions.error ?? query.error
 	return (
 		<div
 			role="group"
 			aria-label="Accounts"
-			aria-busy={query.isPending || actions.isPending}
+			aria-busy={pending || actions.isPending}
 		>
 			<PickerButton menu={menu} onClick={onBack} label="Back to your account">
 				<span css={switcherLeadingCss}>
@@ -180,7 +189,7 @@ export function AccountsPicker({
 						current={row.status === 'current'}
 						disabled={actions.isPending || row.status === 'current'}
 						onClick={() =>
-							actions.mutate(
+							dispatch(
 								row.status === 'sign-in-again'
 									? { type: 'add', index: row.index }
 									: {
@@ -194,7 +203,7 @@ export function AccountsPicker({
 						<PickerIdentity row={row} />
 					</PickerButton>
 				))}
-				{query.isPending ? (
+				{pending ? (
 					<span role="status" css={pickerStatusCss}>
 						Loading accounts…
 					</span>
@@ -203,7 +212,7 @@ export function AccountsPicker({
 			<div css={switcherActionsCss}>
 				<PickerButton
 					menu={menu}
-					onClick={() => actions.mutate({ type: 'add' })}
+					onClick={() => dispatch({ type: 'add' })}
 					disabled={!rows || actions.isPending || atCapacity}
 					title={
 						atCapacity
@@ -223,7 +232,7 @@ export function AccountsPicker({
 					<PickerButton
 						menu={menu}
 						disabled={actions.isPending}
-						onClick={() => actions.mutate({ type: 'sign-out' })}
+						onClick={() => dispatch({ type: 'sign-out' })}
 					>
 						<span css={switcherLeadingCss}>{renderIconWell('lock')}</span>
 						<span css={switcherRowLabelCss}>Sign out of all accounts</span>
