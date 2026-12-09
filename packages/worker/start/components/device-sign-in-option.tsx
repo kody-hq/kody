@@ -32,13 +32,19 @@ export function DeviceSignInOption(props: { target: string; rise?: number }) {
 export function AccountDeviceSignInOption(props: {
 	redirectTo: string | null
 	rise?: number
+	addAccount?: boolean
+	disabled?: boolean
 }) {
 	return (
 		<DeviceSignInLinkForm
 			action={accountDeviceSignInPath}
 			rise={props.rise}
 			testId="account-sign-in-on-another-device"
+			disabled={props.disabled}
 		>
+			{props.addAccount ? (
+				<input type="hidden" name="addAccount" value="true" />
+			) : null}
 			{props.redirectTo ? (
 				<input type="hidden" name="redirectTo" value={props.redirectTo} />
 			) : null}
@@ -52,6 +58,7 @@ function DeviceSignInLinkForm(props: {
 	rise?: number
 	testId: string
 	children: ReactNode
+	disabled?: boolean
 }) {
 	return (
 		<form
@@ -63,14 +70,18 @@ function DeviceSignInLinkForm(props: {
 					? undefined
 					: ({ '--rise': String(props.rise) } as CSSProperties)
 			}
-			css={deviceSignInCss}
+			css={[deviceSignInCss, props.disabled && { visibility: 'hidden' }]}
 			data-testid={props.testId}
 		>
 			{props.children}
 			<p>
 				Using an e-reader or older browser?{' '}
 				{/* oxlint-disable-next-line kody-custom/prefer-shared-button -- inline text link inside a sentence */}
-				<button type="submit" css={[linkButtonResetCss, textLinkCss()]}>
+				<button
+					type="submit"
+					disabled={props.disabled}
+					css={[linkButtonResetCss, textLinkCss()]}
+				>
 					Sign in with another device
 				</button>
 				.

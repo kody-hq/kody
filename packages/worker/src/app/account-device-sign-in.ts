@@ -2,12 +2,17 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { createCookie } from 'remix/cookie'
 import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { isSecureRequest } from '#app/auth-session.ts'
+import { isSecureRequest, setAuthSessionSecret } from '#app/auth-session.ts'
 import {
 	BrowserAccountAddError,
+	browserAccountAddState,
 	issueBrowserSession,
 } from '#app/browser-account-switch.ts'
-import { clearAddAccountIntent } from '#app/account-switch-cookies.ts'
+import {
+	clearAddAccountIntent,
+	fingerprintAddAccountIntent,
+} from '#app/account-switch-cookies.ts'
+import { readLiveAuthSession } from '#app/request-auth-cache.ts'
 import { buildAccountDeviceSignInApprovedEmail } from '#app/email/messages.ts'
 import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
 import { buildQrCodePath } from '#app/package-app-device-sign-in.ts'
@@ -112,6 +117,7 @@ export type AccountDeviceRequest = {
 	location: AccountDeviceLocation | null
 	redirectTo: string | null
 	rememberMe: boolean
+	addIntentFingerprint?: string
 }
 
 function cleanLocationPart(value: unknown) {
@@ -168,6 +174,9 @@ function parseAccountDeviceRequest(
 				typeof parsed.redirectTo === 'string' ? parsed.redirectTo : null,
 			),
 			rememberMe: parsed.rememberMe === true,
+			...(typeof parsed.addIntentFingerprint === 'string'
+				? { addIntentFingerprint: parsed.addIntentFingerprint }
+				: {}),
 		}
 	} catch {
 		return null
@@ -301,6 +310,22 @@ export async function startAccountDeviceSignIn(input: {
 		})
 		return seeOther(devicePagePath())
 	}
+	setAuthSessionSecret(env.COOKIE_SECRET)
+	const addRequested = form.get('addAccount') === 'true'
+	const addState = await browserAccountAddState(request, env)
+	const addIntentFingerprint =
+		addRequested && addState === 'valid'
+			? await fingerprintAddAccountIntent(request)
+			: null
+	if (addRequested && !addIntentFingerprint) {
+		return seeOther('/login?intent=add-account&formError=expired')
+	}
+	if (
+		!addRequested &&
+		(addState !== 'absent' || (await readLiveAuthSession(request, env)).parsed)
+	) {
+		return seeOther('/account')
+	}
 	const redirectToValue = form.get('redirectTo')
 	const redirectTo = normalizeRedirectTo(
 		typeof redirectToValue === 'string' ? redirectToValue : null,
@@ -323,6 +348,7 @@ export async function startAccountDeviceSignIn(input: {
 		location: readRequestLocation(request),
 		redirectTo,
 		rememberMe: form.get('rememberMe') === 'on',
+		...(addIntentFingerprint ? { addIntentFingerprint } : {}),
 	}
 	const appOrigin = getAppBaseUrl({ env, requestUrl: request.url })
 	let inserted = false
@@ -378,11 +404,15 @@ async function saveAccountDeviceRememberMe(input: {
 	})
 }
 
-function startAgainUrl(details: AccountDeviceRequest | null) {
-	const redirectTo = details?.redirectTo
-	return redirectTo
-		? `/login?redirectTo=${encodeURIComponent(redirectTo)}`
-		: '/login'
+function startAgainUrl(
+	details: AccountDeviceRequest | null,
+	formError?: 'expired' | 'invalid',
+) {
+	const search = new URLSearchParams()
+	if (details?.redirectTo) search.set('redirectTo', details.redirectTo)
+	if (details?.addIntentFingerprint) search.set('intent', 'add-account')
+	if (formError) search.set('formError', formError)
+	return search.size ? `/login?${search}` : '/login'
 }
 
 export type AccountDeviceSignInView =
@@ -454,11 +484,45 @@ export async function handleAccountDeviceSignInDocument(input: {
 	const row = await readDeviceRow(request, env)
 	if (!row) return { refreshSeconds: null }
 	const now = nowSeconds()
+	const details = parseAccountDeviceRequest(row)
+	const secure = isSecureRequest(request)
+	const expectedIntent = details?.addIntentFingerprint
+	const finishFailedAdd = async (
+		error: 'expired' | 'invalid',
+		clearIntent: boolean,
+	) =>
+		seeOther(startAgainUrl(details, error), [
+			await serializeDeviceCookie({ env, secure, deviceCode: null }),
+			...(clearIntent
+				? [await clearAddAccountIntent(request, env.COOKIE_SECRET)]
+				: []),
+		])
 	if (row.expires_at <= now || row.status === 'denied') {
+		if (expectedIntent) {
+			return finishFailedAdd(
+				row.status === 'denied' ? 'invalid' : 'expired',
+				expectedIntent === (await fingerprintAddAccountIntent(request)),
+			)
+		}
 		return { refreshSeconds: null }
 	}
 	if (row.status !== 'pending' && row.status !== 'approved') {
 		return { refreshSeconds: null }
+	}
+	setAuthSessionSecret(env.COOKIE_SECRET)
+	const addState = await browserAccountAddState(request, env)
+	if (expectedIntent) {
+		const matches =
+			expectedIntent === (await fingerprintAddAccountIntent(request))
+		if (addState !== 'valid' || !matches)
+			return finishFailedAdd('expired', matches)
+	} else if (
+		addState !== 'absent' ||
+		(await readLiveAuthSession(request, env)).parsed
+	) {
+		return seeOther('/account', [
+			await serializeDeviceCookie({ env, secure, deviceCode: null }),
+		])
 	}
 	const ip = getRequestIp(request) ?? 'unknown'
 	const poll = await checkRateLimit(
@@ -482,16 +546,16 @@ export async function handleAccountDeviceSignInDocument(input: {
 			ip,
 			reason,
 		})
-		return { refreshSeconds: null }
+		return expectedIntent
+			? finishFailedAdd('invalid', true)
+			: { refreshSeconds: null }
 	}
-	const details = parseAccountDeviceRequest(row)
 	if (!details || !row.user_id) return fail('invalid_row')
 	const user = await createDb(env.APP_DB).findOne(usersTable, {
 		where: { stable_user_id: row.user_id },
 	})
 	if (!user || user.deleted_at) return fail('approver_unavailable')
 	const stableUserId = personIdFromStored(user.stable_user_id)
-	const secure = isSecureRequest(request)
 	let sessionCookies: Array<string>
 	try {
 		sessionCookies = await issueBrowserSession(request, env, {
@@ -501,10 +565,7 @@ export async function handleAccountDeviceSignInDocument(input: {
 		})
 	} catch (error) {
 		if (!(error instanceof BrowserAccountAddError)) throw error
-		return seeOther('/account', [
-			await serializeDeviceCookie({ env, secure, deviceCode: null }),
-			await clearAddAccountIntent(request, env.COOKIE_SECRET),
-		])
+		return finishFailedAdd('expired', true)
 	}
 	await touchLastActiveAt(env.APP_DB, { stableUserId })
 	deferAuditEvent({

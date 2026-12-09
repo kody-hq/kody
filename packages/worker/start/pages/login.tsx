@@ -471,13 +471,15 @@ export function LoginPage({
 	// Set after a plain HTML form post (no page JavaScript) bounced back here.
 	// Offered whenever the sign-in resumes a package app, whatever the
 	// browser: it is the way in when the human check cannot run (ADR 0094).
-	const deviceSignInTarget = !isSignupMode(mode)
-		? packageAppDeviceSignInTarget(redirectTo)
-		: null
+	const deviceSignInTarget =
+		!isAdding && !isSignupMode(mode)
+			? packageAppDeviceSignInTarget(redirectTo)
+			: null
 	// Any other sign-in can approve this browser for the full Kody account
 	// from a device that is already signed in.
 	const accountDeviceSignIn = !isSignupMode(mode) && !deviceSignInTarget
-	const deviceSignIn = Boolean(deviceSignInTarget) || accountDeviceSignIn
+	const deviceSignIn =
+		Boolean(deviceSignInTarget) || (accountDeviceSignIn && !requiresRestart)
 	const formErrorMessage =
 		!formErrorDismissed && !message && status === 'idle'
 			? authFormErrorMessage(searchParams.get('formError'), {
@@ -618,7 +620,12 @@ export function LoginPage({
 			{deviceSignInTarget ? (
 				<DeviceSignInOption target={deviceSignInTarget} rise={4} />
 			) : accountDeviceSignIn ? (
-				<AccountDeviceSignInOption redirectTo={redirectTo} rise={4} />
+				<AccountDeviceSignInOption
+					redirectTo={redirectTo}
+					rise={4}
+					addAccount={isAdding}
+					disabled={requiresRestart}
+				/>
 			) : null}
 
 			<AuthFormFallback

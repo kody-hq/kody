@@ -121,6 +121,13 @@ export function hasAddAccountIntent(request: Request) {
 	return /(?:^|;\s*)(?:__Host-)?kody_add_account=/.test(cookieHeader(request))
 }
 
+export async function fingerprintAddAccountIntent(request: Request) {
+	const raw = /(?:^|;\s*)(?:__Host-)?kody_add_account=([^;]+)/.exec(
+		cookieHeader(request),
+	)?.[1]
+	return raw ? sha256Base64Url(raw) : null
+}
+
 export async function readAddAccountIntent(
 	request: Request,
 	secret: string,
