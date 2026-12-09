@@ -6,7 +6,7 @@ import { z } from 'zod'
  * validator result is invoked by promise assimilation before the handler runs.
  * These schemas accept plain JSON data (plus `undefined`) only.
  */
-export type ServerFnJsonValue =
+type ServerFnJsonValue =
 	| string
 	| number
 	| boolean
@@ -15,7 +15,7 @@ export type ServerFnJsonValue =
 	| Array<ServerFnJsonValue>
 	| { [key: string]: ServerFnJsonValue }
 
-export const serverFnJsonValue: z.ZodType<ServerFnJsonValue> = z.lazy(() =>
+const serverFnJsonValue: z.ZodType<ServerFnJsonValue> = z.lazy(() =>
 	z.union([
 		z.string(),
 		z.number(),
