@@ -1040,28 +1040,42 @@ test('listing merge requests answers the same 404 for a missing package and one 
 	}
 })
 
-test('changing an unknown merge request id is the same 404 as reading it', async () => {
-	const input = {
+test('editing an unknown merge request id is the same 404 as reading it', async () => {
+	mockModule.getPackageMergeRequest.mockResolvedValueOnce(null as never)
+	const missing = await updatePackageMergeRequest({
 		env: testEnv(),
 		ownerUserId: 'owner-1',
 		packageId: 'package-1',
 		actorUserId: 'owner-1',
 		requestId: 'mr-missing',
-	}
-	mockModule.getPackageMergeRequest.mockResolvedValue(null as never)
-	const failures = await Promise.all(
-		[
-			updatePackageMergeRequest({ ...input, title: 'Edit', description: '' }),
-			rejectPackageMergeRequest(input),
-		].map((attempt) => attempt.catch((error: unknown) => error)),
-	)
-	for (const error of failures) {
-		expect(toApiError(error)).toMatchObject({
-			status: 404,
-			code: 'not_found',
-			message: 'Merge request not found.',
-		})
-	}
+		title: 'Edit',
+		description: '',
+	}).catch((error: unknown) => error)
+	expect(toApiError(missing)).toMatchObject({
+		status: 404,
+		code: 'not_found',
+		message: 'Merge request not found.',
+	})
+})
+
+test('rejecting before the access check does not tell an unknown id from a resolved one', async () => {
+	const reject = () =>
+		rejectPackageMergeRequest({
+			env: testEnv(),
+			ownerUserId: 'owner-1',
+			packageId: 'package-1',
+			actorUserId: 'outsider-1',
+			requestId: 'mr-1',
+		}).catch((error: unknown) => error)
+	mockModule.getPackageMergeRequest.mockResolvedValueOnce(null as never)
+	const unknown = await reject()
+	mockModule.getPackageMergeRequest.mockResolvedValueOnce({
+		...mockModule.request,
+		status: 'merged',
+	} as never)
+	const resolved = await reject()
+	expect(isMcpCallerError(unknown)).toBe(true)
+	expect(toApiError(unknown)).toEqual(toApiError(resolved))
 })
 
 test('an authorization outage while listing merge requests stays a server error', async () => {

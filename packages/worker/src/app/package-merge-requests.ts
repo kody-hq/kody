@@ -1131,10 +1131,7 @@ export async function rejectPackageMergeRequest(input: {
 		packageId: input.packageId,
 		ownerUserId: input.ownerUserId,
 	})
-	if (!request) {
-		throw new PackageMergeRequestError('Merge request not found.', 'not_found')
-	}
-	if (request.status !== 'open') {
+	if (!request || request.status !== 'open') {
 		throw new PackageMergeRequestError('Merge request is not open.', 'not_open')
 	}
 	let savedPackage: SavedPackageRecord
@@ -1215,10 +1212,7 @@ export async function closePackageMergeRequest(input: {
 		packageId: input.packageId,
 		ownerUserId: input.ownerUserId,
 	})
-	if (!request) {
-		throw new PackageMergeRequestError('Merge request not found.', 'not_found')
-	}
-	if (request.status !== 'open') {
+	if (!request || request.status !== 'open') {
 		throw new PackageMergeRequestError('Merge request is not open.', 'not_open')
 	}
 	if (
