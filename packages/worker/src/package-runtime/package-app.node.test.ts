@@ -360,7 +360,14 @@ const {
 	buildPackageAppWorker,
 	createPackageAppWorkerId,
 	PackageAppRuntimeBridge,
+	PackageAppRuntimeBridgeRpc,
 } = await import('./package-app.ts')
+
+test('the package app RPC entrypoint publicly exposes only the allowlisted dispatcher', () => {
+	expect(
+		Object.getOwnPropertyNames(PackageAppRuntimeBridgeRpc.prototype).sort(),
+	).toEqual(['constructor', 'settle'])
+})
 
 type BuildInput = Parameters<typeof buildPackageAppWorker>[0]
 

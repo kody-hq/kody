@@ -7,6 +7,7 @@ import {
 } from '@kody-internal/shared/public-urls.ts'
 import { destroyAuthCookie, isSecureRequest } from '#app/auth-session.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
+import { createFlowCompletionCookie } from '#app/flow-completion-cookie.ts'
 import {
 	loadOrgBindingForPerson,
 	loadOrgBindingForSlug,
@@ -754,10 +755,28 @@ function seeOther(location: string) {
 }
 
 /** Where the approver lands after deciding a device sign-in. */
-function deviceResultPath(result: 'approved' | 'denied' | null) {
-	return result
-		? `${oauthPaths.device}?result=${result}&kind=package_app`
-		: `${oauthPaths.device}?error=not_found`
+async function deviceResultRedirect(input: {
+	env: Env
+	request: Request
+	result: 'approved' | 'denied' | null
+}) {
+	if (!input.result) return seeOther(`${oauthPaths.device}?error=not_found`)
+	const response = seeOther(
+		`${oauthPaths.device}?result=${input.result}&kind=package_app`,
+	)
+	response.headers.set(
+		'Set-Cookie',
+		await createFlowCompletionCookie({
+			env: input.env,
+			secure: isSecureRequest(input.request),
+			completion: {
+				flow: 'device',
+				result: input.result,
+				target: 'package_app',
+			},
+		}),
+	)
+	return response
 }
 
 function logDeviceDecision(input: {
@@ -987,7 +1006,11 @@ export async function handlePackageAppOauthAuthorizeRequest(
 				userId: user.mcpUser.userId,
 			})
 			logDeviceDecision({ env, request, user, row: deviceRow, denied })
-			return seeOther(deviceResultPath(denied ? 'denied' : null))
+			return await deviceResultRedirect({
+				env,
+				request,
+				result: denied ? 'denied' : null,
+			})
 		}
 		if (decision === 'deny') {
 			return redirectWithError({
@@ -1061,7 +1084,11 @@ export async function handlePackageAppOauthAuthorizeRequest(
 				approvedScope: [...selectedScopes].join(' '),
 			})
 			logDeviceDecision({ env, request, user, row: deviceRow, approved })
-			return seeOther(deviceResultPath(approved ? 'approved' : null))
+			return await deviceResultRedirect({
+				env,
+				request,
+				result: approved ? 'approved' : null,
+			})
 		}
 		return await issueCodeAndRedirect({
 			env,

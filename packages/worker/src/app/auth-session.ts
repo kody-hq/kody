@@ -198,6 +198,21 @@ export function isSecureRequest(request: Request) {
 	return new URL(request.url).protocol === 'https:'
 }
 
+/**
+ * Which of a `__Host-` cookie and its plain local-dev fallback to read. Signed
+ * values do not bind their cookie name, so on HTTPS only the `__Host-` cookie
+ * counts: a plain-name cookie can be planted over plaintext HTTP or from a
+ * sibling host.
+ */
+export function hostCookiesToRead<T>(
+	request: Request,
+	cookies: { secure: T; insecure: T },
+): Array<T> {
+	return isSecureRequest(request)
+		? [cookies.secure]
+		: [cookies.secure, cookies.insecure]
+}
+
 export async function createAuthCookie(
 	session: AuthSession,
 	secure: boolean,

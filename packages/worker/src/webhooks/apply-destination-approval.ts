@@ -635,6 +635,7 @@ export async function rejectWebhookApplyDestination(input: {
 		)
 		.bind(input.userId, input.endpointId, input.fingerprint)
 		.run()
+	if (await readGrantRow(input)) return { status: 'already_granted' as const }
 	return { status: 'rejected' as const }
 }
 

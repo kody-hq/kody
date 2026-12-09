@@ -55,6 +55,8 @@ function personId(person: Person) {
 	return testStableUserIdFromEmail(people[person].email)
 }
 
+let seededSqlite: DatabaseSync | null = null
+
 async function seed() {
 	setAuthSessionSecret(cookieSecret)
 	const sqlite = new DatabaseSync(':memory:')
@@ -121,12 +123,48 @@ async function seed() {
 	)
 	mocks.bindOAuthAttemptActor.mockReset()
 	mocks.bindOAuthAttemptActor.mockResolvedValue({ ok: true })
+	seededSqlite = sqlite
 	return {
 		APP_DB: createD1FromSqlite(sqlite),
 		APP_BASE_URL: origin,
 		COOKIE_SECRET: cookieSecret,
 		SENTRY_ENVIRONMENT: 'test',
 	} as unknown as Env
+}
+
+function grantIntegrationWrite(person: Person, credentialId: string) {
+	const sqlite = seededSqlite
+	if (!sqlite) throw new Error('Seed the database first.')
+	const now = '2026-01-01T00:00:00.000Z'
+	sqlite
+		.prepare(
+			`INSERT INTO mcp_server_settings (id, user_id, name, url) VALUES (?, 'org-acme', ?, ?)`,
+		)
+		.run(credentialId, credentialId, `https://mcp.${credentialId}.example/mcp`)
+	sqlite
+		.prepare(
+			`INSERT INTO grants (id, org_id, resource_type, resource_id, subject_type,
+			   subject_id, preset, created_by_user_id, created_at, updated_at)
+			 VALUES (?, 'org-acme', 'credential', ?, 'user', ?, 'manage', ?, ?, ?)`,
+		)
+		.run(
+			`grant-${credentialId}`,
+			credentialId,
+			personId(person),
+			personId('ada'),
+			now,
+			now,
+		)
+	sqlite
+		.prepare(
+			`INSERT INTO grant_permissions (grant_id, permission) VALUES (?, 'integration:write')`,
+		)
+		.run(`grant-${credentialId}`)
+	sqlite
+		.prepare(
+			`UPDATE orgs SET access_epoch = access_epoch + 1 WHERE id = 'org-acme'`,
+		)
+		.run()
 }
 
 async function cookieFor(person: Person) {
@@ -382,6 +420,27 @@ test('consent page refuses people outside the org, members without integration w
 		consent: null,
 	})
 	expect(mocks.readPendingAuthorization).not.toHaveBeenCalled()
+})
+
+test('integration write on another server does not open or continue this server’s consent', async () => {
+	const env = await seed()
+	grantIntegrationWrite('dan', 'server-other')
+	const adaToken = await consentToken(env, 'ada')
+	mocks.readPendingAuthorization.mockClear()
+	mocks.bindOAuthAttemptActor.mockClear()
+
+	const page = await openConsent(env, { person: 'dan' })
+	expect(page.kind).toBe('forbidden')
+	const post = await clickContinue(env, { person: 'dan', csrf: adaToken })
+	expect(post.status).toBe(403)
+	expect(await readContinue(post)).toMatchObject({ ok: false, consent: null })
+
+	const ownServer = await openConsent(env, {
+		person: 'dan',
+		serverId: 'server-other',
+	})
+	expect(ownServer.kind).toBe('ready')
+	expect(mocks.bindOAuthAttemptActor).not.toHaveBeenCalled()
 })
 
 test('consent read binds explicit org independently of the RPC URL and HEAD never continues OAuth', async () => {
