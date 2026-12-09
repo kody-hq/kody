@@ -3,6 +3,7 @@ import { planPreviewOriginQueues } from './preview-queue-plan.ts'
 import {
 	assertPreviewResourceName,
 	cleanupPreviewResources,
+	listPreviewWorkerNames,
 	previewCleanupBudgetMsDefault,
 	previewResourceNamePattern,
 	prRehearsalStackNames,
@@ -18,8 +19,8 @@ import {
  * failed (#3396). Leftover preview Workers keep their Durable Object
  * namespaces, and the account cap (500) then fails every new preview deploy.
  * `kody-pr-<number>*` names whose pull request is closed are swept this way.
- * Every delete goes through `cleanupPreviewResources`, which applies the
- * preview naming guard (#2024).
+ * Stack cleanup uses `cleanupPreviewResources` and its preview naming guard
+ * (#2024). Namespace cleanup additionally verifies exact script ownership.
  *
  * Branch previews (`kody-branch-<slug>*`) have no pull request to check, so
  * they are swept on worker liveness instead: once the bare `kody-branch-<slug>`
@@ -464,6 +465,110 @@ function rehearsalStackFromQueueName(name: string) {
 	)
 }
 
+type DurableObjectNamespace = { id?: string; script?: string; name?: string }
+type OwnedNamespace = { id: string; script: string }
+
+function listDurableObjectNamespaces(client: CloudflareClient) {
+	return listPaged<DurableObjectNamespace>(
+		client,
+		'/workers/durable_objects/namespaces',
+		100,
+	)
+}
+
+function namespaceOwner(script: unknown): number | null {
+	if (typeof script !== 'string') return null
+	const number = previewPullRequestNumber(script)
+	if (number === null) return null
+	const stacks = [
+		`kody-pr-${String(number)}`,
+		...Object.values(prRehearsalStackNames(String(number))),
+	]
+	return stacks.some((stack) => listPreviewWorkerNames(stack).includes(script))
+		? number
+		: null
+}
+
+export function inventoryPreviewNamespaces(
+	namespaces: ReadonlyArray<DurableObjectNamespace>,
+	states: ReadonlyMap<number, PullRequestState>,
+) {
+	const counts = {
+		total: namespaces.length,
+		open: 0,
+		closed: 0,
+		unknown: 0,
+		unclassified: 0,
+	}
+	const ids = new Set<string>()
+	const duplicates = new Set<string>()
+	for (const { id } of namespaces) {
+		if (typeof id !== 'string') continue
+		if (ids.has(id)) duplicates.add(id)
+		ids.add(id)
+	}
+	const closed = new Map<number, Array<OwnedNamespace>>()
+	for (const { id, script } of namespaces) {
+		const owner = namespaceOwner(script)
+		if (
+			owner === null ||
+			typeof script !== 'string' ||
+			typeof id !== 'string' ||
+			!/^[a-f0-9]{32}$/.test(id) ||
+			duplicates.has(id)
+		) {
+			counts.unclassified++
+			continue
+		}
+		const state = states.get(owner) ?? 'unknown'
+		counts[state]++
+		if (state !== 'closed') continue
+		const owned = closed.get(owner) ?? []
+		owned.push({ id, script })
+		closed.set(owner, owned)
+	}
+	return { counts, closed }
+}
+
+export async function reclaimClosedPreviewNamespaces(input: {
+	client: CloudflareClient
+	number: number
+	namespaces: ReadonlyArray<OwnedNamespace>
+	readState: (number: number) => Promise<PullRequestState>
+	dryRun: boolean
+	hasBudget: () => boolean
+}) {
+	const result = { reclaimed: 0, failed: 0 }
+	if (input.dryRun || input.namespaces.length === 0 || !input.hasBudget())
+		return result
+	const { closed } = inventoryPreviewNamespaces(
+		await listDurableObjectNamespaces(input.client),
+		new Map([[input.number, 'closed']]),
+	)
+	const remaining = new Map(
+		closed.get(input.number)?.map(({ id, script }) => [id, script] as const),
+	)
+	for (const { id, script } of input.namespaces) {
+		if (!input.hasBudget()) break
+		if (remaining.get(id) !== script) continue
+		if ((await input.readState(input.number)) !== 'closed') break
+		try {
+			// Cloudflare's Rust SDK exposes DeleteDurableObject by namespace ID.
+			await cloudflareApiRequest<unknown>({
+				...input.client,
+				pathname: `/workers/durable_objects/namespaces/${id}`,
+				method: 'DELETE',
+				allowMissingResult: true,
+				maxAttempts: 1,
+			})
+			result.reclaimed++
+		} catch {
+			result.failed++
+		}
+	}
+	return result
+}
+
 /**
  * Worker scripts (`scriptNames`, the only source of truth for liveness), plus
  * the broader discovery set `names`: Durable Object namespaces (by owning
@@ -481,11 +586,7 @@ export async function listPreviewCandidateNames(client: CloudflareClient) {
 	const scriptNames = (scripts.result ?? [])
 		.map((script) => script.id)
 		.filter((name): name is string => typeof name === 'string')
-	const namespaces = await listPaged<{ script?: string; name?: string }>(
-		client,
-		'/workers/durable_objects/namespaces',
-		100,
-	)
+	const namespaces = await listDurableObjectNamespaces(client)
 	const databases = await listPaged<{ name?: string }>(
 		client,
 		'/d1/database',
@@ -519,7 +620,7 @@ export async function listPreviewCandidateNames(client: CloudflareClient) {
 		),
 		...queues.map(({ queue_name }) => rehearsalStackFromQueueName(queue_name)),
 	].filter((name): name is string => typeof name === 'string')
-	return { names, scriptNames }
+	return { names, scriptNames, namespaces }
 }
 
 /**
@@ -679,7 +780,7 @@ export async function readPullRequestState(input: {
 			signal: AbortSignal.timeout(15_000),
 		},
 	)
-	if (response.status === 404) {
+	if (response.status === 403 || response.status === 404) {
 		await response.body?.cancel()
 		return 'unknown'
 	}
@@ -742,24 +843,30 @@ async function main() {
 			cleanupBudgetMs: previewCleanupBudgetMsDefault,
 		})
 
-	const { names } = await listPreviewCandidateNames(client)
+	const { names, namespaces } = await listPreviewCandidateNames(client)
 	const pullRequestNumbers = collectPreviewPullRequestNumbers(names)
 	const states = new Map<number, PullRequestState>()
 	for (const number of pullRequestNumbers) {
 		states.set(number, await readState(number))
 	}
 	const plan = planPreviewSweep({ pullRequestNumbers, states, maxPerRun })
+	const inventory = inventoryPreviewNamespaces(namespaces, states)
+	console.log(
+		`Preview DO namespace inventory: ${JSON.stringify(inventory.counts)}`,
+	)
 	console.log(
 		[
 			`Preview sweep: ${String(pullRequestNumbers.length)} PR preview(s) on the account.`,
 			`  open: ${plan.open.join(', ') || 'none'}`,
 			`  closed, sweeping now: ${plan.sweep.join(', ') || 'none'}`,
 			`  closed, next run: ${plan.deferred.join(', ') || 'none'}`,
-			`  no matching PR (left alone): ${plan.unknown.join(', ') || 'none'}`,
+			`  unverified PR state (left alone): ${plan.unknown.join(', ') || 'none'}`,
 		].join('\n'),
 	)
 
 	const failed: Array<string> = []
+	let reclaimed = 0
+	let namespaceFailures = 0
 	for (const [index, number] of plan.sweep.entries()) {
 		if (!hasBudget()) {
 			const remaining = plan.sweep.slice(index)
@@ -769,10 +876,15 @@ async function main() {
 			break
 		}
 		// A PR reopened since the listing redeploys its preview; leave it.
-		if ((await readState(number)) !== 'closed') {
-			console.log(`Skipping kody-pr-${String(number)}: PR is no longer closed.`)
+		const state = await readState(number)
+		states.set(number, state)
+		if (state !== 'closed') {
+			console.log(
+				`Skipping kody-pr-${String(number)}: PR is not verified closed.`,
+			)
 			continue
 		}
+		const failuresBefore = failed.length
 		await Promise.all(
 			closedPrPreviewStacks(number, names).map(async (workerName) => {
 				assertPreviewResourceName(workerName, 'worker')
@@ -785,6 +897,21 @@ async function main() {
 				}
 			}),
 		)
+		if (failed.length !== failuresBefore) continue
+		const result = await reclaimClosedPreviewNamespaces({
+			client,
+			number,
+			namespaces: inventory.closed.get(number) ?? [],
+			readState: async (owner) => {
+				const current = await readState(owner)
+				states.set(owner, current)
+				return current
+			},
+			dryRun,
+			hasBudget,
+		})
+		reclaimed += result.reclaimed
+		namespaceFailures += result.failed
 	}
 
 	const branchWorkerNames = collectPreviewBranchWorkerNames(names)
@@ -921,12 +1048,24 @@ async function main() {
 		}
 	}
 
+	const residual = inventoryPreviewNamespaces(
+		await listDurableObjectNamespaces(client),
+		states,
+	)
+	console.log(
+		`Preview DO namespace residual: ${JSON.stringify({ ...residual.counts, reclaimed, failed: namespaceFailures })}`,
+	)
+
 	if (failed.length > 0 || failedBranches.length > 0) {
 		const failedNames = [...failed, ...failedBranches]
 		fail(
 			`Preview sweep could not fully clean up: ${failedNames.join(', ')}. The next scheduled run retries them.`,
 		)
 	}
+	if (namespaceFailures > 0)
+		fail(
+			`Preview sweep could not reclaim ${String(namespaceFailures)} Durable Object namespace(s).`,
+		)
 }
 
 if (isExecutedDirectly(import.meta.url)) {
