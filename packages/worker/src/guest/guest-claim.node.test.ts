@@ -572,23 +572,8 @@ test('a merge request needs an existing account for that email', async () => {
 	).rejects.toMatchObject({ code: 'no_account' })
 })
 
-test('the claimed confirmation link leaves out empty categories', () => {
-	expect(
-		guestClaimDonePath('abc', 'merge', {
-			packages: 2,
-			memories: 0,
-			jobs: 1,
-			runs: 0,
-		}),
-	).toBe('/claim/abc?result=claimed&mode=merge&packages=2&jobs=1')
-	expect(
-		guestClaimDonePath('abc', 'new', {
-			packages: 0,
-			memories: 0,
-			jobs: 0,
-			runs: 0,
-		}),
-	).toBe('/claim/abc?result=claimed&mode=new')
+test('the claimed confirmation link carries no claim details', () => {
+	expect(guestClaimDonePath('abc')).toBe('/claim/abc?result=claimed')
 })
 
 test('a guest can only ask for a few fresh claim codes per hour', async () => {
