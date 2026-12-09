@@ -22,6 +22,7 @@ import {
 	ownManifestCredentialNeeds,
 	type CredentialNeed,
 } from '#worker/credentials/credential-needs.ts'
+import { isPackageCredentialSuppliersEnabled } from '#worker/credentials/credential-suppliers-flag.ts'
 import { getPackageAppAnonymousRealtimeMode } from '#worker/package-registry/manifest.ts'
 import { getSavedPackageByName } from '#worker/package-registry/repo.ts'
 import { loadPackageManifestBySourceId } from '#worker/package-registry/source.ts'
@@ -217,6 +218,12 @@ export async function computePackageCapabilitySet(input: {
 			})
 		).manifest
 	const hasApp = Boolean(rootManifest.kody.app?.entry?.trim())
+	const supplierSemanticsEnabled =
+		hasApp &&
+		(await isPackageCredentialSuppliersEnabled({
+			db: input.env.APP_DB,
+			orgId: input.ownerUserId,
+		}))
 	const importNodesCache =
 		input.importNodesCache ?? (hasApp ? new Map() : undefined)
 	const rootSourceFiles =
@@ -247,9 +254,10 @@ export async function computePackageCapabilitySet(input: {
 							files: appReachable.reachableFiles,
 							importNodesCache,
 							visiting: new Set([input.sourceId]),
+							supplierSemanticsEnabled,
 						})
 					).needs
-				: ownManifestCredentialNeeds(rootManifest)
+				: ownManifestCredentialNeeds(rootManifest, { supplierSemanticsEnabled })
 			: await loadPublishedCredentialNeeds({
 					env: input.env,
 					userId: input.ownerUserId,
@@ -267,6 +275,7 @@ export async function computePackageCapabilitySet(input: {
 		entries,
 		declarations,
 		loadReachableCredentials,
+		supplierSemanticsEnabled,
 		needs: rootNeeds,
 		loadedManifest: rootManifest,
 		...(appReachable ? { storageFiles: appReachable.reachableFiles } : {}),
@@ -328,6 +337,7 @@ export async function computePackageCapabilitySet(input: {
 			entries,
 			declarations,
 			loadReachableCredentials,
+			supplierSemanticsEnabled,
 			...(input.transferProjection
 				? {
 						loadSecrets: input.transferProjection.loadSecrets,
@@ -789,6 +799,7 @@ async function appendPackageCapabilityEntries(input: {
 	loadReachableCredentials: (
 		packageId: string,
 	) => Promise<Array<UsableCredential>>
+	supplierSemanticsEnabled: boolean
 	/** Needs beyond the package's own manifest (the root's published closure). */
 	needs?: ReadonlyArray<CredentialNeed>
 	/** Pre-loaded manifest to avoid redundant loads for the root package. */
@@ -911,7 +922,9 @@ async function appendPackageCapabilityEntries(input: {
 
 	const needs = mergeOwnNeedsOntoClosure({
 		closure: input.needs,
-		own: ownManifestCredentialNeeds(loaded.manifest),
+		own: ownManifestCredentialNeeds(loaded.manifest, {
+			supplierSemanticsEnabled: input.supplierSemanticsEnabled,
+		}),
 	})
 	if (needs.length === 0) return
 	const [reachableCredentials, mappings] = await Promise.all([
@@ -939,6 +952,9 @@ async function appendPackageCapabilityEntries(input: {
 			via: input.via,
 		}
 		input.declarations.credentialNeeds.push(declaration)
+		// Visitors select their own credentials at consent. These needs bind
+		// nothing for the publisher's app profile.
+		if (input.supplierSemanticsEnabled && need.supplier === 'executor') continue
 		const forVisitors = need.ownerCredentialForVisitors === true
 		// A stored mapping (any layer) can point the need at a credential the
 		// provider match would not pick, so list those too.
