@@ -755,6 +755,45 @@ test('buildPackageAppWorker claims the unique Dynamic Worker day with its surfac
 	}
 })
 
+test('package app billing hashes the modules before waitUntil rewriting', async () => {
+	const { createPackageAppBillingId } =
+		await import('#mcp/dynamic-worker-id.ts')
+	const usageModule = await import('#worker/usage/dynamic-worker-day.ts')
+	const recordSpy = vi
+		.spyOn(usageModule, 'recordUniqueDynamicWorkerDay')
+		.mockResolvedValue(undefined)
+	const { env } = createPackageAppTestEnv()
+	const input = makeBuildInput(env, 'uwd-wait-until')
+	const artifact = makeArtifact(
+		`import { waitUntil } from 'cloudflare:workers'
+		export default { fetch() { waitUntil(Promise.resolve()); return new Response() } }`,
+	)
+	packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity.mockResolvedValue(
+		artifact,
+	)
+	try {
+		await buildPackageAppWorker(input)
+		expect(recordSpy).toHaveBeenCalledWith(
+			expect.objectContaining({
+				workerId: await createPackageAppBillingId({
+					userId: input.userId,
+					storageContext: {
+						sessionId: null,
+						appId: input.savedPackage.id,
+						packageId: input.savedPackage.id,
+						storageId: null,
+					},
+					packageId: input.savedPackage.id,
+					publishedCommit: artifact.row.publishedCommit,
+					userModules: artifact.artifact.modules,
+				}),
+			}),
+		)
+	} finally {
+		recordSpy.mockRestore()
+	}
+})
+
 test('package app worker gets the app location of each package it can act as', async () => {
 	const { env, loader } = createPackageAppTestEnv()
 	packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity.mockResolvedValue(

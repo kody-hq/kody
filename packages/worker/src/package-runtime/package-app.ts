@@ -4166,11 +4166,11 @@ type PackageAppWorkerTemplate = {
 	}
 	bridgeProps: PackageAppRuntimeBridgeProps
 	gatewayProps: FetchGatewayProps
+	billingWorkerId: string | null
 }
 
 type PackageAppWorkerBuild = {
 	workerId: string | null
-	billingWorkerId: string | null
 	template: PackageAppWorkerTemplate
 }
 
@@ -4998,6 +4998,23 @@ async function buildPackageAppWorkerOptionsUncached(
 				cacheKey: bindingCacheKey,
 			})
 		: createRandomPackageBindingToken()
+	let billingWorkerId: string | null = null
+	if (bindingCacheKey && input.savedPackage.publishedCommit) {
+		const { [mainModule]: _mainModule, ...userModules } =
+			stripKodyRuntimeModules(hydratedModules)
+		billingWorkerId = await createPackageAppBillingId({
+			userId: input.userId,
+			storageContext: {
+				sessionId: null,
+				appId: input.savedPackage.id,
+				packageId: input.savedPackage.id,
+				storageId: null,
+			},
+			packageId: input.savedPackage.id,
+			publishedCommit: input.savedPackage.publishedCommit,
+			userModules,
+		})
+	}
 	const modules = {
 		...(await withPackageAppWaitUntilModule(hydratedModules, mainModule)),
 		[mainModule]: createPackageAppWorkerSource({
@@ -5114,6 +5131,7 @@ async function buildPackageAppWorkerOptionsUncached(
 			visitorNeeds: { ...manifest.kody.app?.visitorNeeds },
 		},
 		gatewayProps,
+		billingWorkerId,
 	}
 }
 
@@ -5406,34 +5424,13 @@ export async function buildPackageAppWorker(input: {
 					input,
 					cacheKey,
 				)
-				const { [template.options.mainModule]: _mainModule, ...userModules } =
-					stripKodyRuntimeModules(
-						(template.options.modules ?? {}) as WorkerLoaderModules,
-					)
-				const [workerId, billingWorkerId] = await Promise.all([
-					createPackageAppWorkerId({
-						cacheKey,
-						workerOptions: template.options,
-						packageBindingToken: template.bridgeProps.packageBindingToken,
-					}),
-					input.savedPackage.publishedCommit
-						? createPackageAppBillingId({
-								userId: input.userId,
-								storageContext: {
-									sessionId: null,
-									appId: input.savedPackage.id,
-									packageId: input.savedPackage.id,
-									storageId: null,
-								},
-								packageId: input.savedPackage.id,
-								publishedCommit: input.savedPackage.publishedCommit,
-								userModules,
-							})
-						: Promise.resolve(null),
-				])
+				const workerId = await createPackageAppWorkerId({
+					cacheKey,
+					workerOptions: template.options,
+					packageBindingToken: template.bridgeProps.packageBindingToken,
+				})
 				return {
 					workerId,
-					billingWorkerId,
 					template,
 				}
 			},
@@ -5493,7 +5490,7 @@ export async function buildPackageAppWorker(input: {
 						requestVisit,
 					),
 				})
-		const billedWorkerId = build.billingWorkerId ?? build.workerId
+		const billedWorkerId = build.template.billingWorkerId ?? build.workerId
 		if (billedWorkerId) {
 			schedulePackageAppUniqueWorkerDay({
 				env: input.env,
