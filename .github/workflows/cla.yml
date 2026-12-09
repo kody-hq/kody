@@ -23,10 +23,12 @@ permissions:
 
 jobs:
   cla:
-    # opened/reopened/synchronize only; closed drives record-on-merge below.
-    if: >
+    # A skipped job satisfies a required check; keep the workflow trigger intact.
+    if: >-
       github.event_name == 'pull_request_target' && github.event.action !=
-      'closed'
+      'closed' && !((github.event.pull_request.user.type == 'Bot' ||
+        endsWith(github.event.pull_request.user.login, '[bot]')) &&
+        github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     name: ✍️ CLA
     timeout-minutes: 5

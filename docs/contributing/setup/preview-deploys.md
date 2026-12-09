@@ -4,6 +4,13 @@ The GitHub Actions preview workflow creates per-preview Cloudflare resources so
 each PR preview is isolated. See the [setup index](./index.md) for the other
 setup pages.
 
+PR previews are opt-in. On a ready-for-review PR in this repository, add the
+`preview` label or dispatch `preview.yml` with `action=deploy`, `target=pr`, and
+the PR number. Later pushes update a requested preview. A `preview-flag:*`,
+`preview-plan:*`, `preview-seed:*` or `preview-vectorize-split` label configures
+a requested preview but does not request one on its own. Advice appears in one
+PR comment and is not a merge requirement. Forks do not deploy PR previews.
+
 - App worker: `<preview-worker-name>` (for kody: `kody-pr-<n>`). Generated
   preview config sets `workers_dev: true` so secret-bulk reapply cannot drop the
   `<name>.<subdomain>.workers.dev` trigger (Cloudflare error 1042).
@@ -46,13 +53,19 @@ setup pages.
   `tools/ci/preview-queue-plan.ts` is that rule. Adding a production producer
   without an inline fallback provisions it on the next preview.
 
-When a PR is closed, the cleanup job deletes the preview
-app/platform/runtime/jobs Workers, mock Workers, Queues, per-preview app, audit,
-and jobs D1, KV, R2, the Vectorize index, the per-PR Artifacts namespace (repos
-emptied, then namespace deleted when the API allows), and these per-PR
-resources. It does not delete the committed `kody-preview*` placeholder names,
-the shared Artifacts namespaces `production` / `preview`, or any production
-name.
+When a PR is closed or its `preview` label is removed, the cleanup job deletes
+the preview app/platform/runtime/jobs Workers, mock Workers, Queues, per-preview
+app, audit, and jobs D1, KV, R2, the Vectorize index, the per-PR Artifacts
+namespace (repos emptied, then namespace deleted when the API allows), and these
+per-PR resources. It does not delete the committed `kody-preview*` placeholder
+names, the shared Artifacts namespaces `production` / `preview`, or any
+production name.
+
+The hourly sweep also dispatches cleanup for requested PR previews after seven
+days without a deploy attempt, if the PR head still matches the recorded
+request. It rechecks activity in the same concurrency group as the PR's deploys.
+A subsequent push redeploys if the preview is still requested. Existing open PR
+previews without the opt-in marker are not eligible for idle cleanup.
 
 Leftover preview Workers keep their Durable Object namespaces, and the account
 allows 500. When that cap is hit, every preview deploy fails (Cloudflare code

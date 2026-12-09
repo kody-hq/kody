@@ -1,6 +1,12 @@
 import { isExecutedDirectly } from '../node-runtime.ts'
 import { planPreviewOriginQueues } from './preview-queue-plan.ts'
 import {
+	findPreviewComment,
+	isIdlePreview,
+	previewUrlMarker,
+	readPreviewRequest,
+} from './preview-request.ts'
+import {
 	assertPreviewResourceName,
 	cleanupPreviewResources,
 	listPreviewWorkerNames,
@@ -641,11 +647,16 @@ export async function isPreviewDeployInProgress(input: {
 	repository: string
 	githubToken: string
 	fetcher?: typeof fetch
+	allEvents?: boolean
 }): Promise<boolean> {
 	const fetcher = input.fetcher ?? fetch
-	for (const status of ['in_progress', 'queued']) {
+	const event = input.allEvents ? '' : '&event=workflow_dispatch'
+	const statuses = input.allEvents
+		? ['in_progress', 'queued', 'pending']
+		: ['in_progress', 'queued']
+	for (const status of statuses) {
 		const response = await fetcher(
-			`https://api.github.com/repos/${input.repository}/actions/workflows/preview.yml/runs?status=${status}&event=workflow_dispatch&per_page=1`,
+			`https://api.github.com/repos/${input.repository}/actions/workflows/preview.yml/runs?status=${status}${event}&per_page=1`,
 			{
 				headers: {
 					Accept: 'application/vnd.github+json',
@@ -657,7 +668,7 @@ export async function isPreviewDeployInProgress(input: {
 		)
 		if (!response.ok) {
 			throw new Error(
-				`GitHub API GET actions/workflows/preview.yml/runs?status=${status}&event=workflow_dispatch failed (${String(response.status)}).`,
+				`GitHub API GET actions/workflows/preview.yml/runs?status=${status}${event} failed (${String(response.status)}).`,
 			)
 		}
 		const json = (await response.json()) as { total_count?: unknown }
@@ -689,6 +700,80 @@ async function githubGet(input: {
 		)
 	}
 	return (await response.json()) as unknown
+}
+
+type IdlePreviewInput = {
+	repository: string
+	number: number
+	githubToken: string
+	fetcher?: typeof fetch
+}
+
+export async function readIdlePrPreview(
+	input: IdlePreviewInput & { now: number },
+) {
+	const url = `https://api.github.com/repos/${input.repository}`
+	for (let page = 1; ; page += 1) {
+		const comments = (await githubGet({
+			...input,
+			url: `${url}/issues/${input.number}/comments?per_page=100&page=${page}`,
+		})) as Array<{
+			body?: string | null
+			user?: { login?: string | null } | null
+		}>
+		const comment = findPreviewComment(comments, previewUrlMarker)
+		if (!comment) {
+			if (comments.length < 100) return false
+			continue
+		}
+		const request = readPreviewRequest(comment.body)
+		if (!request || !isIdlePreview(request, request.head, input.now))
+			return false
+		const pull = (await githubGet({
+			...input,
+			url: `${url}/pulls/${input.number}`,
+		})) as { state?: string; head?: { sha?: string } }
+		return (
+			pull.state === 'open' &&
+			isIdlePreview(request, pull.head?.sha ?? '', input.now)
+		)
+	}
+}
+
+export async function dispatchIdlePrCleanup(
+	input: IdlePreviewInput & { ref: string },
+) {
+	if (await isPreviewDeployInProgress({ ...input, allEvents: true })) {
+		return false
+	}
+	const response = await (input.fetcher ?? fetch)(
+		`https://api.github.com/repos/${input.repository}/actions/workflows/preview.yml/dispatches`,
+		{
+			method: 'POST',
+			headers: {
+				Accept: 'application/vnd.github+json',
+				Authorization: `Bearer ${input.githubToken}`,
+				'Content-Type': 'application/json',
+				'X-GitHub-Api-Version': '2022-11-28',
+			},
+			body: JSON.stringify({
+				ref: input.ref,
+				inputs: {
+					action: 'cleanup_idle',
+					target: 'pr',
+					pr_number: String(input.number),
+				},
+			}),
+			signal: AbortSignal.timeout(15_000),
+		},
+	)
+	await response.body?.cancel()
+	if (!response.ok) {
+		throw new Error(
+			`Preview idle cleanup dispatch for PR ${input.number} failed (${response.status}).`,
+		)
+	}
+	return true
 }
 
 /** Recent `workflow_dispatch` preview.yml runs, newest first. */
@@ -1045,6 +1130,31 @@ async function main() {
 				console.error(error instanceof Error ? error.message : String(error))
 				failedBranches.push(workerName)
 			}
+		}
+	}
+
+	let idleDispatches = 0
+	for (const number of plan.open) {
+		if (now() >= deadlineMs || idleDispatches >= maxPerRun) break
+		const input = { repository, number, githubToken }
+		try {
+			if (!(await readIdlePrPreview({ ...input, now: now() }))) continue
+			if (
+				!dryRun &&
+				!(await dispatchIdlePrCleanup({ ...input, ref: defaultBranch }))
+			) {
+				console.log(
+					'Preview sweep: preview runs are active, deferring idle PR cleanup.',
+				)
+				break
+			}
+			console.log(
+				`Preview sweep: idle kody-pr-${number}${dryRun ? ' (dry run)' : ''}.`,
+			)
+			idleDispatches += 1
+		} catch (error) {
+			console.error(error instanceof Error ? error.message : String(error))
+			failed.push(`kody-pr-${number} (idle cleanup)`)
 		}
 	}
 
