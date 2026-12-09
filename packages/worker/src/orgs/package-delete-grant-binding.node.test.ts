@@ -139,3 +139,29 @@ test('deleting the only shared package unbinds a grant-only collaborator', async
 	expect(invite?.status).toBe('revoked')
 	expect(await readEpoch()).toBeGreaterThan(epochBefore ?? 0)
 })
+
+test('a grant left live on a missing package never binds the collaborator', async () => {
+	const { db, ownerId, collaboratorId, packageId } = await seed()
+	await db
+		.prepare(`DROP TRIGGER package_grants_revoke_on_saved_package_delete`)
+		.run()
+	await db
+		.prepare(`DELETE FROM saved_packages WHERE id = ?`)
+		.bind(packageId)
+		.run()
+	const liveGrants = await db
+		.prepare(
+			`SELECT COUNT(*) AS count FROM grants
+			 WHERE resource_id = ? AND deleted_at IS NULL`,
+		)
+		.bind(packageId)
+		.first<{ count: number }>()
+	expect(liveGrants?.count).toBe(2)
+
+	expect(await bindingsFor(db, collaboratorId, ownerId)).toEqual({
+		forOrg: null,
+		forSlug: undefined,
+		listed: ['ada'],
+		organizations: ['ada'],
+	})
+})

@@ -468,6 +468,12 @@ async function addPersonalPackage() {
 		.prepare(`SELECT id FROM orgs WHERE slug = 'ada'`)
 		.first<{ id: string }>()
 	if (!org) throw new Error('ada has no personal org.')
+	seed.sqlite
+		.prepare(
+			`INSERT INTO saved_packages (id, user_id, name, kody_id)
+			 VALUES ('pkg-ada', ?, 'ada-tools', 'ada-tools')`,
+		)
+		.run(org.id)
 	seed.savedPackages.push({
 		id: 'pkg-ada',
 		kodyId: 'ada-tools',

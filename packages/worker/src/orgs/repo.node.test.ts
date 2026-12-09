@@ -23,16 +23,15 @@ async function createDb(options?: { queries?: Array<string> }) {
 	const db = createD1FromSqlite(sqlite, options)
 	await ensureUsersTestSchema({ db })
 	await ensureOrgsTestSchema(db)
-	sqlite.exec(
-		`CREATE TABLE saved_packages (
-			id TEXT PRIMARY KEY NOT NULL,
-			name TEXT,
-			kody_id TEXT,
-			user_id TEXT,
-			deleted_at TEXT
-		)`,
-	)
 	return db
+}
+
+/** A live package that a `package` grant in `orgId` can target. */
+async function insertPackage(db: D1Database, orgId: string, id = 'pkg-1') {
+	await db
+		.prepare(`INSERT INTO saved_packages (id, user_id) VALUES (?, ?)`)
+		.bind(id, orgId)
+		.run()
 }
 
 async function insertPerson(
@@ -120,6 +119,7 @@ test('loadOrgBindingForOrg requires membership or a live grant', async () => {
 	})
 	expect(await loadOrgBindingForOrg(db, ada, gus)).toBeNull()
 
+	await insertPackage(db, gus)
 	await db
 		.prepare(
 			`INSERT INTO grants (
@@ -213,6 +213,7 @@ test('listOrgsForPerson unions memberships and live grant orgs', async () => {
 		username: 'gus',
 		createdAt: '2026-01-02T00:00:00.000Z',
 	})
+	await insertPackage(db, gus)
 	await db
 		.prepare(
 			`INSERT INTO grants (
@@ -340,6 +341,7 @@ test('listOrganizationsForPerson puts the signup organization first and includes
 		)
 		.bind(grantOrgId)
 		.run()
+	await insertPackage(db, grantOrgId)
 	await db
 		.prepare(
 			`INSERT INTO grants (
@@ -515,16 +517,18 @@ test('loadOrgBindingForOrg and listOrgsForPerson skip deleted and suspended orgs
 			)
 			.bind(org.id, org.slug, org.slug, org.suspendedAt)
 			.run()
+		await insertPackage(db, org.id, `pkg-${org.slug}`)
 		await db
 			.prepare(
 				`INSERT INTO grants (
 					id, org_id, resource_type, resource_id, subject_type, subject_id,
 					preset, created_by_user_id, created_at, updated_at, deleted_at
-				) VALUES (?, ?, 'package', 'pkg-1', 'user', ?, 'use', ?, ?, ?, NULL)`,
+				) VALUES (?, ?, 'package', ?, 'user', ?, 'use', ?, ?, ?, NULL)`,
 			)
 			.bind(
 				`grant-${org.slug}`,
 				org.id,
+				`pkg-${org.slug}`,
 				ada,
 				org.id,
 				'2026-01-04T00:00:00.000Z',
@@ -582,6 +586,7 @@ test('loadOrgBindingForOrg and listOrgsForPerson include orgs reached through a 
 
 	expect(await loadOrgBindingForOrg(db, ada, gus)).toBeNull()
 
+	await insertPackage(db, gus)
 	await db
 		.prepare(
 			`INSERT INTO grants (

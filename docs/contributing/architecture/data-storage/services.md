@@ -86,7 +86,9 @@ orgs reuse `stable_user_id`; newer ones use `users.personal_org_id`.
   `package_grants_revoke_on_saved_package_delete` trigger (0385) soft-deletes
   the package's `package` and `app` grants, revokes its pending grant invites,
   and bumps the org `access_epoch` in that same statement, so a grant-only
-  outside collaborator is no longer bound to the org.
+  outside collaborator is no longer bound to the org. Grant-only org binding
+  also counts a `package` or `app` grant only while its package is live in that
+  org.
 - `mcp_event_subscriptions` (0083): MCP Events webhooks with encrypted `whsec_`
   secrets, redacted from export ([MCP Events](../../../guides/mcp-events.md),
   [0059](../../decisions/0059-mcp-events-extension-behind-flag.md),
