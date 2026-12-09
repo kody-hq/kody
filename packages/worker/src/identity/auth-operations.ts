@@ -11,7 +11,17 @@ import {
 	startAccountRecovery,
 } from './account-recovery-operations.ts'
 import { enum_, object, parseSafe, string } from 'remix/data-schema'
-import { destroyAuthCookie, isSecureRequest } from '#app/auth-session.ts'
+import {
+	createAuthCookie,
+	destroyAuthCookie,
+	isSecureRequest,
+	setAuthSessionSecret,
+	type AuthSession,
+} from '#app/auth-session.ts'
+import {
+	clearAddAccountIntent,
+	hasAddAccountIntent,
+} from '#app/account-switch-cookies.ts'
 import {
 	issueBrowserSession,
 	withBrowserAccountAdd,
@@ -137,18 +147,25 @@ function signupAcceptedBody(mode: AuthMode) {
 	}
 }
 
-export function authenticateWebsite(input: {
+export async function authenticateWebsite(input: {
 	env: Env
 	request: Request
 	url: URL
 	body: Record<string, unknown>
 }) {
-	return withBrowserAccountAdd(
-		input.request,
-		input.env,
-		input.body?.addAccount === 'true' || input.body?.addAccount === true,
-		(adding) => runWebsiteAuthentication({ ...input, adding }),
-	)
+	const { request, env, body } = input
+	if (body?.addAccount === 'true' || body?.addAccount === true)
+		return withBrowserAccountAdd(request, env, true, (adding) =>
+			runWebsiteAuthentication({ ...input, adding }),
+		)
+	setAuthSessionSecret(env.COOKIE_SECRET)
+	const result = await runWebsiteAuthentication({ ...input, adding: false })
+	if (hasAddAccountIntent(request))
+		result.headers.append(
+			'Set-Cookie',
+			await clearAddAccountIntent(request, env.COOKIE_SECRET),
+		)
+	return result
 }
 
 async function runWebsiteAuthentication({
@@ -165,6 +182,10 @@ async function runWebsiteAuthentication({
 	adding: boolean
 }) {
 	const db = createDb(env.APP_DB)
+	const issueSession = async (session: AuthSession) =>
+		adding
+			? issueBrowserSession(request, env, session)
+			: [await createAuthCookie(session, isSecureRequest(request))]
 
 	const protection = await checkPublicFormProtection({
 		env,
@@ -796,7 +817,7 @@ async function runWebsiteAuthentication({
 		}
 
 		const secure = isSecureRequest(request)
-		const cookies = await issueBrowserSession(request, env, {
+		const cookies = await issueSession({
 			stableUserId: record.stableUserId,
 			email: normalizedEmail,
 			rememberMe: false,
@@ -938,7 +959,7 @@ async function runWebsiteAuthentication({
 	}
 
 	const stableUserId = personIdFromStored(liveUserRecord.stable_user_id)
-	const cookies = await issueBrowserSession(request, env, {
+	const cookies = await issueSession({
 		stableUserId,
 		email: normalizedEmail,
 		rememberMe,

@@ -872,6 +872,22 @@ test('login still accepts an existing account whose email has no @', async () =>
 	expect(await response.json()).toEqual({ ok: true, mode: 'login' })
 })
 
+test('ordinary login succeeds and clears an abandoned add intent', async () => {
+	const context = createAuthTestContext()
+	const email = 'returning@example.test'
+	await context.testDb.addUser(email, 'secret', 'returning')
+	const response = await context.request(
+		{ email, password: 'secret', mode: 'login' },
+		'http://example.com/auth',
+		'kody_add_account=stale',
+	)
+	expect(response.status).toBe(200)
+	expect(response.headers.getSetCookie()).toEqual([
+		expect.stringMatching(/^kody_session=.+/),
+		expect.stringMatching(/^kody_add_account=.*Max-Age=0/),
+	])
+})
+
 test('signup refuses hard-bounced recipients and over-cap addresses before creating a user', async () => {
 	const bounced = createAuthTestContext({
 		hardBouncedEmail: 'bounced@example.com',
