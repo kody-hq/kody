@@ -39,6 +39,7 @@ export type DeviceConnectStartInput = {
 	request: RequestContext
 	mcpUser: McpUserContext
 	provider: string
+	appSlug?: string | null
 	platformAppSlug?: string | null
 	tokenUrl?: string | null
 	apiBaseUrl?: string | null
@@ -176,6 +177,12 @@ export async function startIntegrationDeviceConnect(
 		user: input.mcpUser,
 	})
 	let clientSecret: string | null = null
+	const tokenExchangeStyle = resolveTokenExchangeStyle({
+		tokenUrl,
+		tokenExchangeStyle: platformApp
+			? platformApp.tokenExchangeStyle
+			: (input.tokenExchangeStyle ?? null),
+	})
 	if (platformApp) {
 		clientSecret = await getPlatformOauthAppClientSecret({
 			db: input.env.APP_DB,
@@ -187,10 +194,12 @@ export async function startIntegrationDeviceConnect(
 			env: input.env,
 			userId: ownerId,
 			provider,
+			appSlug: input.appSlug,
 			clientId,
 			tokenUrl,
 			clientSecret: input.clientSecret,
 			deviceAuthorizationUrl,
+			tokenExchangeStyle,
 		})
 	}
 
@@ -209,14 +218,10 @@ export async function startIntegrationDeviceConnect(
 		extraAuthorizeParams,
 		allowedHosts,
 		provider,
+		appSlug: input.appSlug,
 		platformAppSlug: platformApp?.slug ?? null,
 		usePkce: usePkce ?? null,
-		tokenExchangeStyle: resolveTokenExchangeStyle({
-			tokenUrl,
-			tokenExchangeStyle: platformApp
-				? platformApp.tokenExchangeStyle
-				: (input.tokenExchangeStyle ?? null),
-		}),
+		tokenExchangeStyle,
 		...(platformApp || !input.liveConnectionGuard
 			? {}
 			: { liveConnectionGuard: input.liveConnectionGuard }),
@@ -316,6 +321,7 @@ export async function pollIntegrationDeviceConnect(
 			request: input.request,
 			mcpUser: input.mcpUser,
 			provider: polled.session.provider,
+			appSlug: polled.session.appSlug,
 			platformApp,
 			tokenUrl: polled.session.tokenUrl,
 			apiBaseUrl: polled.session.apiBaseUrl,
@@ -332,9 +338,9 @@ export async function pollIntegrationDeviceConnect(
 			tokenRecord: polled.tokenPayload,
 			// A secret read from the saved app at start may be stale after a rotation.
 			clientSecret:
-				polled.session.clientSecretFromInput === false
-					? null
-					: polled.clientSecret,
+				polled.session.clientSecretFromInput === true
+					? polled.clientSecret
+					: null,
 			liveConnectionGuard: polled.session.liveConnectionGuard,
 		})
 	} catch (error) {

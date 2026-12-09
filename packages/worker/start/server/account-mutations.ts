@@ -265,6 +265,7 @@ export const exchangeOAuthToken = createServerFn({ method: 'POST' })
 
 const deviceConnectStartSchema = z.object({
 	provider: z.string(),
+	appSlug: z.string().nullish(),
 	replaceLiveConnection: z.boolean().optional(),
 	platformAppSlug: z.string().nullish(),
 	tokenUrl: z.string().nullish(),

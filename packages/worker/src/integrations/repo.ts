@@ -1,4 +1,5 @@
 import { integrationAppOwnerSql } from './connected.ts'
+import { resolveTokenExchangeStyle } from './oauth-token-exchange.ts'
 import {
 	chunkArray,
 	maxD1BoundParameters,
@@ -278,31 +279,11 @@ export async function findOauthAppByClientCredentials(input: {
 	return row ? mapOauthAppRow(row) : null
 }
 
-/** Apps whose token endpoint and client id both match: who a stored secret may go to. */
-export async function listOauthAppsByTokenEndpoint(input: {
-	db: D1Database
-	userId: string
-	clientId: string
-	tokenUrl: string
-}): Promise<Array<UserOauthApp>> {
-	const result = await input.db
-		.prepare(
-			`SELECT ${appSelectColumns}
-			FROM user_oauth_apps
-			WHERE user_id = ?
-				AND client_id = ?
-				AND token_url = ?${andLiveDeletedAtSql()}
-			ORDER BY slug ASC`,
-		)
-		.bind(input.userId, input.clientId, input.tokenUrl)
-		.all<UserOauthAppRow>()
-	return (result.results ?? []).map(mapOauthAppRow)
-}
-
 /** Match an app only when the full app-level tuple agrees (not just credentials). */
 export async function findOauthAppByAppTuple(input: {
 	db: D1Database
 	userId: string
+	preferredSlug?: string
 	clientId: string
 	tokenUrl: string
 	authorizeUrl: string | null
@@ -326,9 +307,10 @@ export async function findOauthAppByAppTuple(input: {
 				AND api_base_url IS ?
 				AND flow = ?
 				AND use_pkce IS ?
-				AND token_exchange_style IS ?
+				AND COALESCE(token_exchange_style, ?) = ?
 				AND scope_separator IS ?
 				AND extra_authorize_params_json = ?${andLiveDeletedAtSql()}
+			ORDER BY slug IS ? DESC
 			LIMIT 1`,
 		)
 		.bind(
@@ -340,9 +322,11 @@ export async function findOauthAppByAppTuple(input: {
 			input.apiBaseUrl,
 			input.flow,
 			input.usePkce,
-			input.tokenExchangeStyle,
+			resolveTokenExchangeStyle({ tokenUrl: input.tokenUrl }),
+			resolveTokenExchangeStyle(input),
 			input.scopeSeparator,
 			input.extraAuthorizeParamsJson,
+			input.preferredSlug ?? null,
 		)
 		.first<UserOauthAppRow>()
 	return row ? mapOauthAppRow(row) : null
@@ -417,19 +401,13 @@ export async function countConnectionsForApp(input: {
 	return Number(row?.count ?? 0)
 }
 
-/**
- * A stored client secret belongs to the client id and token URL it was saved
- * with; changing either drops it so it can never reach another endpoint.
- */
-const keepSecretWhenSameEndpointSql = `CASE
-	WHEN user_oauth_apps.client_id = excluded.client_id
-		AND user_oauth_apps.token_url = excluded.token_url
-	THEN user_oauth_apps.client_secret_encrypted
-	ELSE NULL
-END`
+export const oauthClientSecretReentryMessage =
+	'Re-enter the client secret to change the OAuth app client ID, endpoints, or token exchange style. Nothing was changed.'
 
 export async function upsertOauthApp(input: {
 	db: D1Database
+	clientSecretEncrypted?: string
+	clearRefreshTokenFor?: string
 	row: Omit<
 		UserOauthAppRow,
 		| 'created_at'
@@ -444,17 +422,20 @@ export async function upsertOauthApp(input: {
 	}
 }): Promise<void> {
 	const now = new Date().toISOString()
-	await input.db
+	const defaultExchangeStyle = resolveTokenExchangeStyle({
+		tokenUrl: input.row.token_url,
+	})
+	const write = input.db
 		.prepare(
 			`INSERT INTO user_oauth_apps (
 				user_id, slug, provider, label, client_id,
 				token_url, authorize_url, device_authorization_url, api_base_url,
 				flow, use_pkce, token_exchange_style, scope_separator,
-				extra_authorize_params_json, created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				extra_authorize_params_json, created_at, updated_at, client_secret_encrypted
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(user_id, slug)
 			DO UPDATE SET
-				client_secret_encrypted = ${keepSecretWhenSameEndpointSql},
+				client_secret_encrypted = COALESCE(excluded.client_secret_encrypted, user_oauth_apps.client_secret_encrypted),
 				provider = excluded.provider,
 				label = excluded.label,
 				client_id = excluded.client_id,
@@ -467,7 +448,16 @@ export async function upsertOauthApp(input: {
 				token_exchange_style = excluded.token_exchange_style,
 				scope_separator = excluded.scope_separator,
 				extra_authorize_params_json = excluded.extra_authorize_params_json,
-				updated_at = excluded.updated_at`,
+				updated_at = excluded.updated_at
+			WHERE excluded.client_secret_encrypted IS NOT NULL
+				OR user_oauth_apps.client_secret_encrypted IS NULL
+				OR (
+					user_oauth_apps.client_id IS excluded.client_id
+					AND user_oauth_apps.token_url IS excluded.token_url
+					AND user_oauth_apps.authorize_url IS excluded.authorize_url
+					AND user_oauth_apps.device_authorization_url IS excluded.device_authorization_url
+					AND COALESCE(user_oauth_apps.token_exchange_style, ?) = COALESCE(excluded.token_exchange_style, ?)
+				)`,
 		)
 		.bind(
 			input.row.user_id,
@@ -486,8 +476,26 @@ export async function upsertOauthApp(input: {
 			input.row.extra_authorize_params_json,
 			input.row.created_at ?? now,
 			input.row.updated_at ?? now,
+			input.clientSecretEncrypted ?? null,
+			defaultExchangeStyle,
+			defaultExchangeStyle,
 		)
-		.run()
+	const result = input.clearRefreshTokenFor
+		? (
+				await input.db.batch([
+					write,
+					clearIntegrationRefreshTokenStatement({
+						db: input.db,
+						userId: input.row.user_id,
+						name: input.clearRefreshTokenFor,
+						afterAppWrite: true,
+					}),
+				])
+			)[0]
+		: await write.run()
+	if (!result || result.meta.changes === 0) {
+		throw new Error(oauthClientSecretReentryMessage)
+	}
 }
 
 export async function updateOauthAppClientCredentials(input: {
@@ -941,17 +949,26 @@ export async function clearIntegrationRefreshToken(input: {
 	userId: string
 	name: string
 }): Promise<void> {
-	await input.db
+	await clearIntegrationRefreshTokenStatement(input).run()
+}
+
+function clearIntegrationRefreshTokenStatement(input: {
+	db: D1Database
+	userId: string
+	name: string
+	afterAppWrite?: boolean
+}) {
+	return input.db
 		.prepare(
 			`UPDATE user_integrations
 			SET refresh_token_encrypted = NULL,
 				token_refresh_lease_id = NULL,
 				token_refresh_lease_expires_at = NULL,
 				updated_at = ?
-			WHERE user_id = ? AND name = ?${andLiveDeletedAtSql()}`,
+			WHERE user_id = ? AND name = ?${andLiveDeletedAtSql()}
+				${input.afterAppWrite ? 'AND changes() > 0' : ''}`,
 		)
 		.bind(new Date().toISOString(), input.userId, input.name)
-		.run()
 }
 
 /** Live connection names and MCP server names share the by-name namespace. */
@@ -1023,19 +1040,40 @@ export async function renameIntegrationConnectionRow(input: {
 	return { written: result.meta.changes > 0 }
 }
 
+export type OauthClientSecretBinding = Pick<
+	UserOauthApp,
+	| 'slug'
+	| 'clientId'
+	| 'tokenUrl'
+	| 'authorizeUrl'
+	| 'deviceAuthorizationUrl'
+	| 'tokenExchangeStyle'
+>
+
 export async function getOauthAppClientSecretCiphertext(input: {
 	db: D1Database
 	userId: string
-	slug: string
+	app: OauthClientSecretBinding
 }): Promise<string | null> {
+	const { app } = input
 	const row = await input.db
 		.prepare(
 			`SELECT client_secret_encrypted
 			FROM user_oauth_apps
 			WHERE user_id = ? AND slug = ?
+				AND client_id IS ? AND token_url IS ? AND authorize_url IS ?
+				AND device_authorization_url IS ? AND token_exchange_style IS ?
 			${andLiveDeletedAtSql()} LIMIT 1`,
 		)
-		.bind(input.userId, input.slug)
+		.bind(
+			input.userId,
+			app.slug,
+			app.clientId,
+			app.tokenUrl,
+			app.authorizeUrl,
+			app.deviceAuthorizationUrl,
+			app.tokenExchangeStyle,
+		)
 		.first<{ client_secret_encrypted: string | null }>()
 	return row?.client_secret_encrypted ?? null
 }

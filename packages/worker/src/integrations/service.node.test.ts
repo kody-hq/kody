@@ -388,6 +388,114 @@ test('shared app identity survives reuse and scope-only resaves across sibling c
 	})
 })
 
+test('an unchanged integration save keeps its confidential app over a matching secretless app', async () => {
+	const { env, save } = createEnv()
+	const userId = ownerIdFromStored('user-confidential-rematch')
+	const config = { ...baseGoogleConfig, flow: 'confidential' as const }
+	await upsertOauthAppWithoutConnection({ env, userId, config })
+	const selected = await upsertOauthAppWithoutConnection({
+		env,
+		userId,
+		config: { ...config, name: 'google-selected' },
+		clientSecret: 'selected-secret',
+		liveConnectionGuard: { confirmed: false, newConnection: true },
+	})
+	const work = { ...config, name: 'google-work' }
+	await upsertIntegration({
+		env,
+		userId,
+		config: work,
+		appSlug: selected.slug,
+		connecting: true,
+		audit: null,
+	})
+
+	await save(userId, work)
+
+	expect(
+		await getJoinedIntegration({ env, userId, name: work.name }),
+	).toMatchObject({
+		app: { slug: selected.slug, hasClientSecret: true },
+	})
+})
+
+test('an authorization edit keeps the sole connection on its confidential app when a secretless app matches', async () => {
+	const { env, save } = createEnv()
+	const userId = ownerIdFromStored('user-confidential-settings-edit')
+	const config = { ...baseGoogleConfig, flow: 'confidential' as const }
+	await upsertIntegration({
+		env,
+		userId,
+		config,
+		clientSecret: 'current-app-secret',
+		audit: null,
+	})
+	const edited = {
+		...config,
+		authorization: {
+			...config.authorization,
+			extraAuthorizeParams: { access_type: 'offline', prompt: 'consent' },
+		},
+	}
+	const draft = await upsertOauthAppWithoutConnection({
+		env,
+		userId,
+		config: { ...edited, name: 'google-draft' },
+	})
+	expect(draft).toMatchObject({ slug: 'google-draft', hasClientSecret: false })
+
+	await save(userId, edited)
+
+	expect(
+		await getJoinedIntegration({ env, userId, name: config.name }),
+	).toMatchObject({
+		app: {
+			slug: config.name,
+			hasClientSecret: true,
+			extraAuthorizeParams: edited.authorization.extraAuthorizeParams,
+		},
+	})
+	expect(await getOauthApp({ env, userId, slug: draft.slug })).toEqual(draft)
+})
+
+test('a shared confidential connection cannot move to a preferred secretless draft', async () => {
+	const { env, save } = createEnv()
+	const userId = ownerIdFromStored('user-confidential-shared')
+	const config = { ...baseGoogleConfig, flow: 'confidential' as const }
+	await upsertOauthAppWithoutConnection({
+		env,
+		userId,
+		config,
+		clientSecret: 'shared-secret',
+	})
+	await save(userId, config)
+	const work = { ...config, name: 'google-work' }
+	await save(userId, work)
+	const draft = await upsertOauthAppWithoutConnection({
+		env,
+		userId,
+		config: { ...work, clientId: 'draft-client' },
+		liveConnectionGuard: { confirmed: true },
+	})
+	expect(draft).toMatchObject({ slug: work.name, hasClientSecret: false })
+
+	await expect(
+		save(userId, {
+			...work,
+			authorization: {
+				...work.authorization,
+				extraAuthorizeParams: { prompt: 'consent' },
+			},
+		}),
+	).rejects.toThrow('Nothing was changed.')
+	expect(await getOauthApp({ env, userId, slug: draft.slug })).toEqual(draft)
+	expect(
+		await getJoinedIntegration({ env, userId, name: work.name }),
+	).toMatchObject({
+		app: { slug: config.name, hasClientSecret: true },
+	})
+})
+
 test('rematch deletes orphan apps, keeps sibling apps intact, and converts sole user apps to platform', async () => {
 	const { env, query, save } = createEnv()
 	const orphanUserId = 'user-orphan'
@@ -1009,4 +1117,33 @@ test('switching a connection to a different OAuth app identity drops its refresh
 	expect(tokens('github')).toMatchObject({
 		refresh_token_encrypted: 'refresh-ciphertext',
 	})
+})
+
+test('refusing a confidential app binding change leaves the refresh token and lease intact', async () => {
+	const { sqlite, env, save } = createEnv()
+	const userId = 'user-refused-refresh-reset'
+	const config = { ...baseGoogleConfig, flow: 'confidential' as const }
+	await upsertIntegration({
+		env,
+		userId,
+		config,
+		clientSecret: 'current-app-secret',
+		audit: null,
+	})
+	sqlite
+		.prepare(
+			`UPDATE user_integrations SET refresh_token_encrypted = 'refresh-ciphertext',
+				token_refresh_lease_id = 'lease-1'
+			WHERE user_id = ? AND name = ?`,
+		)
+		.run(userId, config.name)
+	const read = () =>
+		sqlite
+			.prepare('SELECT * FROM user_integrations WHERE user_id = ? AND name = ?')
+			.get(userId, config.name)
+	const before = read()
+	await expect(
+		save(userId, { ...config, clientId: 'another-client' }),
+	).rejects.toThrow('Nothing was changed.')
+	expect(read()).toEqual(before)
 })

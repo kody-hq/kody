@@ -82,10 +82,7 @@ import {
 } from '#worker/credentials/fill-placement.ts'
 import type { CredentialPlacementOrigin } from '#worker/credentials/placement-origin.ts'
 import type { LoginExchange } from '#worker/credentials/login-resolver.ts'
-import {
-	persistIntegrationTokens,
-	persistUserOauthAppClientSecret,
-} from '#worker/integrations/credentials.ts'
+import { persistIntegrationTokens } from '#worker/integrations/credentials.ts'
 import {
 	pollIntegrationDeviceConnect,
 	startIntegrationDeviceConnect,
@@ -239,6 +236,7 @@ export async function saveAccountOAuthApp(input: {
 	try {
 		const app = await upsertOauthAppWithoutConnection({
 			env: input.env,
+			appSlug: input.fields.appSlug,
 			liveConnectionGuard: {
 				confirmed: input.fields.replaceLiveConnection === true,
 				newConnection: input.fields.newConnection === true,
@@ -248,6 +246,7 @@ export async function saveAccountOAuthApp(input: {
 				user: input.user.mcpUser,
 			}),
 			waitUntil,
+			clientSecret: input.fields.clientSecret,
 			config: {
 				name: provider,
 				tokenUrl,
@@ -270,35 +269,13 @@ export async function saveAccountOAuthApp(input: {
 					: null,
 			},
 		})
-		const clientSecret = await resolveTokenEndpointClientSecret({
-			env: input.env,
-			userId: ownerIdFromCaller({
-				request: input.user.request,
-				user: input.user.mcpUser,
-			}),
-			provider,
-			clientId: app.clientId,
-			tokenUrl: app.tokenUrl,
-			clientSecret: input.fields.clientSecret?.trim() ?? null,
-		})
-		if (clientSecret) {
-			await persistUserOauthAppClientSecret({
-				env: input.env,
-				userId: ownerIdFromCaller({
-					request: input.user.request,
-					user: input.user.mcpUser,
-				}),
-				slug: app.slug,
-				value: clientSecret,
-			})
-		}
 		return operationResult({
 			ok: true,
 			app: {
 				slug: app.slug,
 				provider: app.provider,
 				clientId: app.clientId,
-				hasClientSecret: Boolean(clientSecret) || app.hasClientSecret,
+				hasClientSecret: app.hasClientSecret,
 				tokenUrl: app.tokenUrl,
 				authorizeUrl: app.authorizeUrl,
 				deviceAuthorizationUrl: app.deviceAuthorizationUrl,
@@ -454,6 +431,7 @@ export async function connectAccountOAuth(input: {
 		await requireWebsiteOauthAppConnectAccess({
 			env: input.env,
 			user: input.user,
+			appSlug: input.fields.appSlug,
 			clientSecret: input.fields.clientSecret,
 			config: {
 				name: provider,
@@ -524,11 +502,13 @@ export async function connectAccountOAuth(input: {
 					user: input.user.mcpUser,
 				}),
 				provider,
+				appSlug: input.fields.appSlug,
 				tokenUrl,
 				apiBaseUrl,
 				flow: flow === 'confidential' || flow === 'device' ? flow : 'pkce',
 				usePkce,
 				clientId,
+				clientSecret: input.fields.clientSecret,
 				tokenExchangeStyle: resolveTokenExchangeStyle({
 					tokenUrl,
 					tokenExchangeStyle: input.fields.tokenExchangeStyle?.trim() ?? null,
@@ -575,24 +555,6 @@ export async function connectAccountOAuth(input: {
 		tokenRecord,
 		requestedScopes: connected?.connection.scopes ?? scopes,
 	})
-	if (!platformApp && connected?.lane === 'user') {
-		const clientSecret = await resolveTokenEndpointClientSecret({
-			env: input.env,
-			userId: ownerId,
-			provider: integrationName,
-			clientId: connected.app.clientId,
-			tokenUrl: connected.app.tokenUrl,
-			clientSecret: input.fields.clientSecret?.trim() ?? null,
-		})
-		if (clientSecret) {
-			await persistUserOauthAppClientSecret({
-				env: input.env,
-				userId: ownerId,
-				slug: connected.app.slug,
-				value: clientSecret,
-			})
-		}
-	}
 
 	const nextSteps = buildConnectOauthNextSteps({
 		integrationName,
@@ -724,6 +686,7 @@ export async function startAccountDeviceConnect(input: {
 	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
 	fields: {
 		provider: string
+		appSlug?: string | null
 		platformAppSlug?: string | null
 		tokenUrl?: string | null
 		apiBaseUrl?: string | null
@@ -751,6 +714,7 @@ export async function startAccountDeviceConnect(input: {
 		await requireWebsiteOauthAppConnectAccess({
 			env: input.env,
 			user: input.user,
+			appSlug: input.fields.appSlug,
 			clientSecret: input.fields.clientSecret,
 			config: {
 				name: input.fields.provider,
@@ -786,6 +750,7 @@ export async function startAccountDeviceConnect(input: {
 			confirmed: input.fields.replaceLiveConnection === true,
 		},
 		provider: input.fields.provider ?? '',
+		appSlug: input.fields.appSlug,
 		platformAppSlug: input.fields.platformAppSlug,
 		tokenUrl: input.fields.tokenUrl,
 		apiBaseUrl: input.fields.apiBaseUrl,
@@ -842,6 +807,7 @@ export async function pollAccountDeviceConnect(input: {
 			requireWebsiteOauthAppConnectAccess({
 				env: input.env,
 				user: input.user,
+				appSlug: session.appSlug,
 				config: {
 					name: session.provider,
 					tokenUrl: session.tokenUrl,
@@ -971,8 +937,10 @@ export async function exchangeAccountOAuthToken(input: {
 				user: input.user.mcpUser,
 			}),
 			provider: input.fields.provider?.trim() ?? '',
+			appSlug: input.fields.appSlug,
 			clientId: new URLSearchParams(paramsRaw).get('client_id'),
 			tokenUrl,
+			tokenExchangeStyle,
 			clientSecret: input.fields.clientSecret?.trim() ?? null,
 		})
 		if (!clientSecret) {
@@ -980,7 +948,7 @@ export async function exchangeAccountOAuthToken(input: {
 				{
 					ok: false,
 					error:
-						'No saved client secret matches this client ID and token URL. Go back to setup and enter the client secret.',
+						'No saved client secret matches this OAuth app configuration. Go back to setup and enter the client secret.',
 				},
 				400,
 			)
@@ -1234,11 +1202,13 @@ async function saveIntegrationConfig(input: {
 	liveConnectionGuard: LiveConnectionGuard
 	userId: OwnerId
 	provider: string
+	appSlug?: string | null
 	tokenUrl: string
 	apiBaseUrl: string | null
 	flow: 'pkce' | 'confidential' | 'device'
 	usePkce: boolean | null
 	clientId: string
+	clientSecret?: string | null
 	tokenExchangeStyle: TokenExchangeStyle | null
 	allowedHosts: Array<string>
 	deviceAuthorizationUrl?: string | null
@@ -1262,7 +1232,7 @@ async function saveIntegrationConfig(input: {
 		...(input.usePkce == null ? {} : { usePkce: input.usePkce }),
 		clientId: input.clientId,
 		requiredHosts: input.allowedHosts,
-		...(input.tokenExchangeStyle && input.tokenExchangeStyle !== 'form'
+		...(input.tokenExchangeStyle
 			? { tokenExchangeStyle: input.tokenExchangeStyle }
 			: {}),
 		...(input.deviceAuthorizationUrl
@@ -1277,6 +1247,9 @@ async function saveIntegrationConfig(input: {
 		env: input.env,
 		userId: input.userId,
 		config: normalizeIntegrationConfig(parsed.data),
+		appSlug: input.appSlug,
+		connecting: true,
+		clientSecret: input.clientSecret,
 		liveConnectionGuard: input.liveConnectionGuard,
 		waitUntil,
 		audit: input.audit,

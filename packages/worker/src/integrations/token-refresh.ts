@@ -658,7 +658,7 @@ async function exchangeRefreshTokenWithLease({
 				clientSecret = await resolveUserOauthAppClientSecret({
 					env: input.env,
 					userId: ownerIdFromStored(joined.app.userId),
-					slug: joined.app.slug,
+					app: joined.app,
 				})
 				break
 			}
