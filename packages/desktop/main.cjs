@@ -351,13 +351,15 @@ ipcMain.handle('kody:authentication', async (event, mode) => {
 			const cookies = response.headers
 				.getSetCookie()
 				.map((value) => parseString(value, { decodeValues: false }))
-			const cookie = cookies.find((cookie) => cookie.name === 'kody_session')
+			const secure = new URL(appOrigin).protocol === 'https:'
+			const cookieName = secure ? '__Host-kody_session' : 'kody_session'
+			const cookie = cookies.find((cookie) => cookie.name === cookieName)
 			if (
 				!cookie ||
 				!cookie.httpOnly ||
 				cookie.domain ||
 				cookie.path !== '/' ||
-				(new URL(appOrigin).protocol === 'https:' && !cookie.secure)
+				(secure && !cookie.secure)
 			)
 				throw new Error('Invalid sign-in session.')
 			data.signal.throwIfAborted()

@@ -99,7 +99,7 @@ async function claimInviteLinkUse(input: {
 
 /**
  * A link keeps working only while its creator could still make it. A
- * membership link needs member:write. A team link needs team:write and member:write. A package link needs Manage
+ * membership link needs member:write (a Billing link needs Owner or Admin). A team link needs team:write and member:write. A package link needs Manage
  * on that package, which an outside collaborator can hold through a grant.
  */
 export async function inviteLinkCreatorStillValid(
@@ -112,6 +112,7 @@ export async function inviteLinkCreatorStillValid(
 		case 'membership': {
 			if (role == null) return false
 			const access = await creatorAccess(db, link, role)
+			if (target.role === 'billing') return hasOwnerAuthority(access)
 			return (
 				hasOwnerAuthority(access) || access.orgPermissions.has('member:write')
 			)
@@ -283,14 +284,8 @@ export async function inviteLinkAlreadySatisfied(
 	switch (target.kind) {
 		case 'membership': {
 			if (role == null) return false
-			for (const teamId of await liveDefaultTeamIds(
-				db,
-				link.orgId,
-				link.teamIds,
-			)) {
-				if (!(await isLiveTeamMember(db, teamId, userId))) return false
-			}
-			return true
+			const teamIds = await existingMemberDefaultTeamIds(db, link, userId, role)
+			return (await missingTeamIds(db, teamIds, userId)).length === 0
 		}
 		case 'team':
 			return role != null && (await isLiveTeamMember(db, target.teamId, userId))
@@ -467,6 +462,52 @@ async function liveDefaultTeamIds(
 	return liveTeamIds
 }
 
+/**
+ * Default teams a membership link may give someone who is already in the org.
+ * Link creation needs only member:write, so a member who cannot manage teams
+ * must not be able to put existing members (themselves included) on a team.
+ * The link's creator or the redeemer must currently hold team:write.
+ */
+async function existingMemberDefaultTeamIds(
+	db: D1Database,
+	link: StoredInviteLink,
+	userId: string,
+	role: OrgRole,
+): Promise<Array<string>> {
+	const liveTeamIds = await liveDefaultTeamIds(db, link.orgId, link.teamIds)
+	if (liveTeamIds.length === 0) return []
+	const mayWriteTeams = async (actorUserId: string, actorRole: OrgRole) => {
+		const access = await compileAccessForActor({
+			db,
+			orgId: ownerIdFromStored(link.orgId),
+			userId: actorUserId,
+			role: actorRole,
+		})
+		return hasOwnerAuthority(access) || access.orgPermissions.has('team:write')
+	}
+	const creatorRole = await liveMembershipRole(
+		db,
+		link.orgId,
+		link.createdByUserId,
+	)
+	if (creatorRole && (await mayWriteTeams(link.createdByUserId, creatorRole))) {
+		return liveTeamIds
+	}
+	return (await mayWriteTeams(userId, role)) ? liveTeamIds : []
+}
+
+async function missingTeamIds(
+	db: D1Database,
+	teamIds: ReadonlyArray<string>,
+	userId: string,
+) {
+	const missing: Array<string> = []
+	for (const teamId of teamIds) {
+		if (!(await isLiveTeamMember(db, teamId, userId))) missing.push(teamId)
+	}
+	return missing
+}
+
 async function addLiveDefaultTeams(
 	input: RedeemInput<Extract<InviteLinkTarget, { kind: 'membership' }>>,
 	liveTeamIds: ReadonlyArray<string>,
@@ -494,9 +535,8 @@ async function redeemMembershipLink(
 		target,
 		orgId: link.orgId,
 	})
-	const liveTeamIds = await liveDefaultTeamIds(db, link.orgId, link.teamIds)
-	const finishMembershipAccess = async () => {
-		await addLiveDefaultTeams(input, liveTeamIds)
+	const finishMembershipAccess = async (teamIds: ReadonlyArray<string>) => {
+		await addLiveDefaultTeams(input, teamIds)
 		// Seat sync sits after teams. A prior attempt may have added the
 		// member and then failed before sync; retries must still catch up.
 		if (seatRole(target.role)) {
@@ -507,13 +547,16 @@ async function redeemMembershipLink(
 			})
 		}
 	}
-	// Already in the org: still apply missing default teams. A prior attempt
-	// may have granted membership and then failed mid-team-write; releasing
-	// the claim would leave a member with no redemption and no teams.
-	if (await liveMembershipRole(db, link.orgId, user.userId)) {
-		await finishMembershipAccess()
-		return success(true)
+	const existingRole = await liveMembershipRole(db, link.orgId, user.userId)
+	if (existingRole) {
+		return await redeemMembershipLinkAsExistingMember({
+			input,
+			role: existingRole,
+			finishMembershipAccess,
+			success: () => success(true),
+		})
 	}
+	const liveTeamIds = await liveDefaultTeamIds(db, link.orgId, link.teamIds)
 
 	// Refuse a full comped seat cap before claiming, so a doomed join never
 	// holds the link's last use.
@@ -531,11 +574,13 @@ async function redeemMembershipLink(
 	}
 
 	const alreadyRedeemed = claimed === 'already'
-	if (
-		alreadyRedeemed &&
-		(await liveMembershipRole(db, link.orgId, user.userId))
-	) {
-		await finishMembershipAccess()
+	const racedRole = alreadyRedeemed
+		? await liveMembershipRole(db, link.orgId, user.userId)
+		: null
+	if (racedRole) {
+		await finishMembershipAccess(
+			await existingMemberDefaultTeamIds(db, link, user.userId, racedRole),
+		)
 		return success(true)
 	}
 
@@ -548,7 +593,7 @@ async function redeemMembershipLink(
 			invitedByUserId: link.createdByUserId,
 			audit: input.audit,
 		})
-		await finishMembershipAccess()
+		await finishMembershipAccess(liveTeamIds)
 	}
 	if (alreadyRedeemed) {
 		await writeMembership()
@@ -571,6 +616,50 @@ async function redeemMembershipLink(
 		})
 	}
 	return success(false)
+}
+
+/**
+ * Someone already in the org gains only default teams from a membership
+ * link, so that path still spends a use and still needs team authority.
+ * A retry of their own earlier claim finishes teams a failed attempt left
+ * out without spending another use. With nothing to add, accepting changes
+ * nothing and spends nothing.
+ */
+async function redeemMembershipLinkAsExistingMember(args: {
+	input: RedeemInput<Extract<InviteLinkTarget, { kind: 'membership' }>>
+	role: OrgRole
+	finishMembershipAccess: (teamIds: ReadonlyArray<string>) => Promise<void>
+	success: () => RedeemInviteLinkResult
+}): Promise<RedeemInviteLinkResult> {
+	const { input, role } = args
+	const { db, link, user } = input
+	const teamIds = await existingMemberDefaultTeamIds(
+		db,
+		link,
+		user.userId,
+		role,
+	)
+	if (await hasRedeemedInviteLink(db, link.id, user.userId)) {
+		await args.finishMembershipAccess(teamIds)
+		return args.success()
+	}
+	const missing = await missingTeamIds(db, teamIds, user.userId)
+	if (missing.length === 0) return args.success()
+	const claimed = await claimInviteLinkUse({
+		db,
+		linkId: link.id,
+		userId: user.userId,
+		nowIso: input.nowIso,
+	})
+	if (claimed === 'unavailable') {
+		return await blockedAfterUnavailableClaim(db, link, input.nowIso)
+	}
+	// Keep the claim if a team write fails: the retry above finishes teams.
+	await args.finishMembershipAccess(teamIds)
+	if (claimed === 'claimed') {
+		await recordJoined(input, { alreadyMember: true, teamIds: missing })
+	}
+	return args.success()
 }
 
 /**

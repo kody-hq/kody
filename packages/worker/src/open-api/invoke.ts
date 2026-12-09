@@ -2,7 +2,12 @@ import { isRecord } from '@kody-internal/shared/is-record.ts'
 import { callerCanAccessCapability } from '#mcp/capabilities/access-control.ts'
 import { getStaticRegistry } from '#mcp/capabilities/registry.ts'
 import type { Capability } from '#mcp/capabilities/types.ts'
-import { authorizeSurface } from '#worker/authorization/authorize.ts'
+import {
+	AuthorizationError,
+	authorizeCredentialScope,
+	authorizeSurface,
+	type SurfacePermission,
+} from '#worker/authorization/authorize.ts'
 import {
 	recordUsage,
 	usageAttributionFieldsFromRequest,
@@ -127,6 +132,37 @@ export function getApiOperation(operationId: string): ApiOperation {
 	return operation
 }
 
+/**
+ * Checks an operation's route permission. A native operation that narrows on
+ * denial gets the caller's `missing_permission` denial back instead of a
+ * throw, for its handler to narrow the call with. Only a person acting
+ * directly gets it, and only when the credential carries the permission.
+ */
+export async function authorizeApiRoute(
+	ctx: Parameters<typeof authorizeSurface>[0],
+	operation: ApiOperation,
+	permission: SurfacePermission,
+): Promise<AuthorizationError | null> {
+	try {
+		await authorizeSurface(ctx, permission)
+		return null
+	} catch (error) {
+		if (
+			operation.kind === 'native' &&
+			nativeApiOperationDefinitions[operation.operationId]
+				.narrowsOnRouteDenial &&
+			error instanceof AuthorizationError &&
+			error.code === 'missing_permission' &&
+			ctx.request?.actor?.userId &&
+			!ctx.request.credential.profileId
+		) {
+			authorizeCredentialScope(ctx.request, error.permission)
+			return error
+		}
+		throw error
+	}
+}
+
 async function dispatch(input: {
 	operation: ApiOperation
 	params: Record<string, unknown>
@@ -135,12 +171,17 @@ async function dispatch(input: {
 	const { operation, params, ctx } = input
 	switch (operation.kind) {
 		case 'native': {
-			await authorizeSurface(
+			const routeDenied = await authorizeApiRoute(
 				{ env: ctx.env, request: ctx.callerContext.request },
+				operation,
 				operation.permission,
 			)
 			const definition = nativeApiOperationDefinitions[operation.operationId]
-			const result = await definition.handler(params, ctx)
+			const result = await definition.handler(
+				params,
+				ctx,
+				routeDenied ? { routeDenied } : undefined,
+			)
 			// The package graph's JSON is validated where it is serialized, in RepoSession.
 			if (
 				shouldCheckNativeOutput(ctx.env) &&

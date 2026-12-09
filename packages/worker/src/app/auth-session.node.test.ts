@@ -6,6 +6,7 @@ import {
 	getAuthSessionExpiresAtMs,
 	isAuthSessionExpired,
 	isAuthSessionInvalidatedByPasswordChange,
+	isSecureRequest,
 	readParsedAuthSession,
 	setAuthSessionSecret,
 } from '#app/auth-session.ts'
@@ -22,7 +23,7 @@ test('createAuthCookie stamps issuedAt for password-change invalidation', async 
 			email: 'user@example.com',
 			rememberMe: false,
 		},
-		false,
+		true,
 		now,
 	)
 	const request = new Request('https://example.com/', {
@@ -43,6 +44,56 @@ test('createAuthCookie stamps issuedAt for password-change invalidation', async 
 			issuedAt: now - 24 * 60 * 60 * 1000,
 		}),
 	).toBe(now + 29 * 24 * 60 * 60 * 1000)
+})
+
+test('HTTPS sessions use a host-only __Host- cookie and ignore a planted kody_session', async () => {
+	setAuthSessionSecret(testCookieSecret)
+	const now = 1_700_000_000_000
+	const victim = {
+		stableUserId: ownerIdFromStored('1').repeat(64),
+		email: 'victim@example.com',
+		rememberMe: false,
+	}
+	const attacker = {
+		stableUserId: ownerIdFromStored('2').repeat(64),
+		email: 'attacker@example.com',
+		rememberMe: false,
+	}
+	const secureCookie = await createAuthCookie(victim, true, now)
+	expect(secureCookie).toMatch(/^__Host-kody_session=/)
+	expect(secureCookie).toContain('Secure')
+	expect(secureCookie).toContain('Path=/')
+	expect(secureCookie).not.toMatch(/Domain=/i)
+
+	// A sibling subdomain can only plant the unprefixed name (browsers reject
+	// `__Host-` cookies with a Domain), even with a validly signed value.
+	const victimPair = secureCookie.split(';')[0]!
+	const attackerValue = (await createAuthCookie(attacker, true, now))
+		.split(';')[0]!
+		.slice('__Host-kody_session='.length)
+	const planted = `kody_session=${attackerValue}`
+	const read = (url: string, cookie: string) =>
+		readParsedAuthSession(
+			new Request(url, { headers: { Cookie: cookie } }),
+			now,
+		)
+
+	await expect(read('https://kody.codes/', planted)).resolves.toBeNull()
+	for (const cookie of [
+		`${planted}; ${victimPair}`,
+		`${victimPair}; ${planted}`,
+	]) {
+		const parsed = await read('https://kody.codes/', cookie)
+		expect(parsed?.session.email).toBe('victim@example.com')
+	}
+
+	const insecureCookie = await createAuthCookie(victim, false, now)
+	expect(insecureCookie).toMatch(/^kody_session=/)
+	expect(
+		(await read('http://localhost/', insecureCookie.split(';')[0]!))?.session
+			.email,
+	).toBe('victim@example.com')
+	await expect(read('http://localhost/', victimPair)).resolves.toBeNull()
 })
 
 test('absolute session lifetime rejects expired and legacy cookies', () => {
@@ -78,7 +129,7 @@ test('legacy numeric-id session cookies fail closed', async () => {
 			issuedAt: Date.now(),
 		}),
 	)
-	const request = new Request('https://example.com/', {
+	const request = new Request('http://localhost/', {
 		headers: { Cookie: cookie.split(';')[0]! },
 	})
 
@@ -129,4 +180,21 @@ test('password-change invalidation covers legacy cookies, second-precision SQLit
 			}),
 		),
 	).toEqual(invalidationCases.map(([, , invalidated]) => invalidated))
+})
+
+test('isSecureRequest ignores client-supplied forwarding headers', () => {
+	const spoofed = {
+		forwarded: 'proto=http',
+		'x-forwarded-proto': 'http',
+	}
+	expect(
+		isSecureRequest(new Request('https://example.com/', { headers: spoofed })),
+	).toBe(true)
+	expect(
+		isSecureRequest(
+			new Request('http://localhost/', {
+				headers: { forwarded: 'proto=https', 'x-forwarded-proto': 'https' },
+			}),
+		),
+	).toBe(false)
 })

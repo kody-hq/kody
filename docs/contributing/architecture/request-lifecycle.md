@@ -258,6 +258,9 @@ invalidate through their Query lifecycle even after unmount. Routes:
 
 ## Observability (Sentry and Workers tracing)
 
+Platform failures reach Sentry; caller-fixable failures stay in logs. Tracing,
+browser errors, and source maps have their own sections below.
+
 - **Sentry wrapping:** the Worker export uses `Sentry.withSentry`
   (`@sentry/cloudflare`, `index.ts`) when `SENTRY_DSN` is set; the `MCP` /
   `MCP_OBJECT` DO uses `Sentry.instrumentDurableObjectWithSentry`
@@ -278,15 +281,8 @@ invalidate through their Query lifecycle even after unmount. Routes:
 - **MCP events** (`mcp/observability.ts`): structured `mcp-event` logs; real
   platform failures also go to Sentry at **error** with MCP tags. Caller-fixable
   failures (`McpCallerError`, `failurePhase: 'parse_input'`, a `callerError`
-  flag, sandbox user-code failures) stay log-only. New "not found / bad
-  argument" throws use `McpCallerError`, which the Open API maps to 404 or 400
-  (409 `conflict` with `Retry-After` when it carries `retryAfterSeconds`, for
-  example a fork already in progress); `kody-custom/no-bare-not-found-error`
-  rejects a plain `Error` that says something was not found in deployed server
-  code. Every Worker keeps `enhanced_error_serialization` on so the error name
-  survives RPC. Auth denials are **not** `McpCallerError`: `/mcp` rejects
-  anonymous callers first, so a handler-level denial is a defect; attack
-  visibility is the audit log ([security](../security.md)).
+  flag, sandbox user-code failures) stay log-only
+  ([caller errors](#caller-errors)).
 - **Search timing:** exclusive tiles (`rateLimitMs`, `usernameLookupMs`,
   `identityResolutionMs`, `loadAndRankMs`, `formattingMs`) plus `exclusiveMs` /
   `unaccountedMs` reconcile with `timing.durationMs`; overlapping detail (memory
@@ -295,6 +291,21 @@ invalidate through their Query lifecycle even after unmount. Routes:
   ([MCP search duration](./usage-metering.md#mcp-search-duration)); query it for
   latency (no insights chart). Insights does show the
   [onboarding funnel](./usage-metering.md#onboarding-funnel).
+
+### Caller errors
+
+New "not found / bad argument" throws use `McpCallerError`:
+
+- The Open API maps it to 404 or 400, or to 409 `conflict` with `Retry-After`
+  when it carries `retryAfterSeconds` (for example a fork already in progress).
+- `kody-custom/no-bare-not-found-error` rejects a plain `Error` that says
+  something was not found in deployed server code.
+- Every Worker keeps `enhanced_error_serialization` on so the error name
+  survives RPC.
+
+Auth denials are **not** `McpCallerError`: `/mcp` rejects anonymous callers
+first, so a handler-level denial is a defect; attack visibility is the audit log
+([security](../security.md)).
 
 ### Workers native tracing (OpenTelemetry)
 

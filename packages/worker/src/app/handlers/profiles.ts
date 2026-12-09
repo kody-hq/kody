@@ -9,6 +9,11 @@ import {
 	websiteCapabilityContext,
 } from '#app/website-capability.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
+import {
+	canSeeResource,
+	computeEffectivePermissions,
+	packageResource,
+} from '#worker/authorization/authorize.ts'
 import { getStaticRegistry } from '#mcp/capabilities/registry.ts'
 import { listCredentialsForViewer } from '#worker/credentials/credential-list.ts'
 import { listCredentialProviderBindings } from '#worker/credentials/credential-provider-bindings.ts'
@@ -168,7 +173,7 @@ function chunks<T>(items: ReadonlyArray<T>, size = 90) {
 
 async function packageLabels(
 	db: D1Database,
-	orgSlug: string,
+	org: { id: string; slug: string },
 	ids: Array<string>,
 ) {
 	const labels = new Map<string, { label: string; href: string }>()
@@ -178,9 +183,9 @@ async function packageLabels(
 		const result = await db
 			.prepare(
 				`SELECT id, name, kody_id FROM saved_packages
-				 WHERE id IN (${inList(batch)})${andLiveDeletedAtSql()}`,
+				 WHERE user_id = ? AND id IN (${inList(batch)})${andLiveDeletedAtSql()}`,
 			)
-			.bind(...batch)
+			.bind(org.id, ...batch)
 			.all<{ id: string; name: string; kody_id: string }>()
 		rows.push(...(result.results ?? []))
 	}
@@ -188,7 +193,7 @@ async function packageLabels(
 		labels.set(row.id, {
 			label: row.name,
 			href: routes.communityPackage.href({
-				username: orgSlug,
+				username: org.slug,
 				kodyId: row.kody_id,
 			}),
 		})
@@ -231,7 +236,7 @@ async function toProfileItems(
 		}
 	}
 	const [packages, handles] = await Promise.all([
-		packageLabels(db, orgSlug, [...packageIds]),
+		packageLabels(db, { id: orgId, slug: orgSlug }, [...packageIds]),
 		usernames(db, [...people]),
 	])
 	return raw.flatMap((profile) => {
@@ -330,16 +335,8 @@ async function loadGrantOptions(
 	orgId: string,
 	orgSlug: string,
 ): Promise<Array<ProfileGrantOption>> {
-	const db = env.APP_DB
 	const [packages, secretOptions] = await Promise.all([
-		db
-			.prepare(
-				`SELECT id, name FROM saved_packages
-			 WHERE user_id = ?${andLiveDeletedAtSql()}
-			 ORDER BY name ASC LIMIT ?`,
-			)
-			.bind(orgId, maxPackageGrantOptions)
-			.all<{ id: string; name: string }>(),
+		loadPackageGrantOptions(env, request, orgId),
 		loadSecretGrantOptions(env, request, orgId),
 	])
 	return [
@@ -349,7 +346,7 @@ async function loadGrantOptions(
 			label: `@${orgSlug} (org-level)`,
 			permissions: [...profileOrgLevelAllowlist],
 		},
-		...(packages.results ?? []).map((row) => ({
+		...packages.map((row) => ({
 			resourceType: 'package',
 			resourceId: row.id,
 			label: row.name,
@@ -357,6 +354,30 @@ async function loadGrantOptions(
 		})),
 		...secretOptions,
 	]
+}
+
+/** Org packages the person can see, as package lists show them. */
+async function loadPackageGrantOptions(
+	env: Env,
+	request: RequestContext | null | undefined,
+	orgId: string,
+) {
+	if (!request) return []
+	const [rows, access] = await Promise.all([
+		env.APP_DB.prepare(
+			`SELECT id, name FROM saved_packages
+			 WHERE user_id = ?${andLiveDeletedAtSql()}
+			 ORDER BY name ASC`,
+		)
+			.bind(orgId)
+			.all<{ id: string; name: string }>(),
+		computeEffectivePermissions({ env, request }),
+	])
+	return (rows.results ?? [])
+		.filter((row) =>
+			canSeeResource(access, packageResource({ id: row.id, userId: orgId })),
+		)
+		.slice(0, maxPackageGrantOptions)
 }
 
 /** Org secrets and vaults the person can use, with "read locally" (ADR 0097). */

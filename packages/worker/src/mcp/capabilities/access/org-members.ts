@@ -174,7 +174,7 @@ export const orgMemberUpdateCapability = defineDomainCapability(
 		orgPermission: 'member:write',
 		requiresLivePerson: true,
 		description:
-			'Change the role of a live member of the organization this request is bound to. Only an Owner can grant or change the Owner role. Only an Owner or Admin can grant or change the Admin role. The last Owner cannot be demoted.',
+			'Change the role of a live member of the organization this request is bound to. Only an Owner can grant or change the Owner role. Only an Owner or Admin can grant or change the Admin or Billing role. The last Owner cannot be demoted.',
 		keywords: ['member', 'role', 'owner', 'admin', 'billing'],
 		readOnly: false,
 		idempotent: true,

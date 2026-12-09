@@ -931,6 +931,29 @@ export async function updateIntegrationCredentialCiphertexts(input: {
 	return { written: result.meta.changes > 0 }
 }
 
+/**
+ * Drops a connection's refresh token and any in-flight refresh lease. Used when
+ * the connection moves to a different OAuth app identity, so the old
+ * provider's refresh token is never sent to the new token endpoint.
+ */
+export async function clearIntegrationRefreshToken(input: {
+	db: D1Database
+	userId: string
+	name: string
+}): Promise<void> {
+	await input.db
+		.prepare(
+			`UPDATE user_integrations
+			SET refresh_token_encrypted = NULL,
+				token_refresh_lease_id = NULL,
+				token_refresh_lease_expires_at = NULL,
+				updated_at = ?
+			WHERE user_id = ? AND name = ?${andLiveDeletedAtSql()}`,
+		)
+		.bind(new Date().toISOString(), input.userId, input.name)
+		.run()
+}
+
 /** Live connection names and MCP server names share the by-name namespace. */
 export async function isIntegrationNameTaken(input: {
 	db: D1Database

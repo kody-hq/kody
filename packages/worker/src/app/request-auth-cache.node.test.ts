@@ -152,7 +152,7 @@ test.each(['auth read fails', 'later read fails'] as const)(
 		primary.withSession = () => replica as unknown as D1DatabaseSession
 		installD1ReplicaReads(env)
 		await refreshD1ReplicaReadRollout(env)
-		const cookie = await createAuthCookie(session, false)
+		const cookie = await createAuthCookie(session, true)
 		const request = new Request('https://example.com/account', {
 			headers: { Cookie: cookie.split(';')[0]! },
 		})
@@ -188,7 +188,7 @@ test('resolveRequestAuth rejects cookies past the absolute lifetime and legacy c
 		await resolveCookie(
 			await createAuthCookie(
 				{ ...session, rememberMe: false },
-				false,
+				true,
 				eightDaysAgo,
 			),
 		),
@@ -197,7 +197,7 @@ test('resolveRequestAuth rejects cookies past the absolute lifetime and legacy c
 	const rememberedEightDays = await resolveCookie(
 		await createAuthCookie(
 			{ ...session, rememberMe: true },
-			false,
+			true,
 			eightDaysAgo,
 		),
 	)
@@ -209,18 +209,18 @@ test('resolveRequestAuth rejects cookies past the absolute lifetime and legacy c
 		await resolveCookie(
 			await createAuthCookie(
 				{ ...session, rememberMe: true },
-				false,
+				true,
 				thirtyOneDaysAgo,
 			),
 		),
 	)
 
-	const fresh = await resolveCookie(await createAuthCookie(session, false, now))
+	const fresh = await resolveCookie(await createAuthCookie(session, true, now))
 	expect(fresh.user).not.toBeNull()
 	expect(fresh.user?.username).toBe('session-user')
 	expect(fresh.user?.displayName).toBe('session-user')
 
-	const legacyCookie = createCookie('kody_session', {
+	const legacyCookie = createCookie('__Host-kody_session', {
 		httpOnly: true,
 		sameSite: 'Lax',
 		path: '/',
@@ -241,7 +241,7 @@ test('resolveRequestAuth rejects cookies past the absolute lifetime and legacy c
 
 test('resolveRequestAuth destroys the cookie for soft-deleted people', async () => {
 	setAuthSessionSecret(testCookieSecret)
-	const cookie = await createAuthCookie(session, false, Date.now())
+	const cookie = await createAuthCookie(session, true, Date.now())
 	const request = new Request(
 		'https://example.com/@session-user/-/billing.json',
 		{

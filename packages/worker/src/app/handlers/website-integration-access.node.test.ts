@@ -7,6 +7,7 @@ import {
 	loadAccountIntegrationByName,
 	loadAccountIntegrationsData,
 	loadExistingConnectionSummary,
+	loadIntegrationPackageOptions,
 } from '#app/account-integrations-data.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
@@ -43,9 +44,15 @@ import { resolveTokenEndpointClientSecret } from '#worker/integrations/connect-o
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import { updateOrgMemberCreation } from '#worker/orgs/member-creation.ts'
 import { listCredentialsForViewer } from '#worker/credentials/credential-list.ts'
+import { findIntegrationCredentialId } from '#worker/integrations/credentials.ts'
 import { authorizePersonalCredentialUse } from '#worker/credentials/personal-credentials.ts'
 import { getIntegrationCredentialCiphertexts } from '#worker/integrations/repo.ts'
 import { loadConnectOauthLoaderData } from './connect-oauth.ts'
+import { loadAccountMcpServersData } from '#app/account-mcp-servers-data.ts'
+import { loadConnectOauthChooser } from '#app/connect-oauth-chooser.ts'
+import { loadResourceListScope } from '#worker/authorization/authorize.ts'
+import { insertMcpServerSettingRow } from '#worker/mcp-client/settings-repo.ts'
+import { insertSavedPackage } from '#worker/package-registry/repo.ts'
 import { setCredentialHosts } from '#app/credential-host-mutation.ts'
 import { setCredentialPlacement } from '#app/credential-placement-mutation.ts'
 import { renameCredentialFromWebsite } from '#app/credential-rename-mutation.ts'
@@ -1090,4 +1097,175 @@ test('a saved client secret only backs the authorization_code exchange', async (
 		ok: false,
 		error: 'Only the authorization_code grant is allowed.',
 	})
+})
+
+test('website integration, MCP server, and package reads only list what the caller can read', async () => {
+	const { env, db, sqlite, teamId, teamOwner, otherMember, userFor } =
+		await setup()
+	const request = new Request('https://kody.local/connect/oauth')
+	expect(
+		(
+			await connectAccountOAuth({
+				env,
+				user: teamOwner,
+				request,
+				refresh: {} as never,
+				fields: {
+					...githubApp,
+					scopes: ['repo'],
+					allowedHosts: ['api.github.com'],
+					tokenPayload: { access_token: 'fixture-shared-token' },
+				},
+			})
+		).status,
+	).toBe(200)
+	const credentialId = (await findIntegrationCredentialId({
+		env,
+		userId: teamId,
+		name: 'github',
+	}))!
+	await insertMcpServerSettingRow({
+		db,
+		row: {
+			id: 'team-mcp-server',
+			user_id: teamId,
+			name: 'linear',
+			url: 'https://mcp.example.com/mcp',
+			enabled: true,
+			logo_key: null,
+			logo_content_type: null,
+			logo_source: null,
+			favicon_source_host: null,
+			usage_mode: 'any',
+			allowedPackageIds: [],
+			last_error: null,
+		},
+	})
+	await insertSavedPackage(
+		db,
+		{
+			id: 'team-package',
+			user_id: teamId,
+			name: '@test-team/tools',
+			kody_id: 'tools',
+			description: 'test package',
+			tags_json: '[]',
+			search_text: null,
+			source_id: 'source-team-package',
+			has_app: 0,
+			has_skills: 0,
+			hidden: 0,
+			is_private: 1,
+			created_at: now,
+			updated_at: now,
+		},
+		null,
+		{ stamp: false },
+	)
+	const grantRead = (
+		resourceType: 'credential' | 'package',
+		resourceId: string,
+		permission: string,
+	) => {
+		const grantId = `grant-${resourceId}`
+		sqlite
+			.prepare(
+				`INSERT INTO grants (id, org_id, resource_type, resource_id, subject_type,
+				   subject_id, preset, created_by_user_id, created_at, updated_at)
+				 VALUES (?, ?, ?, ?, 'user', ?, 'read', ?, ?, ?)`,
+			)
+			.run(
+				grantId,
+				teamId,
+				resourceType,
+				resourceId,
+				otherMember.mcpUser.userId,
+				teamOwner.mcpUser.userId,
+				now,
+				now,
+			)
+		sqlite
+			.prepare(
+				`INSERT INTO grant_permissions (grant_id, permission) VALUES (?, ?)`,
+			)
+			.run(grantId, permission)
+		sqlite
+			.prepare(`UPDATE orgs SET access_epoch = access_epoch + 1 WHERE id = ?`)
+			.run(teamId)
+	}
+	const read = async (user: WebsiteUser) => {
+		const integrations = await loadAccountIntegrationsData(env, user, {
+			includeSavedPackages: true,
+		})
+		const mcp = await loadAccountMcpServersData({ env, user })
+		return {
+			integrations: integrations.integrations.map((entry) => entry.name),
+			apps: integrations.apps.map((app) => ({
+				slug: app.slug,
+				connections: app.connections.map((entry) => entry.name),
+				count: app.connectionCount,
+			})),
+			packages: integrations.savedPackages.map((entry) => entry.id),
+			lookup: (await loadAccountIntegrationByName(env, user, 'github'))?.name,
+			summary: (await loadExistingConnectionSummary(env, user, 'github'))
+				?.appSlug,
+			servers: mcp.servers.map((server) => server.id),
+			usagePackages: mcp.savedPackages.map((entry) => entry.id),
+			packageOptions: (await loadIntegrationPackageOptions(env, user)).map(
+				(entry) => entry.id,
+			),
+		}
+	}
+	const everything = {
+		integrations: ['github'],
+		apps: [{ slug: 'github', connections: ['github'], count: 1 }],
+		packages: ['team-package'],
+		lookup: 'github',
+		summary: 'github',
+		servers: ['team-mcp-server'],
+		usagePackages: ['team-package'],
+		packageOptions: ['team-package'],
+	}
+	expect(await read(teamOwner)).toEqual(everything)
+	expect(await read(otherMember)).toEqual({
+		integrations: [],
+		apps: [{ slug: 'github', connections: [], count: 0 }],
+		packages: [],
+		lookup: undefined,
+		summary: undefined,
+		servers: [],
+		usagePackages: [],
+		packageOptions: [],
+	})
+	const chooser = await loadConnectOauthChooser({
+		env,
+		userId: teamId,
+		listScope: await loadResourceListScope(
+			{ env, request: otherMember.request },
+			'integration:read',
+			'credential',
+		),
+	})
+	expect(chooser.options.some((option) => option.kind === 'connection')).toBe(
+		false,
+	)
+	const readApprovalPackages = async (user: WebsiteUser) =>
+		(
+			await loadAccountMcpServersData({
+				env,
+				user,
+				packageOptions: { approvalPackageId: ' team-package ' },
+			})
+		).savedPackages
+	expect(await readApprovalPackages(otherMember)).toEqual([])
+
+	grantRead('credential', credentialId, 'integration:read')
+	grantRead('credential', 'team-mcp-server', 'integration:read')
+	grantRead('package', 'team-package', 'package:read')
+	// Effective permissions are memoized per request; a new page load re-reads grants.
+	const grantedMember = userFor('other', { id: teamId, role: 'member' })
+	expect(await read(grantedMember)).toEqual(everything)
+	expect(await readApprovalPackages(grantedMember)).toEqual([
+		{ id: 'team-package', kodyId: 'tools' },
+	])
 })

@@ -88,6 +88,24 @@ test('upcoming jobs are the next runnable ones, filtered and limited in SQL', as
 	expect(jobQueries[0]).toContain('LIMIT ?')
 })
 
+test('a job-scoped reader sees readable jobs due after unreadable ones', async () => {
+	const { sqlite, db } = createMigratedDb()
+	for (let index = 0; index < 5; index += 1) {
+		insertJob(sqlite, {
+			name: `hidden-${index}`,
+			nextRunAt: `2026-12-0${index + 1}T00:00:00.000Z`,
+		})
+	}
+	insertJob(sqlite, { name: 'readable', nextRunAt: '2026-12-09T00:00:00.000Z' })
+	const jobs = await loadOverviewUpcomingJobs({
+		env: { APP_DB: db } as unknown as Env,
+		userId: ownerId as never,
+		now,
+		visibleJobIds: new Set([buildPackageJobId('pkg-1', 'readable')]),
+	})
+	expect(jobs.map((job) => job.name)).toEqual(['readable'])
+})
+
 test('a repositories cap keeps the newest packages and repos together', async () => {
 	const { sqlite, db } = createMigratedDb()
 	const insertPackage = sqlite.prepare(
