@@ -1987,12 +1987,11 @@ export class PackageAppRuntimeBridgeRpc extends WorkerEntrypoint<
 
 export class PackageAppRuntimeBridge {
 	private readonly ctx: ExecutionContext<PackageAppRuntimeBridgeProps>
+	private readonly env: Env
 
-	constructor(
-		ctx: ExecutionContext,
-		private readonly env: Env,
-	) {
+	constructor(ctx: ExecutionContext, env: Env) {
 		this.ctx = ctx as ExecutionContext<PackageAppRuntimeBridgeProps>
+		this.env = env
 	}
 
 	private readonly credentialClientTools = new Map<
