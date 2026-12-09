@@ -25,6 +25,19 @@ export function redactGuestClaimLinksInPayload<T>(input: T): T | null {
 			} else if (!scrub(entry)) {
 				return false
 			}
+			const redactedKey = redactGuestClaimLinks(key)
+			if (redactedKey !== key) {
+				const scrubbed = Object.getOwnPropertyDescriptor(value, key)
+				if (
+					!scrubbed ||
+					(!Object.hasOwn(value, redactedKey) &&
+						!Reflect.defineProperty(value, redactedKey, scrubbed)) ||
+					!Reflect.deleteProperty(value, key) ||
+					Object.hasOwn(value, key)
+				) {
+					return false
+				}
+			}
 		}
 		return true
 	}

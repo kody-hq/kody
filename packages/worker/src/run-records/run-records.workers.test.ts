@@ -307,6 +307,36 @@ test('claim bearer links are redacted before persisting run history', async () =
 	expect(JSON.stringify(detail)).not.toContain(code)
 })
 
+test('legacy run detail redacts claim bearer links in property names', async () => {
+	const userId = uniqueUserId('legacy-claim-key')
+	const code = 'a'.repeat(24)
+	const link = `https://kody.test/claim/${code}`
+	const redacted = 'https://kody.test/claim/[REDACTED]'
+	await seedRuns(userId, [
+		{ id: 'legacy', status: 'error', startedAt: iso(Date.now()) },
+	])
+	await runInDurableObject(
+		runLogStub(userId),
+		async (_instance: RunLog, state) => {
+			const json = JSON.stringify({ nested: { [link]: 'value' } })
+			state.storage.sql.exec(
+				'UPDATE runs SET metadata_json = ? WHERE id = ?',
+				json,
+				'legacy',
+			)
+			state.storage.sql.exec(
+				`INSERT INTO run_logs (run_id, sequence, level, message, fields_json)
+				 VALUES ('legacy', 1, 'info', 'legacy log', ?)`,
+				json,
+			)
+		},
+	)
+	const detail = await getRun(userId, 'legacy')
+	expect(detail?.run.metadata).toEqual({ nested: { [redacted]: 'value' } })
+	expect(detail?.logs[0]?.fields).toEqual({ nested: { [redacted]: 'value' } })
+	expect(JSON.stringify(detail)).not.toContain(code)
+})
+
 test('write surfaces journey', async () => {
 	// --- eager begin/finish → success with log count ---
 	const userId = uniqueUserId('write-surfaces')
