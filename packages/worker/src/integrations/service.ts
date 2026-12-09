@@ -39,6 +39,7 @@ import {
 } from './platform-apps.ts'
 import {
 	addPlatformIntegrationRequiredHosts,
+	clearIntegrationRefreshToken,
 	countConnectionsForApp,
 	deleteIntegrationConnection,
 	deleteOauthApp,
@@ -485,6 +486,27 @@ export async function upsertIntegration(
 			updated_at: now,
 		},
 	})
+	if (
+		existing &&
+		(existing.lane !== 'user' ||
+			oauthAppIdentityChanged(
+				existing.app,
+				buildOauthAppRow({
+					userId: input.userId,
+					slug: appSlug,
+					config: oauthAppWriteConfigFromIntegration(config),
+					label: null,
+					createdAt: '',
+					updatedAt: '',
+				}),
+			))
+	) {
+		await clearIntegrationRefreshToken({
+			db: input.env.APP_DB,
+			userId: input.userId,
+			name: config.name,
+		})
+	}
 	if (!existing) {
 		if (input.audit?.actorUserId) {
 			recordRecapEvent(input.env, {
@@ -691,6 +713,16 @@ export async function upsertPlatformIntegration(input: {
 			updated_at: now,
 		},
 	})
+	if (
+		existing &&
+		(existing.lane !== 'platform' || existing.app.slug !== app.slug)
+	) {
+		await clearIntegrationRefreshToken({
+			db: input.env.APP_DB,
+			userId: input.userId,
+			name,
+		})
+	}
 	if (!existing) {
 		if (input.audit?.actorUserId) {
 			recordRecapEvent(input.env, {
