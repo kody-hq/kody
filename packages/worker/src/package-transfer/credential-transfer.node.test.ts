@@ -806,6 +806,78 @@ function seedLargeOrg(sqlite: DatabaseSync, packageCount: number) {
 	return packageCount + 3
 }
 
+test('a credential-only dry run checks all 121 staying packages above the artifact metadata row cap', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	const staying = seedLargeOrg(sqlite, 118)
+	const addArtifacts = sqlite.prepare(
+		`WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n < 17)
+		INSERT INTO published_bundle_artifacts (
+			id, user_id, source_id, published_commit, artifact_kind, entry_point,
+			kv_key, dependencies_json, created_at, updated_at
+		)
+		SELECT a.id || '-' || n, a.user_id, a.source_id, a.published_commit, 'module',
+			'export-' || n || '.ts', a.kv_key || '-' || n, '[]', a.created_at, a.updated_at
+		FROM published_bundle_artifacts a CROSS JOIN seq
+		WHERE a.user_id = ? AND a.source_id LIKE 'src-bulk-%' AND a.entry_point = 'index.ts'`,
+	)
+	expect(addArtifacts.run(src).changes).toBe(2006)
+	const last = 'kv-bulk-99-17'
+	for (let pkg = 0; pkg < 118; pkg += 1) {
+		for (let entry = 1; entry <= 17; entry += 1) {
+			const key = `kv-bulk-${pkg}-${entry}`
+			kvValues.set(
+				key,
+				key === last
+					? 'export default () => "{{secret:API_KEY}}"'
+					: 'export default () => 1',
+			)
+		}
+	}
+	const scan = await scanUsage({ db, credentialIds: [credentialId] })
+	expect(staying).toBe(121)
+	expect(scan).toMatchObject({
+		scanned: staying,
+		next_cursor: null,
+		unknown: [],
+	})
+	expect(scan.source_users).toEqual([
+		{ credential: 'API_KEY', kind: 'code', subject: '@bradhave/bulk-99' },
+	])
+	expect(credentialSourceUsageDryRunRefusals(scan, 'bradhave', null)).toEqual([
+		expect.objectContaining({
+			code: 'credential_used_in_source',
+			subject: 'API_KEY <- @bradhave/bulk-99',
+		}),
+	])
+})
+
+test('metadata time exhaustion names the exact staying packages and selected credentials', async () => {
+	const { db, credentialId } = await seedCredential()
+	let clock = 0
+	const scan = await scanUsage({
+		db,
+		credentialIds: [credentialId],
+		packageIds: [pkgA, pkgB],
+		budget: { concurrency: 1, maxReads: 3_000, budgetMs: 1 },
+		nowMs: () => clock++,
+	})
+	expect(scan).toMatchObject({
+		scanned: 0,
+		unknown: [],
+		source_users: [],
+		digests: [],
+	})
+	expect(credentialSourceUsageDryRunRefusals(scan, 'bradhave', null)).toEqual([
+		{
+			code: 'credential_use_unscanned',
+			table: 'saved_packages',
+			subject: '@bradhave/gamma',
+			message:
+				'Could not check @bradhave/gamma for API_KEY: credential metadata paging exceeded the scan time budget. This is not a complete consumer list.',
+		},
+	])
+})
+
 test('a credential dry run out of a kentcdodds-sized org is stable, pages to completion, and applies within budget', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()
 	const staying = seedLargeOrg(sqlite, 230)

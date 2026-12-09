@@ -1002,6 +1002,12 @@ export async function scanCredentialSourceUsage(input: {
 	const sourceUsage = firstDeferred
 		? scanned.filter((usage) => usage.package_id < firstDeferred.package_id)
 		: scanned
+	const selectedCredentials = [...input.credentialIds]
+		.map(
+			(id) =>
+				credentials.find((credential) => credential.id === id)?.name ?? id,
+		)
+		.toSorted()
 	const used = (user: CredentialTransferSourceUser, message: string) => {
 		sourceUsers.push(user)
 		blockers.push({
@@ -1038,6 +1044,15 @@ export async function scanCredentialSourceUsage(input: {
 			)
 		}
 		if (usage.status === 'unknown') {
+			if (usage.metadataBudgetExceeded) {
+				blockers.push({
+					code: 'credential_use_unscanned',
+					message: `Could not check ${usage.package} for ${selectedCredentials.join(', ')}: ${usage.unknown_reason}. This is not a complete consumer list.`,
+					table: 'saved_packages',
+					subject: usage.package,
+				})
+				continue
+			}
 			unknownUsage.push({
 				package: usage.package,
 				reason: usage.unknown_reason ?? 'unknown',
@@ -1053,14 +1068,15 @@ export async function scanCredentialSourceUsage(input: {
 		})
 	}
 
+	const checked = sourceUsage.filter((usage) => !usage.metadataBudgetExceeded)
 	return {
-		scanned: sourceUsage.length,
+		scanned: checked.length,
 		next_cursor: firstDeferred?.package_id ?? null,
 		source_users: sourceUsers,
 		unknown: unknownUsage,
 		blockers,
 		warnings,
-		digests: sourceUsage.map((usage) => [usage.package_id, usage.digest ?? '']),
+		digests: checked.map((usage) => [usage.package_id, usage.digest ?? '']),
 		cached: sourceUsage.filter((usage) => usage.cached).length,
 		cache_bound: cacheBound,
 		stopped_at: firstDeferred

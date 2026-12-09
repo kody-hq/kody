@@ -412,6 +412,7 @@ export async function runOrgTransferApply(input: {
 					cursor: null,
 					digestsOnly: true,
 				})
+				if (now.blockers.length > 0) return now.blockers
 				const changed = new Set(
 					now.digests
 						.filter(([id, digest]) => digests.get(id) !== digest)

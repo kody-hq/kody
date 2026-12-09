@@ -16,6 +16,7 @@
  * nothing". Names built at runtime stay invisible.
  */
 import {
+	DeadlineExceededError,
 	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
@@ -65,6 +66,8 @@ export type PackageCredentialUse = {
 	unknown_reason?: string
 	/** Unknown only because the scan budget ran out; a later page retries it. */
 	deferred?: true
+	/** Metadata paging ran out of time before this package could be checked. */
+	metadataBudgetExceeded?: true
 	/** Read from the scan cache rather than scanned. */
 	cached?: true
 	uses: Array<PackageCredentialUseEntry>
@@ -79,6 +82,7 @@ type CredentialUsePackage = {
 }
 
 type ArtifactRow = {
+	id: string
 	source_id: string
 	published_commit: string
 	kv_key: string
@@ -147,21 +151,50 @@ function parseIds(json: string): Array<string> {
 	}
 }
 
-async function rows<T>(
-	db: D1Database,
-	sql: string,
-	...binds: Array<string>
-): Promise<Array<T>> {
-	const maxRows = 2000
-	const { results } = await db
-		.prepare(`${sql} LIMIT ${maxRows + 1}`)
-		.bind(...binds)
-		.all<T>()
-	if ((results?.length ?? 0) > maxRows) throw new CredentialScanMetadataLimit()
-	return results ?? []
-}
+const metadataPageSize = 250
+const metadataDeadlineLabel = 'credential_use.metadata'
 
-class CredentialScanMetadataLimit extends Error {}
+function metadataReader(db: D1Database, remainingMs: () => number) {
+	const stopped = new AbortController()
+	return async function rows<T>(
+		sql: string,
+		order: ReadonlyArray<Extract<keyof T, string>>,
+		...binds: Array<string>
+	): Promise<Array<T>> {
+		// The lookup's stable, unique ordering is also its page cursor.
+		const columns = order.join(', ')
+		const placeholders = order.map(() => '?').join(', ')
+		const select = `SELECT * FROM (${sql}) AS scan_metadata`
+		const pageEnd = `ORDER BY ${columns} LIMIT ${metadataPageSize}`
+		const rows: Array<T> = []
+		let cursor: Array<T[Extract<keyof T, string>]> = []
+		for (;;) {
+			stopped.signal.throwIfAborted()
+			const page = await withDeadline(
+				{
+					label: metadataDeadlineLabel,
+					timeoutMs: Math.min(outboundTimeoutMs.d1, remainingMs()),
+				},
+				() =>
+					db
+						.prepare(
+							cursor.length
+								? `${select} WHERE (${columns}) > (${placeholders}) ${pageEnd}`
+								: `${select} ${pageEnd}`,
+						)
+						.bind(...binds, ...cursor)
+						.all<T>(),
+			).catch((error: unknown) => {
+				stopped.abort(error)
+				throw error
+			})
+			rows.push(...page.results)
+			const last = page.results.at(-1)
+			if (page.results.length < metadataPageSize || !last) return rows
+			cursor = order.map((column) => last[column])
+		}
+	}
+}
 
 /**
  * Bump when the scanner's logic changes: every cached result keyed under the
@@ -187,13 +220,18 @@ export async function scanPackagesCredentialUse(
 	try {
 		return await scanPackagesCredentialUseWithinBudget(input)
 	} catch (error) {
-		if (!(error instanceof CredentialScanMetadataLimit)) throw error
+		if (
+			!(error instanceof DeadlineExceededError) ||
+			error.label !== metadataDeadlineLabel
+		)
+			throw error
 		return input.packages.map((pkg) => ({
 			package_id: pkg.id,
 			package: pkg.name,
 			status: 'unknown',
 			unknown_reason:
-				'Credential usage scan exceeded the metadata budget of 2000 rows per lookup.',
+				'credential metadata paging exceeded the scan time budget',
+			metadataBudgetExceeded: true,
 			uses: [],
 		}))
 	}
@@ -217,7 +255,12 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 	const budget = input.budget ?? packageTransferCredentialUseBudget
 	const nowMs = input.nowMs ?? Date.now
 	const startedAt = nowMs()
+	const leadBudgetMs = Math.max(
+		budget.budgetMs,
+		budget.leadBudgetMs ?? budget.budgetMs,
+	)
 	const db = input.env.APP_DB
+	const rows = metadataReader(db, () => leadBudgetMs - (nowMs() - startedAt))
 	const kv = (input.env as Env & { BUNDLE_ARTIFACTS_KV?: KVNamespace })
 		.BUNDLE_ARTIFACTS_KV
 	// Results only (ids, names, refs), never values, keyed by a digest of
@@ -241,32 +284,30 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 			serving_commit: string | null
 			updated_at: string | null
 		}>(
-			db,
 			`SELECT id, published_commit, serving_commit, updated_at FROM entity_sources
 			 WHERE user_id = ?1 AND entity_kind = 'package'
 			   AND id IN (SELECT value FROM json_each(?2))`,
+			['id'],
 			input.ownerId,
 			sourceIdsJson,
 		),
 		rows<ArtifactRow>(
-			db,
-			`SELECT a.source_id, a.published_commit, a.kv_key, a.dependencies_json,
+			`SELECT a.id, a.source_id, a.published_commit, a.kv_key, a.dependencies_json,
 			   a.bundle_sha256, a.updated_at
 			 FROM published_bundle_artifacts a
 			 JOIN entity_sources s ON s.id = a.source_id AND s.user_id = a.user_id
 			 WHERE a.user_id = ?1
 			   AND a.source_id IN (SELECT value FROM json_each(?2))
-			   AND (s.serving_commit IS NULL OR a.published_commit = s.serving_commit)
-			 ORDER BY a.source_id, a.kv_key`,
+			   AND (s.serving_commit IS NULL OR a.published_commit = s.serving_commit)`,
+			['source_id', 'kv_key', 'id'],
 			input.ownerId,
 			sourceIdsJson,
 		),
 		rows<MappingRow>(
-			db,
 			`SELECT package_id, need_key, target, person_user_id, enablement_id, credential_ids_json
 			 FROM credential_mappings
-			 WHERE org_id = ?1 AND package_id IN (SELECT value FROM json_each(?2))
-			 ORDER BY package_id, need_key, target, person_user_id, enablement_id`,
+			 WHERE org_id = ?1 AND package_id IN (SELECT value FROM json_each(?2))`,
+			['package_id', 'need_key', 'target', 'person_user_id', 'enablement_id'],
 			input.ownerId,
 			packageIdsJson,
 		),
@@ -282,15 +323,14 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 			expires_at: string | null
 			bucket_expires_at: string | null
 		}>(
-			db,
 			`SELECT e.id, e.name, e.kind, e.provider, e.allowed_hosts,
 				b.binding_key AS package_id, e.expires_at, b.expires_at AS bucket_expires_at
 			 FROM secret_entries e JOIN secret_buckets b ON b.id = e.bucket_id
 			 WHERE b.user_id = ?1 AND b.scope = 'package'
 			   AND e.deleted_at IS NULL AND b.deleted_at IS NULL
 			   AND e.id IS NOT NULL
-			   AND e.encrypted_value IS NOT NULL AND e.encrypted_value != ''
-			 ORDER BY b.binding_key, e.name`,
+			   AND e.encrypted_value IS NOT NULL AND e.encrypted_value != ''`,
+			['package_id', 'name', 'id'],
 			input.ownerId,
 		),
 		// Permanent: snapshot closure reconstruction follows current imports,
@@ -303,18 +343,16 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 			serving_commit: string | null
 			held_commit: string | null
 		}>(
-			db,
 			`SELECT p.id, p.name, p.source_id, s.published_commit,
 					s.serving_commit, s.held_commit
 			 FROM saved_packages p
 			 LEFT JOIN entity_sources s ON s.id = p.source_id AND s.user_id = p.user_id
 			   AND s.deleted_at IS NULL
-			 WHERE p.user_id = ?1 AND p.deleted_at IS NULL
-				ORDER BY p.name, p.source_id`,
+				WHERE p.user_id = ?1 AND p.deleted_at IS NULL`,
+			['name', 'id'],
 			input.ownerId,
 		),
 		rows<{ name: string; package_id: string }>(
-			db,
 			`WITH active_orgs AS (
 					SELECT id, slug FROM orgs WHERE deleted_at IS NULL AND suspended_at IS NULL
 				), claimed_handles AS (
@@ -325,12 +363,12 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 					SELECT slug, id FROM active_orgs
 					WHERE slug NOT IN (SELECT handle FROM claimed_handles)
 				)
-				SELECT '@' || n.handle || '/' || r.old_slug AS name, r.package_id
+				SELECT DISTINCT '@' || n.handle || '/' || r.old_slug AS name, r.package_id
 				FROM saved_packages p
 				JOIN package_owner_redirects r ON r.package_id = p.id
 				JOIN owner_names n ON n.org_id = r.old_owner_id
-				WHERE p.user_id = ?1 AND p.deleted_at IS NULL AND r.old_owner_id != ?1
-				ORDER BY name, r.package_id`,
+				WHERE p.user_id = ?1 AND p.deleted_at IS NULL AND r.old_owner_id != ?1`,
+			['name', 'package_id'],
 			input.ownerId,
 		),
 	])
@@ -390,13 +428,12 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 		dependencyKeys.size === 0
 			? []
 			: await rows<ArtifactRow & { artifact_kind: string }>(
-					db,
-					`SELECT source_id, published_commit, kv_key, dependencies_json,
+					`SELECT id, source_id, published_commit, kv_key, dependencies_json,
 					   artifact_kind, bundle_sha256, updated_at
 					 FROM published_bundle_artifacts
 					 WHERE source_id IN (SELECT value FROM json_each(?1))
-					   AND artifact_kind IN ('importable-module', 'module')
-					 ORDER BY source_id, kv_key`,
+					   AND artifact_kind IN ('importable-module', 'module')`,
+					['source_id', 'kv_key', 'id'],
 					JSON.stringify([
 						...new Set([...dependencyKeys.values()].map((d) => d.sourceId)),
 					]),
@@ -413,9 +450,9 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 					published_commit: string | null
 					serving_commit: string | null
 				}>(
-					db,
 					`SELECT id, published_commit, serving_commit FROM entity_sources
 					 WHERE id IN (SELECT value FROM json_each(?1))`,
+					['id'],
 					JSON.stringify([
 						...new Set([...dependencyKeys.values()].map((d) => d.sourceId)),
 					]),
@@ -470,10 +507,6 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 	let reads = 0
 	let leadReads = 0
 	const leadId = input.packages[0]?.id
-	const leadBudgetMs = Math.max(
-		budget.budgetMs,
-		budget.leadBudgetMs ?? budget.budgetMs,
-	)
 	// Only a full lead allowance (the apply workflow's) or the read cap rules
 	// a package too large; a shorter one defers it like any other package.
 	const leadIsFinal =
