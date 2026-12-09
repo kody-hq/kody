@@ -1,3 +1,4 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { memoryState } from './memory-state.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
@@ -215,7 +216,9 @@ export async function upsertMemory(input: MemoryUpsertInput): Promise<{
 				? await getMemoryById(input.env.APP_DB, input.userId, input.memoryId)
 				: null
 			if (input.memoryId && !existing) {
-				throw new Error(getMemoryMutationNotFoundMessage(input.memoryId))
+				throw new McpCallerError(
+					getMemoryMutationNotFoundMessage(input.memoryId),
+				)
 			}
 			const status = input.status ?? 'active'
 			const row: McpMemoryRow = existing
@@ -307,7 +310,7 @@ export async function upsertMemory(input: MemoryUpsertInput): Promise<{
 					},
 				)
 				if (!updated) {
-					throw new Error(
+					throw new McpCallerError(
 						getMemoryMutationNotFoundMessage(input.memoryId ?? row.id),
 					)
 				}

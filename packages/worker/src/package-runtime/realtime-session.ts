@@ -541,6 +541,7 @@ export async function resolvePackageAppWorkerBuildInput(input: {
 		packageId: input.binding.packageId,
 	})
 	if (!savedPackage || !savedPackage.hasApp) {
+		// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the id comes from a stored row, not from the caller
 		throw new Error('Saved package app was not found.')
 	}
 	const packageSource = await loadServingPackageSourceBySourceId({
@@ -657,6 +658,7 @@ export async function resolvePackageAppWorkerCacheKey(input: {
 		}),
 	])
 	if (!source || source.user_id !== input.binding.userId) {
+		// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the id comes from a stored row, not from the caller
 		throw new Error('Saved package source was not found.')
 	}
 	if (runsAs.status !== 'ready') {

@@ -784,6 +784,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				? cachedState.source
 				: null)
 		if (!source) {
+			// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the id comes from a stored row, not from the caller
 			throw new Error(`Source "${sessionRow.source_id}" was not found.`)
 		}
 		await this.writeCachedSessionState({ sessionRow, source })
@@ -897,7 +898,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			resolveRepoWorkspacePath(manifestPath, repoSessionWorkspacePrefix),
 		)
 		if (manifestContent == null) {
-			throw new Error(`Manifest "${manifestPath}" was not found.`)
+			throw new McpCallerError(`Manifest "${manifestPath}" was not found.`)
 		}
 		return parseAuthoredPackageJson({
 			content: manifestContent,
@@ -1381,7 +1382,7 @@ class RepoSessionBase extends DurableObject<Env> {
 		}
 		const source = await getEntitySourceById(this.env.APP_DB, input.sourceId)
 		if (!source || source.user_id !== input.userId) {
-			throw new Error('Repo source was not found for this user.')
+			throw new McpCallerError('Repo source was not found for this user.')
 		}
 		return source
 	}
@@ -1439,7 +1440,9 @@ class RepoSessionBase extends DurableObject<Env> {
 				manifestPath: source.manifest_path,
 			})
 		}
-		throw new Error(`Manifest "${source.manifest_path}" was not found.`)
+		throw new McpCallerError(
+			`Manifest "${source.manifest_path}" was not found.`,
+		)
 	}
 
 	private assertPublishedCommitUnchanged(input: {
@@ -1490,7 +1493,9 @@ class RepoSessionBase extends DurableObject<Env> {
 		if (typeof workspaceFiles[source.manifest_path] === 'string') {
 			return workspaceFiles
 		}
-		throw new Error(`Manifest "${source.manifest_path}" was not found.`)
+		throw new McpCallerError(
+			`Manifest "${source.manifest_path}" was not found.`,
+		)
 	}
 
 	async initialize(input: {
@@ -1637,7 +1642,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				assertNoContentConflict(path)
 				const exists = await this.workspace.exists(workspacePath)
 				if (!exists) {
-					throw new Error(
+					throw new McpCallerError(
 						`repo session delete edit target "${path}" was not found.`,
 					)
 				}
@@ -1696,7 +1701,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			assertNoContentConflict(toPath)
 			const sourceExists = await this.workspace.exists(sourceWorkspacePath)
 			if (!sourceExists) {
-				throw new Error(
+				throw new McpCallerError(
 					`repo session move edit source "${fromPath}" was not found.`,
 				)
 			}
@@ -1973,10 +1978,10 @@ class RepoSessionBase extends DurableObject<Env> {
 		if (!sessionRow) {
 			const source = await getEntitySourceById(this.env.APP_DB, input.sourceId)
 			if (!source) {
-				throw new Error(`Source "${input.sourceId}" was not found.`)
+				throw new McpCallerError(`Source "${input.sourceId}" was not found.`)
 			}
 			if (source.user_id !== input.userId) {
-				throw new Error(
+				throw new McpCallerError(
 					`Source "${input.sourceId}" was not found for this user.`,
 				)
 			}
@@ -2157,6 +2162,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				sessionRow.source_id,
 			)
 			if (!source) {
+				// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the id comes from a stored row, not from the caller
 				throw new Error(`Source "${sessionRow.source_id}" was not found.`)
 			}
 			const sourceRepo = await withDeadline(
@@ -2186,6 +2192,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			sessionRow.source_id,
 		)
 		if (!source) {
+			// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the id comes from a stored row, not from the caller
 			throw new Error(`Source "${sessionRow.source_id}" was not found.`)
 		}
 		await this.writeCachedSessionState({ sessionRow, source })
@@ -2249,10 +2256,12 @@ class RepoSessionBase extends DurableObject<Env> {
 		const serverTiming: Array<ServerTimingEntry> = []
 		const source = await getEntitySourceById(this.env.APP_DB, input.sourceId)
 		if (!source) {
-			throw new Error(`Source "${input.sourceId}" was not found.`)
+			throw new McpCallerError(`Source "${input.sourceId}" was not found.`)
 		}
 		if (source.user_id !== input.userId) {
-			throw new Error(`Source "${input.sourceId}" was not found for this user.`)
+			throw new McpCallerError(
+				`Source "${input.sourceId}" was not found for this user.`,
+			)
 		}
 		if (source.published_commit) {
 			throw new Error(
@@ -3132,7 +3141,7 @@ class RepoSessionBase extends DurableObject<Env> {
 		}
 		const commit = input.commit ?? sessionRow.base_commit
 		if (!commit) {
-			throw new Error(
+			throw new McpCallerError(
 				`Path "${input.paths[0]?.trim() ?? ''}" was not found at the session base: this session opened on an empty repo. Pass commit with an oid from repoLog, or delete the file with repoEditFiles.`,
 			)
 		}
@@ -3165,7 +3174,7 @@ class RepoSessionBase extends DurableObject<Env> {
 					bytes: result.blob,
 				})
 			} catch (error) {
-				throw new Error(
+				throw new McpCallerError(
 					`Path "${trimmedPath}" was not found at commit ${commit}.`,
 					{ cause: error },
 				)
@@ -3485,7 +3494,7 @@ class RepoSessionBase extends DurableObject<Env> {
 	 */
 	private async cloneExternalRefFiles(request: ExternalRefCloneRequest) {
 		if (request.source.user_id !== request.userId) {
-			throw new Error('Repo source was not found for this user.')
+			throw new McpCallerError('Repo source was not found for this user.')
 		}
 		const phaseTimings: PublishPhaseTimings = {}
 		const { publishClone } = await this.cloneExternalRefForPublish({
@@ -3983,6 +3992,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			packageId: source.entity_id,
 		})
 		if (!savedPackage) {
+			// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the id comes from a stored row, not from the caller
 			throw new Error(`Saved package "${source.entity_id}" was not found.`)
 		}
 		const { persistUploadedPublishBuildTargets } =
@@ -4063,6 +4073,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			packageId: source.entity_id,
 		})
 		if (!savedPackage) {
+			// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the id comes from a stored row, not from the caller
 			throw new Error(`Saved package "${source.entity_id}" was not found.`)
 		}
 		const sourceFiles =
@@ -4552,7 +4563,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				}),
 		)
 		if (!fetchHead) {
-			throw new Error(
+			throw new McpCallerError(
 				`Source branch "${sessionRow.source_branch}" was not found on the session remote.`,
 			)
 		}
@@ -4985,7 +4996,9 @@ class RepoSessionBase extends DurableObject<Env> {
 		}
 		const manifestContent = workspaceSnapshot.tree.files[source.manifest_path]
 		if (typeof manifestContent !== 'string') {
-			throw new Error(`Manifest "${source.manifest_path}" was not found.`)
+			throw new McpCallerError(
+				`Manifest "${source.manifest_path}" was not found.`,
+			)
 		}
 		if (source.entity_kind === 'package') {
 			const beforeContent = await loadPriorPackageManifestContent({
@@ -5468,7 +5481,7 @@ class RepoSessionBase extends DurableObject<Env> {
 	}): Promise<RepoExternalRefCheckResult> {
 		const source = await getEntitySourceById(this.env.APP_DB, input.sourceId)
 		if (!source || source.user_id !== input.userId) {
-			throw new Error('Repo source was not found for this user.')
+			throw new McpCallerError('Repo source was not found for this user.')
 		}
 		if (source.entity_kind !== 'package') {
 			throw new Error('Publish checks run on packages only.')
@@ -5620,7 +5633,7 @@ class RepoSessionBase extends DurableObject<Env> {
 	): Promise<RepoExternalPublishResult> {
 		const source = await getEntitySourceById(this.env.APP_DB, input.sourceId)
 		if (!source || source.user_id !== input.userId) {
-			throw new Error('Repo source was not found for this user.')
+			throw new McpCallerError('Repo source was not found for this user.')
 		}
 		await this.assertTransferWriteAllowed(source)
 		const phaseTimings: PublishPhaseTimings = {}

@@ -90,6 +90,7 @@ function getManifestContent(input: {
 }) {
 	const manifestContent = input.files[input.source.manifest_path]
 	if (!manifestContent) {
+		// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the id comes from a stored row, not from the caller
 		throw new Error(
 			`Saved package manifest "${input.source.manifest_path}" was not found in the repo source.`,
 		)
@@ -229,6 +230,7 @@ async function flushPackageSourceRowBatch(db: D1Database) {
 		const source = rowsById.get(request.sourceId)
 		if (!source || source.user_id !== request.userId) {
 			request.reject(
+				// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the id comes from a stored row, not from the caller
 				new Error(`Saved package source "${request.sourceId}" was not found.`),
 			)
 			continue

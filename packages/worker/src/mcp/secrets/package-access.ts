@@ -511,7 +511,9 @@ export async function loadPackageSecretMounts(input: {
 		packageId: input.packageId,
 	})
 	if (!savedPackage) {
-		throw new Error(`Saved package "${input.packageId}" was not found.`)
+		throw new McpCallerError(
+			`Saved package "${input.packageId}" was not found.`,
+		)
 	}
 	const loaded = await loadPackageManifestBySourceId({
 		env: input.env,
@@ -545,7 +547,9 @@ export async function findMissingPackageApprovals(input: {
 		packageId: input.packageId,
 	})
 	if (!savedPackage) {
-		throw new Error(`Saved package "${input.packageId}" was not found.`)
+		throw new McpCallerError(
+			`Saved package "${input.packageId}" was not found.`,
+		)
 	}
 	const implicit = await savedPackageHasImplicitUserSecretReadAccess({
 		db: input.env.APP_DB,

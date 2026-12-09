@@ -1,4 +1,5 @@
-export class CommunityActionError extends Error {
+import { McpCallerError } from '#mcp/caller-error.ts'
+export class CommunityActionError extends McpCallerError {
 	constructor(message: string) {
 		super(message)
 		this.name = 'CommunityActionError'

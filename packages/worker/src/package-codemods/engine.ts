@@ -504,6 +504,7 @@ async function reconcileRunFilters(
 		if (changed > 0) return { ...current, filtersJson: input.requestedJson }
 		const reloaded = await getPackageCodemodRunById(db, current.id)
 		if (!reloaded) {
+			// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- reads back a row this request just wrote, so a miss is a server failure
 			throw new Error(`Package codemod run "${current.id}" was not found.`)
 		}
 		current = reloaded

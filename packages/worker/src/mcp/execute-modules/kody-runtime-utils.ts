@@ -1,3 +1,4 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { kodyCallDispatcherName } from '#worker/kody-evaluate-bindings.ts'
 import { parseSecretNameOrPlaceholder } from '#mcp/secrets/placeholders.ts'
 import {
@@ -119,7 +120,7 @@ export async function createAuthenticatedFetch(
 > {
 	const integration = await authority.readConfig(providerName)
 	if (!integration) {
-		throw new Error(`Integration "${providerName}" was not found.`)
+		throw new McpCallerError(`Integration "${providerName}" was not found.`)
 	}
 	const doFetch = options?.fetch ?? fetch
 

@@ -1,3 +1,4 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getJoinedIntegration } from '#worker/integrations/service.ts'
@@ -324,7 +325,7 @@ async function resolveDestinationCredentialId(input: {
 			secretName,
 		})
 		if (!credentialId) {
-			throw new Error(
+			throw new McpCallerError(
 				`Secret "${secretName}" was not found. Save a live secret (not expired, kind secret), then retry webhookUrlApply so the owner can approve this destination for that credential.`,
 			)
 		}
@@ -339,7 +340,7 @@ async function resolveDestinationCredentialId(input: {
 		})
 		const credentialId = joined?.connection.credentialId?.trim() || null
 		if (!credentialId) {
-			throw new Error(
+			throw new McpCallerError(
 				`Integration "${integrationName}" was not found. Connect it, then retry webhookUrlApply so the owner can approve this destination for that credential.`,
 			)
 		}
@@ -763,7 +764,7 @@ export async function requireWebhookApplyDestinationGrantOrPending(input: {
 		endpointId,
 	})
 	if (!endpoint) {
-		throw new Error('Webhook handle was not found for this user.')
+		throw new McpCallerError('Webhook handle was not found for this user.')
 	}
 
 	const credentialId = await resolveDestinationCredentialId({

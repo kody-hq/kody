@@ -168,10 +168,14 @@ export async function loadPublishedEntitySource(input: {
 		input.source ??
 		(await getEntitySourceById(input.env.APP_DB, input.sourceId))
 	if (!source || source.user_id !== input.userId) {
-		throw new Error(`Published source "${input.sourceId}" was not found.`)
+		throw new McpCallerError(
+			`Published source "${input.sourceId}" was not found.`,
+		)
 	}
 	if (input.source && input.source.id !== input.sourceId) {
-		throw new Error(`Published source "${input.sourceId}" was not found.`)
+		throw new McpCallerError(
+			`Published source "${input.sourceId}" was not found.`,
+		)
 	}
 	assertPublishedCommit(source)
 	const storedSnapshot = await loadPublishedSourceSnapshot({
@@ -215,10 +219,14 @@ export async function loadPublishedEntityManifest(input: {
 		input.source ??
 		(await getEntitySourceById(input.env.APP_DB, input.sourceId))
 	if (!source || source.user_id !== input.userId) {
-		throw new Error(`Published source "${input.sourceId}" was not found.`)
+		throw new McpCallerError(
+			`Published source "${input.sourceId}" was not found.`,
+		)
 	}
 	if (input.source && input.source.id !== input.sourceId) {
-		throw new Error(`Published source "${input.sourceId}" was not found.`)
+		throw new McpCallerError(
+			`Published source "${input.sourceId}" was not found.`,
+		)
 	}
 	assertPublishedCommit(source)
 	const { content, recoveredFiles } = await memoizeReadPerRequest({

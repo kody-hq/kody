@@ -1,3 +1,4 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { buildMcpServerAuthorizeUrl } from '#worker/mcp-client/authorize-consent.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
@@ -465,7 +466,7 @@ async function requireSetting(input: {
 		id,
 	})
 	if (!setting) {
-		throw new Error('MCP server not found.')
+		throw new McpCallerError('MCP server not found.')
 	}
 	return setting
 }

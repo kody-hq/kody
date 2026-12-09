@@ -210,6 +210,7 @@ async function assertDestinationVerificationAccountAge(
 		.bind(userId)
 		.first<{ created_at: string | null }>()
 	if (!row) {
+		// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the signed-in account resolved upstream, so a miss here is a server invariant
 		throw new Error('Account was not found for destination verification.')
 	}
 	const createdMs = row.created_at
@@ -445,6 +446,7 @@ async function sendDestinationVerificationEmail(input: {
 			dbUserId: input.userId,
 		})
 		if (!account) {
+			// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the signed-in account resolved upstream, so a miss here is a server invariant
 			throw new Error('Account was not found for destination verification.')
 		}
 
@@ -622,7 +624,7 @@ export async function resendEmailDestinationVerification(input: {
 			is_default: number
 		}>()
 	if (!row) {
-		throw new Error('Email destination was not found.')
+		throw new McpCallerError('Email destination was not found.')
 	}
 	if (row.verified_at) {
 		throw new Error('That address is already verified.')

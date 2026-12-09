@@ -1820,6 +1820,7 @@ export async function resolveAccountExportDbUserId(input: {
 		.bind(email)
 		.first<{ id: number; email: string; stable_user_id: string }>()
 	if (!row) {
+		// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the signed-in account resolved upstream, so a miss here is a server invariant
 		throw new Error('Authenticated account was not found.')
 	}
 	if (personIdFromStored(row.stable_user_id) !== input.personUserId) {
