@@ -105,10 +105,13 @@ test('deleting the only shared package unbinds a grant-only collaborator', async
 			`INSERT INTO invites (
 				id, org_id, kind, resource_type, resource_id, preset, invitee_username,
 				token_hash, status, invited_by_user_id, expires_at, created_at
-			) VALUES ('invite-1', ?, 'grant', 'package', ?, 'read', 'bob', 'hash-1',
-				'pending', ?, '2999-01-01T00:00:00.000Z', ?)`,
+			) VALUES
+				('invite-1', ?1, 'grant', 'package', ?2, 'read', 'bob', 'hash-1',
+					'pending', ?1, '2999-01-01T00:00:00.000Z', ?3),
+				('invite-2', ?1, 'grant', 'app', ?2, 'use', 'bob', 'hash-2',
+					'pending', ?1, '2999-01-01T00:00:00.000Z', ?3)`,
 		)
-		.bind(ownerId, packageId, ownerId, now)
+		.bind(ownerId, packageId, now)
 		.run()
 	const epochBefore = await readEpoch()
 
@@ -133,10 +136,13 @@ test('deleting the only shared package unbinds a grant-only collaborator', async
 		.bind(packageId)
 		.first<{ count: number }>()
 	expect(liveGrants?.count).toBe(0)
-	const invite = await db
-		.prepare(`SELECT status FROM invites WHERE id = 'invite-1'`)
-		.first<{ status: string }>()
-	expect(invite?.status).toBe('revoked')
+	const invites = await db
+		.prepare(`SELECT id, status FROM invites ORDER BY id`)
+		.all<{ id: string; status: string }>()
+	expect(invites.results).toEqual([
+		{ id: 'invite-1', status: 'revoked' },
+		{ id: 'invite-2', status: 'revoked' },
+	])
 	expect(await readEpoch()).toBeGreaterThan(epochBefore ?? 0)
 })
 

@@ -4,8 +4,8 @@
 -- could still pick it and mint org-bound OAuth tokens.
 --
 -- Extend the saved_packages AFTER DELETE cascade (0356) so every hard-delete
--- path soft-deletes those grants (as a revoke does), revokes pending grant
--- invites for the package, and bumps the org access epoch so cached access
+-- path soft-deletes those grants (as a revoke does), revokes pending package
+-- and app grant invites, and bumps the org access epoch so cached access
 -- decisions refresh. Then retire the grants and invites already left behind
 -- by packages that have no saved_packages row.
 
@@ -33,7 +33,7 @@ WHERE resource_type IN ('package', 'app')
 UPDATE invites
 SET status = 'revoked'
 WHERE kind = 'grant'
-	AND resource_type = 'package'
+	AND resource_type IN ('package', 'app')
 	AND status = 'pending'
 	AND NOT EXISTS (
 		SELECT 1 FROM saved_packages sp WHERE sp.id = invites.resource_id
@@ -63,7 +63,7 @@ BEGIN
 	SET status = 'revoked'
 	WHERE org_id = OLD.user_id
 		AND kind = 'grant'
-		AND resource_type = 'package'
+		AND resource_type IN ('package', 'app')
 		AND resource_id = OLD.id
 		AND status = 'pending';
 END;
