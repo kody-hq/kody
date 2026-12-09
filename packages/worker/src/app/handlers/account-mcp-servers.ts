@@ -173,7 +173,21 @@ export function createAccountMcpServersOauthCallbackHandler(env: Env) {
 					'Authorization failed.',
 				oauth,
 			)
-			if (lastError) lastError = { ...lastError, message: authError }
+			if (lastError) {
+				lastError = { ...lastError, message: authError }
+			} else if (serverId && !authSuccess && !authorizationNeeded) {
+				lastError = {
+					message: authError,
+					phase: null,
+					httpStatus: null,
+					httpBodySnippet: null,
+					mcpEndpoint: null,
+					resource: null,
+					authServer: null,
+					attemptId: crypto.randomUUID(),
+					at: new Date().toISOString(),
+				}
+			}
 		}
 
 		if (serverId && authSuccess && !lastError) {
@@ -220,7 +234,6 @@ export function createAccountMcpServersOauthCallbackHandler(env: Env) {
 			}
 		} else {
 			target.searchParams.set('auth', 'error')
-			target.searchParams.set('reason', authError ?? 'Authorization failed.')
 		}
 		const headers = new Headers({ Location: target.toString() })
 		if (returnToOnboarding) {
