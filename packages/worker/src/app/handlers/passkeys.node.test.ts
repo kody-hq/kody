@@ -265,6 +265,20 @@ test('authentication issues challenge options and rejects unknown passkeys', asy
 	})
 	expect(response.status).toBe(401)
 	expect(await Promise.resolve(response.data)).toMatchObject({ ok: false })
+
+	const replay = await webauthnAuthenticationVerify({
+		env,
+		request: new Request(url, { headers: { Cookie: challengeCookie } }),
+		url,
+		body: {
+			response: { id: 'unknown-passkey', rawId: 'unknown-passkey' } as never,
+		},
+	})
+	expect(replay.status).toBe(400)
+	expect(await Promise.resolve(replay.data)).toMatchObject({
+		ok: false,
+		error: 'Sign-in session expired. Please try again.',
+	})
 })
 
 test.each([

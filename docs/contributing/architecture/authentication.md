@@ -432,7 +432,9 @@ Both are opt-in and adapted from the Epic Stack.
 - Registration and authentication ceremonies live in
   `packages/worker/src/identity/webauthn-operations.ts` using
   `@simplewebauthn/server`; challenges ride in the short-lived signed
-  `kody_webauthn_challenge` cookie, so no server-side ceremony state exists.
+  `kody_webauthn_challenge` cookie with a signed `issuedAt` and a single-use
+  nonce in D1 `auth_ceremony_nonces`, so verify rejects expired, replayed or
+  cleared challenges server-side.
 - The relying party id/origin derive from the request host. WebAuthn requires a
   registrable domain, so Playwright passkey tests navigate via `localhost`
   rather than `127.0.0.1`.
@@ -769,7 +771,8 @@ token. The member role is assigned on connect; Standard and Pro roles follow
 `orgs.stripe_plan`.
 
 - `startWebsiteOAuth` starts the flow (CSRF state + PKCE verifier in the signed
-  `kody_oauth_login` cookie); `GET /auth/:provider/callback` completes it and
+  `kody_oauth_login` cookie, with `issuedAt` and a single-use
+  `auth_ceremony_nonces` nonce); `GET /auth/:provider/callback` consumes it and
   issues the normal `kody_session` cookie. The first-party UI calls that Start
   function and navigates to the returned authorize URL itself, because the CSP
   locks `form-action` and `connect-src` to `'self'`
