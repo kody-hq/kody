@@ -866,24 +866,15 @@ export async function handlePackageAppOauthAuthorizeRequest(
 		// request (ADR 0094). The intent cookie can only be set by that
 		// same-origin POST, and it names this app.
 		if (request.method === 'GET' && !deviceRow) {
-			const { createPackageAppDeviceSignIn, readPackageAppDeviceIntent } =
+			const { resumePackageAppDeviceSignIn, readPackageAppDeviceIntent } =
 				await import('#app/package-app-device-sign-in.ts')
 			const intent = await readPackageAppDeviceIntent(request, env)
 			if (intent && intent === query.clientIdRaw?.toLowerCase()) {
-				const validated = await parseAndValidateAuthorizeRequest({
+				return await resumePackageAppDeviceSignIn({
 					env,
 					query,
-					requestUrl: request.url,
 					request,
 				})
-				if (validated.ok) {
-					return await createPackageAppDeviceSignIn({
-						request,
-						env,
-						validated,
-						clearIntent: true,
-					})
-				}
 			}
 		}
 		const resolved = await loadResolvedRequestAuth(request, env)

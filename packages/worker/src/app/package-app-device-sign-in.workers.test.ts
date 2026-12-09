@@ -412,6 +412,47 @@ test('a package app Open link starts on the app host and resumes as a device sig
 	expect(callback.searchParams.get('state')).toBe('state-open-link')
 })
 
+test('matching device intents do not distinguish a private app from a missing one before approval', async () => {
+	for (const [index, leaf] of ['notes', 'missing'].entries()) {
+		const ip = `198.51.100.${30 + index}`
+		const started = await startFromPackagePath(
+			`/@${ownerUsername}/packages/${leaf}/open`,
+			ip,
+		)
+		const intent = cookiePair(started, 'kody_pkg_device_intent')
+		expect(intent).toMatch(/kody_pkg_device_intent=./)
+		const url = new URL(await authorizePath('state-matching-intent'), appOrigin)
+		url.searchParams.set('client_id', `${ownerUsername}/${leaf}`)
+		const response = await handlePackageAppOauthAuthorizeRequest(
+			new Request(url, { headers: { Cookie: intent, 'CF-Connecting-IP': ip } }),
+			env,
+		)
+		if (!(response instanceof Response)) throw new Error('Expected a redirect')
+		expect(response.status).toBe(303)
+		expect(response.headers.get('Location')).toBe(packageAppOauthPaths.device)
+		expect(cookiePair(response, 'kody_pkg_device_intent')).toMatch(
+			/^(__Host-)?kody_pkg_device_intent=$/,
+		)
+		const cookie = cookiePair(response, 'kody_pkg_device')
+		const view = await pendingCode(cookie)
+		expect(view.appName).toBe(leaf)
+		expect(view.appDomain).toBe(`${ownerUsername}.packages.isolated.test`)
+		if (leaf === 'missing') {
+			const decision = await decideOnPhone(view.userCode, 'approve')
+			if (!(decision instanceof Response)) throw new Error('Expected an error')
+			expect(decision.status).toBe(400)
+			expect(decision.headers.get('Location')).toBeNull()
+			await expect(decision.text()).resolves.toContain('invalid_client')
+			await expect(
+				handlePackageAppDeviceSignInDocument({
+					env,
+					request: limitedRequest(cookie),
+				}),
+			).resolves.toEqual({ pending: true })
+		}
+	}
+})
+
 test('authorize still asks for sign-in without an intent for that app', async () => {
 	const plain = await handlePackageAppOauthAuthorizeRequest(
 		new Request(`${appOrigin}${await authorizePath('state-no-intent')}`),
