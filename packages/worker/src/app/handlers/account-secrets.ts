@@ -2171,7 +2171,9 @@ export async function saveAccountSecret(input: {
 			}
 		}
 		if (setsKeyHosts) {
-			const baseline = samePlacement ? currentSecret?.allowedHosts : undefined
+			const baseline = samePlacement
+				? (credential?.allowedHosts ?? currentSecret?.allowedHosts)
+				: undefined
 			await setSecretAllowedHosts({
 				env: input.env,
 				audit: orgAuditWriterFromRequest(input.env, input.user.request),
