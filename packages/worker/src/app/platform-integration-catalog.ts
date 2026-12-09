@@ -1,5 +1,9 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
+	listScopeIncludes,
+	type ResourceListScope,
+} from '#worker/authorization/authorize.ts'
+import {
 	buildPlatformConnectOauthHref,
 	selectConnectablePlatformApps,
 	type ConnectablePlatformApp,
@@ -60,9 +64,11 @@ export async function loadPlatformIntegrationCatalog(input: {
 		joined: ReturnType<typeof listJoinedIntegrations>
 		marks: ReturnType<typeof listPlatformProviderMarks>
 	}
+	/** The caller's `integration:read` list scope; hidden connections never hide a built-in. */
+	listScope?: ResourceListScope
 }): Promise<Array<PlatformIntegrationCatalogItem>> {
 	try {
-		const [platformApps, joined, marks] = await Promise.all([
+		const [platformApps, allJoined, marks] = await Promise.all([
 			listAvailablePlatformApps({ env: input.env }),
 			input.reads?.joined ??
 				(input.userId
@@ -70,6 +76,12 @@ export async function loadPlatformIntegrationCatalog(input: {
 					: Promise.resolve([])),
 			input.reads?.marks ?? listPlatformProviderMarks({ db: input.env.APP_DB }),
 		])
+		const listScope = input.listScope
+		const joined = listScope
+			? allJoined.filter((entry) =>
+					listScopeIncludes(listScope, entry.connection.credentialId),
+				)
+			: allJoined
 		const connectable = selectConnectablePlatformApps({
 			platformApps,
 			connections: joined.map((entry) => ({
