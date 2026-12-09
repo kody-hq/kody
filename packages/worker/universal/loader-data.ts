@@ -3420,10 +3420,23 @@ export type OAuthAuthorizeConsentOrg = {
 	role: string | null
 }
 
+/**
+ * `kody`: Kody's own CLI. `domain`: a Client ID Metadata Document client whose
+ * host served its metadata. `unverified`: dynamically registered, so its name
+ * is self-asserted.
+ */
+export type OAuthAuthorizeClientVerification = 'kody' | 'domain' | 'unverified'
+
 export type OAuthAuthorizeLoaderData =
 	| {
 			ok: true
-			client: { id: string; name: string }
+			client: {
+				id: string
+				name: string
+				verification: OAuthAuthorizeClientVerification
+				/** Host that served the client's metadata document, when it has one. */
+				host: string | null
+			}
 			scopes: Array<string>
 			emailVerified: boolean | null
 			/** When true, authorize UI must collect credentials (prompt=login / max_age). */

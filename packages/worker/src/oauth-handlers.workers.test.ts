@@ -591,7 +591,12 @@ test('authorize info, denial, approval, and default scopes follow the OAuth work
 	expect(successResponse.status).toBe(200)
 	await expect(successResponse.json()).resolves.toEqual({
 		ok: true,
-		client: { id: baseClient.clientId, name: baseClient.clientName },
+		client: {
+			id: baseClient.clientId,
+			name: baseClient.clientName,
+			verification: 'unverified',
+			host: null,
+		},
 		scopes: baseAuthRequest.scope,
 		emailVerified: null,
 		requireCredentials: true,
@@ -1726,6 +1731,48 @@ test('authorize tells a missing DCR registration apart from a metadata failure',
 			.filter((call) => call[0] === 'oauth-authorize-unknown-client')
 			.map((call) => JSON.parse(String(call[1])) as Record<string, unknown>),
 	).toEqual([{ kind: 'dcr', surface: 'decision' }])
+})
+
+test('dynamic registration refuses Kody names and consent never labels a dynamic client as Kody CLI', async () => {
+	const rejected = await workerFetch(
+		new Request('https://heykody.dev/oauth/register', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({
+				client_name: '@kodycodes/cli',
+				redirect_uris: ['https://heykody.dev/oauth/callback'],
+				token_endpoint_auth_method: 'none',
+			}),
+		}),
+	)
+	expect(rejected.status).toBe(400)
+	await expect(rejected.json()).resolves.toMatchObject({
+		error: 'invalid_client_metadata',
+	})
+
+	const clientId = `legacy-cli-name-${crypto.randomUUID()}`
+	await env.OAUTH_KV.put(
+		`client:${clientId}`,
+		JSON.stringify({
+			clientId,
+			clientName: '@kodycodes/cli',
+			redirectUris: [claudeAuthRequest.redirectUri],
+			tokenEndpointAuthMethod: 'none',
+		}),
+	)
+	const infoUrl = new URL(claudeAuthorizeUrl)
+	infoUrl.pathname = '/oauth/authorize-info'
+	infoUrl.searchParams.set('client_id', clientId)
+	infoUrl.searchParams.set(
+		'code_challenge',
+		await createS256CodeChallenge('legacy-cli-verifier-0123456789'),
+	)
+	const info = await workerFetch(new Request(infoUrl))
+	expect(info.status).toBe(200)
+	await expect(info.json()).resolves.toMatchObject({
+		ok: true,
+		client: { name: 'Unverified app', verification: 'unverified' },
+	})
 })
 
 test('token endpoint errors carry the form-body client id', async () => {
