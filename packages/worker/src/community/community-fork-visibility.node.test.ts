@@ -19,7 +19,8 @@ function createSeededDb() {
 			org_id TEXT NOT NULL, user_id TEXT NOT NULL, role TEXT, deleted_at TEXT
 		);
 		CREATE TABLE grants (
-			id TEXT PRIMARY KEY, org_id TEXT NOT NULL, subject_type TEXT NOT NULL,
+			id TEXT PRIMARY KEY, org_id TEXT NOT NULL, resource_type TEXT NOT NULL,
+			resource_id TEXT NOT NULL, subject_type TEXT NOT NULL,
 			subject_id TEXT NOT NULL, deleted_at TEXT, expires_at TEXT
 		);
 		CREATE TABLE teams (id TEXT PRIMARY KEY, org_id TEXT NOT NULL, deleted_at TEXT);
@@ -46,8 +47,8 @@ function createSeededDb() {
 			('org-priv', 'person-bob', 'owner');
 		INSERT INTO teams (id, org_id) VALUES ('team-1', 'org-team');
 		INSERT INTO team_members (team_id, user_id) VALUES ('team-1', 'person-carol');
-		INSERT INTO grants (id, org_id, subject_type, subject_id) VALUES
-			('grant-1', 'org-team', 'team', 'team-1');
+		INSERT INTO grants (id, org_id, resource_type, resource_id, subject_type, subject_id) VALUES
+			('grant-1', 'org-team', 'package', 'pkg-hidden', 'team', 'team-1');
 		INSERT INTO saved_packages (id, user_id, kody_id, source_id, is_private, hidden, deleted_at) VALUES
 			('pkg-public', 'org-pub', 'ship-pr', 'src-public', 0, 0, NULL),
 			('pkg-private', 'org-priv', 'ship-pr', 'src-private', 1, 0, NULL),

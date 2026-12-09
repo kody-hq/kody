@@ -121,6 +121,13 @@ test('user-owned token org resolution: member, ex-member denied, grant-only', as
 	// Grant-only: Ada gets a live package grant in Gus's org without membership.
 	await db
 		.prepare(
+			`INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id)
+			 VALUES ('pkg-1', ?, 'notes', 'notes', '', 'source-1')`,
+		)
+		.bind(gus)
+		.run()
+	await db
+		.prepare(
 			`INSERT INTO grants (
 				id, org_id, resource_type, resource_id, subject_type, subject_id,
 				preset, created_by_user_id, created_at, updated_at, deleted_at

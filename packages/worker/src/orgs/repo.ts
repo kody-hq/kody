@@ -134,6 +134,19 @@ export const grantOnlyBindingSubjects = {
 } as const satisfies GrantSubjectChoices
 
 /**
+ * A package or app grant binds only while its package still lives in the
+ * grant's org, so a grant left behind by a deleted package never keeps an
+ * outside collaborator bound.
+ */
+const grantTargetLiveSql = `(g.resource_type NOT IN ('package', 'app')
+	  OR EXISTS (
+	    SELECT 1 FROM saved_packages grant_package
+	    WHERE grant_package.id = g.resource_id
+	      AND grant_package.user_id = g.org_id
+	      AND grant_package.deleted_at IS NULL
+	  ))`
+
+/**
  * A `SELECT 1` over grants that `personId` holds, directly or through a live
  * team seat, in the org named by `orgIdSql`. Bind the binds after any
  * placeholders in `orgIdSql`.
@@ -150,6 +163,7 @@ export function liveGrantForPersonSql(
 		sql: `SELECT 1 FROM grants g
 	        WHERE g.org_id = ${orgIdSql}
 	          AND g.deleted_at IS NULL
+	          AND ${grantTargetLiveSql}
 	          AND ${subjectMatch.sql}`,
 		binds: subjectMatch.binds,
 	}
@@ -245,13 +259,15 @@ function personGrantOrgIdsSql(personId: string) {
 		sql: `SELECT g.org_id FROM grants g
 		      WHERE g.subject_type = 'user' AND g.subject_id = ?
 		        AND g.deleted_at IS NULL AND (g.expires_at IS NULL OR g.expires_at > ?)
+		        AND ${grantTargetLiveSql}
 		      UNION
 		      SELECT g.org_id FROM team_members tm
 		      CROSS JOIN teams t ON t.id = tm.team_id AND t.deleted_at IS NULL
 		      CROSS JOIN grants g
 		        ON g.subject_type = 'team' AND g.subject_id = t.id AND g.org_id = t.org_id
 		      WHERE tm.user_id = ? AND tm.deleted_at IS NULL
-		        AND g.deleted_at IS NULL AND (g.expires_at IS NULL OR g.expires_at > ?)`,
+		        AND g.deleted_at IS NULL AND (g.expires_at IS NULL OR g.expires_at > ?)
+		        AND ${grantTargetLiveSql}`,
 		binds: [personId, now, personId, now],
 	}
 }

@@ -367,11 +367,19 @@ test('a direct grant binds an outside collaborator on the next request, revoking
 
 	expect(await loadBinding(env, grantProps, token)).toBeNull()
 
+	const packageId = crypto.randomUUID()
+	await db
+		.prepare(
+			`INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id)
+			 VALUES (?, ?, 'notes', 'notes', '', ?)`,
+		)
+		.bind(packageId, org.id, `source-${packageId}`)
+		.run()
 	const grant = await upsertGrant({
 		db,
 		orgId: org.id,
 		resourceType: 'package',
-		resourceId: crypto.randomUUID(),
+		resourceId: packageId,
 		subject: { type: 'user', id: joiner.stableUserId },
 		preset: 'use',
 		permissions: null,

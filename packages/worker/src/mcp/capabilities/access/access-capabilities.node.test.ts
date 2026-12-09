@@ -42,12 +42,6 @@ async function createDb() {
 	const db = createD1FromSqlite(sqlite)
 	await ensureOrgsTestSchema(db)
 	await ensureUsersTestSchema({ db })
-	sqlite.exec(
-		`CREATE TABLE saved_packages (
-		   id TEXT PRIMARY KEY, user_id TEXT NOT NULL, name TEXT, kody_id TEXT,
-		   deleted_at TEXT
-		 )`,
-	)
 	return db
 }
 
