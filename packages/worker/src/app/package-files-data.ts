@@ -278,7 +278,11 @@ async function resolvePublicTreeCommit(input: {
 	pinnedCommit: string
 	ref: string
 	allowNamedRefFallback: boolean
-}): Promise<{ commit: string | null; defaultBranch: string } | null> {
+}): Promise<{
+	commit: string | null
+	defaultBranch: string
+	namedRef?: true
+} | null> {
 	const ref = input.ref.trim()
 	let headCommit: string | null = null
 	let defaultBranch = fallbackDefaultBranchName
@@ -330,7 +334,7 @@ async function resolvePublicTreeCommit(input: {
 				input.sourceRepoId,
 				ref,
 			)
-			if (commit) return { commit, defaultBranch }
+			if (commit) return { commit, defaultBranch, namedRef: true }
 		} catch (error) {
 			reportHandledError('resolve-public-tree-commit-named-ref-read', error)
 		}
@@ -350,6 +354,7 @@ export function loadPublicTreeFiles(input: {
 	sourceRepoId: string | null
 	commit: string | null
 	pinnedCommit: string
+	allowGitFallback?: boolean
 }) {
 	return recordServerTiming(
 		'files',
@@ -365,6 +370,7 @@ async function loadPublicTreeFilesUncached(input: {
 	sourceRepoId: string | null
 	commit: string | null
 	pinnedCommit: string
+	allowGitFallback?: boolean
 }): Promise<{
 	files: Record<string, string>
 	fromPinnedSnapshot: boolean
@@ -406,7 +412,18 @@ async function loadPublicTreeFilesUncached(input: {
 			}
 		} catch (error) {
 			reportHandledError('load-public-tree-files-artifact-snapshot-read', error)
-			// Fall through to the pinned snapshot.
+		}
+		if (input.allowGitFallback) {
+			try {
+				const files = await readArtifactTreeAtCommit({
+					env: input.env,
+					repoId: input.sourceRepoId,
+					commit,
+				})
+				if (files) return { files, fromPinnedSnapshot: false, found: true }
+			} catch (error) {
+				reportHandledError('load-public-tree-files-artifact-tree-read', error)
+			}
 		}
 	}
 	if (
@@ -495,6 +512,7 @@ async function loadCommunityListingPublicTree(input: {
 		sourceRepoId: source?.repo_id ?? null,
 		commit,
 		pinnedCommit: pin,
+		allowGitFallback: namedCommit !== null,
 	})
 	if (namedCommit && !loaded.found) return null
 	return { source, commit, loaded, urlRef: isAlias ? defaultBranch : ref }
@@ -537,6 +555,7 @@ async function loadAccountPackageFilesData(input: {
 		sourceRepoId: source?.repo_id ?? null,
 		commit: resolved.commit,
 		pinnedCommit: source?.published_commit ?? '',
+		allowGitFallback: resolved.namedRef,
 	})
 	let files = loaded.files
 	if (
@@ -1262,6 +1281,7 @@ async function loadAccountPackageFileRaw(input: {
 		sourceRepoId: source?.repo_id ?? null,
 		commit: resolved.commit,
 		pinnedCommit: source?.published_commit ?? '',
+		allowGitFallback: resolved.namedRef,
 	})
 	let files = loaded.files
 	if (

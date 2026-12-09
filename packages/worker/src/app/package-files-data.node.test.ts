@@ -578,9 +578,13 @@ test.each(['available', 'unavailable'])(
 	},
 )
 
-test.each(['available', 'unavailable'])(
-	'a package reader can resolve a listed repo’s named ref with HEAD %s',
-	async (head) => {
+test.each([
+	['available', 'snapshot'],
+	['unavailable', 'snapshot'],
+	['available', 'Git'],
+])(
+	'a package reader can resolve a listed repo’s named ref with HEAD %s from %s',
+	async (head, backing) => {
 		publishListing()
 		mockModule.loadPackagePage.mockResolvedValue(
 			plainRepoPage({
@@ -626,10 +630,16 @@ test.each(['available', 'unavailable'])(
 		)
 		mockModule.readArtifactSourceSnapshot.mockImplementation(
 			async ({ commit }) =>
-				commit === 'release-commit'
+				backing === 'snapshot' && commit === 'release-commit'
 					? { published_commit: commit, files: { 'README.md': 'Release' } }
 					: null,
 		)
+		if (backing === 'Git') {
+			mockModule.readArtifactTreeAtCommit.mockImplementation(
+				async ({ commit }) =>
+					commit === 'release-commit' ? { 'README.md': 'Release' } : null,
+			)
+		}
 		const target = {
 			env,
 			request: new Request('https://example.com/@kentcdodds/sentry'),
@@ -700,6 +710,37 @@ test.each(['available', 'unavailable'])(
 		).toEqual({ kind: 'not-found' })
 	},
 )
+
+test('account package files and raw downloads load named refs from Git on snapshot miss', async () => {
+	publishPrivateSkillsPackage()
+	mockModule.resolveArtifactSourceNamedRef.mockResolvedValue('release-commit')
+	mockModule.readPublishedSourceSnapshot.mockResolvedValue(null)
+	mockModule.readArtifactTreeAtCommit.mockImplementation(async ({ commit }) =>
+		commit === 'release-commit' ? { 'src/skill-get.ts': 'release' } : null,
+	)
+	const raw = await loadSkillGetRaw({ ref: 'release' })
+	expect(raw).toMatchObject({
+		kind: 'ok',
+		bytes: new TextEncoder().encode('release'),
+		isPrivate: true,
+	})
+	await expect(
+		loadAccessiblePackageFilesData({
+			env,
+			request: new Request(
+				'https://example.com/@kentcdodds/skills/tree/release',
+			),
+			username: 'kentcdodds',
+			kodyId: 'skills',
+			selectedPath: 'src/skill-get.ts',
+			ref: 'release',
+		}),
+	).resolves.toMatchObject({
+		viewedCommit: 'release-commit',
+		content: 'release',
+	})
+	expect(mockModule.loadPackageSourceBySourceId).not.toHaveBeenCalled()
+})
 
 test.each(['missing-branch', 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef'])(
 	'plain repo files return not found at the root for missing ref %s',
