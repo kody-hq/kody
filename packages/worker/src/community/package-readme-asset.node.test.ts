@@ -26,6 +26,13 @@ test('accepts non-rendering Inkscape RDF metadata in a README image', () => {
 	)
 })
 
+test('rejects README SVGs over the parser complexity budget', () => {
+	const bytes = new TextEncoder().encode(
+		`<svg xmlns="http://www.w3.org/2000/svg">${'<path/>'.repeat(2048)}</svg>`,
+	)
+	expect(sniffPackageReadmeImageContentType(bytes, 'diagram.svg')).toBeNull()
+})
+
 test.each([
 	'<foreignObject><input xmlns="http://www.w3.org/1999/xhtml"/></foreignObject>',
 	'<a href="https://example.test/"><text>Link</text></a>',

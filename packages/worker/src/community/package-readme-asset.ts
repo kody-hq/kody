@@ -41,6 +41,12 @@ function extensionOfPath(path: string) {
 }
 
 function isSvgMarkup(bytes: Uint8Array) {
+	if (bytes.byteLength > 512 * 1024) return false
+	// Bound xmldom's per-tag source scans before parsing.
+	let tagStarts = 0
+	for (const byte of bytes) {
+		if (byte === 0x3c && ++tagStarts > 2048) return false
+	}
 	const svgNamespace = 'http://www.w3.org/2000/svg'
 	const sodipodiNamespace = 'http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd'
 	const inkscapeNamespace = 'http://www.inkscape.org/namespaces/inkscape'
