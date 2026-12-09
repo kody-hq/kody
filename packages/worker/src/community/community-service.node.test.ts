@@ -541,6 +541,7 @@ test('publish records the license the published package declares', async () => {
 	expect(mockModule.insertCommunityListing).toHaveBeenCalledWith(
 		expect.anything(),
 		expect.objectContaining({ license: 'MIT' }),
+		expect.any(Function),
 	)
 })
 
@@ -556,6 +557,7 @@ test('republish replaces a stale empty listing license with the declared one', a
 	expect(mockModule.updateCommunityListing).toHaveBeenCalledWith(
 		expect.anything(),
 		expect.objectContaining({ listingId: 'listing-1', license: 'MIT' }),
+		expect.any(Function),
 	)
 })
 
@@ -624,6 +626,7 @@ test('unpublish and hard delete keep the listing row when the legacy snapshot de
 		status: 'open',
 	})
 	mockModule.deleteCommunityListing.mockResolvedValue(true)
+	mockModule.updateSavedPackage.mockResolvedValue(true)
 	mockModule.resolveCommunityReportRow.mockResolvedValue(true)
 	mockModule.deleteCommunitySnapshot.mockRejectedValue(new Error('kv down'))
 	const unpublish = () =>
@@ -654,8 +657,8 @@ test('unpublish and hard delete keep the listing row when the legacy snapshot de
 	).toEqual(['listing-1', 'listing-1'])
 	const [unpublishSnapshot, deleteSnapshot] =
 		mockModule.deleteCommunitySnapshot.mock.invocationCallOrder
-	const [unpublishRow, deleteRow] =
-		mockModule.deleteCommunityListing.mock.invocationCallOrder
+	const [unpublishRow] = mockModule.updateSavedPackage.mock.invocationCallOrder
+	const [deleteRow] = mockModule.deleteCommunityListing.mock.invocationCallOrder
 	expect(unpublishSnapshot).toBeLessThan(unpublishRow ?? 0)
 	expect(deleteSnapshot).toBeLessThan(deleteRow ?? 0)
 	expect(mockModule.resolveCommunityReportRow).toHaveBeenCalledWith(

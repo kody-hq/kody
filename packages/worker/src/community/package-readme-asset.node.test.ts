@@ -17,6 +17,22 @@ const svgBytes = new TextEncoder().encode(
 	'<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"></svg>',
 )
 
+test.each([
+	'<foreignObject><input xmlns="http://www.w3.org/1999/xhtml"/></foreignObject>',
+	'<a href="https://example.test/"><text>Link</text></a>',
+	'<path onload="run()"/>',
+	'<x:script xmlns:x="http://www.w3.org/2000/svg"/>',
+])('rejects active SVG markup: %s', (markup) => {
+	expect(
+		sniffPackageReadmeImageContentType(
+			new TextEncoder().encode(
+				`<svg xmlns="http://www.w3.org/2000/svg">${markup}</svg>`,
+			),
+			'image.svg',
+		),
+	).toBeNull()
+})
+
 test('package README image sniffing requires matching magic bytes and size', () => {
 	expect(
 		sniffPackageReadmeImageContentType(tinyPngBytes, 'docs/poster.png'),

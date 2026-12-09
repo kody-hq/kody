@@ -22,6 +22,7 @@ import {
 	type AnonymousDocumentCachePolicy,
 } from './anonymous-html-cache.ts'
 import { firstPartySecurityHeaders } from './security-headers.ts'
+import { packageReadmeAssetSvgContentSecurityPolicy } from '#worker/community/package-readme-asset.ts'
 export function secureNativeResponse(
 	request: Request,
 	response: Response,
@@ -128,10 +129,12 @@ export function secureNativeResponse(
 		headers.set(name, value)
 	headers.set(
 		'Content-Security-Policy',
-		`${firstPartySecurityHeaders['Content-Security-Policy']}`.replace(
-			"script-src 'self'",
-			`script-src 'self' 'nonce-${nonce}'`,
-		),
+		headers.get('Content-Type')?.split(';')[0] === 'image/svg+xml'
+			? packageReadmeAssetSvgContentSecurityPolicy
+			: `${firstPartySecurityHeaders['Content-Security-Policy']}`.replace(
+					"script-src 'self'",
+					`script-src 'self' 'nonce-${nonce}'`,
+				),
 	)
 	const cache = resolveAppPageCacheControl({
 		policy,

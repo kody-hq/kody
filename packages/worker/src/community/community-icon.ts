@@ -18,7 +18,6 @@ import {
 	fitIconRaster,
 	iconFitCustomMetadata,
 	iconFitMaxDimension,
-	publicFittedIconCacheControl,
 } from './icon-fit.ts'
 import {
 	findIdentityIconPath,
@@ -46,7 +45,7 @@ const maxCommunityIconDimension = 4096
 const maxCommunityIconPixels = 16_777_216
 const maxCommunityIconRenderedBytes = 2 * 1024 * 1024
 const communityIconDescriptorTtlMs = 30 * 24 * 60 * 60 * 1000
-export const communityIconCacheControl = publicFittedIconCacheControl
+export const communityIconCacheControl = 'public, max-age=60'
 
 const communityIconPaths = identityIconSourcePaths
 

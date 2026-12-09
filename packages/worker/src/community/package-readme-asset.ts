@@ -1,4 +1,5 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { DOMParser } from '@xmldom/xmldom'
 import { snapshotStringToBytes } from '#universal/package-file-media.ts'
 import { packageReadmeImageMaxBytes } from '#universal/package-readme-images.ts'
 import { readPublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
@@ -11,7 +12,8 @@ import {
 
 export const packageReadmeAssetCacheControl = 'public, max-age=3600'
 export const packageReadmeAssetPrivateCacheControl = 'private, no-store'
-const packageReadmeAssetSvgContentSecurityPolicy = "default-src 'none'; sandbox"
+export const packageReadmeAssetSvgContentSecurityPolicy =
+	"default-src 'none'; sandbox"
 
 export type PackageReadmeImageContentType =
 	| 'image/png'
@@ -39,13 +41,50 @@ function extensionOfPath(path: string) {
 }
 
 function isSvgMarkup(bytes: Uint8Array) {
-	const text = new TextDecoder('utf-8', { fatal: false })
-		.decode(bytes)
-		.replace(/^\uFEFF/, '')
-		.trimStart()
-	if (!text.startsWith('<svg') && !text.startsWith('<?xml')) return false
-	if (/<script[\s>]/i.test(text)) return false
-	return /<svg[\s>]/i.test(text)
+	const svgNamespace = 'http://www.w3.org/2000/svg'
+	try {
+		const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+		if (/<!DOCTYPE/i.test(text)) return false
+		let malformed = false
+		const doc = new DOMParser({
+			errorHandler: () => {
+				malformed = true
+			},
+		}).parseFromString(text, 'image/svg+xml')
+		if (
+			malformed ||
+			doc.documentElement?.localName !== 'svg' ||
+			doc.documentElement.namespaceURI !== svgNamespace
+		)
+			return false
+		for (let node = doc.firstChild; node; node = node.nextSibling) {
+			if (node.nodeType === 7 && node.nodeName !== 'xml') return false
+		}
+		const elements = doc.getElementsByTagName('*')
+		for (let i = 0; i < elements.length; i++) {
+			const element = elements.item(i)!
+			const name = element.localName.toLowerCase()
+			if (
+				element.namespaceURI !== svgNamespace ||
+				['foreignobject', 'script', 'set', 'discard'].includes(name) ||
+				name.startsWith('animate')
+			)
+				return false
+			for (let j = 0; j < element.attributes.length; j++) {
+				const attr = element.attributes.item(j)!
+				const name = attr.localName.toLowerCase()
+				if (
+					name.startsWith('on') ||
+					(name === 'href' && !attr.value.startsWith('#')) ||
+					(name === 'base' && attr.prefix === 'xml')
+				)
+					return false
+			}
+		}
+		return true
+	} catch {
+		return false
+	}
 }
 
 /**
