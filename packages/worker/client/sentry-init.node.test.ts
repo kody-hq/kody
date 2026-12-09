@@ -77,8 +77,8 @@ test('browser Sentry hooks drop payloads that cannot be scrubbed safely', async 
 		{ beforeAddRecordingEvent: (event: unknown) => unknown },
 	]
 	const frozen = Object.freeze({ href })
-	expect(beforeSend({ extra: frozen } as ErrorEvent, {})).toBeNull()
-	expect(beforeSend({ extra: { href } } as ErrorEvent, {})).toMatchObject({
+	expect(beforeSend({ type: undefined, extra: frozen }, {})).toBeNull()
+	expect(beforeSend({ type: undefined, extra: { href } }, {})).toMatchObject({
 		extra: { href: redacted },
 	})
 
