@@ -259,18 +259,26 @@ export async function loadAccountJobList(input: {
 	user: AuthenticatedUser
 	page?: number
 	jobId?: string
+	/** Job-scoped readers: only these jobs fill the page. Omit for every job. */
+	visibleJobIds?: ReadonlySet<string>
 }) {
 	const userId = ownerIdFromCaller({
 		request: input.user.request,
 		user: input.user.mcpUser,
 	})
 	const page = Math.max(1, Math.floor(input.page ?? 1))
-	const records = await listJobs({
-		env: input.env,
-		userId,
-		limit: accountJobsPageSize + 1,
-		offset: (page - 1) * accountJobsPageSize,
-	})
+	const offset = (page - 1) * accountJobsPageSize
+	const visibleJobIds = input.visibleJobIds
+	const records = visibleJobIds
+		? (await listJobs({ env: input.env, userId }))
+				.filter((job) => visibleJobIds.has(job.id))
+				.slice(offset, offset + accountJobsPageSize + 1)
+		: await listJobs({
+				env: input.env,
+				userId,
+				limit: accountJobsPageSize + 1,
+				offset,
+			})
 	const jobs = records.slice(0, accountJobsPageSize)
 	const selected = input.jobId
 		? (records.find((job) => job.id === input.jobId) ??

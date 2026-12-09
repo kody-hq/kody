@@ -141,8 +141,10 @@ beforeEach(() => {
 
 test('an Owner reads every job and workflow', async () => {
 	await createEnv('owner')
-	const page = await loadJobsPage({ data: { orgSlug: 'acme' } })
-	expect(page.payload.jobs).toEqual([{ id: grantedJob }, { id: otherJob }])
+	await loadJobsPage({ data: { orgSlug: 'acme' } })
+	expect(mocks.loadAccountJobList).toHaveBeenCalledWith(
+		expect.not.objectContaining({ visibleJobIds: expect.anything() }),
+	)
 	await expect(loadJobDetail(jobInput)).resolves.toEqual({ id: otherJob })
 	await expect(
 		loadWorkflowsPage({ data: { orgSlug: 'acme' } }),
@@ -154,8 +156,10 @@ test('an Owner reads every job and workflow', async () => {
 
 test('a Member without job:read reads no jobs or workflows', async () => {
 	await createEnv('member')
-	const page = await loadJobsPage({ data: { orgSlug: 'acme' } })
-	expect(page.payload.jobs).toEqual([])
+	await loadJobsPage({ data: { orgSlug: 'acme' } })
+	expect(mocks.loadAccountJobList).toHaveBeenCalledWith(
+		expect.objectContaining({ visibleJobIds: new Set() }),
+	)
 	for (const read of [loadJobDetail, loadJobParams, loadJobRecentRuns]) {
 		await expect(read(jobInput)).rejects.toMatchObject({
 			name: 'AuthorizationError',
@@ -180,8 +184,10 @@ test('a Member without job:read reads no jobs or workflows', async () => {
 test('a Member with one job grant reads only that job', async () => {
 	const env = await createEnv('member')
 	await grantJobRead(env, { type: 'job', id: grantedJob })
-	const page = await loadJobsPage({ data: { orgSlug: 'acme' } })
-	expect(page.payload.jobs).toEqual([{ id: grantedJob }])
+	await loadJobsPage({ data: { orgSlug: 'acme' } })
+	expect(mocks.loadAccountJobList).toHaveBeenCalledWith(
+		expect.objectContaining({ visibleJobIds: new Set([grantedJob]) }),
+	)
 	await expect(
 		loadJobDetail({ data: { orgSlug: 'acme', jobId: grantedJob } }),
 	).resolves.toEqual({ id: otherJob })
@@ -196,8 +202,10 @@ test('a Member with one job grant reads only that job', async () => {
 test('a Member with org-wide job:read reads jobs and workflows', async () => {
 	const env = await createEnv('member')
 	await grantJobRead(env, { type: 'org', id: 'org-acme' })
-	const page = await loadJobsPage({ data: { orgSlug: 'acme' } })
-	expect(page.payload.jobs).toHaveLength(2)
+	await loadJobsPage({ data: { orgSlug: 'acme' } })
+	expect(mocks.loadAccountJobList).toHaveBeenCalledWith(
+		expect.not.objectContaining({ visibleJobIds: expect.anything() }),
+	)
 	await expect(loadJobDetail(jobInput)).resolves.toEqual({ id: otherJob })
 	await expect(loadWorkflowDetail(workflowInput)).resolves.toEqual({
 		id: 'dynwf-1',

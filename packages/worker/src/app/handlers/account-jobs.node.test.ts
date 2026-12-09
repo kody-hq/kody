@@ -321,6 +321,34 @@ test('a direct link to a listed job shares its row and package lookup with the l
 	expect(mockModule.listRunRecords).not.toHaveBeenCalled()
 })
 
+test('a job-scoped reader pages through only the jobs they can read', async () => {
+	const { loadAccountJobList } = await import('#app/account-jobs-data.ts')
+	const { env } = createJobsClient()
+	const user = await mockModule.readAuthenticatedAppUser(
+		new Request(jobsUrl),
+		env,
+	)
+	if (!user) throw new Error('Missing test user')
+	const hidden = Array.from({ length: 120 }, (_, index) => ({
+		...packageJob,
+		id: `${packageJob.id}-hidden-${index}`,
+	}))
+	mockModule.listJobs.mockResolvedValue([...hidden, packageJob])
+	mockModule.listJobs.mockClear()
+
+	const page = await loadAccountJobList({
+		env,
+		user,
+		visibleJobIds: new Set([packageJob.id]),
+	})
+	expect(page.jobs.map((job) => job.id)).toEqual([packageJob.id])
+	expect(page.hasNextPage).toBe(false)
+	expect(mockModule.listJobs).toHaveBeenCalledWith({
+		env,
+		userId: expect.anything(),
+	})
+})
+
 test('jobs API lists package jobs and selected detail', async () => {
 	const { get } = createJobsClient()
 	const highlight = vi.mocked(highlightJsonValue)

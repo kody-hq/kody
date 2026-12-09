@@ -201,7 +201,7 @@ export const loadJobsPage = createServerFn({ method: 'GET' })
 			scope,
 			{ loadAccountJobList },
 			{ loadDocumentHead },
-			{ listScopeIncludes, loadResourceListScope },
+			{ loadResourceListScope },
 		] = await Promise.all([
 			jobsScope(
 				data.orgSlug,
@@ -223,14 +223,10 @@ export const loadJobsPage = createServerFn({ method: 'GET' })
 			...scope,
 			page: data.page,
 			jobId: data.jobId,
+			...(listScope.kind === 'granted' ? { visibleJobIds: listScope.ids } : {}),
 		})
 		return {
-			payload: {
-				...payload,
-				jobs: payload.jobs.filter((job) =>
-					listScopeIncludes(listScope, job.id),
-				),
-			},
+			payload,
 			head: loadDocumentHead('orgJobs', pathname),
 		}
 	})
