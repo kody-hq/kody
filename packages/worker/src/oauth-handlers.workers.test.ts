@@ -236,6 +236,7 @@ async function createDatabase(
 	const personalOrg = {
 		id: stableUserId,
 		org_id: stableUserId,
+		org_slug: 'test-user',
 		slug: 'test-user',
 		display_name: null,
 		role: 'owner',
