@@ -25,6 +25,7 @@ function browser(...cookies: Array<string>) {
 }
 
 test('the side cookie is bounded, signed, prunes expired entries and keeps their original expiry', async () => {
+	expect(maxBrowserAccounts).toBe(5)
 	const rows = Array.from({ length: maxBrowserAccounts - 1 }, (_, index) => ({
 		stableUserId: String(index + 1).repeat(64),
 		email: 'person@example.test',

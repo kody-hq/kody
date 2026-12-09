@@ -143,3 +143,60 @@ test('caps the picker at five accounts and switches from the mobile menu', async
 		page.getByRole('heading', { name: 'Account settings' }),
 	).toBeVisible()
 })
+
+test('continues as a background account after the active session disappears', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	test.setTimeout(90_000)
+	executeE2eD1Command(
+		"INSERT INTO feature_flags (key, enabled, updated_at) VALUES ('browser-account-switching', 1, datetime('now')) ON CONFLICT(key) DO UPDATE SET enabled = 1",
+	)
+	const suffix = Date.now()
+	const background = await seedE2eUser({
+		email: `continue-saved-${suffix}@example.test`,
+		username: `continue-saved-${suffix}`,
+		password: 'test-background-password',
+	})
+	const active = await seedE2eUser({
+		email: `continue-active-${suffix}@example.test`,
+		username: `continue-active-${suffix}`,
+		password: 'test-active-password',
+	})
+	await page.setViewportSize({ width: 1440, height: 900 })
+	await login({
+		email: background.email,
+		password: background.password,
+		mode: 'login',
+	})
+	await page.goto('/account')
+	const picker = await openAccounts(page)
+	await picker.getByRole('menuitem', { name: 'Add account' }).click()
+	await expect(page).toHaveURL(/\/login\?intent=add-account$/)
+	await waitForClientHydration(page)
+	await page.locator('input[name=email]').fill(active.email)
+	await page.locator('input[name=password]').fill(active.password)
+	await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+	await expect(page.getByTestId('account-menu')).toHaveAccessibleName(
+		new RegExp(active.username),
+	)
+
+	await page.goto('about:blank')
+	await page.context().clearCookies({ name: 'kody_session' })
+	await page.goto('/login')
+	await expect(page).toHaveURL(/\/login$/)
+	await expect(
+		page.getByRole('button', { name: 'Sign in', exact: true }),
+	).toBeVisible()
+	await waitForClientHydration(page)
+	await page
+		.getByRole('button', {
+			name: new RegExp(`Continue as ${background.username}`),
+		})
+		.click()
+	await expect(page).toHaveURL(/\/account$/)
+	await expect(page.getByTestId('account-menu')).toHaveAccessibleName(
+		new RegExp(background.username),
+	)
+})

@@ -296,16 +296,18 @@ function useAccountPicker(menu = false) {
 	return {
 		open: enabled && open,
 		trigger: enabled ? (
-			<PickerButton
-				menu={menu}
-				buttonRef={trigger}
-				onClick={() => setOpen(true)}
-				testId="switch-account"
-			>
-				<span css={switcherLeadingCss}>{renderIconWell('users')}</span>
-				<span css={switcherRowLabelCss}>Switch account</span>
-				{renderIcon('chevron-right', { size: '1rem' })}
-			</PickerButton>
+			<div css={switcherActionsCss}>
+				<PickerButton
+					menu={menu}
+					buttonRef={trigger}
+					onClick={() => setOpen(true)}
+					testId="switch-account"
+				>
+					<span css={switcherLeadingCss}>{renderIconWell('users')}</span>
+					<span css={switcherRowLabelCss}>Switch account</span>
+					{renderIcon('chevron-right', { size: '1rem' })}
+				</PickerButton>
+			</div>
 		) : null,
 		picker:
 			enabled && open ? (
