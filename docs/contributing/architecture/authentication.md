@@ -886,17 +886,21 @@ client (`connection_pruned` audit), never pruning by age.
 **Refresh families** (`oauth-refresh-family.ts` intercepts refresh grants):
 
 - Reusing the previous refresh token returns the stored current tokens without
-  rotating; only the current token rotates.
-- A one-hour replay record keyed by the consumed hash returns the current family
-  while it still matches the grant; after the next rotation it is
-  `invalid_grant`.
+  rotating, but only for the client that rotated it (same `client_id` and client
+  secret hash, form or Basic) and only within 2 minutes of the rotation; only
+  the current token rotates. A replay record keyed by the consumed hash follows
+  the same rules while it still matches the grant.
+- Any other presentation of a consumed token (another client, no client, after
+  the window, or after the next rotation) is `invalid_grant` from Kody and never
+  reaches the provider, so a leaked dead token cannot recover or remint the live
+  family.
 - Any other token mints nothing, so a stolen token cannot walk the family.
 - Rotation is serialized per grant in the handling isolate only (not across
   isolates). Revoke forgets the grant immediately and waits for in-flight
   persists.
 - Encrypted snapshots live in `BUNDLE_ARTIFACTS_KV`
-  (`derived-cache:v1:mcp-oauth-refresh-family:` and `-replay:`, TTL 2 h and 1
-  h); account deletion prefix-deletes them. Writes are best-effort.
+  (`derived-cache:v1:mcp-oauth-refresh-family:` and `-replay:`, TTL 2 min);
+  account deletion prefix-deletes them. Writes are best-effort.
 
 **OAuth helpers off the provider path.** `env.OAUTH_PROVIDER` exists only inside
 the provider's `fetch` wrapper. Token, UserInfo, logout, soft delete, purge
