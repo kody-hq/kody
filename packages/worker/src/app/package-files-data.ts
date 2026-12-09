@@ -188,6 +188,7 @@ export async function loadCommunityPackageFilesData(input: {
 	listingId: string
 	selectedPath: string
 	ref?: string
+	allowNamedRefFallback?: boolean
 	serverTiming?: Array<ServerTimingEntry>
 }): Promise<PackageFilesLoaderData | null> {
 	const listing = await getCommunityListingById(input.env.APP_DB, {
@@ -204,6 +205,7 @@ export async function loadCommunityPackageFilesData(input: {
 			request: input.request,
 			listing,
 			treeRef,
+			allowNamedRefFallback: input.allowNamedRefFallback,
 		}),
 		readOptionalViewerPersonalOrgId({
 			env: input.env,
@@ -214,7 +216,7 @@ export async function loadCommunityPackageFilesData(input: {
 			: Promise.resolve(null),
 	])
 	if (!tree) return null
-	const { loaded, urlRef, resolved } = tree
+	const { loaded, urlRef, commit } = tree
 	const files = loaded.files
 	const filesBasePath = getCommunityPackageFilesHref({
 		listingId: listing.id,
@@ -252,7 +254,7 @@ export async function loadCommunityPackageFilesData(input: {
 			listingId: listing.id,
 			iconCommit: listing.iconCommit,
 		}),
-		viewedCommit: resolved.commit,
+		viewedCommit: commit,
 		assetCommit: listing.pinnedCommit,
 		rawHref: view.contentPath
 			? getCommunityPackageRawHref({
@@ -275,6 +277,7 @@ async function resolvePublicTreeCommit(input: {
 	publishedCommit: string | null
 	pinnedCommit: string
 	ref: string
+	allowNamedRefFallback: boolean
 }): Promise<{ commit: string | null; defaultBranch: string } | null> {
 	const ref = input.ref.trim()
 	let headCommit: string | null = null
@@ -297,7 +300,8 @@ async function resolvePublicTreeCommit(input: {
 	}
 	if (
 		isPublicTreeDefaultRefAlias(ref) ||
-		(!headLookupFailed && ref === defaultBranch)
+		((!headLookupFailed || !input.allowNamedRefFallback) &&
+			ref === defaultBranch)
 	) {
 		return {
 			commit: headCommit ?? input.publishedCommit ?? input.pinnedCommit,
@@ -319,7 +323,7 @@ async function resolvePublicTreeCommit(input: {
 	if (/^[0-9a-f]{7,40}$/i.test(ref)) {
 		return { commit: ref, defaultBranch }
 	}
-	if (headLookupFailed && input.sourceRepoId) {
+	if (headLookupFailed && input.allowNamedRefFallback && input.sourceRepoId) {
 		try {
 			const commit = await resolveArtifactSourceNamedRef(
 				input.env,
@@ -435,21 +439,6 @@ async function loadPublicTreeFilesUncached(input: {
 	}
 }
 
-function pinnedSnapshotMissesRequestedHex(input: {
-	treeRef: string
-	fromPinnedSnapshot: boolean
-	resolvedCommit: string | null
-	pinnedCommit: string
-}) {
-	if (!/^[0-9a-f]{7,40}$/i.test(input.treeRef)) return false
-	if (!input.fromPinnedSnapshot) return false
-	if (input.resolvedCommit === input.pinnedCommit) return false
-	return !(
-		input.pinnedCommit.startsWith(input.treeRef) ||
-		input.treeRef.startsWith(input.pinnedCommit)
-	)
-}
-
 async function loadCommunityListingPublicTree(input: {
 	env: Env
 	request: Request
@@ -459,43 +448,56 @@ async function loadCommunityListingPublicTree(input: {
 		pinnedCommit: string
 	}
 	treeRef: string
+	allowNamedRefFallback?: boolean
 }) {
 	const source = await getEntitySourceById(
 		input.env.APP_DB,
 		input.listing.sourceId,
 	)
-	const resolved = await resolvePublicTreeCommit({
-		env: input.env,
-		request: input.request,
-		sourceRepoId: source?.repo_id ?? null,
-		publishedCommit: source?.published_commit ?? input.listing.pinnedCommit,
-		pinnedCommit: input.listing.pinnedCommit,
-		ref: input.treeRef,
-	})
-	if (!resolved) return null
+	const pin = input.listing.pinnedCommit
+	let namedCommit: string | null = null
+	const ref = input.treeRef
+	const isAlias = isPublicTreeDefaultRefAlias(ref)
+	const isPin =
+		ref === pin || (/^[0-9a-f]{7,40}$/i.test(ref) && pin.startsWith(ref))
+	let defaultBranch = fallbackDefaultBranchName
+	if (!isPin && source?.repo_id) {
+		try {
+			const head = await resolveCachedArtifactSourceHead(
+				input.env,
+				source.repo_id,
+				{
+					request: input.request,
+				},
+			)
+			defaultBranch = head.branch?.trim() || fallbackDefaultBranchName
+		} catch (error) {
+			reportHandledError('resolve-public-tree-commit-head-read', error)
+			if (input.allowNamedRefFallback && !isAlias && ref !== defaultBranch) {
+				try {
+					namedCommit = await resolveArtifactSourceNamedRef(
+						input.env,
+						source.repo_id,
+						ref,
+					)
+				} catch (error) {
+					reportHandledError('resolve-public-tree-commit-named-ref-read', error)
+				}
+			}
+		}
+	}
+	if (!isAlias && !isPin && ref !== defaultBranch && !namedCommit) return null
+	const commit = namedCommit ?? pin
 	const loaded = await loadPublicTreeFiles({
 		env: input.env,
 		request: input.request,
-		listingId: input.listing.id,
 		sourceId: input.listing.sourceId,
 		sourceRepoId: source?.repo_id ?? null,
-		commit: resolved.commit,
-		pinnedCommit: input.listing.pinnedCommit,
+		commit,
+		pinnedCommit: pin,
 	})
-	if (
-		pinnedSnapshotMissesRequestedHex({
-			treeRef: input.treeRef,
-			fromPinnedSnapshot: loaded.fromPinnedSnapshot,
-			resolvedCommit: resolved.commit,
-			pinnedCommit: input.listing.pinnedCommit,
-		})
-	) {
-		return null
-	}
-	const urlRef = isPublicTreeDefaultRefAlias(input.treeRef)
-		? resolved.defaultBranch
-		: input.treeRef
-	return { source, resolved, loaded, urlRef }
+	if (namedCommit && !loaded.found) return null
+	return { source, commit, loaded, urlRef: isAlias ? defaultBranch : ref }
 }
 
 async function loadAccountPackageFilesData(input: {
@@ -525,6 +527,7 @@ async function loadAccountPackageFilesData(input: {
 		publishedCommit: source?.published_commit ?? '',
 		pinnedCommit: source?.published_commit ?? '',
 		ref: treeRef,
+		allowNamedRefFallback: true,
 	})
 	if (!resolved) return null
 	const loaded = await loadPublicTreeFiles({
@@ -656,6 +659,7 @@ export async function loadPlainRepoFilesData(input: {
 		publishedCommit: source.published_commit ?? liveCommit,
 		pinnedCommit: liveCommit,
 		ref: treeRef,
+		allowNamedRefFallback: input.viewerIsOwner === true,
 	})
 	if (!resolved) return null
 	const loaded = await loadPublicTreeFiles({
@@ -785,6 +789,7 @@ export async function loadAccessiblePackageFilesData(input: {
 			selectedPath: input.selectedPath,
 			ref: input.ref,
 			serverTiming: input.serverTiming,
+			allowNamedRefFallback: page.viewerIsOwner,
 		})
 		if (!data) return null
 		return {
@@ -1093,6 +1098,7 @@ async function loadOwnerPackageReadmeFromArtifactsHead(input: {
 			publishedCommit: source.published_commit ?? liveCommit,
 			pinnedCommit: liveCommit,
 			ref: '',
+			allowNamedRefFallback: false,
 		})
 		if (!resolved?.commit) return { content: null, commit: null }
 		const loaded = await loadPublicTreeFiles({
@@ -1191,6 +1197,7 @@ export async function loadCommunityPackageFileRaw(input: {
 	listingId: string
 	selectedPath: string
 	ref?: string
+	allowNamedRefFallback?: boolean
 }): Promise<PackageFileRawResult> {
 	if (!input.selectedPath) return { kind: 'not-found' }
 	const listing = await getCommunityListingById(input.env.APP_DB, {
@@ -1205,18 +1212,19 @@ export async function loadCommunityPackageFileRaw(input: {
 		request: input.request,
 		listing,
 		treeRef,
+		allowNamedRefFallback: input.allowNamedRefFallback,
 	})
 	if (!tree) return { kind: 'not-found' }
-	const { source, resolved, loaded } = tree
+	const { source, commit, loaded } = tree
 	const raw = await readPackageFileRawBytes({
 		env: input.env,
 		files: loaded.files,
 		filePath: input.selectedPath,
 		sourceRepoId: source?.repo_id ?? null,
-		commit: resolved.commit,
+		commit,
 	})
 	if (raw.kind !== 'ok') return raw
-	return { ...raw, isPrivate: false }
+	return { ...raw, isPrivate: commit !== listing.pinnedCommit }
 }
 
 async function loadAccountPackageFileRaw(input: {
@@ -1244,6 +1252,7 @@ async function loadAccountPackageFileRaw(input: {
 		publishedCommit: source?.published_commit ?? '',
 		pinnedCommit: source?.published_commit ?? '',
 		ref: treeRef,
+		allowNamedRefFallback: true,
 	})
 	if (!resolved) return { kind: 'not-found' }
 	const loaded = await loadPublicTreeFiles({
@@ -1305,6 +1314,7 @@ async function loadPlainRepoFileRaw(input: {
 	repoId: string
 	sourceId: string
 	isPrivate: boolean
+	viewerIsOwner: boolean
 	selectedPath: string
 	ref?: string
 }): Promise<PackageFileRawResult> {
@@ -1327,6 +1337,7 @@ async function loadPlainRepoFileRaw(input: {
 		publishedCommit: source.published_commit ?? liveCommit,
 		pinnedCommit: liveCommit,
 		ref: treeRef,
+		allowNamedRefFallback: input.viewerIsOwner,
 	})
 	if (!resolved) return { kind: 'not-found' }
 	const loaded = await loadPublicTreeFiles({
@@ -1393,6 +1404,7 @@ export async function loadAccessiblePackageFileRaw(input: {
 			listingId: page.listing.listing.id,
 			selectedPath: input.selectedPath,
 			ref: input.ref,
+			allowNamedRefFallback: page.viewerIsOwner,
 		})
 		if (
 			raw.kind !== 'ok' ||
@@ -1406,6 +1418,7 @@ export async function loadAccessiblePackageFileRaw(input: {
 			listingId: page.listing.listing.id,
 			selectedPath: input.selectedPath,
 			ref: input.ref,
+			allowNamedRefFallback: page.viewerIsOwner,
 		})
 		if (!data) return raw
 		const files = Object.fromEntries(data.paths.map((path) => [path, '']))
@@ -1435,6 +1448,7 @@ export async function loadAccessiblePackageFileRaw(input: {
 			isPrivate: page.ownerPackage.isPrivate,
 			selectedPath: input.selectedPath,
 			ref: input.ref,
+			viewerIsOwner: page.viewerIsOwner,
 		})
 	}
 
