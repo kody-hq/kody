@@ -239,7 +239,7 @@ export async function restoreAuthCookie(
 ) {
 	const maxAge = Math.floor((getAuthSessionExpiresAtMs(session) - now) / 1000)
 	if (maxAge <= 0) return destroyAuthCookie(secure)
-	return getSessionCookie().serialize(
+	return getSessionCookie(secure).serialize(
 		JSON.stringify(createStoredAuthSession(session, session.issuedAt)),
 		{ secure, maxAge },
 	)
