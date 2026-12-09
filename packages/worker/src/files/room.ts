@@ -1,4 +1,4 @@
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { isMcpCallerError, McpCallerError } from '#mcp/caller-error.ts'
 import { reportConsumerWarning } from '#worker/outbound/consumer-errors.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { allStorageRows } from './storage-pages.ts'
@@ -105,11 +105,16 @@ export class FileRoom extends DurableObject<Env> {
 					ok: false as const,
 					message:
 						error instanceof Error ? error.message : 'File operation failed.',
+					caller: isMcpCallerError(error),
 				}
 			}
 		})
 		return result.then((result) => {
-			if (!result.ok) throw new Error(result.message)
+			if (!result.ok) {
+				throw result.caller
+					? new McpCallerError(result.message)
+					: new Error(result.message)
+			}
 			return result.value
 		})
 	}
