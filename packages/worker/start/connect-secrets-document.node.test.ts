@@ -287,6 +287,18 @@ async function renderOrgScoped(
 	)
 }
 
+test('a missing Key that matches an OAuth connection links to its host settings', async () => {
+	const href = '/@test-team/-/credentials/test-credential#edit-hosts'
+	const html = await renderOrgScoped('names=google&hosts=api.example.com', {
+		secrets: [],
+		approvalError: 'None of the listed secrets were found.',
+		oauthHostApprovalTargets: [{ name: 'google', scope: 'personal', href }],
+	})
+	expect(html).toContain('not OAuth connections')
+	expect(html).toContain(href)
+	expect(html).not.toContain('None of the listed secrets were found.')
+})
+
 test('a link that names its org disables the org chooser and says why', async () => {
 	const html = await renderOrgScoped(
 		'org=kody&name=NX_TOKEN&hosts=nx-cache.example.com',

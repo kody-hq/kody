@@ -1,3 +1,5 @@
+import { uniqueOauthScopes } from '#universal/oauth-scopes.ts'
+
 export type {
 	OAuthFlow,
 	TokenExchangeStyle,
@@ -395,10 +397,12 @@ function resolveConnectOauthScopes(input: {
 	queryConfig: ConnectOauthQueryConfig
 	storedIntegration: StoredIntegrationConfig | null
 }) {
-	if (input.queryConfig.scopes && input.queryConfig.scopes.length > 0) {
-		return input.queryConfig.scopes
-	}
 	const stored = input.storedIntegration?.authorization?.scopes ?? []
+	if (input.queryConfig.scopes && input.queryConfig.scopes.length > 0) {
+		return input.storedIntegration?.pinnedAppSlug
+			? uniqueOauthScopes([...stored, ...input.queryConfig.scopes])
+			: input.queryConfig.scopes
+	}
 	if (stored.length > 0) return stored
 	// Platform apps keep an empty selection empty (operator menu / intentional
 	// clear). Bring-your-own prefills historically forced scopes to [] with no

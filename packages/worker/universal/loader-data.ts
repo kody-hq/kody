@@ -2306,6 +2306,7 @@ export type ConnectOauthLoaderData = {
 		orgSlug: string
 		appSlug: string
 		appLabel: string | null
+		connectionName: string
 		existing: { credentialId: string; accountLabel: string | null } | null
 	}
 	/** Why `mode=personal` cannot connect here (not a member, no app, ...). */
@@ -2989,6 +2990,11 @@ export type AccountSecretsLoaderData = {
 		slug: string
 		displayName: string | null
 		names: Array<string>
+	}>
+	oauthHostApprovalTargets?: Array<{
+		name: string
+		scope: 'org' | 'personal'
+		href: string
 	}>
 	/** `/connect/secrets?placement=`: the fill placement the owner is asked to allow. */
 	placementApproval?: CredentialPlacementApprovalView | null

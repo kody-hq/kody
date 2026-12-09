@@ -24,6 +24,7 @@ export type IntegrationConfig = {
 	name: string
 	apiBaseUrl?: string | null
 	requiredHosts?: Array<string>
+	editHostsHref?: string
 }
 
 /**
@@ -426,11 +427,12 @@ export function getExecuteHelperCapabilityNames() {
 
 export function createExecuteHelperPrelude() {
 	return `
+const __kodyOauthEditHostsHint = (href) => href ? 'Open Edit hosts for this OAuth connection: ' + href : 'In Credentials, open this OAuth connection and select Edit hosts.';
 class IntegrationHostNotAllowedError extends Error {
-  constructor(integrationName, disallowedHost) {
+  constructor(integrationName, disallowedHost, editHostsHref) {
     super(
       \`Integration "\${integrationName}" does not allow requests to host "\${disallowedHost}". \` +
-        \`The host must be listed in the integration's requiredHosts or match its apiBaseUrl.\`
+        __kodyOauthEditHostsHint(editHostsHref)
     );
     this.name = 'IntegrationHostNotAllowedError';
     this.integrationName = integrationName;
@@ -479,11 +481,11 @@ const __kodyAssertIntegrationHostAllowed = (integrationName, integration, url) =
   if (allowedHosts.length === 0) {
     throw new Error(
       \`Integration "\${integrationName}" has no allowed hosts configured (requiredHosts and apiBaseUrl are both empty). \` +
-        \`Cannot attach credentials without a host allowlist.\`
+        __kodyOauthEditHostsHint(integration.editHostsHref)
     );
   }
   if (!allowedHosts.includes(requestHost)) {
-    throw new IntegrationHostNotAllowedError(integrationName, requestHost);
+    throw new IntegrationHostNotAllowedError(integrationName, requestHost, integration.editHostsHref);
   }
 };
 const __kodyBuildAccessTokenAuthorizationHeader = (providerName, _integration) => {

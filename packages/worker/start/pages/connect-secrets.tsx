@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { Button } from '../components/button.tsx'
+import { SiteLink } from '../components/site-link.tsx'
 import { connectSecretsHrefInput } from '../connect-input.ts'
 import {
 	approveSecretAccess,
@@ -144,6 +145,7 @@ export function ConnectSecretsRoute({
 		alreadyAllowed,
 	})
 	const { onlyInvalid, fullyAllowed, leftoverInvalid, showBackToSecrets } = view
+	const oauthTargets = data.oauthHostApprovalTargets ?? []
 
 	if (data.placementApproval || data.placementApprovalError) {
 		return <ConnectSecretsPlacementApproval data={data} href={href} />
@@ -181,7 +183,27 @@ export function ConnectSecretsRoute({
 
 			{completed ? null : <ConnectSecretsOrg data={data} href={href} />}
 
-			{data?.approvalError && !data.approvalOtherOrgs?.length ? (
+			{oauthTargets.length > 0 ? (
+				<section css={cardCss} data-testid="connect-secrets-oauth">
+					<p>
+						This link approves hosts for Keys, not OAuth connections. To add a
+						host to an OAuth connection, open its host settings:
+					</p>
+					<ul>
+						{oauthTargets.map(({ href, name, scope }) => (
+							<li key={href}>
+								<SiteLink href={href}>
+									Edit hosts for {name} (
+									{scope === 'personal' ? 'your connection' : 'org connection'})
+								</SiteLink>
+							</li>
+						))}
+					</ul>
+				</section>
+			) : null}
+			{data?.approvalError &&
+			!data.approvalOtherOrgs?.length &&
+			oauthTargets.length === 0 ? (
 				<section
 					css={{
 						...cardCss,

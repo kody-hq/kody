@@ -74,9 +74,15 @@ One link can review multiple Keys and hosts. Enter exact host names, not
 wildcards, ports, paths, or truncated links. An agent sends the link and waits;
 a successful smoke test does not add hosts.
 
-To edit a Key or OAuth connection, choose **Edit hosts** on its Credentials
-page. OAuth retains the API base and token hosts; built-in apps retain their
-fixed hosts. Edits are audited and unavailable to agents.
+For OAuth connections, do not build a `/connect/secrets` link. Send the error's
+**Edit hosts** link, or link to
+`/@<org-slug>/-/credentials/<credential-id>#edit-hosts` using the exact OAuth
+credential ID. Send the link to someone who can edit that connection. For a
+member connection through a team app, use the team org and the member's
+credential ID, not the shared connection's ID.
+
+OAuth retains the API base and token hosts; built-in apps retain their fixed
+hosts. Edits are audited and unavailable to agents.
 
 [Echo redaction](../../packages/worker/src/mcp/secrets/echo-redaction.node.test.ts)
 masks substrings only for values with at least 12 characters and 5 distinct

@@ -15,6 +15,8 @@ import {
 	resolveIntegrationAccessToken,
 } from '#worker/integrations/credentials.ts'
 import { refreshIntegrationTokens } from '#worker/integrations/token-refresh.ts'
+import { oauthEditHostsHint } from '#mcp/execute-modules/integration-host-allowlist.ts'
+import { credentialEditHostsHref } from '#universal/credential-host-link.ts'
 import {
 	findCredentialById,
 	type UsableCredential,
@@ -139,18 +141,26 @@ function assertRequestOnHosts(
 	hosts: ReadonlyArray<string>,
 	requestUrl: URL,
 	label: string,
+	hint?: string,
 ) {
 	assertHttpsUrl(requestUrl)
 	if (hosts.length === 0) {
 		throw new CredentialRequestRefusedError(
 			'host_not_allowed',
-			'This credential has no hosts, so it is not sent anywhere.',
+			['This credential has no hosts, so it is not sent anywhere.', hint]
+				.filter(Boolean)
+				.join(' '),
 		)
 	}
 	if (!credentialHostsAllow(hosts, requestUrl.hostname)) {
 		throw new CredentialRequestRefusedError(
 			'host_not_allowed',
-			`${label} is not sent to ${requestUrl.hostname}; that host is not one of its hosts.`,
+			[
+				`${label} is not sent to ${requestUrl.hostname}; that host is not one of its hosts.`,
+				hint,
+			]
+				.filter(Boolean)
+				.join(' '),
 		)
 	}
 }
@@ -523,6 +533,17 @@ function oauthHandle(
 				found!.connection.hosts,
 				call.credential.requestUrl,
 				'This connection',
+				oauthEditHostsHint(
+					call.input.actor?.org.slug
+						? new URL(
+								credentialEditHostsHref(
+									call.input.actor.org.slug,
+									found!.connection.id,
+								),
+								call.input.baseUrl,
+							).href
+						: undefined,
+				),
 			)
 		},
 		async apply() {

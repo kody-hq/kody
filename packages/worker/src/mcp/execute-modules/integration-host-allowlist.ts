@@ -5,6 +5,13 @@ function normalizeHost(host: string) {
 type IntegrationAllowlistInput = {
 	apiBaseUrl?: string | null
 	requiredHosts?: Array<string>
+	editHostsHref?: string
+}
+
+export function oauthEditHostsHint(href?: string) {
+	return href
+		? `Open Edit hosts for this OAuth connection: ${href}`
+		: 'In Credentials, open this OAuth connection and select Edit hosts.'
 }
 
 /**
@@ -17,10 +24,14 @@ export class IntegrationHostNotAllowedError extends Error {
 	integrationName: string
 	disallowedHost: string
 
-	constructor(integrationName: string, disallowedHost: string) {
+	constructor(
+		integrationName: string,
+		disallowedHost: string,
+		editHostsHref?: string,
+	) {
 		super(
 			`Integration "${integrationName}" does not allow requests to host "${disallowedHost}". ` +
-				`The host must be listed in the integration's requiredHosts or match its apiBaseUrl.`,
+				oauthEditHostsHint(editHostsHref),
 		)
 		this.integrationName = integrationName
 		this.disallowedHost = disallowedHost
@@ -89,12 +100,16 @@ export function assertIntegrationAllowsHost(
 	if (allowedHosts.length === 0) {
 		throw new Error(
 			`Integration "${integrationName}" has no allowed hosts configured (requiredHosts and apiBaseUrl are both empty). ` +
-				`Cannot attach credentials without a host allowlist.`,
+				oauthEditHostsHint(integration.editHostsHref),
 		)
 	}
 
 	if (!allowedHosts.includes(requestHost)) {
-		throw new IntegrationHostNotAllowedError(integrationName, requestHost)
+		throw new IntegrationHostNotAllowedError(
+			integrationName,
+			requestHost,
+			integration.editHostsHref,
+		)
 	}
 }
 

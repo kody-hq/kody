@@ -4,7 +4,10 @@ import {
 	listPinnedConnectableApps,
 	loadOwnPinnedConnection,
 	pinnedReconnectHref,
+	pinnedConnectionName,
 } from '#worker/integrations/pinned-connect.ts'
+import { loadSharedOAuthScopeDefaults } from '#worker/integrations/repo.ts'
+import { uniqueOauthScopes } from '#universal/oauth-scopes.ts'
 import {
 	hasStoredConnectClientSecret,
 	loadAccountIntegrationByName,
@@ -149,17 +152,27 @@ export async function loadConnectOauthLoaderData(
 					'This OAuth app is missing its client secret. Ask an Owner to finish setting up the app, then try again.',
 			}
 		}
-		const existing = await loadOwnPinnedConnection({
-			env,
-			org: orgApps,
-			appSlug: app.slug,
-		})
+		const [existing, sharedScopes] = await Promise.all([
+			loadOwnPinnedConnection({ env, org: orgApps, appSlug: app.slug }),
+			loadSharedOAuthScopeDefaults({
+				db: env.APP_DB,
+				orgId: orgApps.orgId,
+				appSlug: app.slug,
+				connectionName: providerKey,
+			}),
+		])
 		const record = toAppOnlyIntegrationRecord(
 			oauthAppToSetupPrefill(app),
 			app.slug,
 		)
-		if (existing && record.authorization) {
-			record.authorization.scopes = existing.connection.scopes
+		if (record.authorization) {
+			record.authorization.scopes = uniqueOauthScopes([
+				...(existing?.connection.scopes ?? []),
+				...sharedScopes,
+				...(sharedScopes.length === 0 && !existing
+					? record.authorization.scopes
+					: []),
+			])
 		}
 		return {
 			...base,
@@ -170,6 +183,9 @@ export async function loadConnectOauthLoaderData(
 				orgSlug: orgApps.orgSlug,
 				appSlug: app.slug,
 				appLabel: app.label,
+				connectionName:
+					existing?.connection.name ??
+					pinnedConnectionName(app.slug, orgApps.orgSlug),
 				existing: existing
 					? {
 							credentialId: existing.connection.credentialId,

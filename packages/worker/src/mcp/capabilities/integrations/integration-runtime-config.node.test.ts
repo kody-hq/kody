@@ -296,6 +296,7 @@ test('a personal connection granted to the run org resolves and fetches', async 
 		integration: {
 			name: 'svc',
 			apiBaseUrl: 'https://ann.example.com',
+			editHostsHref: `https://example.com/@acme-fetch/-/credentials/${ann.credentialId}#edit-hosts`,
 			requiredHosts: ['ann.example.com', 'auth.example.com'],
 		},
 	})
@@ -311,6 +312,7 @@ test('only non-secret config reaches the sandbox', async () => {
 	const result = await t.readConfig(t.callerAs('ann', 'member'))
 	expect(Object.keys(result.integration ?? {}).sort()).toEqual([
 		'apiBaseUrl',
+		'editHostsHref',
 		'name',
 		'requiredHosts',
 	])
@@ -444,7 +446,7 @@ test("the package allowlist on the owner's personal org still applies", async ()
 test('an org connection of the same name wins over a personal one', async () => {
 	const t = await setup()
 	await (await t.savePersonalConnection('ann')).grant()
-	await t.saveConnection({
+	const credentialId = await t.saveConnection({
 		ownerId: t.acmeId,
 		apiBaseUrl: 'https://org.example.com',
 		accessToken: 'org-token',
@@ -454,6 +456,7 @@ test('an org connection of the same name wins over a personal one', async () => 
 		integration: {
 			name: 'svc',
 			apiBaseUrl: 'https://org.example.com',
+			editHostsHref: `https://example.com/@acme-fetch/-/credentials/${credentialId}#edit-hosts`,
 			requiredHosts: ['auth.example.com', 'org.example.com'],
 		},
 	})

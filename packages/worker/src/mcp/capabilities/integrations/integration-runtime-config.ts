@@ -21,11 +21,13 @@ import { assertCallerCanAccessCapability } from '#mcp/capabilities/access-contro
 import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
 import type { Capability } from '#mcp/capabilities/types.ts'
 import { canonicalIntegrationName } from './integration-shared.ts'
+import { credentialEditHostsHref } from '#universal/credential-host-link.ts'
 
 export type IntegrationRuntimeConfig = {
 	name: string
 	apiBaseUrl: string | null
 	requiredHosts: Array<string>
+	editHostsHref?: string
 }
 
 function toRuntimeConfig(
@@ -33,13 +35,24 @@ function toRuntimeConfig(
 		name: string
 		apiBaseUrl?: string | null
 		requiredHosts?: Array<string>
+		credentialId?: string
 	} | null,
+	callerContext: McpCallerContext,
 ): IntegrationRuntimeConfig | null {
 	if (!integration) return null
+	const orgSlug = callerContext.request?.org.slug
 	return {
 		name: integration.name,
 		apiBaseUrl: integration.apiBaseUrl ?? null,
 		requiredHosts: [...(integration.requiredHosts ?? [])],
+		...(orgSlug && integration.credentialId
+			? {
+					editHostsHref: new URL(
+						credentialEditHostsHref(orgSlug, integration.credentialId),
+						callerContext.baseUrl,
+					).href,
+				}
+			: {}),
 	}
 }
 
@@ -89,6 +102,7 @@ async function readGrantedPersonalConfig(input: {
 	})
 	return toRuntimeConfig(
 		await getIntegration({ env, userId: lookup.ownerId, name }),
+		callerContext,
 	)
 }
 
@@ -120,5 +134,7 @@ export async function readIntegrationRuntimeConfig(input: {
 		(args ?? {}) as Record<string, unknown>,
 		{ env, callerContext },
 	)) as { integration?: Parameters<typeof toRuntimeConfig>[0] }
-	return { integration: toRuntimeConfig(result.integration ?? null) }
+	return {
+		integration: toRuntimeConfig(result.integration ?? null, callerContext),
+	}
 }

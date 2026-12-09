@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { loadAccountCredentialsData } from '#app/account-credentials-data.ts'
 import * as pinnedEditTarget from '#worker/credentials/credential-edit-target.ts'
+import { findOAuthHostApprovalTargets } from '#app/oauth-host-approval-targets.ts'
 import {
 	loadAccountIntegrationByName,
 	loadAccountIntegrationsData,
@@ -383,7 +384,10 @@ test('a Member manages only their own credential through the team OAuth app', as
 		const loaded = await visit(teamMember, query)
 		expect(loaded).toMatchObject({
 			pinnedConnect: pinned,
-			integration: { pinnedAppSlug: 'github' },
+			integration: {
+				pinnedAppSlug: 'github',
+				authorization: { scopes: ['repo'] },
+			},
 		})
 		expect(loaded.existingConnection).toBeUndefined()
 		expect(JSON.stringify(loaded)).not.toContain(githubApp.clientSecret)
@@ -421,6 +425,19 @@ test('a Member manages only their own credential through the team OAuth app', as
 	const existing = (await visit(teamMember, plain)).pinnedConnect?.existing
 	expect(existing?.credentialId).toBeTruthy()
 	const credentialId = existing!.credentialId
+	expect(
+		await findOAuthHostApprovalTargets({
+			env,
+			request: teamMember.request,
+			names: [name],
+		}),
+	).toEqual([
+		{
+			name,
+			scope: 'personal',
+			href: `/@${teamSlug}/-/credentials/${credentialId}#edit-hosts`,
+		},
+	])
 	const ownUser = () => userFor('member', { id: teamId, role: 'member' })
 	const pinnedLookup = vi.spyOn(
 		pinnedEditTarget,
@@ -486,6 +503,7 @@ test('a Member manages only their own credential through the team OAuth app', as
 	expect(afterReconnect.pinnedConnect?.existing).toEqual(existing)
 	expect(afterReconnect.integration?.authorization?.scopes).toEqual([
 		'read:user',
+		'repo',
 	])
 	expect(
 		await setCredentialPlacement({

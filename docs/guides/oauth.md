@@ -51,6 +51,12 @@ Owners and Admins. These links can specify `app=<app-slug>` to select an exact
 app, `provider=<provider>` to find matching apps, or neither to choose from the
 team's apps.
 
+To request more scopes for your connection, use
+`/connect/oauth?org=<team-slug>&app=<app-slug>&mode=personal&scopes=<additional-scopes>`.
+URL-encode the space-separated additional scopes. The page starts with your
+connection's saved scopes and the shared connection's scope defaults when
+available; review the total before reconnecting.
+
 If there is no matching browser sign-in app, ask an Owner to set one up or send
 you the app's **Connect your own account** link. If you already connected
 through the app, use your existing credential, reconnect to sign in again, or
@@ -108,7 +114,10 @@ building `/connect/oauth`. Verify that every `authorizeUrl` and `tokenUrl`
 belongs to the provider's own domain.
 
 The token endpoint host is always included for host approval. Add more API hosts
-with `allowedHosts` when needed.
+with `allowedHosts` when setting up a connection. For an existing OAuth
+connection, send the **Edit hosts** link from the error or use
+`/@<org-slug>/-/credentials/<credential-id>#edit-hosts` for that exact
+connection. The `/connect/secrets` host-approval link is only for Keys.
 
 ## Common optional parameters
 

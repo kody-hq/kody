@@ -477,10 +477,12 @@ export function renderPinnedConnectNotice(input: {
 			<p css={{ margin: 0, fontWeight: 600 }}>Connect your own account</p>
 			<p css={{ margin: 0 }}>
 				You are connecting your own account through the {appName} OAuth app of
-				the {input.pinnedConnect.orgSlug} org. The connection is yours. It works
-				only in {input.pinnedConnect.orgSlug}, only in your own runs. Org admins
-				can see that it exists and revoke it, but never use it or read its
-				tokens. Leaving the org removes it.
+				the {input.pinnedConnect.orgSlug} org. Your connection is{' '}
+				<strong>{input.pinnedConnect.connectionName}</strong>. Reconnecting does
+				not change a shared org connection. Your connection works only in{' '}
+				{input.pinnedConnect.orgSlug}, only in your own runs. Org admins can see
+				that it exists and revoke it, but never use it or read its tokens.
+				Leaving the org removes it.
 			</p>
 		</div>
 	)

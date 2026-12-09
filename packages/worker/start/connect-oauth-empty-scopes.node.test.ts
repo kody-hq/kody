@@ -98,6 +98,24 @@ test('a pinned connect link can select scopes but not override the team app', ()
 	})
 })
 
+test('a member reconnect adds linked scopes without replacing stored scopes', () => {
+	const queryConfig = googlePersonalQuery(
+		'/connect/oauth?provider=google-personal&scopes=email%20calendar',
+	)
+	const config = mergeConnectOauthConfig({
+		queryConfig,
+		storedIntegration: {
+			...googlePersonalStored,
+			pinnedAppSlug: 'google-personal',
+			authorization: {
+				...googlePersonalStored.authorization!,
+				scopes: ['openid', 'email', 'contacts'],
+			},
+		},
+	})
+	expect(config?.scopes).toEqual(['openid', 'email', 'contacts', 'calendar'])
+})
+
 test('binding a provider chooser to its org preserves pinned-only mode', () => {
 	const data = connectOauthDataWithChooserOrg(
 		{

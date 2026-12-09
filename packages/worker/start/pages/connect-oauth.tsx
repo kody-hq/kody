@@ -955,6 +955,7 @@ export function ConnectOauthRoute({
 							orgSlug: flowOrg ?? '',
 							appSlug: currentConfig.pinnedAppSlug,
 							appLabel: null,
+							connectionName: currentConfig.providerKey,
 							existing: null,
 						},
 					})
@@ -1080,6 +1081,7 @@ export function ConnectOauthRoute({
 						},
 						onToggleScope: toggleRequestedScope,
 						orgSlug: flowOrg,
+						memberConnectionName: initialData.pinnedConnect?.connectionName,
 						wouldReplace: wouldReplaceDifferentApp({
 							config: currentConfig,
 							existingConnection,
