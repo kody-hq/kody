@@ -443,6 +443,7 @@ test('auth handler login and signup workflow', async () => {
 
 	const invalidRequests: Array<[unknown, number, string]> = [
 		['{', 400, 'Invalid JSON payload.'],
+		[null, 400, 'Invalid request body.'],
 		[{ email: 'a@b.com' }, 400, 'Invalid request body.'],
 		[
 			{ email: 'someone@example.com', password: 'secret', mode: 'login' },

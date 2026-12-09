@@ -146,7 +146,7 @@ export function authenticateWebsite(input: {
 	return withBrowserAccountAdd(
 		input.request,
 		input.env,
-		input.body.addAccount === 'true' || input.body.addAccount === true,
+		input.body?.addAccount === 'true' || input.body?.addAccount === true,
 		(adding) => runWebsiteAuthentication({ ...input, adding }),
 	)
 }
