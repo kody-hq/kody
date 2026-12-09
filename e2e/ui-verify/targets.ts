@@ -138,6 +138,26 @@ export const uiVerifyTargets: Array<UiVerifyTarget> = [
 		},
 	},
 	{
+		id: 'with-tanstack',
+		path: '/with/tanstack',
+		session: 'anonymous',
+		// The Query demo fetches live (Loading, then Cached) and the scenes
+		// animate on a loop, so a pixel baseline would not be stable.
+		visual: {
+			kind: 'none',
+			reason: 'live Query demo and looping scenes vary per run',
+		},
+		ready: async (page) => {
+			await expect(
+				page.getByRole('heading', {
+					level: 1,
+					name: /Build on the TanStack suite/,
+				}),
+			).toBeVisible()
+			await expect(page.getByRole('tab', { name: /^Router/ })).toBeVisible()
+		},
+	},
+	{
 		id: 'not-found',
 		path: '/this-page-does-not-exist',
 		session: 'anonymous',

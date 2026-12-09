@@ -1,0 +1,1744 @@
+/* /with/tanstack: the TanStack partner page, on the feature-page system
+   (`feature-pages.css`) and the shared `.pw` stage look (`styles.css`).
+
+   FeaturePage also injects feature-pages.css through Emotion <Global>, after
+   this sheet, so rules that compete with it are scoped one level deeper
+   (`.feature-detail .tanstack …`).
+
+   Layout rules for this page:
+   - Alternate states (tabs, statuses, views) share one grid cell, so every
+     widget is as tall as its tallest state and switching never moves the
+     page.
+   - Animations only touch transform and opacity.
+   - Without `data-motion` a `.pw` scene is its finished still: the server
+     render, the no-JS view and the reduced-motion view. feature-pages.css
+     also turns every animation and transition off under reduced motion. */
+
+.feature-detail:has(.tanstack),
+.feature-detail .tanstack {
+	--hue: 220;
+}
+
+/* The shared Button reads --color-primary; keep it in this page's teal. */
+.feature-detail .tanstack {
+	--color-primary: var(--accent);
+	--color-primary-hover: color-mix(in oklab, var(--accent) 86%, var(--text));
+	--color-primary-active: color-mix(in oklab, var(--accent) 78%, var(--text));
+	--color-on-primary: var(--on-accent);
+	--ts-ok: light-dark(oklch(0.43 0.12 152), oklch(0.8 0.15 152));
+	--ts-bad: light-dark(oklch(0.52 0.18 25), oklch(0.78 0.13 25));
+	--ts-term-bg: light-dark(oklch(0.25 0.02 240), oklch(0.16 0.012 240));
+	--ts-term-text: oklch(0.93 0.01 240);
+	--ts-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.pw.pw-tanstack {
+	--pw-accent: light-dark(oklch(0.58 0.13 220), oklch(0.76 0.12 220));
+	--pw-ink: light-dark(oklch(0.43 0.11 225), oklch(0.86 0.08 220));
+	--pw-soft: light-dark(oklch(0.95 0.03 220), oklch(0.32 0.05 220));
+	--ts-flow-loop: 9s;
+}
+
+.feature-detail .tanstack h1 em,
+.feature-detail .tanstack h2 em {
+	font-style: normal;
+	color: var(--accent);
+}
+
+.feature-detail .tanstack code,
+.feature-detail .tanstack pre,
+.feature-detail .tanstack kbd {
+	font-family: ui-monospace, monospace;
+}
+
+.feature-detail .tanstack .ts-check {
+	flex: none;
+	display: inline-block;
+	width: 1em;
+	height: 1em;
+	max-width: none;
+	margin: 0;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 2;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+
+/* ---------- Hero ---------- */
+
+.feature-detail .tanstack .ts-hero {
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1.02fr);
+	align-items: center;
+}
+
+.feature-detail .tanstack .ts-lockup {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 12px 18px;
+	margin-bottom: 30px;
+}
+
+.ts-lockup-kody {
+	display: inline-flex;
+	align-items: center;
+	gap: 10px;
+	font: 700 33px/1 var(--font-display);
+	letter-spacing: -0.02em;
+}
+
+.ts-lockup-x {
+	font: 300 30px/1 var(--font-display);
+	color: var(--muted);
+}
+
+.ts-lockup-tanstack,
+.ts-lockup-tanstack img {
+	display: block;
+}
+
+/* Height drives the size; the width/height attributes give the box its
+   aspect ratio before the SVG arrives. */
+.ts-lockup-tanstack img {
+	width: auto;
+	height: 34px;
+	aspect-ratio: 321.33 / 50;
+}
+
+.feature-detail .tanstack .ts-hero h1 {
+	max-width: 640px;
+}
+
+/* ---------- Stack picker (hero widget) ---------- */
+
+.feature-detail .tanstack .ts-picker {
+	display: flex;
+	flex-direction: column;
+}
+
+.feature-detail .tanstack .ts-picker .ui-title {
+	gap: 8px;
+}
+
+.ts-picker-file {
+	font-family: ui-monospace, monospace;
+	font-weight: 650;
+}
+
+.ts-picker-name {
+	color: var(--muted);
+	font-family: ui-monospace, monospace;
+}
+
+.feature-detail .tanstack .ts-picker-hint {
+	padding: 14px 18px 0;
+	color: var(--muted);
+	font-size: 13px;
+}
+
+.ts-picker-code {
+	padding: 8px 10px 14px;
+	font-family: ui-monospace, monospace;
+	font-size: 13px;
+	line-height: 1.5;
+}
+
+.ts-picker-code > .ts-code-dim {
+	display: block;
+	padding-inline: 8px;
+}
+
+.ts-picker-code ul {
+	margin: 2px 0;
+	padding: 0;
+	list-style: none;
+}
+
+.ts-code-dim {
+	color: var(--muted);
+}
+
+.feature-detail .tanstack .ts-dep {
+	position: relative;
+	display: grid;
+	grid-template-columns: 1.3em minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 4px;
+	width: 100%;
+	min-height: 30px;
+	padding: 2px 8px;
+	border: 0;
+	border-radius: 7px;
+	background: transparent;
+	color: var(--muted);
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+	transition: background-color 0.2s;
+}
+
+.feature-detail .tanstack .ts-dep:hover {
+	background: color-mix(in oklab, var(--selected) 60%, transparent);
+}
+
+.feature-detail .tanstack .ts-dep:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 1px;
+}
+
+.feature-detail .tanstack .ts-dep[aria-pressed='true'] {
+	background: color-mix(in oklab, var(--accent) 9%, var(--surface));
+	color: var(--text);
+}
+
+.ts-dep-gutter {
+	color: var(--ts-ok);
+	font-weight: 700;
+	text-align: center;
+}
+
+.ts-dep-text {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ts-dep[aria-pressed='true'] .ts-dep-key {
+	color: var(--accent);
+}
+
+.ts-dep-version {
+	color: var(--muted);
+}
+
+.ts-dep-tag {
+	padding: 1px 7px;
+	border-radius: 99px;
+	background: var(--selected);
+	color: var(--accent);
+	font: 600 10px/1.6 var(--font-family);
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+}
+
+.ts-dep-flash {
+	position: absolute;
+	inset: 0;
+	border-radius: inherit;
+	background: color-mix(in oklab, var(--ts-bad) 22%, transparent);
+	opacity: 0;
+	pointer-events: none;
+	animation: ts-flash 0.8s var(--ts-ease);
+}
+
+.ts-dep-flash[data-on] {
+	background: color-mix(in oklab, var(--ts-ok) 24%, transparent);
+}
+
+@keyframes ts-flash {
+	from {
+		opacity: 1;
+	}
+	to {
+		opacity: 0;
+	}
+}
+
+.ts-picker-foot {
+	display: flex;
+	align-items: center;
+	gap: 14px;
+	margin-top: auto;
+	padding: 14px 18px 16px;
+	border-top: 1px solid var(--ui-line);
+	background: var(--ui-stage);
+}
+
+.feature-detail .tanstack .ts-publish {
+	flex: none;
+	min-width: 8.4em;
+	justify-content: center;
+}
+
+.ts-picker-status {
+	display: grid;
+	flex: 1;
+	min-width: 0;
+	font-size: 13px;
+	line-height: 1.4;
+}
+
+.ts-status {
+	display: flex;
+	grid-area: 1 / 1;
+	align-items: center;
+	gap: 8px;
+	color: var(--muted);
+	visibility: hidden;
+	opacity: 0;
+	transform: translateY(4px);
+	transition:
+		opacity 0.25s var(--ts-ease),
+		transform 0.25s var(--ts-ease),
+		visibility 0s 0.25s;
+}
+
+.ts-status[data-show] {
+	visibility: visible;
+	opacity: 1;
+	transform: none;
+	transition:
+		opacity 0.25s var(--ts-ease),
+		transform 0.25s var(--ts-ease);
+}
+
+.ts-status-live {
+	color: var(--text);
+	font-weight: 600;
+}
+
+.ts-status-bar {
+	flex: none;
+	width: 56px;
+	height: 5px;
+	overflow: hidden;
+	border-radius: 99px;
+	background: var(--ui-line);
+}
+
+.ts-status-bar span {
+	display: block;
+	height: 100%;
+	background: var(--accent);
+	transform: scaleX(0);
+	transform-origin: left center;
+	animation: ts-bar 1.6s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+@keyframes ts-bar {
+	to {
+		transform: scaleX(1);
+	}
+}
+
+.ts-live-dot {
+	flex: none;
+	width: 9px;
+	height: 9px;
+	border-radius: 50%;
+	background: var(--ts-ok);
+	box-shadow: 0 0 0 3px color-mix(in oklab, var(--ts-ok) 25%, transparent);
+	animation: ts-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes ts-pulse {
+	50% {
+		opacity: 0.45;
+	}
+}
+
+/* ---------- Section heads ---------- */
+
+.feature-detail .tanstack .ts-section-head {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+	gap: 24px 60px;
+	align-items: end;
+	margin-bottom: 40px;
+}
+
+.feature-detail .tanstack .story-section .ts-section-head h2 {
+	margin-bottom: 0;
+}
+
+.feature-detail .tanstack .story-section .ts-section-head p {
+	margin: 0;
+	color: var(--muted);
+}
+
+.feature-detail .tanstack .story-section .ts-footnote {
+	max-width: 70ch;
+	margin: 22px 0 0;
+	color: var(--muted);
+	font-size: 14px;
+}
+
+/* ---------- Library playground ---------- */
+
+/* minmax(0, 1fr) lets the shared tab track shrink to the column and
+   scroll sideways on phones instead of overflowing the page. */
+.feature-detail .tanstack .ts-playground {
+	grid-template-columns: minmax(0, 1fr);
+	gap: 12px;
+}
+
+.feature-detail .tanstack .ts-tab {
+	gap: 7px;
+}
+
+.ts-tab-dot {
+	display: inline-block;
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: var(--accent);
+}
+
+.feature-detail .tanstack .story-section .ts-tabs-key {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	max-width: none;
+	margin: 0 0 6px;
+	color: var(--muted);
+	font-size: 13px;
+}
+
+.ts-panels {
+	display: grid;
+	padding: clamp(18px, 3vw, 34px);
+	border: 1px solid var(--ui-line);
+	border-radius: 16px;
+	background:
+		radial-gradient(
+				color-mix(in oklab, var(--border) 55%, transparent) 1px,
+				transparent 1.4px
+			)
+			0 0 / 14px 14px,
+		var(--ui-stage);
+}
+
+.ts-panel {
+	display: grid;
+	grid-area: 1 / 1;
+	grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+	gap: 20px 44px;
+	visibility: hidden;
+	opacity: 0;
+	transition:
+		opacity 0.3s var(--ts-ease),
+		visibility 0s 0.3s;
+}
+
+/* TabPanel sets `hidden` on inactive panels; keep them in the shared cell
+   (invisible and inert) so the playground never changes height. */
+.feature-detail .tanstack .ts-panels > .ts-panel[hidden] {
+	display: grid !important;
+}
+
+.ts-panel:not([hidden]) {
+	visibility: visible;
+	opacity: 1;
+	transition: opacity 0.3s var(--ts-ease);
+}
+
+.ts-panel-info {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	min-width: 0;
+}
+
+.ts-panel:not([hidden]) .ts-panel-info {
+	animation: ts-rise-in 0.45s var(--ts-ease) both;
+}
+
+@keyframes ts-rise-in {
+	from {
+		opacity: 0;
+		transform: translateY(10px);
+	}
+	to {
+		opacity: 1;
+		transform: none;
+	}
+}
+
+.feature-detail .tanstack .ts-panel-info h3 {
+	font: 700 28px/1.15 var(--font-display);
+}
+
+.feature-detail .tanstack .story-section .ts-panel-info p {
+	max-width: none;
+	margin: 0;
+	line-height: 1.5;
+}
+
+.feature-detail .tanstack .story-section .ts-panel-job {
+	font-size: 18px;
+}
+
+.feature-detail .tanstack .story-section .ts-panel-pkg code {
+	padding: 3px 8px;
+	border-radius: 6px;
+	background: var(--selected);
+	color: var(--accent);
+	font-size: 13px;
+}
+
+.feature-detail .tanstack .story-section .ts-panel-how {
+	color: var(--muted);
+	font-size: 15px;
+}
+
+.feature-detail .tanstack .story-section .ts-snippet {
+	margin: 8px 0 0;
+	padding: 16px 18px;
+	border-radius: 12px;
+	background: var(--ts-term-bg);
+	color: var(--ts-term-text);
+	font-size: 12.5px;
+	line-height: 1.65;
+	white-space: pre;
+	overflow-wrap: normal;
+	overflow: hidden;
+	tab-size: 2;
+}
+
+.ts-panel-demo {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+}
+
+.feature-detail .tanstack .ts-panel-demo .example {
+	margin-bottom: 10px;
+}
+
+/* ---------- Demo window ---------- */
+
+.ts-demo {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	overflow: hidden;
+	border: 1px solid var(--ui-line);
+	border-radius: 12px;
+	background: var(--surface);
+	box-shadow:
+		0 3px 7px var(--shadow),
+		0 18px 40px color-mix(in oklab, var(--shadow) 35%, transparent);
+	font-size: 14px;
+	line-height: 1.45;
+}
+
+.ts-demo-chrome {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 9px 12px;
+	border-bottom: 1px solid var(--ui-line);
+	background: color-mix(in oklab, var(--accent) 6%, var(--surface));
+}
+
+.ts-dots {
+	flex: none;
+	width: 40px;
+	height: 10px;
+	background:
+		radial-gradient(circle at 5px 50%, #ff6159 4px, transparent 4.5px),
+		radial-gradient(circle at 20px 50%, #ffbd2e 4px, transparent 4.5px),
+		radial-gradient(circle at 35px 50%, #28c941 4px, transparent 4.5px);
+}
+
+.ts-demo-url {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	padding: 3px 10px;
+	border-radius: 99px;
+	background: var(--canvas);
+	color: var(--muted);
+	font:
+		12px/1.4 ui-monospace,
+		monospace;
+	text-align: center;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ts-demo-live {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: 5px;
+	color: var(--ts-ok);
+	font: 650 11px/1 var(--font-family);
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+}
+
+.ts-demo-live::before {
+	content: '';
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: currentColor;
+	animation: ts-pulse 1.6s ease-in-out infinite;
+}
+
+.ts-demo-body {
+	position: relative;
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	gap: 10px;
+	padding: 16px;
+}
+
+.feature-detail .tanstack .story-section .ts-demo p {
+	max-width: none;
+	margin: 0;
+	line-height: 1.45;
+}
+
+.feature-detail .tanstack .story-section .ts-demo-note {
+	margin-top: auto;
+	padding-top: 6px;
+	color: var(--muted);
+	font:
+		12px/1.4 ui-monospace,
+		monospace;
+}
+
+.ts-demo-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+
+.ts-view-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.ts-view-head strong,
+.ts-view > strong {
+	font-size: 17px;
+}
+
+.ts-label {
+	display: block;
+	font-size: 13px;
+	font-weight: 600;
+}
+
+.feature-detail .tanstack .ts-demo .ts-input {
+	font-size: 15px;
+}
+
+.ts-pill,
+.ts-chip {
+	padding: 2px 9px;
+	border-radius: 99px;
+	background: var(--selected);
+	color: var(--muted);
+	font: 600 12px/1.6 var(--font-family);
+	white-space: nowrap;
+}
+
+.ts-pill[data-tone='fresh'],
+.ts-chip[data-on] {
+	background: color-mix(in oklab, var(--ts-ok) 16%, var(--surface));
+	color: var(--ts-ok);
+}
+
+.ts-pill[data-tone='fetching'] {
+	background: color-mix(in oklab, var(--accent) 16%, var(--surface));
+	color: var(--accent);
+}
+
+.ts-chip {
+	font-family: ui-monospace, monospace;
+	font-weight: 500;
+}
+
+/* Router */
+
+.ts-nav-progress {
+	position: absolute;
+	top: 0;
+	right: 0;
+	left: 0;
+	height: 3px;
+	background: var(--accent);
+	transform: scaleX(0);
+	transform-origin: left center;
+	animation: ts-nav 0.7s var(--ts-ease) forwards;
+}
+
+@keyframes ts-nav {
+	0% {
+		opacity: 1;
+		transform: scaleX(0);
+	}
+	70% {
+		opacity: 1;
+		transform: scaleX(1);
+	}
+	100% {
+		opacity: 0;
+		transform: scaleX(1);
+	}
+}
+
+.ts-mini-nav {
+	display: flex;
+	gap: 4px;
+	padding-bottom: 10px;
+	border-bottom: 1px solid var(--ui-line);
+}
+
+.ts-stack {
+	display: grid;
+}
+
+.ts-view {
+	display: flex;
+	grid-area: 1 / 1;
+	flex-direction: column;
+	gap: 8px;
+	visibility: hidden;
+}
+
+.ts-view[data-show] {
+	visibility: visible;
+	animation: ts-rise-in 0.4s var(--ts-ease) both;
+}
+
+.ts-seg {
+	display: inline-flex;
+	gap: 2px;
+}
+
+.ts-rows {
+	display: grid;
+	gap: 6px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.ts-rows li {
+	padding: 7px 10px;
+	border: 1px solid var(--ui-line);
+	border-radius: 8px;
+}
+
+/* Query */
+
+.ts-fetch-bar {
+	position: relative;
+	display: block;
+	height: 3px;
+	overflow: hidden;
+	border-radius: 99px;
+	background: var(--ui-line);
+	opacity: 0;
+	transition: opacity 0.2s;
+}
+
+.ts-fetch-bar::after {
+	content: '';
+	position: absolute;
+	inset: 0;
+	width: 40%;
+	border-radius: inherit;
+	background: var(--accent);
+	animation: ts-indeterminate 1s linear infinite;
+}
+
+.ts-fetch-bar[data-on] {
+	opacity: 1;
+}
+
+@keyframes ts-indeterminate {
+	from {
+		transform: translateX(-100%);
+	}
+	to {
+		transform: translateX(250%);
+	}
+}
+
+.ts-readers {
+	display: grid;
+	gap: 6px;
+}
+
+.ts-reader {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 4px 12px;
+	padding: 8px 10px;
+	border: 1px solid var(--ui-line);
+	border-radius: 8px;
+	visibility: hidden;
+}
+
+.ts-reader[data-show] {
+	visibility: visible;
+	animation: ts-rise-in 0.35s var(--ts-ease) both;
+}
+
+.ts-reader small {
+	color: var(--muted);
+}
+
+/* Form */
+
+.ts-form {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.ts-form label {
+	font-size: 13px;
+	font-weight: 600;
+}
+
+.feature-detail .tanstack .story-section .ts-form-state {
+	min-height: 1.45em;
+	font-size: 13px;
+	font-weight: 600;
+}
+
+.ts-form-state[data-tone='error'] {
+	color: var(--ts-bad);
+}
+
+.ts-form-state[data-tone='ok'] {
+	color: var(--ts-ok);
+}
+
+.ts-form-state[data-tone='busy'] {
+	color: var(--muted);
+}
+
+/* Table */
+
+.ts-table-wrap {
+	overflow: hidden;
+	border: 1px solid var(--ui-line);
+	border-radius: 8px;
+}
+
+.ts-table {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: 13px;
+	table-layout: fixed;
+}
+
+.ts-table th {
+	padding: 0;
+	background: var(--ui-stage);
+	text-align: left;
+}
+
+.ts-table th:first-child,
+.ts-table td:first-child {
+	width: 24%;
+}
+
+.ts-table th:nth-child(2),
+.ts-table td:nth-child(2) {
+	width: 24%;
+}
+
+.feature-detail .tanstack .ts-sort {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px;
+	width: 100%;
+	padding: 7px 10px;
+	border: 0;
+	background: transparent;
+	color: var(--text);
+	font: 650 12px/1.3 var(--font-family);
+	text-align: left;
+	cursor: pointer;
+}
+
+.feature-detail .tanstack .ts-sort:hover {
+	color: var(--accent);
+}
+
+.ts-sort-icon {
+	color: var(--accent);
+}
+
+.ts-table td {
+	overflow: hidden;
+	padding: 5px 10px;
+	border-top: 1px solid var(--ui-line);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ts-table tbody tr {
+	animation: ts-rise-in 0.35s var(--ts-ease) both;
+	animation-delay: calc(var(--i, 0) * 25ms);
+}
+
+/* Virtual */
+
+.ts-virtual {
+	position: relative;
+	overflow: auto;
+	border: 1px solid var(--ui-line);
+	border-radius: 8px;
+	overscroll-behavior: contain;
+}
+
+.ts-virtual:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+
+.ts-virtual-inner {
+	position: relative;
+	width: 100%;
+}
+
+.ts-virtual-row {
+	position: absolute;
+	top: 0;
+	right: 0;
+	left: 0;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: 0 12px;
+	border-bottom: 1px solid var(--ui-line);
+	font-size: 13px;
+	font-variant-numeric: tabular-nums;
+}
+
+.ts-virtual-row small {
+	color: var(--muted);
+}
+
+/* Store */
+
+.ts-store {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 8px;
+}
+
+.ts-store-part {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 8px;
+	min-width: 0;
+	padding: 10px;
+	border: 1px dashed var(--border);
+	border-radius: 10px;
+}
+
+.ts-store-part > small {
+	color: var(--muted);
+	font: 600 10px/1.3 var(--font-family);
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+}
+
+.ts-store-cart {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	font-weight: 600;
+}
+
+.ts-badge {
+	display: inline-grid;
+	place-items: center;
+	min-width: 24px;
+	height: 24px;
+	padding: 0 6px;
+	border-radius: 99px;
+	background: var(--accent);
+	color: var(--on-accent);
+	font-size: 13px;
+	font-weight: 700;
+	font-variant-numeric: tabular-nums;
+}
+
+.ts-badge[data-pop],
+.ts-toast-inline[data-pop] {
+	animation: ts-pop 0.45s var(--ts-ease);
+}
+
+@keyframes ts-pop {
+	0% {
+		transform: scale(0.6);
+	}
+	60% {
+		transform: scale(1.15);
+	}
+	100% {
+		transform: scale(1);
+	}
+}
+
+.ts-store-total {
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	animation: ts-rise-in 0.35s var(--ts-ease);
+}
+
+.ts-toast-inline {
+	display: inline-block;
+	transform-origin: left center;
+}
+
+/* Pacer */
+
+.ts-timeline {
+	display: grid;
+	grid-template-columns: repeat(18, minmax(0, 1fr));
+	gap: 4px;
+	margin: 4px 0 0;
+	padding: 0;
+	list-style: none;
+}
+
+.ts-timeline li {
+	height: 22px;
+	border-radius: 4px;
+	background: color-mix(in oklab, var(--ui-line) 60%, transparent);
+}
+
+.ts-timeline li[data-kind] {
+	animation: ts-pop 0.35s var(--ts-ease);
+}
+
+.ts-timeline li[data-kind='key'] {
+	background: color-mix(in oklab, var(--muted) 45%, transparent);
+	transform: scaleY(0.55);
+}
+
+.ts-timeline li[data-kind='run'] {
+	background: var(--accent);
+}
+
+.ts-counters {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px 20px;
+	color: var(--muted);
+}
+
+.ts-counters strong {
+	color: var(--text);
+	font-size: 20px;
+	font-variant-numeric: tabular-nums;
+}
+
+/* DB */
+
+.ts-db {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 12px;
+}
+
+.ts-db-col > small {
+	display: block;
+	margin-bottom: 6px;
+	color: var(--muted);
+	font: 600 11px/1.3 var(--font-family);
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+}
+
+/* Room for every task in each column, so moving one never resizes it. */
+.ts-db-col ul {
+	display: grid;
+	align-content: start;
+	gap: 6px;
+	/* Four 38px rows, three gaps, 8px padding and a 1px border on each side. */
+	min-height: calc(4 * 38px + 3 * 6px + 2 * 8px + 2 * 1px);
+	margin: 0;
+	padding: 8px;
+	border: 1px dashed var(--border);
+	border-radius: 10px;
+	list-style: none;
+}
+
+.feature-detail .tanstack .ts-db-task {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 38px;
+	padding: 0 10px;
+	border: 1px solid var(--ui-line);
+	border-radius: 8px;
+	background: var(--surface);
+	font-size: 13px;
+	white-space: nowrap;
+	overflow: hidden;
+	cursor: pointer;
+}
+
+.feature-detail .tanstack .ts-db-task input {
+	flex: none;
+	width: 16px;
+	height: 16px;
+	accent-color: var(--accent);
+}
+
+.ts-db-task[data-new] {
+	border-color: var(--accent);
+	animation: ts-rise-in 0.4s var(--ts-ease);
+}
+
+/* Hotkeys */
+
+.feature-detail .tanstack .ts-demo .ts-editor {
+	min-height: 96px;
+	font:
+		13px/1.6 ui-monospace,
+		monospace;
+	resize: none;
+}
+
+.feature-detail .tanstack kbd {
+	padding: 0 5px;
+	border: 1px solid var(--border);
+	border-radius: 5px;
+	background: var(--surface);
+	/* Keycap depth without a thick border edge on a rounded corner. */
+	box-shadow: 0 1px 0 var(--border);
+	font-size: 11px;
+	line-height: 1.5;
+}
+
+/* ---------- Repo to running app ---------- */
+
+.pw.ts-flow-scene {
+	font-size: 15px;
+	padding: clamp(18px, 3vw, 34px);
+}
+
+.ts-flow {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 3em;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.ts-node {
+	position: relative;
+	display: flex;
+}
+
+.ts-node-card {
+	position: relative;
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	gap: 0.4em;
+	min-width: 0;
+	padding: 1em 1.1em 1.1em;
+	border: 1px solid var(--pw-line);
+	border-radius: 0.8em;
+	background: var(--pw-surface);
+	box-shadow:
+		0 1px 1px var(--pw-shadow),
+		0 0.3em 0.9em var(--pw-shadow);
+}
+
+.ts-node:last-child .ts-node-card {
+	border-color: var(--pw-accent);
+}
+
+.ts-node-ring {
+	position: absolute;
+	inset: -1px;
+	border: 2px solid var(--pw-accent);
+	border-radius: inherit;
+	box-shadow: 0 0 0 0.3em color-mix(in oklab, var(--pw-accent) 22%, transparent);
+	opacity: 0;
+	pointer-events: none;
+}
+
+.ts-node-kicker {
+	color: var(--pw-ink);
+	font-family: ui-monospace, monospace;
+	font-size: 0.74em;
+	font-weight: 650;
+	letter-spacing: 0.06em;
+}
+
+.ts-node-card strong {
+	font-size: 1.1em;
+	line-height: 1.2;
+}
+
+.ts-node-card code,
+.ts-service code {
+	align-self: flex-start;
+	max-width: 100%;
+	padding: 0.2em 0.5em;
+	border-radius: 0.35em;
+	background: var(--pw-stage);
+	color: var(--pw-ink);
+	font-size: 0.78em;
+	overflow-wrap: anywhere;
+}
+
+.ts-node-body {
+	color: var(--pw-muted);
+	font-size: 0.86em;
+	line-height: 1.45;
+}
+
+.ts-wire {
+	position: absolute;
+	top: 50%;
+	right: 100%;
+	width: 3em;
+	height: 2px;
+	background: color-mix(in oklab, var(--pw-accent) 45%, var(--pw-line));
+}
+
+.ts-wire::after {
+	content: '';
+	position: absolute;
+	top: -0.3em;
+	right: 0.1em;
+	width: 0.6em;
+	height: 0.6em;
+	border-top: 2px solid
+		color-mix(in oklab, var(--pw-accent) 45%, var(--pw-line));
+	border-right: 2px solid
+		color-mix(in oklab, var(--pw-accent) 45%, var(--pw-line));
+	transform: rotate(45deg);
+}
+
+.ts-wire-dot,
+.ts-branch-dot,
+.ts-branch-shot {
+	position: absolute;
+	width: 0.6em;
+	height: 0.6em;
+	border-radius: 50%;
+	background: var(--pw-accent);
+	box-shadow: 0 0 0 0.25em
+		color-mix(in oklab, var(--pw-accent) 25%, transparent);
+	opacity: 0;
+}
+
+.ts-wire-dot {
+	top: -0.3em;
+	left: -0.3em;
+}
+
+/* Down from "Live" (the third column's centre) to the runtime tray. */
+.ts-branch {
+	position: relative;
+	height: 2.4em;
+	margin-left: calc(100% - (100% - 6em) / 6 - 1px);
+}
+
+.ts-branch::before {
+	content: '';
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: 0;
+	width: 2px;
+	background: var(--pw-accent);
+}
+
+.ts-branch-dot,
+.ts-branch-shot {
+	top: -0.3em;
+	left: calc(1px - 0.3em);
+}
+
+.ts-branch-shot {
+	animation: ts-branch-y 0.7s var(--ts-ease, ease-out) forwards;
+	animation-iteration-count: 1;
+}
+
+.ts-runtime {
+	padding: 1em;
+	border: 1px solid color-mix(in oklab, var(--pw-accent) 45%, var(--pw-line));
+	border-radius: 1em;
+	background: color-mix(in oklab, var(--pw-accent) 6%, var(--pw-surface));
+}
+
+.feature-detail .tanstack .story-section .ts-runtime-label {
+	max-width: none;
+	margin: 0 0 0.8em;
+	color: var(--pw-ink);
+	font-family: ui-monospace, monospace;
+	font-size: 0.74em;
+	font-weight: 650;
+	letter-spacing: 0.06em;
+	line-height: 1.3;
+	text-transform: uppercase;
+}
+
+.ts-services {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 0.7em;
+}
+
+.feature-detail .tanstack .ts-service {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 0.35em;
+	min-width: 0;
+	overflow: hidden;
+	padding: 0.85em 0.9em;
+	border: 1px solid var(--pw-line);
+	border-radius: 0.7em;
+	background: var(--pw-surface);
+	color: var(--pw-text);
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+	transition: border-color 0.2s;
+}
+
+.feature-detail .tanstack .ts-service:hover {
+	border-color: var(--pw-ink);
+}
+
+.feature-detail .tanstack .ts-service[aria-pressed='true'] {
+	border-color: var(--pw-accent);
+}
+
+.ts-service > :not(.ts-service-glow) {
+	position: relative;
+}
+
+.ts-service strong {
+	font-size: 0.98em;
+}
+
+.ts-service > span:last-child {
+	color: var(--pw-muted);
+	font-size: 0.82em;
+	line-height: 1.4;
+}
+
+.ts-service-glow {
+	position: absolute;
+	inset: 0;
+	background: linear-gradient(
+		180deg,
+		color-mix(in oklab, var(--pw-accent) 22%, transparent),
+		transparent 75%
+	);
+	opacity: 0;
+	transition: opacity 0.3s;
+}
+
+.ts-service[aria-pressed='true'] .ts-service-glow {
+	opacity: 1;
+}
+
+.ts-service-detail {
+	display: grid;
+	margin-top: 0.8em;
+}
+
+.feature-detail .tanstack .ts-service-example {
+	display: block;
+	grid-area: 1 / 1;
+	padding: 0.7em 0.9em;
+	border-radius: 0.6em;
+	background: var(--ts-term-bg);
+	color: var(--ts-term-text);
+	font-size: 0.8em;
+	line-height: 1.5;
+	overflow-wrap: anywhere;
+	visibility: hidden;
+}
+
+.feature-detail .tanstack .ts-service-example[data-show] {
+	visibility: visible;
+}
+
+.ts-service-example[data-show] span {
+	display: inline-block;
+	animation: ts-rise-in 0.35s var(--ts-ease, ease-out) both;
+}
+
+.pw-tanstack[data-motion] .ts-node-ring {
+	animation: ts-ring var(--ts-flow-loop) var(--pw-ease) infinite;
+	animation-delay: calc(var(--i, 0) * 1.3s);
+}
+
+.pw-tanstack[data-motion] .ts-wire-dot {
+	animation: ts-wire-x var(--ts-flow-loop) var(--pw-ease) infinite;
+	animation-delay: calc(var(--i, 1) * 1.3s - 0.75s);
+}
+
+.pw-tanstack[data-motion] .ts-branch-dot {
+	animation: ts-branch-loop var(--ts-flow-loop) var(--pw-ease) infinite;
+	animation-delay: 3.1s;
+}
+
+@keyframes ts-ring {
+	0% {
+		opacity: 0;
+	}
+	4%,
+	16% {
+		opacity: 1;
+	}
+	24%,
+	100% {
+		opacity: 0;
+	}
+}
+
+@keyframes ts-wire-x {
+	0% {
+		opacity: 0;
+		transform: translateX(0);
+	}
+	1% {
+		opacity: 1;
+	}
+	8% {
+		opacity: 1;
+		transform: translateX(2.6em);
+	}
+	9%,
+	100% {
+		opacity: 0;
+		transform: translateX(2.6em);
+	}
+}
+
+@keyframes ts-wire-y {
+	0% {
+		opacity: 0;
+		transform: translateY(0);
+	}
+	1% {
+		opacity: 1;
+	}
+	8% {
+		opacity: 1;
+		transform: translateY(1.9em);
+	}
+	9%,
+	100% {
+		opacity: 0;
+		transform: translateY(1.9em);
+	}
+}
+
+@keyframes ts-branch-loop {
+	0% {
+		opacity: 0;
+		transform: translateY(0);
+	}
+	1% {
+		opacity: 1;
+	}
+	7% {
+		opacity: 1;
+		transform: translateY(2.4em);
+	}
+	8%,
+	100% {
+		opacity: 0;
+		transform: translateY(2.4em);
+	}
+}
+
+@keyframes ts-branch-y {
+	0% {
+		opacity: 1;
+		transform: translateY(0);
+	}
+	85% {
+		opacity: 1;
+		transform: translateY(2.4em);
+	}
+	100% {
+		opacity: 0;
+		transform: translateY(2.4em);
+	}
+}
+
+/* ---------- The starter ---------- */
+
+.feature-detail .tanstack .ts-starter {
+	align-items: start;
+}
+
+.feature-detail .tanstack .ts-includes {
+	display: grid;
+	gap: 10px;
+	margin: 26px 0 0;
+	padding: 0;
+	list-style: none;
+}
+
+.feature-detail .tanstack .ts-includes li {
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+	line-height: 1.5;
+}
+
+.feature-detail .tanstack .story-section .ts-includes .ts-check {
+	width: 18px;
+	height: 18px;
+	margin: 0.2em 0 0;
+	color: var(--accent);
+}
+
+.feature-detail .tanstack .ts-steps {
+	display: grid;
+	gap: 14px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.feature-detail .tanstack .ts-steps li {
+	display: flex;
+	align-items: flex-start;
+	gap: 18px;
+	padding: 22px 24px;
+	border: 1px solid var(--border);
+	border-radius: 14px;
+	background: var(--surface);
+}
+
+.ts-step-number {
+	display: grid;
+	flex: none;
+	place-items: center;
+	width: 44px;
+	height: 44px;
+	border-radius: 50%;
+	background: var(--selected);
+	color: var(--accent);
+	font: 700 20px/1 var(--font-display);
+}
+
+.ts-step-text {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.ts-step-text strong {
+	font: 650 20px/1.25 var(--font-display);
+}
+
+.ts-step-text span {
+	color: var(--muted);
+	line-height: 1.55;
+}
+
+/* ---------- Narrow screens ---------- */
+
+@media (max-width: 1100px) {
+	.ts-services {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+
+	.ts-panel {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+
+@media (max-width: 800px) {
+	.feature-detail .tanstack .ts-hero {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.feature-detail .tanstack .ts-lockup {
+		gap: 10px 14px;
+		margin-bottom: 24px;
+	}
+
+	.ts-lockup-kody {
+		font-size: 27px;
+	}
+
+	.ts-lockup-kody svg {
+		width: auto;
+		height: 32px;
+	}
+
+	.ts-lockup-x {
+		font-size: 24px;
+	}
+
+	.ts-lockup-tanstack img {
+		height: 28px;
+	}
+
+	.feature-detail .tanstack .ts-section-head {
+		grid-template-columns: minmax(0, 1fr);
+		margin-bottom: 28px;
+	}
+
+	.feature-detail .tanstack .ts-panel-info h3 {
+		font-size: 24px;
+	}
+
+	.pw.ts-flow-scene {
+		font-size: 14px;
+	}
+
+	.ts-flow {
+		grid-template-columns: minmax(0, 1fr);
+		gap: 2.2em;
+	}
+
+	.ts-wire {
+		top: auto;
+		right: auto;
+		bottom: 100%;
+		left: 2em;
+		width: 2px;
+		height: 2.2em;
+	}
+
+	.ts-wire::after {
+		top: auto;
+		right: auto;
+		bottom: 0.1em;
+		left: -0.3em;
+		transform: rotate(135deg);
+	}
+
+	.pw-tanstack[data-motion] .ts-wire-dot {
+		animation-name: ts-wire-y;
+	}
+
+	.ts-branch {
+		margin-left: calc(2em - 1px);
+	}
+
+	.feature-detail .tanstack .ts-steps li {
+		padding: 18px;
+	}
+}
+
+@media (max-width: 520px) {
+	.ts-picker-name {
+		display: none;
+	}
+
+	.ts-picker-code {
+		font-size: 11.5px;
+	}
+
+	.ts-dep-tag {
+		width: 8px;
+		height: 8px;
+		padding: 0;
+		overflow: hidden;
+		color: transparent;
+	}
+
+	.ts-picker-foot {
+		flex-direction: column;
+		align-items: stretch;
+	}
+
+	.ts-store {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.ts-services {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.feature-detail .tanstack .story-section .ts-snippet {
+		font-size: 11.5px;
+		padding: 14px;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+
+	/* Keep every column (and its sort button); long Job text wraps. The rows
+	   are the same in every sort order, so the table height does not change. */
+	.ts-table td {
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
+
+	.ts-table th:first-child,
+	.ts-table td:first-child,
+	.ts-table th:nth-child(2),
+	.ts-table td:nth-child(2) {
+		width: 27%;
+	}
+
+	.ts-db {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+
+/* TabPanel brings the app's 13px Inter; panels use the page's type. */
+.feature-detail .tanstack .ts-panel {
+	color: var(--text);
+	font-family: var(--font-family);
+	font-size: 16px;
+	line-height: 1.55;
+}
+
+/* The note is each demo's status bar, pinned to the bottom of the window. */
+.feature-detail .tanstack .story-section .ts-demo p.ts-demo-note {
+	margin: auto -16px -16px;
+	padding: 9px 16px;
+	border-top: 1px solid var(--ui-line);
+	background: var(--ui-stage);
+}
+
+/* "Loading…", "Fetching…" and "Cached" share one width and start at the same
+   x, so neither the pill nor its text moves when the status changes. */
+.feature-detail .tanstack .ts-pill {
+	min-width: 6.4em;
+	text-align: start;
+}
+
+/* Tabs keep their size; the track scrolls instead of squeezing labels. */
+.feature-detail .tanstack .ts-tab {
+	flex: none;
+}
+
+/* feature-pages.css stops element animations under reduced motion but not
+   pseudo-elements; the Live dot and the fetching bar use ::before/::after.
+   Their resting state (a solid dot, a static bar) stays visible. */
+@media (prefers-reduced-motion: reduce) {
+	.feature-detail .tanstack *::before,
+	.feature-detail .tanstack *::after {
+		animation: none !important;
+		transition: none !important;
+	}
+}

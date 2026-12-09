@@ -552,6 +552,7 @@ const routeDocumentHeads = {
 		'AI Agent Cloud for Business and Agencies | Kody',
 	),
 	pricing: publicPageHead('pricing', 'Pricing'),
+	withTanStack: featurePageHead('with-tanstack', 'Kody + TanStack', 'tanstack'),
 	faq: publicPageHead('faq', 'FAQ'),
 	n8nAlternatives: acquisitionHead,
 	mcpGateway: acquisitionHead,
