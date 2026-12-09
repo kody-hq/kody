@@ -55,7 +55,11 @@ export function StackPicker() {
 		setSelected(next)
 		setLastToggled((value) => ({ id, shot: (value?.shot ?? 0) + 1 }))
 		revision.current += 1
-		if (publish === 'live' || publish === 'changed') setPublish('changed')
+		// Read the queued state: a publish that just finished may not be
+		// committed yet when this click runs.
+		setPublish((state) =>
+			state === 'live' || state === 'changed' ? 'changed' : state,
+		)
 	}
 
 	function runPublish() {

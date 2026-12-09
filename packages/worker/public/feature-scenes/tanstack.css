@@ -203,12 +203,6 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	opacity: 0.55;
-	transition: opacity 0.2s;
-}
-
-.ts-dep[aria-pressed='true'] .ts-dep-text {
-	opacity: 1;
 }
 
 .ts-dep[aria-pressed='true'] .ts-dep-key {
