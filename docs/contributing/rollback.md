@@ -386,13 +386,10 @@ candidate API edge to the candidate origin's `KodyApi` entrypoint. Each run
 seeds the synthetic org and packages, then mints an MCP OAuth credential and a
 short-lived API credential scoped to executing the saved packages.
 
-Candidate and rehearsal Workers use the same repository Cloudflare credential as
-PR previews for Artifacts REST unless the repository supplies a narrower
-`CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN`. Do not put the preview credential in
-the production environment or attach the rehearsal job to it. The
-[Artifacts-only token follow-up](https://factory.kody.build/c/wi_d3c9b031750c422a)
-tracks removing the deploy-token fallback for both PR previews and release
-stacks.
+PR previews, candidates, and rehearsals require the repository Actions secret
+`CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN` for Artifacts REST. The token needs
+Artifacts Read and Artifacts Write on the CI account. Do not put the preview
+credential in the production environment or attach the rehearsal job to it.
 
 Before merging, add one label at a time to a same-repository PR:
 `release-rehearsal:normal:<validate-run-id>`,

@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
 import { resolveLocalBinary } from '../node-runtime.ts'
 import {
 	inspectOriginProductionScriptState,
@@ -84,10 +85,27 @@ export function candidateAccount() {
 	return { accountId, apiToken }
 }
 
-export function candidateArtifactsToken(deployToken: string) {
-	return (
-		process.env.CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN?.trim() || deployToken
-	)
+export function candidateArtifactsToken() {
+	const token = process.env.CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN?.trim()
+	if (!token)
+		throw new Error(
+			'Set the repository Actions secret CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN to an Artifacts-only Cloudflare token.',
+		)
+	return token
+}
+
+function candidateArtifactsUploadOptions(artifactsToken: string) {
+	return {
+		env: {
+			...process.env,
+			CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN: artifactsToken,
+			CLOUDFLARE_ARTIFACTS_API_TOKEN: undefined,
+		},
+		args: [
+			'--secrets-file',
+			fileURLToPath(new URL('./candidate-artifacts.env', import.meta.url)),
+		],
+	}
 }
 
 export async function inspectCandidateTopology(stack: CandidateStack) {
@@ -236,8 +254,8 @@ export async function prepareCandidateStack(input: {
 	assertCandidateStack(stack)
 	if (input.migrateRehearsal && stack === candidateStack)
 		throw new Error('Automatic migrations are only allowed for rehearsals.')
+	const artifactsToken = candidateArtifactsToken()
 	const account = candidateAccount()
-	const artifactsToken = candidateArtifactsToken(account.apiToken)
 	await readReleaseBundles(root, tree)
 	const origins = await candidateOrigins(stack)
 	const origin = `packages/worker/wrangler-${stack}.generated.json`
@@ -310,6 +328,7 @@ export async function prepareCandidateStack(input: {
 	const generated = { origin, platform, runtime }
 	const tag = `candidate-${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}-${stack}`
 	const command = resolveLocalBinary('wrangler')
+	const artifacts = candidateArtifactsUploadOptions(artifactsToken)
 	async function target(
 		worker: ReleaseWorker,
 		generatedPath = generated[worker],
@@ -328,6 +347,7 @@ export async function prepareCandidateStack(input: {
 		assertCandidateBindings(staged, stack)
 		return {
 			command,
+			env: artifacts.env,
 			tag,
 			migrations: staged.migrations,
 			args: [
@@ -338,11 +358,15 @@ export async function prepareCandidateStack(input: {
 				candidateWorkerName(stack, worker),
 				'--var',
 				`APP_COMMIT_SHA:${commit}`,
+				...artifacts.args,
 			],
 		}
 	}
 	function deployBundle(prepared: Awaited<ReturnType<typeof target>>) {
-		execFileSync(prepared.command, prepared.args, { stdio: 'ignore' })
+		execFileSync(prepared.command, prepared.args, {
+			env: prepared.env,
+			stdio: 'ignore',
+		})
 	}
 	function deploy(name: string, config: string) {
 		runCandidateCommand([
@@ -437,11 +461,10 @@ export async function prepareCandidateStack(input: {
 	if (!edge.result) {
 		deploy(`${stack}-jobs`, jobsConfig)
 		const env = {
-			...process.env,
+			...artifacts.env,
 			CANDIDATE_COOKIE_SECRET: randomBytes(32).toString('hex'),
 			CANDIDATE_SECRET_STORE_KEY: randomBytes(32).toString('hex'),
 			CANDIDATE_APP_ORIGIN: origins.origin,
-			CANDIDATE_ARTIFACTS_TOKEN: artifactsToken,
 		}
 		for (const worker of releaseWorkers)
 			runCandidateCommand(
@@ -453,6 +476,9 @@ export async function prepareCandidateStack(input: {
 					candidateWorkerName(stack, worker),
 					'--config',
 					generated[worker],
+					'--require-live',
+					'--set-from-env',
+					'CLOUDFLARE_ARTIFACTS_API_TOKEN=CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN',
 					'--from-dotenv',
 					'packages/worker/.env.example',
 					'--set-from-env',
@@ -461,8 +487,6 @@ export async function prepareCandidateStack(input: {
 					'COOKIE_SECRET=CANDIDATE_COOKIE_SECRET',
 					'--set-from-env',
 					'SECRET_STORE_KEY=CANDIDATE_SECRET_STORE_KEY',
-					'--set-from-env',
-					'CLOUDFLARE_ARTIFACTS_API_TOKEN=CANDIDATE_ARTIFACTS_TOKEN',
 					'--include-empty',
 				],
 				{ env },

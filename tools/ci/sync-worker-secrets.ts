@@ -53,12 +53,13 @@ export function isSecretBulkUndeployedVersionError(output: string) {
  * `--versioned`, fall back once to `wrangler versions secret bulk`.
  */
 export function shouldFallbackToVersionedSecretBulk(
-	options: { versioned?: boolean },
+	options: { versioned?: boolean; requireLive?: boolean },
 	result: SecretBulkAttemptResult,
 ) {
 	return (
 		result.exitCode !== 0 &&
 		options.versioned !== true &&
+		options.requireLive !== true &&
 		isSecretBulkUndeployedVersionError(result.output)
 	)
 }
@@ -101,6 +102,7 @@ export async function retrySecretBulkUpload(
 
 export type CliOptions = {
 	versioned?: boolean
+	requireLive?: boolean
 	env?: string
 	name?: string
 	config?: string
@@ -131,6 +133,10 @@ function parseArgs(argv: Array<string>): CliOptions {
 		switch (arg) {
 			case '--versioned': {
 				options.versioned = true
+				break
+			}
+			case '--require-live': {
+				options.requireLive = true
 				break
 			}
 			case '--env': {
@@ -201,6 +207,9 @@ function parseArgs(argv: Array<string>): CliOptions {
 		}
 	}
 
+	if (options.versioned && options.requireLive) {
+		fail('--versioned cannot be used with --require-live.')
+	}
 	return options
 }
 
