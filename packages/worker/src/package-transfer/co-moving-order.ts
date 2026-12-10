@@ -57,41 +57,51 @@ function findCycle(graph: ReadonlyMap<string, ReadonlySet<string>>) {
 	return path.slice(seen.get(id))
 }
 
+const readAttempts = 2
+
 /**
  * Co-moving packages each moving package statically imports, read from its
- * published source. A package whose source cannot be read imports nothing
- * here; staging reports why it cannot be read.
+ * published source. A package without a published source imports nothing
+ * here; staging reports why. A package whose source read fails on every
+ * attempt is in `unread`, since its imports are unknown.
  */
 export async function readCoMovingImports(input: {
 	env: Env
 	packages: ReadonlyArray<{ id: string; name: string; sourceId: string }>
-}): Promise<Map<string, Array<string>>> {
+}): Promise<{ imports: Map<string, Array<string>>; unread: Set<string> }> {
 	const idByName = new Map(input.packages.map((pkg) => [pkg.name, pkg.id]))
 	const imports = new Map<string, Array<string>>()
-	for (const pkg of input.packages) {
+	const unread = new Set<string>()
+	const readImports = async (pkg: { id: string; sourceId: string }) => {
+		const source = await getEntitySourceById(input.env.APP_DB, pkg.sourceId)
+		const snapshot = source
+			? await readPublishedSourceSnapshot({
+					env: input.env,
+					sourceId: source.id,
+					publishedCommit: source.published_commit,
+					maxBytes: snapshotMaxBytes,
+				})
+			: null
 		const deps = new Set<string>()
-		if (input.packages.length > 1) {
+		for (const imported of await collectStaticKodyPackageImportsFromFiles(
+			snapshot?.files ?? {},
+		)) {
+			const dep = idByName.get(imported.packageName)
+			if (dep && dep !== pkg.id) deps.add(dep)
+		}
+		return [...deps].toSorted()
+	}
+	for (const pkg of input.packages) {
+		let deps: Array<string> | null = input.packages.length > 1 ? null : []
+		for (let attempt = 1; deps === null && attempt <= readAttempts; attempt++) {
 			try {
-				const source = await getEntitySourceById(input.env.APP_DB, pkg.sourceId)
-				const snapshot = source
-					? await readPublishedSourceSnapshot({
-							env: input.env,
-							sourceId: source.id,
-							publishedCommit: source.published_commit,
-							maxBytes: snapshotMaxBytes,
-						})
-					: null
-				for (const imported of await collectStaticKodyPackageImportsFromFiles(
-					snapshot?.files ?? {},
-				)) {
-					const dep = idByName.get(imported.packageName)
-					if (dep && dep !== pkg.id) deps.add(dep)
-				}
+				deps = await readImports(pkg)
 			} catch (error) {
 				reportHandledError('read-co-moving-transfer-imports', error)
 			}
 		}
-		imports.set(pkg.id, [...deps].toSorted())
+		if (deps === null) unread.add(pkg.id)
+		imports.set(pkg.id, deps ?? [])
 	}
-	return imports
+	return { imports, unread }
 }

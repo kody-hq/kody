@@ -25,7 +25,11 @@ import {
 import { StagedTransferCredentialNeedsUnavailable } from './staged-credential-needs.ts'
 import type { VerifiedSubscriptionRepoint } from './subscription-repoints.ts'
 import type { VerifiedDependencyRewrite } from './dependency-rewrites.ts'
-import type { StagedTransferPackageRef } from '#worker/package-runtime/staged-transfer-packages.ts'
+import {
+	loadStagedTransferPackages,
+	type StagedTransferPackageRef,
+} from '#worker/package-runtime/staged-transfer-packages.ts'
+import { runWithStagedTransferPackages } from '#worker/package-runtime/staged-transfer-overlay.ts'
 import {
 	orderCoMovingPackages,
 	readCoMovingImports,
@@ -183,13 +187,24 @@ export async function reviewTransferReleases(input: {
 			try {
 				if (release.stage.expiresAt <= Date.now())
 					throw new Error('Staged transfer release expired.')
-				reviewedCapabilities = await reviewStagedTransferCapabilities({
+				const stage = release.stage
+				const stagedDependencies = await loadStagedTransferPackages({
 					env,
-					baseUrl: input.baseUrl,
-					plan,
-					stage: release.stage,
-					mappingsMoved: input.mappingsMoved,
+					toOwnerId: plan.to.id,
+					refs: staging.stagedDependencies ?? [],
 				})
+				reviewedCapabilities = await runWithStagedTransferPackages(
+					plan.to.id,
+					stagedDependencies,
+					() =>
+						reviewStagedTransferCapabilities({
+							env,
+							baseUrl: input.baseUrl,
+							plan,
+							stage,
+							mappingsMoved: input.mappingsMoved,
+						}),
+				)
 			} catch (error) {
 				reportHandledError('review-staged-transfer-capabilities', error)
 				release =
@@ -288,19 +303,18 @@ export async function reviewTransferReleases(input: {
 	}
 	type ReviewedPackage = Awaited<ReturnType<typeof reviewPackage>>
 	const rows = plan.moves.saved_packages
-	const order =
+	const coMoving =
 		input.canStage && !stagingBudgetExceeded && rows.length > 1
-			? orderCoMovingPackages(
-					await readCoMovingImports({
-						env,
-						packages: rows.map((row) => ({
-							id: String(row['id']),
-							name: String(row['name']),
-							sourceId: String(row['source_id']),
-						})),
-					}),
-				)
+			? await readCoMovingImports({
+					env,
+					packages: rows.map((row) => ({
+						id: String(row['id']),
+						name: String(row['name']),
+						sourceId: String(row['source_id']),
+					})),
+				})
 			: null
+	const order = coMoving ? orderCoMovingPackages(coMoving.imports) : null
 	const results = new Map<string, ReviewedPackage>()
 	if (!order) {
 		for (const pkg of await mapWithConcurrency(rows, stageConcurrency, (row) =>
@@ -327,6 +341,10 @@ export async function reviewTransferReleases(input: {
 				level,
 				stageConcurrency,
 				async (id) => {
+					if (coMoving!.unread.has(id))
+						return await reviewPackage(rowsById.get(id)!, {
+							refused: { failure: 'published_source_read_failed' },
+						})
 					const deps = closure(id)
 					const unstaged = deps.filter(
 						(dep) => !('stage' in results.get(dep)!.release),

@@ -8,6 +8,7 @@ import {
 import { resolveSavedPackageImport } from '#worker/package-runtime/package-import-resolution.ts'
 import {
 	runWithStagedTransferPackages,
+	stagedTransferPackageByName,
 	type StagedTransferPackage,
 } from '#worker/package-runtime/staged-transfer-overlay.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
@@ -17,6 +18,7 @@ import {
 	readCoMovingImports,
 } from './co-moving-order.ts'
 import { reviewTransferReleases } from './release-plan.ts'
+import { reviewStagedTransferCapabilities } from './review-staged-capabilities.ts'
 import {
 	stageRenamedTransferRelease,
 	type TransferStage,
@@ -30,6 +32,37 @@ vi.mock('./stage-release.ts', async (importOriginal) => ({
 	...(await importOriginal<Record<string, unknown>>()),
 	stageRenamedTransferRelease: vi.fn(),
 }))
+vi.mock(
+	'#worker/package-runtime/staged-transfer-packages.ts',
+	async (importOriginal) => ({
+		...(await importOriginal<Record<string, unknown>>()),
+		loadStagedTransferPackages: vi.fn(
+			async (input: {
+				toOwnerId: string
+				refs: Array<{
+					packageId: string
+					packageName: string
+					sourceId: string
+					commit: string
+				}>
+			}) =>
+				input.refs.map((ref) => ({
+					row: {
+						id: ref.packageId,
+						userId: input.toOwnerId,
+						name: ref.packageName,
+						sourceId: ref.sourceId,
+					},
+					source: {
+						id: ref.sourceId,
+						user_id: input.toOwnerId,
+						published_commit: ref.commit,
+					},
+					files: {},
+				})),
+		),
+	}),
+)
 vi.mock('./review-staged-capabilities.ts', () => ({
 	reviewStagedTransferCapabilities: vi.fn(async () => ({
 		capabilitySet: { fingerprint: 'capabilities' },
@@ -106,9 +139,10 @@ function stageOf(packageId: string): { stage: TransferStage } {
 async function review(
 	imports: Map<string, Array<string>>,
 	failing = new Set<string>(),
+	unread = new Set<string>(),
 ) {
 	const staged: Array<string> = []
-	vi.mocked(readCoMovingImports).mockResolvedValueOnce(imports)
+	vi.mocked(readCoMovingImports).mockResolvedValueOnce({ imports, unread })
 	vi.mocked(stageRenamedTransferRelease).mockReset()
 	vi.mocked(stageRenamedTransferRelease).mockImplementation(async (input) => {
 		staged.push(input.packageId)
@@ -129,6 +163,20 @@ async function review(
 }
 
 test('staging builds each package against the staged releases of the co-moving packages it imports', async () => {
+	const visibleAtReview = new Map<string, Array<string>>()
+	vi.mocked(reviewStagedTransferCapabilities).mockImplementation(
+		async ({ stage }) => {
+			visibleAtReview.set(
+				stage.packageId,
+				[...batch.keys()].filter((id) =>
+					stagedTransferPackageByName('target-org', `@target/${id}`),
+				),
+			)
+			return { capabilitySet: { fingerprint: 'capabilities' } } as Awaited<
+				ReturnType<typeof reviewStagedTransferCapabilities>
+			>
+		},
+	)
 	const { result, staged } = await review(batch)
 	expect(staged).toEqual(['library', 'lint', 'review', 'factory', 'cards'])
 	const dependencies = (id: string) =>
@@ -157,6 +205,35 @@ test('staging builds each package against the staged releases of the co-moving p
 	])
 	expect(result.reviewed.map((pkg) => pkg.id)).toEqual([...batch.keys()])
 	expect(result.reviewed.every((pkg) => 'stage' in pkg.release)).toBe(true)
+	// Capability review resolves the same staged dependencies as the build.
+	expect(visibleAtReview.get('library')).toEqual([])
+	expect(visibleAtReview.get('cards')).toEqual([
+		'factory',
+		'library',
+		'lint',
+		'review',
+	])
+})
+
+test('a package whose imports could not be read is refused, and so are its importers', async () => {
+	const { result, staged } = await review(
+		batch,
+		new Set(),
+		new Set(['factory']),
+	)
+	expect(staged).toEqual(['library', 'lint', 'review'])
+	const release = (id: string) =>
+		result.reviewed.find((pkg) => pkg.id === id)?.release
+	expect(release('factory')).toEqual({
+		failure: 'published_source_read_failed',
+		message: expect.stringContaining(
+			'Could not verify retained bundle dependencies',
+		),
+	})
+	expect(release('cards')).toEqual({
+		failure: 'renamed_build_failed',
+		message: expect.stringContaining('imports @target/factory'),
+	})
 })
 
 test('a package whose co-moving dependency failed to stage is refused without building', async () => {
