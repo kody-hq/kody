@@ -48,11 +48,30 @@ test('switching workspace files keeps the previous file readable while the next 
 	const documentStart = await page.evaluate(() => performance.timeOrigin)
 	const first = columns.getByRole('link', { name: 'First.md', exact: true })
 	const directHref = await first.getAttribute('href')
+	let filesPageRequests = 0
+	page.on('request', (request) => {
+		const id = new URL(request.url()).pathname.match(
+			/^\/_serverFn\/([^/]+)$/,
+		)?.[1]
+		if (
+			id &&
+			Buffer.from(id, 'base64url')
+				.toString()
+				.includes('"export":"loadFilesPage_createServerFn_handler"')
+		)
+			filesPageRequests++
+	})
 	await first.click()
 	await expect(page.getByText('Kept on screen.')).toBeVisible()
 	await expect(page).toHaveTitle('First.md | Kody')
+	expect(filesPageRequests).toBe(0)
 	const directLink = await page.request.get(directHref!)
 	expect(await directLink.text()).toMatch(
+		/<title\b[^>]*>First\.md \| Kody<\/title>/,
+	)
+	await expect(page).toHaveURL(/\?active=/)
+	const activeLink = await page.request.get(page.url())
+	expect(await activeLink.text()).toMatch(
 		/<title\b[^>]*>First\.md \| Kody<\/title>/,
 	)
 
@@ -78,6 +97,7 @@ test('switching workspace files keeps the previous file readable while the next 
 	await expect(page.getByText('Kept on screen.')).toHaveCount(0)
 	await page.unroute('**/_serverFn/**')
 	await expect(page).toHaveTitle('Second.md | Kody')
+	expect(filesPageRequests).toBe(0)
 
 	await page.getByRole('button', { name: 'More actions', exact: true }).click()
 	await page.getByRole('button', { name: 'Rename', exact: true }).click()
@@ -86,5 +106,6 @@ test('switching workspace files keeps the previous file readable while the next 
 	await newName.fill('Renamed.md')
 	await newName.press('Enter')
 	await expect(page).toHaveTitle('Renamed.md | Kody')
+	expect(filesPageRequests).toBeGreaterThan(0)
 	expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentStart)
 })

@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { workbookRangeLinkSchema } from '#universal/workspace-workbook.ts'
 import { fileIdSchema } from '#universal/files.ts'
+import { fileDocumentHead } from '#universal/document-head.ts'
+import type { loadFilesPage } from '#start/server/files'
 import { loadPageQuery, usePageQuery } from '../page-query.ts'
 import { filesPageQuery } from '../files-query.ts'
 import { FilesPage } from '../pages/files.tsx'
@@ -73,7 +75,6 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/files')({
 	},
 	loaderDeps: ({ search }) => ({
 		fileId: search.file,
-		activeFileId: search.active === 'root' ? undefined : search.active,
 		newPage: search.new === true && search.page === true,
 		includeTrash: search.trash ? (true as const) : undefined,
 	}),
@@ -81,7 +82,6 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/files')({
 		const pageQueryInput = {
 			orgSlug: params.orgSlug,
 			fileId: search.file,
-			activeFileId: search.active === 'root' ? undefined : search.active,
 			includeTrash: search.trash ? (true as const) : undefined,
 		}
 		return {
@@ -96,7 +96,23 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/files')({
 		workspaceSwitch: { section: 'files' },
 		navigation: { rail: 'workspace', item: 'files' },
 		orgScope: { section: 'files' },
+		presentationSearchKeys: ['active'],
+		selectPageHead: ({ queryClient, queryKey, search }) => {
+			if (!search || typeof search !== 'object' || !('active' in search))
+				return undefined
+			const { active } = search
+			if (typeof active !== 'string' || active === 'root') return undefined
+			const data =
+				queryClient.getQueryData<Awaited<ReturnType<typeof loadFilesPage>>>(
+					queryKey,
+				)
+			return fileDocumentHead(
+				data?.files.find((file) => file.id === active)?.name,
+				'Files',
+			)
+		},
 	},
+	shouldReload: ({ context }) => !context.inPlaceNavigation,
 	loader: async ({ context, preload, deps }) => {
 		const routeData = await loadPageQuery(
 			context.queryClient,

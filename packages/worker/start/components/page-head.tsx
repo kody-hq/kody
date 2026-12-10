@@ -3,6 +3,7 @@ import {
 	useQueryClient,
 	hashKey,
 	notifyManager,
+	type QueryClient,
 	type QueryKey,
 } from '@tanstack/react-query'
 import { useCallback, useMemo, useSyncExternalStore } from 'react'
@@ -19,6 +20,19 @@ import {
 	type ResolvedDocumentHead,
 } from '#universal/document-head.ts'
 import { documentHead } from './document-head.ts'
+
+type SelectPageHead = (input: {
+	queryClient: QueryClient
+	queryKey: QueryKey
+	search: unknown
+}) => ResolvedDocumentHead | undefined
+
+declare module '@tanstack/router-core' {
+	// oxlint-disable-next-line typescript/consistent-type-definitions -- declaration merging
+	interface StaticDataRouteOption {
+		selectPageHead?: SelectPageHead
+	}
+}
 
 type PageHeadReference = {
 	head?: ResolvedDocumentHead
@@ -115,17 +129,19 @@ export function PageHead({
 				)
 			)
 				return undefined
-			if (isPageHeadReference(match.context)) {
-				return {
-					...match.context,
-					head: isPageHeadReference(match.loaderData)
-						? match.loaderData.head
-						: undefined,
-				}
-			}
-			return isPageHeadReference(match.loaderData)
+			const loaderReference = isPageHeadReference(match.loaderData)
 				? match.loaderData
 				: undefined
+			const queryReference = isPageHeadReference(match.context)
+				? match.context
+				: loaderReference
+			if (!queryReference) return undefined
+			const select = match.staticData.selectPageHead
+			return {
+				pageHeadQueryKey: queryReference.pageHeadQueryKey,
+				head: loaderReference?.head,
+				selection: select ? { select, search: match.search } : undefined,
+			}
 		},
 	})
 	return resolvedOverride ? (
@@ -141,11 +157,14 @@ function QueryPageHead({
 	reference,
 	tags,
 }: {
-	reference: PageHeadReference
+	reference: PageHeadReference & {
+		selection?: { select: SelectPageHead; search: unknown }
+	}
 	tags: Array<RouterManagedTag>
 }) {
 	const client = useQueryClient()
 	const queryKey = reference.pageHeadQueryKey
+	const selection = reference.selection
 	// createPageQuery uses Query's default key hashing.
 	const queryHash = hashKey(queryKey)
 	const subscribe = useCallback(
@@ -174,7 +193,13 @@ function QueryPageHead({
 	const head =
 		!snapshot || isNotFound(snapshot.error)
 			? unavailableHead
-			: (snapshot?.data?.head ?? snapshot?.data?.pages?.[0]?.head)
+			: (selection?.select({
+					queryClient: client,
+					queryKey,
+					search: selection.search,
+				}) ??
+				snapshot.data?.head ??
+				snapshot.data?.pages?.[0]?.head)
 	const currentTags = useMemo(
 		() => (head ? mergePageHeadTags(tags, head, reference.head) : tags),
 		[tags, head, reference.head],

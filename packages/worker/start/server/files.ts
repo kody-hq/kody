@@ -87,7 +87,6 @@ export const loadFilesPage = createServerFn({ method: 'GET' })
 		z.object({
 			orgSlug,
 			fileId: fileIdSchema.optional(),
-			activeFileId: fileIdSchema.optional(),
 			includeTrash: z.literal(true).optional(),
 		}),
 	)
@@ -118,9 +117,6 @@ export const loadFilesPage = createServerFn({ method: 'GET' })
 			data.fileId ? previewFile(input, data.fileId) : null,
 		])
 		const list = listSchema.parse(files)
-		const active = data.activeFileId
-			? list.files.find((file) => file.id === data.activeFileId)
-			: selected?.file
 
 		const embeds: Array<z.infer<typeof fileDocumentSchema>> = []
 		return {
@@ -133,7 +129,7 @@ export const loadFilesPage = createServerFn({ method: 'GET' })
 			embeds: embeds.filter((file) => file !== null),
 			selected,
 			orgSlug: data.orgSlug,
-			head: fileDocumentHead(active?.name, 'Files'),
+			head: fileDocumentHead(selected?.file.name, 'Files'),
 		}
 	})
 
