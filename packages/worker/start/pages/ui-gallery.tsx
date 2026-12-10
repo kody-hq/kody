@@ -8,6 +8,7 @@ import {
 import { AccountMenu, PhoneAccountGroups } from '../components/org-switcher.tsx'
 import { Badge } from '../components/badge.tsx'
 import { Button } from '../components/button.tsx'
+import { NativeAuth, NativeAuthPreview } from '../components/native-auth.tsx'
 import { Checkbox, Radio, Switch } from '../components/choice-controls.tsx'
 import {
 	Dialog,
@@ -118,6 +119,28 @@ const uiGallerySections: ReadonlyArray<{
 	title: string
 	render: () => ReactNode
 }> = [
+	{
+		id: 'native-auth',
+		title: 'Desktop sign-in',
+		render: () => (
+			<NativeAuthPreview.Provider
+				value={{
+					supportsCliLogin: true,
+					signIn: () => Promise.resolve(),
+					cancel: () => Promise.resolve(),
+				}}
+			>
+				<GalleryRow label="Use CLI login">
+					<NativeAuth mode="login">{null}</NativeAuth>
+				</GalleryRow>
+				<GalleryRow label="Add an account">
+					<NativeAuth mode="login" adding>
+						{null}
+					</NativeAuth>
+				</GalleryRow>
+			</NativeAuthPreview.Provider>
+		),
+	},
 	{
 		id: 'button',
 		title: 'Button',

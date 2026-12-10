@@ -119,7 +119,9 @@ function usePickerActions(
 			switch (action.type) {
 				case 'add':
 					if (!expectedActor) throw new Error('Sign in to add an account.')
-					return add({ data: { expectedActor, index: action.index } })
+					return add({
+						data: { expectedActor, index: action.index, redirectTo },
+					})
 				case 'switch':
 					return activate({
 						data: {
@@ -148,10 +150,12 @@ export function AccountsPicker({
 	expectedActor,
 	onBack,
 	menu = false,
+	redirectTo,
 }: {
 	expectedActor: string | null
 	onBack: () => void
 	menu?: boolean
+	redirectTo?: string
 }) {
 	const load = useServerFn(loadAccountPicker)
 	const previewRows = useContext(AccountPickerPreview)
@@ -161,7 +165,7 @@ export function AccountsPicker({
 		gcTime: 0,
 		enabled: !previewRows,
 	})
-	const actions = usePickerActions(expectedActor)
+	const actions = usePickerActions(expectedActor, redirectTo)
 	const rows = previewRows ?? query.data?.rows
 	const pending = !previewRows && query.isPending
 	const dispatch = (action: PickerAction) => {

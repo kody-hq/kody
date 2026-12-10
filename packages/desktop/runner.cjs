@@ -55,6 +55,36 @@ class Runner extends EventEmitter {
 		return child
 	}
 
+	desktopGrant(origin, challenge, signal) {
+		signal.throwIfAborted()
+		const child = this.launch(['desktop-grant', origin, challenge])
+		return new Promise((resolve, reject) => {
+			let code
+			const abort = () => {
+				this.stopChild(child)
+				reject(signal.reason)
+			}
+			signal.addEventListener('abort', abort, { once: true })
+			child.on('message', (value) => {
+				if (
+					typeof value?.code === 'string' &&
+					/^[A-Za-z0-9_-]{43}$/.test(value.code)
+				)
+					code = value.code
+			})
+			child.once('close', (status) => {
+				signal.removeEventListener('abort', abort)
+				if (status === 0 && code) resolve(code)
+				else
+					reject(
+						new Error(
+							'Sign in interactively with the Kody CLI, then try again.',
+						),
+					)
+			})
+		})
+	}
+
 	killGroup(child) {
 		if (!child.pid) return
 		if (process.platform === 'win32') {

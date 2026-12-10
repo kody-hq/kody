@@ -389,7 +389,11 @@ async function handleOperation(input: {
 				{ waitUntil: input.waitUntil },
 			),
 		)
-		const result = { ...redeemed.token, login_org: redeemed.loginOrg }
+		const result = {
+			...redeemed.token,
+			login_org: redeemed.loginOrg,
+			user_id: redeemed.userId,
+		}
 		input.waitUntil(
 			recordClientVersion({
 				env: input.env,

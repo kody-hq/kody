@@ -16,6 +16,10 @@ import { OAuthProvider } from '@cloudflare/workers-oauth-provider'
 import { getWorkerSentryOptions } from './sentry-options.ts'
 import { handleRequest } from '../start/http-entry.ts'
 import { setAuthSessionSecret } from '#app/auth-session.ts'
+import {
+	desktopCliGrantPath,
+	handleDesktopCliGrant,
+} from '#app/desktop-cli-grant.ts'
 import { loadResolvedRequestAuth } from '#app/request-auth-cache.ts'
 import { sessionGuestClaimPath } from '#universal/guest-claim-link.ts'
 import { recordClientVersion } from '#worker/usage/client-version-telemetry.ts'
@@ -186,6 +190,7 @@ const plainDocumentPaths = new Set([
 
 const rateLimitedAuthPaths = new Set([
 	'/desktop/session',
+	desktopCliGrantPath,
 	'/auth',
 	...authDocumentFormPaths,
 	...socialLoginStartPaths,
@@ -503,6 +508,8 @@ const appHandler = withCors({
 				}),
 			)
 		}
+		if (url.pathname === desktopCliGrantPath)
+			return handleDesktopCliGrant(request, env)
 		return handleRequest(request, env, ctx)
 	},
 })

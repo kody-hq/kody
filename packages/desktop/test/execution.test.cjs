@@ -115,7 +115,7 @@ test('CLI account mismatch and shadowing tokens fail before any registration', a
 		assert.equal(f.state().ecid, null)
 	}
 })
-test('account changes stop a previous runner and do not expose or mutate its registration', async () => {
+test('account changes preserve the signed-in owner’s runner without exposing or mutating its registration', async () => {
 	const f = fixture({
 		ecid: 'ec_private',
 		enabled: true,
@@ -123,13 +123,17 @@ test('account changes stop a previous runner and do not expose or mutate its reg
 	})
 	await f.execution.request('state')
 	assert.ok(f.runner.daemon)
-	f.viewer({ username: 'sam', email: 'sam@example.com', orgSlug: 'sam' })
+	const other = { username: 'sam', email: 'sam@example.com', orgSlug: 'sam' }
+	f.viewer({ ...other, backgroundAccounts: ['jane'] })
 	const result = await f.execution.request('state')
 	assert.equal(result.contextId, null)
 	assert.equal(result.blocked, true)
-	assert.equal(f.runner.daemon, null)
+	assert.ok(f.runner.daemon)
 	await assert.rejects(f.execution.request('start'), /another workspace/)
 	assert.equal(f.state().ecid, 'ec_private')
+	f.viewer(other)
+	await f.execution.request('state')
+	assert.equal(f.runner.daemon, null)
 })
 test('legacy registrations require verified server ownership before adoption', async () => {
 	const f = fixture({ ecid: 'ec_old', enabled: true })

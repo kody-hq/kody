@@ -20,6 +20,9 @@ import {
 	loadCredentials,
 	parseCredentialStore,
 	saveCredentials,
+	saveInteractiveLogin,
+	setActiveCredentialAccount,
+	withCredentialAccount,
 	type StoredCredentials,
 } from '../src/store.js'
 
@@ -427,6 +430,40 @@ test('token refresh per API host updates only that host and leaves production un
 				apiUrl: previewApiUrl,
 			})?.expiresAt,
 			Date.parse(newExpiryIso),
+		)
+	})
+})
+
+test('a sliding token refresh stays in its original account after the default switches', async () => {
+	await withIsolatedHome(async () => {
+		const first = { id: 'a'.repeat(64), username: 'first' }
+		const second = { id: 'b'.repeat(64), username: 'second' }
+		for (const identity of [second, first]) {
+			saveInteractiveLogin(
+				sampleCreds({
+					accessToken: `kody_at_${identity.username}`,
+					expiresAt: Date.now() - 10_000,
+				}),
+				{ apiUrl: defaultApiUrl, identity },
+			)
+		}
+		const load = () =>
+			loadCredentials(defaultMcpUrl, undefined, undefined, {
+				apiUrl: defaultApiUrl,
+			})
+		const credentials = load()!
+		const expiresAt = new Date(Date.now() + 3_600_000).toISOString()
+		await refreshStoredCredentials({
+			credentials,
+			fetchFn: async () => {
+				setActiveCredentialAccount(defaultMcpUrl, defaultApiUrl, second.id)
+				return Response.json({ expires_at: expiresAt })
+			},
+		})
+		assert.equal(load()?.accessToken, 'kody_at_second')
+		assert.equal(
+			withCredentialAccount(first.id, load)?.expiresAt,
+			Date.parse(expiresAt),
 		)
 	})
 })

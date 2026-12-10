@@ -132,16 +132,25 @@ export function liveStoredContextIds(apiUrl: string) {
 
 /**
  * `--context` (id or local name), else the context on this machine. A name or
- * the default picks a live context over one Kody revoked or deleted, so
- * registering again under the same name takes over that name.
+ * the default picks a live context over one Kody revoked or deleted. For
+ * duplicate names, prefer the latest registration among those candidates.
  */
 export function localContextId(apiUrl: string, ref?: string) {
 	const ids = storedContextIds(apiUrl)
 	const live = liveStoredContextIds(apiUrl)
 	if (!ref) return live[0] ?? ids[0] ?? null
 	if (ids.includes(ref)) return ref
-	const named = (list: Array<string>) =>
-		list.find((id) => readStoredContext(apiUrl, id)?.name === ref)
+	const named = (list: Array<string>) => {
+		let match: { id: string; registeredAt: number } | undefined
+		for (const id of list) {
+			const context = readStoredContext(apiUrl, id)
+			if (context?.name !== ref) continue
+			const registeredAt = context.registeredAt ?? 0
+			if (!match || registeredAt > match.registeredAt)
+				match = { id, registeredAt }
+		}
+		return match?.id
+	}
 	return named(live) ?? named(ids) ?? null
 }
 
@@ -173,6 +182,7 @@ export function forgetGoneContextsNamed(
 	input: {
 		name: string
 		orgSlug: string | null
+		credentialAccount?: string
 		keep: string
 		live: ReadonlyMap<string, string> | null
 	},
@@ -181,16 +191,21 @@ export function forgetGoneContextsNamed(
 	for (const ecid of storedContextIds(env.apiUrl)) {
 		if (ecid === input.keep) continue
 		const stored = readStoredContext(env.apiUrl, ecid)
+		if (
+			!stored ||
+			!input.credentialAccount ||
+			stored.credentialAccount !== input.credentialAccount ||
+			stored.orgSlug !== input.orgSlug
+		)
+			continue
 		const marked = isContextGoneForGood(env.apiUrl, ecid)
-		const sameOrg = stored?.orgSlug === input.orgSlug
-		const liveName = sameOrg ? input.live?.get(ecid) : undefined
-		if (stored && liveName !== undefined && !marked) {
+		const liveName = input.live?.get(ecid)
+		if (liveName !== undefined && !marked) {
 			renameStoredContext(env.apiUrl, ecid, liveName)
 			continue
 		}
-		const replaced = stored
-			? stored.name === input.name && sameOrg && (marked || input.live !== null)
-			: marked
+		const replaced =
+			stored.name === input.name && (marked || input.live !== null)
 		if (!replaced) continue
 		forgetLocalContext(env, ecid)
 		forgotten.push(ecid)

@@ -273,6 +273,30 @@ export async function handleExecutionContextKeyRoute(input: {
 		if (request.method !== 'POST') throw methodNotAllowed('POST')
 		return json(await syncCapabilitiesFromMachine({ request, url, env }))
 	}
+	if (
+		path === `${executionContextsBasePath}/login` &&
+		request.method === 'GET'
+	) {
+		const { row, signature, session } = await readMachineRequest({
+			request,
+			url,
+			env,
+		})
+		const nonce = await withDeadline(
+			{
+				label: 'session.consume_machine_nonce',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() => session.consumeMachineNonce({ nonce: signature.n }),
+		)
+		if (!nonce.ok) throw signatureError(nonce.code)
+		return json(
+			{ operatorUserId: row.operator_user_id },
+			{
+				headers: { 'Cache-Control': 'private, no-store' },
+			},
+		)
+	}
 
 	const api = await authenticateApiRequest({
 		request,
