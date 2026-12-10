@@ -28,6 +28,42 @@ import type { OrgTransferRow } from './snapshot.ts'
 type CryptoEnv = Pick<Env, 'SECRET_STORE_KEY'>
 type Seal = (env: CryptoEnv, value: string, context: string) => Promise<string>
 
+export async function resealOAuthCredential(input: {
+	env: CryptoEnv
+	kind: 'access' | 'refresh' | 'client'
+	ciphertext: string
+	fromContext: string
+	toContext: string
+}) {
+	const { env, kind, ciphertext, fromContext, toContext } = input
+	const [decrypt, encrypt] =
+		kind === 'access'
+			? [decryptUserOauthAccessToken, encryptUserOauthAccessToken]
+			: kind === 'refresh'
+				? [decryptUserOauthRefreshToken, encryptUserOauthRefreshToken]
+				: [decryptUserOauthClientSecret, encryptUserOauthClientSecret]
+	return encrypt(env, await decrypt(env, ciphertext, fromContext), toContext)
+}
+
+export async function matchingOAuthClientSecrets(input: {
+	env: CryptoEnv
+	source: { ciphertext: string | null; context: string }
+	target: { ciphertext: string | null; context: string }
+}) {
+	const { env, source, target } = input
+	if (!source.ciphertext || !target.ciphertext)
+		return { ok: source.ciphertext === target.ciphertext }
+	try {
+		const [left, right] = await Promise.all([
+			decryptUserOauthClientSecret(env, source.ciphertext, source.context),
+			decryptUserOauthClientSecret(env, target.ciphertext, target.context),
+		])
+		return { ok: left === right }
+	} catch {
+		return { ok: false }
+	}
+}
+
 export async function resealStoredSecret(input: {
 	env: CryptoEnv
 	from: OwnerId

@@ -40349,7 +40349,7 @@ export const capabilityManifest = {
 				{
 					"name": "adminCredentialCopy",
 					"domain": "admin",
-					"description": "Site admins who are owners or admins of the source organization and can create credentials in the target can copy stored org-level credentials as independent records. Only the owner can copy from their private vault. Dry-run lists copies, conflicts, connections that need reconnecting, and allowed package IDs omitted because they do not exist in the target. Apply requires the dry-run fingerprint. Values are never returned and source grants are not copied. Audited in both organizations.",
+					"description": "Site admins who are owners or admins of the source organization and can create credentials in the target can copy stored org-level credentials and stage OAuth transfers. Dry-run lists copies, conflicts, reconnects and source dependents. Apply requires the dry-run fingerprint. For pending OAuth copies, use finalize-dry-run and finalize-apply to hand over refresh and delete the original only after source dependents are gone. Only the owner can copy from their private vault. Values are never returned and source access grants do not carry over. Audited in both organizations.",
 					"keywords": [
 						"admin",
 						"credential",
@@ -40439,6 +40439,77 @@ export const capabilityManifest = {
 									"expectedFingerprint"
 								],
 								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"fromOrgId": {
+										"type": "string",
+										"minLength": 1
+									},
+									"toOrgId": {
+										"type": "string",
+										"minLength": 1
+									},
+									"credentialIds": {
+										"minItems": 1,
+										"maxItems": 20,
+										"type": "array",
+										"items": {
+											"type": "string",
+											"minLength": 1
+										}
+									},
+									"mode": {
+										"type": "string",
+										"const": "finalize-dry-run"
+									}
+								},
+								"required": [
+									"fromOrgId",
+									"toOrgId",
+									"credentialIds",
+									"mode"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"fromOrgId": {
+										"type": "string",
+										"minLength": 1
+									},
+									"toOrgId": {
+										"type": "string",
+										"minLength": 1
+									},
+									"credentialIds": {
+										"minItems": 1,
+										"maxItems": 20,
+										"type": "array",
+										"items": {
+											"type": "string",
+											"minLength": 1
+										}
+									},
+									"mode": {
+										"type": "string",
+										"const": "finalize-apply"
+									},
+									"expectedFingerprint": {
+										"type": "string",
+										"pattern": "^[a-f0-9]{64}$"
+									}
+								},
+								"required": [
+									"fromOrgId",
+									"toOrgId",
+									"credentialIds",
+									"mode",
+									"expectedFingerprint"
+								],
+								"additionalProperties": false
 							}
 						]
 					},
@@ -40510,6 +40581,172 @@ export const capabilityManifest = {
 									"additionalProperties": false
 								}
 							},
+							"oauth": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"source_id": {
+											"type": "string"
+										},
+										"target_id": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"name": {
+											"type": "string"
+										},
+										"kind": {
+											"type": "string",
+											"enum": [
+												"platform_oauth",
+												"byo_oauth"
+											]
+										},
+										"app": {
+											"type": "object",
+											"properties": {
+												"slug": {
+													"type": "string"
+												},
+												"configuration": {
+													"type": "string",
+													"enum": [
+														"shared_platform_app",
+														"target_owned_clone"
+													]
+												},
+												"flow": {
+													"type": "string"
+												},
+												"has_client_secret": {
+													"type": "boolean"
+												}
+											},
+											"required": [
+												"slug",
+												"configuration",
+												"flow",
+												"has_client_secret"
+											],
+											"additionalProperties": false
+										},
+										"provider": {
+											"type": "string"
+										},
+										"account_label": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"requested_scopes": {
+											"type": "array",
+											"items": {
+												"type": "string"
+											}
+										},
+										"granted_scopes": {
+											"anyOf": [
+												{
+													"type": "array",
+													"items": {
+														"type": "string"
+													}
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"refresh_policy": {
+											"anyOf": [
+												{
+													"type": "string",
+													"enum": [
+														"required",
+														"not_applicable"
+													]
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"allowed_package_ids": {
+											"type": "array",
+											"items": {
+												"type": "string"
+											}
+										},
+										"skipped_allowed_package_ids": {
+											"type": "array",
+											"items": {
+												"type": "string"
+											}
+										}
+									},
+									"required": [
+										"source_id",
+										"target_id",
+										"name",
+										"kind",
+										"app",
+										"provider",
+										"account_label",
+										"requested_scopes",
+										"granted_scopes",
+										"refresh_policy",
+										"allowed_package_ids",
+										"skipped_allowed_package_ids"
+									],
+									"additionalProperties": false
+								}
+							},
+							"source_dependents": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"credential": {
+											"type": "string"
+										},
+										"kind": {
+											"type": "string"
+										},
+										"subject": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"credential",
+										"kind",
+										"subject"
+									],
+									"additionalProperties": false
+								}
+							},
+							"source_usage_findings": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"code": {
+											"type": "string"
+										},
+										"message": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"code",
+										"message"
+									],
+									"additionalProperties": false
+								}
+							},
 							"reconnect": {
 								"type": "array",
 								"items": {
@@ -40564,7 +40801,14 @@ export const capabilityManifest = {
 												"allowed_packages_unavailable",
 												"composition_requires_reconfiguration",
 												"name_collision",
-												"plan_drifted"
+												"plan_drifted",
+												"oauth_transfer_pending",
+												"oauth_transfer_not_pending",
+												"oauth_grant_changed",
+												"connection_refresh_in_progress",
+												"credential_used_in_source",
+												"credential_use_unscanned",
+												"credential_use_unknown"
 											]
 										},
 										"source_id": {
@@ -40623,6 +40867,9 @@ export const capabilityManifest = {
 							"fingerprint",
 							"access",
 							"creates",
+							"oauth",
+							"source_dependents",
+							"source_usage_findings",
 							"reconnect",
 							"findings",
 							"created",
@@ -40630,8 +40877,8 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type AdminCredentialCopyInput = {\n\tfromOrgId: string\n\ttoOrgId: string\n\tcredentialIds: Array<string>\n\tmode: \"dry-run\"\n} | {\n\tfromOrgId: string\n\ttoOrgId: string\n\tcredentialIds: Array<string>\n\tmode: \"apply\"\n\texpectedFingerprint: string\n}",
-					"outputTypeDefinition": "type AdminCredentialCopyOutput = {\n\toutcome: \"planned\" | \"refused\" | \"applied\"\n\tfrom_org_id: string\n\tto_org_id: string\n\tfingerprint: string\n\taccess: string\n\tcreates: Array<{\n\tsource_id: string\n\tname: string\n\tkind: string\n\texpires_at: string | null\n\tallowed_package_ids: Array<string>\n\tskipped_allowed_package_ids: Array<string>\n}>\n\treconnect: Array<{\n\tsource_id: string\n\tname: string\n\tcode: \"platform_oauth\" | \"byo_oauth\" | \"external_oauth\" | \"mcp_server\" | \"rotating_login\"\n\tmessage: string\n}>\n\tfindings: Array<{\n\tcode: \"source_access_denied\" | \"target_create_denied\" | \"target_storage_unavailable\" | \"private_vault\" | \"reveal_required\" | \"not_found\" | \"not_copyable\" | \"vault_backed\" | \"package_scoped\" | \"allowed_packages_unavailable\" | \"composition_requires_reconfiguration\" | \"name_collision\" | \"plan_drifted\"\n\tsource_id?: string\n\tname?: string\n\tmessage: string\n\tskipped_allowed_package_ids?: Array<string>\n}>\n\tcreated: Array<{\n\tsource_id: string\n\ttarget_id: string\n}>\n\twarnings: Array<string>\n}"
+					"inputTypeDefinition": "type AdminCredentialCopyInput = {\n\tfromOrgId: string\n\ttoOrgId: string\n\tcredentialIds: Array<string>\n\tmode: \"dry-run\"\n} | {\n\tfromOrgId: string\n\ttoOrgId: string\n\tcredentialIds: Array<string>\n\tmode: \"apply\"\n\texpectedFingerprint: string\n} | {\n\tfromOrgId: string\n\ttoOrgId: string\n\tcredentialIds: Array<string>\n\tmode: \"finalize-dry-run\"\n} | {\n\tfromOrgId: string\n\ttoOrgId: string\n\tcredentialIds: Array<string>\n\tmode: \"finalize-apply\"\n\texpectedFingerprint: string\n}",
+					"outputTypeDefinition": "type AdminCredentialCopyOutput = {\n\toutcome: \"planned\" | \"refused\" | \"applied\"\n\tfrom_org_id: string\n\tto_org_id: string\n\tfingerprint: string\n\taccess: string\n\tcreates: Array<{\n\tsource_id: string\n\tname: string\n\tkind: string\n\texpires_at: string | null\n\tallowed_package_ids: Array<string>\n\tskipped_allowed_package_ids: Array<string>\n}>\n\toauth: Array<{\n\tsource_id: string\n\ttarget_id: string | null\n\tname: string\n\tkind: \"platform_oauth\" | \"byo_oauth\"\n\tapp: {\n\tslug: string\n\tconfiguration: \"shared_platform_app\" | \"target_owned_clone\"\n\tflow: string\n\thas_client_secret: boolean\n}\n\tprovider: string\n\taccount_label: string | null\n\trequested_scopes: Array<string>\n\tgranted_scopes: Array<string> | null\n\trefresh_policy: \"required\" | \"not_applicable\" | null\n\tallowed_package_ids: Array<string>\n\tskipped_allowed_package_ids: Array<string>\n}>\n\tsource_dependents: Array<{\n\tcredential: string\n\tkind: string\n\tsubject: string\n}>\n\tsource_usage_findings: Array<{\n\tcode: string\n\tmessage: string\n}>\n\treconnect: Array<{\n\tsource_id: string\n\tname: string\n\tcode: \"platform_oauth\" | \"byo_oauth\" | \"external_oauth\" | \"mcp_server\" | \"rotating_login\"\n\tmessage: string\n}>\n\tfindings: Array<{\n\tcode: \"source_access_denied\" | \"target_create_denied\" | \"target_storage_unavailable\" | \"private_vault\" | \"reveal_required\" | \"not_found\" | \"not_copyable\" | \"vault_backed\" | \"package_scoped\" | \"allowed_packages_unavailable\" | \"composition_requires_reconfiguration\" | \"name_collision\" | \"plan_drifted\" | \"oauth_transfer_pending\" | \"oauth_transfer_not_pending\" | \"oauth_grant_changed\" | \"connection_refresh_in_progress\" | \"credential_used_in_source\" | \"credential_use_unscanned\" | \"credential_use_unknown\"\n\tsource_id?: string\n\tname?: string\n\tmessage: string\n\tskipped_allowed_package_ids?: Array<string>\n}>\n\tcreated: Array<{\n\tsource_id: string\n\ttarget_id: string\n}>\n\twarnings: Array<string>\n}"
 				},
 				{
 					"name": "adminCredentialTransfer",

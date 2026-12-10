@@ -10,7 +10,7 @@ import type {
 	McpHubServerTransfer,
 } from '#worker/mcp-client/hub-transfer.ts'
 import { buildOrgTransferBackup, orgTransferBackupKey } from './backup.ts'
-import { buildOrgTransferStatements } from './batch.ts'
+import { buildOrgTransferStatements, pendingOAuthSourcesSql } from './batch.ts'
 import type { OrgTransferFinding } from './findings.ts'
 import {
 	type EnablementTransferMode,
@@ -296,6 +296,7 @@ async function addStorageClashes(
 }
 
 async function planWithFingerprint(input: {
+	db: D1Database
 	effects: OrgTransferEffects
 	from: OrgTransferOrg
 	to: OrgTransferOrg
@@ -319,6 +320,28 @@ async function planWithFingerprint(input: {
 			input.scope?.enablementMode,
 		),
 	)
+	if (plan.moves.user_integrations.length > 0) {
+		const { results } = await input.db
+			.prepare(pendingOAuthSourcesSql)
+			.bind(
+				from.id,
+				JSON.stringify(plan.moves.user_integrations.map((row) => row['id'])),
+			)
+			.all<{ pending_source_id: string }>()
+		const pendingSourceIds = new Set(
+			results.map((row) => row.pending_source_id),
+		)
+		for (const row of plan.moves.user_integrations) {
+			if (!pendingSourceIds.has(String(row['id']))) continue
+			const name = String(row['name'])
+			plan.blockers.push({
+				code: 'credential_not_movable',
+				message: `Credential ${name} cannot move while a pending OAuth copy refers to it. Finalize or delete the pending copy before transferring.`,
+				table: 'user_integrations',
+				subject: name,
+			})
+		}
+	}
 	input.planningSignal?.throwIfAborted()
 	let details: Record<string, unknown> = {}
 	if (input.scope) {
@@ -522,6 +545,7 @@ export async function runOrgResourceTransfer(input: {
 
 	if (input.mode === 'dry-run') {
 		const planned = await planWithFingerprint({
+			db,
 			effects,
 			from,
 			to,
@@ -585,6 +609,7 @@ async function applyUnderLease(input: {
 		details: scopeDetails,
 		review,
 	} = await planWithFingerprint({
+		db,
 		effects,
 		from,
 		to,
