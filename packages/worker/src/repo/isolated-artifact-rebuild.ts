@@ -552,8 +552,11 @@ export function createStagingRefresher(
 	let refresh: Promise<void> | undefined
 	return async () => {
 		if (!refresh && Date.now() - refreshedAt >= 1_000) {
-			refresh = runner
-				.touch(stagingKey, stagingTtlSeconds)
+			refresh = (
+				stagingTtlSeconds === undefined
+					? runner.touch(stagingKey)
+					: runner.touch(stagingKey, stagingTtlSeconds)
+			)
 				.then(() => {
 					refreshedAt = Date.now()
 				})
