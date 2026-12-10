@@ -1,12 +1,7 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
-import {
-	decryptUserOauthAccessToken,
-	decryptUserOauthRefreshToken,
-	encryptUserOauthAccessToken,
-	encryptUserOauthRefreshToken,
-	userIntegrationCredentialContext,
-} from '#mcp/secrets/crypto.ts'
+import { userIntegrationCredentialContext } from '#mcp/secrets/crypto.ts'
+import { resealOAuthCredential } from '#worker/org-transfer/reencrypt.ts'
 import { isOrgActive } from '#worker/orgs/repo.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import type { IntegrationRefreshPolicy } from './refresh-policy.ts'
@@ -59,24 +54,20 @@ export async function resealOAuthTransferTokens(input: {
 		ownerIdFromStored(target.user_id),
 		target.name,
 	)
-	const access = await decryptUserOauthAccessToken(
-		env,
-		source.access_token_encrypted,
-		from,
-	)
-	const refresh =
-		input.includeRefresh && source.refresh_token_encrypted
-			? await decryptUserOauthRefreshToken(
-					env,
-					source.refresh_token_encrypted,
-					from,
-				)
-			: null
+	const reseal = (kind: 'access' | 'refresh', ciphertext: string) =>
+		resealOAuthCredential({
+			env,
+			kind,
+			ciphertext,
+			fromContext: from,
+			toContext: to,
+		})
 	return {
-		access: await encryptUserOauthAccessToken(env, access, to),
-		refresh: refresh
-			? await encryptUserOauthRefreshToken(env, refresh, to)
-			: null,
+		access: await reseal('access', source.access_token_encrypted),
+		refresh:
+			input.includeRefresh && source.refresh_token_encrypted
+				? await reseal('refresh', source.refresh_token_encrypted)
+				: null,
 		sourceRevision: await sha256Hex(source.access_token_encrypted),
 	}
 }

@@ -1,15 +1,12 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { parseJsonStringArray } from '@kody-internal/shared/json-parsing.ts'
-import {
-	decryptUserOauthClientSecret,
-	encryptUserOauthClientSecret,
-	userOauthAppCredentialContext,
-} from '#mcp/secrets/crypto.ts'
+import { userOauthAppCredentialContext } from '#mcp/secrets/crypto.ts'
 import {
 	type OAuthTransferTokens,
 	resealOAuthTransferTokens,
 } from '#worker/integrations/pending-oauth-transfer.ts'
 import { integrationConnectionDeleteStatements } from '#worker/integrations/repo.ts'
+import { resealOAuthCredential } from '#worker/org-transfer/reencrypt.ts'
 import type { OrgTransferRow } from '#worker/org-transfer/snapshot.ts'
 import {
 	reviewCredentialRemoval,
@@ -226,15 +223,13 @@ export async function prepareOAuthCopy(input: {
 		const context = (id: string) =>
 			userOauthAppCredentialContext(ownerIdFromStored(id), app.slug)
 		const secret = app.client_secret_encrypted
-			? await encryptUserOauthClientSecret(
+			? await resealOAuthCredential({
 					env,
-					await decryptUserOauthClientSecret(
-						env,
-						app.client_secret_encrypted,
-						context(source.user_id),
-					),
-					context(owner),
-				)
+					kind: 'client',
+					ciphertext: app.client_secret_encrypted,
+					fromContext: context(source.user_id),
+					toContext: context(owner),
+				})
 			: null
 		statements.push(
 			db

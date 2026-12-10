@@ -28,6 +28,23 @@ import type { OrgTransferRow } from './snapshot.ts'
 type CryptoEnv = Pick<Env, 'SECRET_STORE_KEY'>
 type Seal = (env: CryptoEnv, value: string, context: string) => Promise<string>
 
+export async function resealOAuthCredential(input: {
+	env: CryptoEnv
+	kind: 'access' | 'refresh' | 'client'
+	ciphertext: string
+	fromContext: string
+	toContext: string
+}) {
+	const { env, kind, ciphertext, fromContext, toContext } = input
+	const [decrypt, encrypt] =
+		kind === 'access'
+			? [decryptUserOauthAccessToken, encryptUserOauthAccessToken]
+			: kind === 'refresh'
+				? [decryptUserOauthRefreshToken, encryptUserOauthRefreshToken]
+				: [decryptUserOauthClientSecret, encryptUserOauthClientSecret]
+	return encrypt(env, await decrypt(env, ciphertext, fromContext), toContext)
+}
+
 export async function resealStoredSecret(input: {
 	env: CryptoEnv
 	from: OwnerId
