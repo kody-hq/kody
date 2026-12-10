@@ -48,7 +48,6 @@ test('imported waitUntil keeps a completed response visit live until its work se
 	})
 	expect(response.status).toBe(204)
 	expect(nonce).not.toBeNull()
-	await endPackageAppVisit(env.APP_DB, nonce)
 	const findVisit = () =>
 		env.APP_DB.prepare(
 			'SELECT work_pending, response_done FROM package_app_visits WHERE nonce = ?',
@@ -56,7 +55,15 @@ test('imported waitUntil keeps a completed response visit live until its work se
 			.bind(nonce)
 			.first()
 	try {
-		await expect.poll(findVisit).toEqual({ work_pending: 1, response_done: 1 })
+		// Wait for the async waitUntil registration to mark work_pending before
+		// ending the response, otherwise endPackageAppVisit deletes the row.
+		await expect
+			.poll(findVisit, { timeout: 5000 })
+			.toEqual({ work_pending: 1, response_done: 0 })
+		await endPackageAppVisit(env.APP_DB, nonce)
+		await expect
+			.poll(findVisit, { timeout: 5000 })
+			.toEqual({ work_pending: 1, response_done: 1 })
 	} finally {
 		await t.fetchApp({
 			visitor: null,
