@@ -1363,6 +1363,7 @@ test('creates a workbook from Files and reopens it', async ({
 	await expect(saved).toBeVisible()
 	await page.reload()
 	await waitForClientHydration(page)
+	await expect(saved).toBeVisible()
 	await expect(
 		inputs.getByRole('textbox', { name: 'D3', exact: true }),
 	).toHaveValue('west')
@@ -2311,6 +2312,7 @@ test('creates a workbook from Files and reopens it', async ({
 	await expect(saved).toBeVisible()
 	await page.reload()
 	await waitForClientHydration(page)
+	await expect(saved).toBeVisible()
 	await page.getByRole('tab', { name: 'Review', exact: true }).click()
 	await expect(wrapRow.getByText(wrapValue, { exact: true })).toBeVisible()
 	await expect(wrapCell).toHaveValue(wrapValue)
@@ -2371,6 +2373,7 @@ test('creates a workbook from Files and reopens it', async ({
 	await expect(saved).toBeVisible()
 	await page.reload()
 	await waitForClientHydration(page)
+	await expect(saved).toBeVisible()
 	await page.getByRole('tab', { name: 'Review', exact: true }).click()
 	await expect(coloredCell).toHaveCSS('background-color', 'rgb(29, 78, 216)')
 	await expect(coloredCell).toHaveCSS('color', 'rgb(254, 243, 199)')
@@ -2400,8 +2403,13 @@ test('creates a workbook from Files and reopens it', async ({
 	await applyColor.click()
 	await expect(coloredCell).toHaveCSS('background-color', 'rgb(50, 106, 145)')
 
+	const borderTargetCell = importedTsv.getByRole('textbox', {
+		name: 'B2',
+		exact: true,
+	})
 	await address.fill('A1:B2')
 	await address.press('Enter')
+	await expect(borderTargetCell).toBeFocused()
 	const bordersButton = page.getByRole('button', {
 		name: 'Borders',
 		exact: true,
@@ -2422,6 +2430,7 @@ test('creates a workbook from Files and reopens it', async ({
 	await expect.poll(edgeCount).toBe(4)
 	await address.fill('A1:B2')
 	await address.press('Enter')
+	await expect(borderTargetCell).toBeFocused()
 	await page.keyboard.press('Alt+Shift+Digit6')
 	await expect.poll(edgeCount).toBe(0)
 	await undo.click()
