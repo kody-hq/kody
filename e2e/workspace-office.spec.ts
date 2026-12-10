@@ -7613,14 +7613,8 @@ test('selects a workbook range by dragging and formats the whole range', async (
 	const cell = (name: string) =>
 		grid.getByRole('textbox', { name, exact: true })
 	const requireBox = async (locator: ReturnType<typeof cell>) => {
-		let box: { x: number; y: number; width: number; height: number } | null =
-			null
-		await expect
-			.poll(async () => {
-				box = await locator.boundingBox()
-				return box
-			})
-			.not.toBeNull()
+		await expect.poll(async () => locator.boundingBox()).not.toBeNull()
+		const box = await locator.boundingBox()
 		if (!box) throw new Error('expected a layout box')
 		return box
 	}
