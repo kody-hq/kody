@@ -7,7 +7,7 @@ import { mountPageCaretLabels } from './workspace-page-caret-labels.ts'
 import { pageEditorPositions } from './workspace-page-positions.ts'
 
 export function rankedPageCarets(awareness: Awareness) {
-	const labels = new WeakMap<HTMLElement, HTMLElement>()
+	const labels = new WeakMap<HTMLElement, { label: HTMLElement; id: number }>()
 	return new Plugin({
 		props: {
 			decorations(state) {
@@ -35,13 +35,19 @@ export function rankedPageCarets(awareness: Awareness) {
 								)
 								if (label) {
 									label.remove()
-									labels.set(caret, label)
+									labels.set(caret, { label, id })
+									caret.tabIndex = 0
+									caret.setAttribute('aria-label', label.textContent ?? '')
 								}
 								if (typeof user.sessionId === 'string')
 									caret.dataset.presenceSession = user.sessionId
 								return caret
 							},
-							{ key: JSON.stringify([id, user.name, user.color]), side: 10 },
+							{
+								key: JSON.stringify([id, user.name, user.color]),
+								side: 10,
+								ignoreSelection: true,
+							},
 						),
 					)
 					if (anchor !== head)
@@ -57,8 +63,35 @@ export function rankedPageCarets(awareness: Awareness) {
 			},
 		},
 		view(view) {
-			const overlay = mountPageCaretLabels(view.dom, labels)
+			const cursors = new Map<number, { key: string; time: number }>()
+			const win = view.dom.ownerDocument.defaultView!
+			const overlay = mountPageCaretLabels(view.dom, labels, cursors)
+			let editVersion = 0
+			const fragment = awareness.doc.getXmlFragment('default')
+			const ranks = awareness.doc.getMap<number>('page-block-ranks')
+			function edited(transaction: Y.Transaction) {
+				if (
+					transaction.local &&
+					(transaction.changedParentTypes.has(fragment) ||
+						transaction.changedParentTypes.has(ranks))
+				) {
+					editVersion++
+					queueMicrotask(publish)
+				}
+			}
+			function updateActivity(id: number) {
+				if (id === awareness.clientID) return
+				const cursor = awareness.getStates().get(id)?.cursor
+				if (!cursor) {
+					cursors.delete(id)
+					return
+				}
+				const key = JSON.stringify([cursor.anchor, cursor.head])
+				if (cursors.get(id)?.key !== key)
+					cursors.set(id, { key, time: win.performance.now() })
+			}
 			function publish() {
+				if (view.isDestroyed) return
 				const positions = view.hasFocus() && pageEditorPositions(view.state)
 				const anchor = positions
 					? positions.encode(view.state.selection.anchor)
@@ -73,10 +106,14 @@ export function rankedPageCarets(awareness: Awareness) {
 				}
 				const next = {
 					anchor: Y.createRelativePositionFromJSON(JSON.parse(anchor)),
-					head: Y.createRelativePositionFromJSON(JSON.parse(head)),
+					head: {
+						...Y.createRelativePositionFromJSON(JSON.parse(head)),
+						editVersion,
+					},
 				}
 				if (
 					cursor &&
+					cursor.head.editVersion === editVersion &&
 					Y.compareRelativePositions(cursor.anchor, next.anchor) &&
 					Y.compareRelativePositions(cursor.head, next.head)
 				)
@@ -92,16 +129,17 @@ export function rankedPageCarets(awareness: Awareness) {
 				updated: Array<number>
 				removed: Array<number>
 			}) {
-				if (
-					![...added, ...updated, ...removed].some(
-						(id) => id !== awareness.clientID,
-					)
+				const ids = [...added, ...updated, ...removed].filter(
+					(id) => id !== awareness.clientID,
 				)
-					return
+				if (!ids.length) return
+				for (const id of ids) updateActivity(id)
 				if (!view.isDestroyed)
 					view.dispatch(view.state.tr.setMeta('addToHistory', false))
 			}
+			for (const id of awareness.getStates().keys()) updateActivity(id)
 			awareness.on('change', refresh)
+			awareness.doc.on('afterTransaction', edited)
 			view.dom.addEventListener('focusin', publish)
 			view.dom.addEventListener('focusout', publish)
 			return {
@@ -112,6 +150,7 @@ export function rankedPageCarets(awareness: Awareness) {
 				destroy() {
 					overlay.destroy()
 					awareness.off('change', refresh)
+					awareness.doc.off('afterTransaction', edited)
 					view.dom.removeEventListener('focusin', publish)
 					view.dom.removeEventListener('focusout', publish)
 					if (awareness.getLocalState()?.cursor)
