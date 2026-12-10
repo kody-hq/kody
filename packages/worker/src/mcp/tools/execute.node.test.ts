@@ -958,6 +958,7 @@ test('execute tool claims a keyed run, passes the handle, and returns runId', as
 		expect.objectContaining({
 			runRecordHandle: claimedHandle,
 			runRecord: expect.objectContaining({ idempotencyKey: 'claim-key-1' }),
+			startEvidence: { started: false },
 		}),
 	)
 	expect(response.structuredContent).toMatchObject({
@@ -1580,7 +1581,7 @@ test('execute does not run or reach the registry when live flag resolution fails
 	expect(mockModule.getCapabilityRegistryForContext).not.toHaveBeenCalled()
 })
 
-test('execute does not run or reach the registry when flag evaluation fails closed', async () => {
+test.each([undefined, 'key'])('%s flag overload', async (key) => {
 	const userId = testStableUserIdFromEmail('flag-fail-closed@example.com')
 	const handler = await getExecuteHandler({
 		baseUrl: 'https://example.com',
@@ -1592,17 +1593,28 @@ test('execute does not run or reach the registry when flag evaluation fails clos
 	const cause = new Error(
 		'D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window.',
 	)
-	mockModule.callerFeatureFlagEvaluationFailure.mockResolvedValueOnce({ cause })
+	mockModule.callerFeatureFlagEvaluationFailure.mockResolvedValueOnce({
+		cause,
+	})
 
 	const denied = await handler({
 		code: shouldNotRunCode,
 		conversationId: 'conv-flag-fail-closed',
+		idempotencyKey: key,
 	})
 
 	expect(denied.isError).toBe(true)
 	expect(denied.structuredContent.error).toBe(
 		transientDatabaseUnavailableMessage,
 	)
+	expect(denied.structuredContent).toMatchObject({
+		executionFailure: {
+			started: key ? null : false,
+			safe_to_retry: !key,
+			kind: 'd1_transient',
+		},
+	})
+	expect(denied.structuredContent).not.toHaveProperty('runId')
 	expect(observabilityMock.logMcpEvent).toHaveBeenCalledWith(
 		expect.objectContaining({
 			errorMessage: transientDatabaseUnavailableMessage,

@@ -163,6 +163,13 @@ import {
 } from '#worker/request-context/owner-id.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
+	classifyExecuteFailure,
+	executeFailureSchema,
+	readExecuteFailure,
+	recordExecuteFailure,
+	type ExecuteStartEvidence,
+} from '#mcp/execute-failure.ts'
+import {
 	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
@@ -247,6 +254,7 @@ export const executeToolOutputSchema = {
 		.optional()
 		.describe('Error summary when execution failed (isError is set).'),
 	errorName: z.string().optional().describe('Error name for replayed errors.'),
+	executionFailure: executeFailureSchema.optional(),
 	errorDetails: z
 		.unknown()
 		.optional()
@@ -490,6 +498,12 @@ async function runExecuteToolCallUnobserved(input: {
 		...(activeStorageId ? { storageId: activeStorageId } : {}),
 	}
 	const taskDispatch = input.taskDispatch
+	const normalizedIdempotencyKey =
+		normalizeExecuteIdempotencyKey(idempotencyKey)
+	// A lookup miss does not rule out a concurrent claim for the same key.
+	const startEvidence: ExecuteStartEvidence = {
+		started: normalizedIdempotencyKey && !taskDispatch ? null : false,
+	}
 	let claimedRunHandle: RunRecordHandle | null = taskDispatch?.runRecord ?? null
 	let runRowOwned = Boolean(taskDispatch?.runRecord.context.idempotencyKey)
 	let transportDetached = false
@@ -631,14 +645,43 @@ async function runExecuteToolCallUnobserved(input: {
 			// Nested-function assignments are invisible to TS control-flow
 			// analysis on the outer `let`, so reassert the declared type.
 			const claimedHandle = claimedRunHandle as RunRecordHandle | null
-			// Setup failures happen before sandbox work: release the key so
-			// a later retry is not poisoned by a non-sandbox error. A
+			const retainedFailure = readExecuteFailure(
+				claimedHandle?.context.metadata,
+			)
+			const executionFailure =
+				retainedFailure ??
+				classifyExecuteFailure(
+					startEvidence.started,
+					cause,
+					startEvidence.preparingArtifact,
+				)
+			if (
+				executionFailure?.safe_to_retry &&
+				!retainedFailure &&
+				claimedHandle &&
+				!taskDispatch
+			) {
+				recordExecuteFailure(claimedHandle, executionFailure)
+				await finishRunRecord({
+					env,
+					handle: claimedHandle,
+					status: 'error',
+					error: cause,
+				})
+			}
+			// Setup refusals without retained guidance release the key. A
 			// transport-budget detach already handed the caller this run,
 			// so abandoning it would delete the handle they are polling.
-			if (claimedHandle && !transportDetached && !taskDispatch) {
+			if (
+				claimedHandle &&
+				!transportDetached &&
+				!taskDispatch &&
+				!executionFailure?.safe_to_retry
+			) {
 				await abandonRunRecord({ env, handle: claimedHandle })
 			}
 			if (claimedHandle && taskDispatch) {
+				recordExecuteFailure(claimedHandle, executionFailure)
 				await finishRunRecord({
 					env,
 					handle: claimedHandle,
@@ -670,11 +713,15 @@ async function runExecuteToolCallUnobserved(input: {
 			return {
 				content: prependToolMetadataContent(resolvedConversationId, [
 					{ type: 'text', text: `Error: ${error.message}` },
+					...executeFailureContent(executionFailure),
 				]),
 				structuredContent: {
 					conversationId: resolvedConversationId,
 					timing,
 					error: error.message,
+					...(executionFailure && { executionFailure }),
+					...(claimedHandle &&
+						executionFailure?.safe_to_retry && { runId: claimedHandle.id }),
 					...(errorDetails ? { errorDetails } : {}),
 					...entitlementStructuredContent(cause),
 					...executeAdmissionStructuredContent(error),
@@ -688,8 +735,6 @@ async function runExecuteToolCallUnobserved(input: {
 	}
 
 	async function runExecuteTool() {
-		const normalizedIdempotencyKey =
-			normalizeExecuteIdempotencyKey(idempotencyKey)
 		// Look up an existing keyed execute run before admission so
 		// transport-timeout retries can replay / report in-progress
 		// without spending the runaway brake or loading a worker.
@@ -856,6 +901,7 @@ async function runExecuteToolCallUnobserved(input: {
 			}
 			claimedRunHandle = claim.handle
 			runRowOwned = true
+			startEvidence.started = false
 		} else if (storageOwnerId) {
 			const generatedKey = createDefaultExecuteIdempotencyKey()
 			claimedRunHandle = beginRunRecord({
@@ -921,6 +967,10 @@ async function runExecuteToolCallUnobserved(input: {
 					return null
 				})
 				if (current && current.run.status !== 'running') return
+				recordExecuteFailure(
+					claimedRunHandle,
+					classifyExecuteFailure(startEvidence.started, cause),
+				)
 				// The caller already left with this run id. Persist the
 				// failure for runGet even if the running row is not
 				// readable yet. finish upserts the terminal row.
@@ -980,6 +1030,12 @@ async function runExecuteToolCallUnobserved(input: {
 				idempotencyKey,
 			}
 		}
+		const mayDispatchToContext =
+			!taskDispatch &&
+			liveFlags[executionContextsFlagKey] === true &&
+			callerContext.request?.actor &&
+			claimedRunHandle
+		if (mayDispatchToContext) startEvidence.started = null
 		const routed = taskDispatch
 			? null
 			: await routeExecuteForCaller({
@@ -999,6 +1055,9 @@ async function runExecuteToolCallUnobserved(input: {
 					}),
 					signal: activeTransportSignal.signal,
 				})
+		if (mayDispatchToContext && (!routed || routed.kind === 'cloud')) {
+			startEvidence.started = false
+		}
 		if (routed?.kind === 'cloud' && routed.metadata) {
 			Object.assign(executeRunMetadata, {
 				executionContext: routed.metadata,
@@ -1097,6 +1156,7 @@ async function runExecuteToolCallUnobserved(input: {
 				artifact?: PreparedExecuteTaskModule | null
 				attribution?: Parameters<ClaimWorkerDay>[1]
 			} = {}
+			startEvidence.preparingArtifact = true
 			const preparation = (async () => {
 				const registry = await registryPromise
 				return await runWithRequestPermissions(
@@ -1109,6 +1169,7 @@ async function runExecuteToolCallUnobserved(input: {
 								? { map: normalizedCallMap, strict: false }
 								: null,
 							signal: activeTransportSignal.signal,
+							startEvidence,
 							taskModule: {
 								prepare(artifact, attribution) {
 									prepared.artifact = artifact
@@ -1135,6 +1196,7 @@ async function runExecuteToolCallUnobserved(input: {
 			}
 			if (settled.kind === 'rejected') throw settled.error
 			if (settled.value.error) throw new Error(settled.value.error)
+			startEvidence.preparingArtifact = false
 			if (prepared.artifact && prepared.attribution) {
 				const staleAfter = new Date(
 					Date.now() + (mcpTaskWorkflowTimeoutSeconds + 60) * 1000,
@@ -1159,6 +1221,9 @@ async function runExecuteToolCallUnobserved(input: {
 					attribution: prepared.attribution,
 					claimWorkerDay,
 					signal: activeTransportSignal.signal,
+					onWorkflowDispatch() {
+						startEvidence.started = null
+					},
 				})
 				return buildTransportBudgetFollowResponse({
 					conversationId: resolvedConversationId,
@@ -1212,6 +1277,7 @@ async function runExecuteToolCallUnobserved(input: {
 									conversationId: resolvedConversationId,
 									runRecordHandle: claimedRunHandle,
 									claimWorkerDay,
+									startEvidence,
 									...(taskDispatch && {
 										executorTimeoutMs: backgroundExecutorTimeoutMs,
 										taskModule: taskDispatch,
@@ -1291,6 +1357,10 @@ async function runExecuteToolCallUnobserved(input: {
 								return null
 							})
 							if (!current || current.run.status === 'running') {
+								recordExecuteFailure(
+									claimedRunHandle,
+									classifyExecuteFailure(startEvidence.started, cause),
+								)
 								await finishRunRecord({
 									env,
 									handle: claimedRunHandle,
@@ -1498,6 +1568,9 @@ async function runExecuteToolCallUnobserved(input: {
 			}
 
 			if (result.error) {
+				const executionFailure =
+					readExecuteFailure(claimedRunHandle?.context.metadata) ??
+					classifyExecuteFailure(startEvidence.started, result.error)
 				const errorDetails = getExecutionErrorDetails(result.error, {
 					orgSlug: callerContext.request?.org.slug,
 					adHocExecute: true,
@@ -1522,6 +1595,7 @@ async function runExecuteToolCallUnobserved(input: {
 							type: 'text',
 							text: formatExecutionOutput(result),
 						},
+						...executeFailureContent(executionFailure),
 						...ranOnContent,
 						...formatRawFetchHostNudgeContent(rawFetchHostNudges),
 						...formatSurfacedMemoriesMarkdown(surfacedMemories),
@@ -1532,6 +1606,7 @@ async function runExecuteToolCallUnobserved(input: {
 						...follow,
 						returnedBytes: 0,
 						error: errorMessage,
+						...(executionFailure && { executionFailure }),
 						errorDetails,
 						...entitlementStructuredContent(result.error),
 						logs: result.logs ?? [],
@@ -1810,6 +1885,12 @@ function buildTransportBudgetFollowResponse(input: {
 	}
 }
 
+function executeFailureContent(
+	failure: ReturnType<typeof classifyExecuteFailure>,
+): Array<ContentBlock> {
+	return failure ? [{ type: 'text', text: failure.message }] : []
+}
+
 function buildKeyedExecuteLookupResponse(input: {
 	run: RunRecord
 	orgSlug?: string | null
@@ -1852,6 +1933,7 @@ function buildKeyedExecuteLookupResponse(input: {
 		input.run.metadata['executionContext'],
 	)
 	if (input.run.status === 'error') {
+		const executionFailure = readExecuteFailure(input.run.metadata)
 		const errorMessage =
 			input.run.errorMessage ?? 'Execute failed (replayed from run record).'
 		const replayedError = new Error(errorMessage)
@@ -1866,6 +1948,7 @@ function buildKeyedExecuteLookupResponse(input: {
 					type: 'text',
 					text: `Error: ${errorMessage}`,
 				},
+				...executeFailureContent(executionFailure),
 				...ranOnContent,
 			]),
 			structuredContent: {
@@ -1878,6 +1961,7 @@ function buildKeyedExecuteLookupResponse(input: {
 				replayed: true,
 				returnedBytes: 0,
 				error: errorMessage,
+				...(executionFailure && { executionFailure }),
 				...(input.run.errorName ? { errorName: input.run.errorName } : {}),
 				...(errorDetails ? { errorDetails } : {}),
 				...entitlementStructuredContent(replayedError),

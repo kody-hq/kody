@@ -84839,6 +84839,82 @@ export const capabilityManifest = {
 												"null"
 											]
 										},
+										"execution_failure": {
+											"anyOf": [
+												{
+													"type": "object",
+													"properties": {
+														"started": {
+															"type": "boolean",
+															"const": false
+														},
+														"safe_to_retry": {
+															"type": "boolean",
+															"const": true
+														},
+														"kind": {
+															"type": "string",
+															"enum": [
+																"d1_transient",
+																"durable_object_transient",
+																"artifact_preparation_failed"
+															]
+														},
+														"message": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"started",
+														"safe_to_retry",
+														"kind",
+														"message"
+													],
+													"additionalProperties": false
+												},
+												{
+													"type": "object",
+													"properties": {
+														"started": {
+															"type": [
+																"boolean",
+																"null"
+															]
+														},
+														"safe_to_retry": {
+															"type": "boolean",
+															"const": false
+														},
+														"kind": {
+															"anyOf": [
+																{
+																	"type": "string",
+																	"enum": [
+																		"d1_transient",
+																		"durable_object_transient",
+																		"artifact_preparation_failed"
+																	]
+																},
+																{
+																	"type": "null"
+																}
+															]
+														},
+														"message": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"started",
+														"safe_to_retry",
+														"kind",
+														"message"
+													],
+													"additionalProperties": false
+												}
+											],
+											"description": "Execution start evidence and retry guidance for a failed hosted execute. Null started means Kody could not verify whether module code ran."
+										},
 										"error_triage": {
 											"anyOf": [
 												{
@@ -84986,7 +85062,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type RunListInput = {\n\t/** Optional runtime surface filter such as job, webhook, execute, app_fetch, or workflow. */\n\tsurface?: \"execute\" | \"export\" | \"subscription\" | \"app_fetch\" | \"app_realtime\" | \"job\" | \"workflow\" | \"webhook\"\n\t/** Optional status filter: running, success, or error. */\n\tstatus?: \"running\" | \"success\" | \"error\"\n\t/** Optional saved package id to scope package-owned runs. */\n\tpackage_id?: string\n\t/** Optional job id to list runs for one scheduled job. */\n\tjob_id?: string\n\t/** Optional workflow run id (dynwf-… or pkgwf-…) from workflows.create. Returns that workflow's run, whose metadata.result holds the return value once it succeeds. */\n\tworkflow_id?: string\n\t/** Optional ISO 8601 lower bound on started_at (inclusive), for example 2026-07-01T00:00:00.000Z. */\n\tsince?: string\n\t/** Soft error-triage filter. Defaults to open (hides ignored/resolved noise). Use ignored, resolved, or all to inspect triaged runs. */\n\terror_triage?: \"open\" | \"ignored\" | \"resolved\" | \"all\"\n\t/** Optional exact match on the started-by person id (the actor who started the run or owns the enablement). */\n\tstarted_by?: string\n\t/** Optional exact match on the execution context (ec_...) a run ran on or tried before falling back. */\n\texecution_context_id?: string\n\t/** Page size (default 25, max 100). */\n\tlimit?: number\n\t/** Opaque pagination cursor from a previous next_cursor value. */\n\tcursor?: string\n}",
-					"outputTypeDefinition": "type RunListOutput = {\n\truns: Array<{\n\tid: string\n\tsurface: \"execute\" | \"export\" | \"subscription\" | \"app_fetch\" | \"app_realtime\" | \"job\" | \"workflow\" | \"webhook\"\n\tstatus: \"running\" | \"success\" | \"error\"\n\tname: string | null\n\tpackage_id: string | null\n\tkody_id: string | null\n\tsource_id: string | null\n\t/** Immutable commit SHA of the package source this run executed. Package workflow runs record it per attempt; see metadata.enqueued_commit for the commit resolved at enqueue. */\n\tpublished_commit: string | null\n\tstorage_id: string | null\n\tjob_id: string | null\n\tworkflow_id: string | null\n\tinvocation_id: string | null\n\tsession_id: string | null\n\tidempotency_key: string | null\n\tparent_run_id: string | null\n\tstarted_at: string\n\tfinished_at: string | null\n\tduration_ms: number | null\n\terror_name: string | null\n\terror_message: string | null\n\t/** Soft triage for error runs: ignored, resolved, or null when open / not an error. */\n\terror_triage: \"ignored\" | \"resolved\" | null\n\ttriage_note: string | null\n\ttriaged_at: string | null\n\ttriaged_by: string | null\n\t/** Who started this run (person + client). Null for legacy rows recorded before started_by existed, or when begin had no request context. Background clients (schedule, webhook, inbound-email, platform-event) name the enablement owner, not an interactive click. */\n\tstarted_by: {\n\tuser_id: string | null\n\tusername: string | null\n\tclient: \"session\" | \"mcp\" | \"cli\" | \"api-token\" | \"package-app\" | \"schedule\" | \"webhook\" | \"inbound-email\" | \"platform-event\" | \"execution-context\"\n\t/** Optional display label such as an API token name. Never a secret. */\n\tlabel: string | null\n} | null\n\tmetadata: Record<string, unknown>\n\tlog_count: number\n}>\n\t/** Opaque cursor for the next page, or null when this is the last page. */\n\tnext_cursor: string | null\n}"
+					"outputTypeDefinition": "type RunListOutput = {\n\truns: Array<{\n\tid: string\n\tsurface: \"execute\" | \"export\" | \"subscription\" | \"app_fetch\" | \"app_realtime\" | \"job\" | \"workflow\" | \"webhook\"\n\tstatus: \"running\" | \"success\" | \"error\"\n\tname: string | null\n\tpackage_id: string | null\n\tkody_id: string | null\n\tsource_id: string | null\n\t/** Immutable commit SHA of the package source this run executed. Package workflow runs record it per attempt; see metadata.enqueued_commit for the commit resolved at enqueue. */\n\tpublished_commit: string | null\n\tstorage_id: string | null\n\tjob_id: string | null\n\tworkflow_id: string | null\n\tinvocation_id: string | null\n\tsession_id: string | null\n\tidempotency_key: string | null\n\tparent_run_id: string | null\n\tstarted_at: string\n\tfinished_at: string | null\n\tduration_ms: number | null\n\terror_name: string | null\n\terror_message: string | null\n\t/** Execution start evidence and retry guidance for a failed hosted execute. Null started means Kody could not verify whether module code ran. */\n\texecution_failure?: {\n\tstarted: false\n\tsafe_to_retry: true\n\tkind: \"d1_transient\" | \"durable_object_transient\" | \"artifact_preparation_failed\"\n\tmessage: string\n} | {\n\tstarted: boolean | null\n\tsafe_to_retry: false\n\tkind: \"d1_transient\" | \"durable_object_transient\" | \"artifact_preparation_failed\" | null\n\tmessage: string\n}\n\t/** Soft triage for error runs: ignored, resolved, or null when open / not an error. */\n\terror_triage: \"ignored\" | \"resolved\" | null\n\ttriage_note: string | null\n\ttriaged_at: string | null\n\ttriaged_by: string | null\n\t/** Who started this run (person + client). Null for legacy rows recorded before started_by existed, or when begin had no request context. Background clients (schedule, webhook, inbound-email, platform-event) name the enablement owner, not an interactive click. */\n\tstarted_by: {\n\tuser_id: string | null\n\tusername: string | null\n\tclient: \"session\" | \"mcp\" | \"cli\" | \"api-token\" | \"package-app\" | \"schedule\" | \"webhook\" | \"inbound-email\" | \"platform-event\" | \"execution-context\"\n\t/** Optional display label such as an API token name. Never a secret. */\n\tlabel: string | null\n} | null\n\tmetadata: Record<string, unknown>\n\tlog_count: number\n}>\n\t/** Opaque cursor for the next page, or null when this is the last page. */\n\tnext_cursor: string | null\n}"
 				},
 				{
 					"name": "runGet",
@@ -85171,6 +85247,82 @@ export const capabilityManifest = {
 											"string",
 											"null"
 										]
+									},
+									"execution_failure": {
+										"anyOf": [
+											{
+												"type": "object",
+												"properties": {
+													"started": {
+														"type": "boolean",
+														"const": false
+													},
+													"safe_to_retry": {
+														"type": "boolean",
+														"const": true
+													},
+													"kind": {
+														"type": "string",
+														"enum": [
+															"d1_transient",
+															"durable_object_transient",
+															"artifact_preparation_failed"
+														]
+													},
+													"message": {
+														"type": "string"
+													}
+												},
+												"required": [
+													"started",
+													"safe_to_retry",
+													"kind",
+													"message"
+												],
+												"additionalProperties": false
+											},
+											{
+												"type": "object",
+												"properties": {
+													"started": {
+														"type": [
+															"boolean",
+															"null"
+														]
+													},
+													"safe_to_retry": {
+														"type": "boolean",
+														"const": false
+													},
+													"kind": {
+														"anyOf": [
+															{
+																"type": "string",
+																"enum": [
+																	"d1_transient",
+																	"durable_object_transient",
+																	"artifact_preparation_failed"
+																]
+															},
+															{
+																"type": "null"
+															}
+														]
+													},
+													"message": {
+														"type": "string"
+													}
+												},
+												"required": [
+													"started",
+													"safe_to_retry",
+													"kind",
+													"message"
+												],
+												"additionalProperties": false
+											}
+										],
+										"description": "Execution start evidence and retry guidance for a failed hosted execute. Null started means Kody could not verify whether module code ran."
 									},
 									"error_triage": {
 										"anyOf": [
@@ -85479,7 +85631,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type RunGetInput = {\n\t/** Run id from runList, jobGet recent_runs, or another run reference. */\n\trun_id: string\n\t/** Load the full hop recording if this run has a retained artifact. */\n\tinclude_hop_samples?: boolean\n}",
-					"outputTypeDefinition": "type RunGetOutput = {\n\trun: {\n\tid: string\n\tsurface: \"execute\" | \"export\" | \"subscription\" | \"app_fetch\" | \"app_realtime\" | \"job\" | \"workflow\" | \"webhook\"\n\tstatus: \"running\" | \"success\" | \"error\"\n\tname: string | null\n\tpackage_id: string | null\n\tkody_id: string | null\n\tsource_id: string | null\n\t/** Immutable commit SHA of the package source this run executed. Package workflow runs record it per attempt; see metadata.enqueued_commit for the commit resolved at enqueue. */\n\tpublished_commit: string | null\n\tstorage_id: string | null\n\tjob_id: string | null\n\tworkflow_id: string | null\n\tinvocation_id: string | null\n\tsession_id: string | null\n\tidempotency_key: string | null\n\tparent_run_id: string | null\n\tstarted_at: string\n\tfinished_at: string | null\n\tduration_ms: number | null\n\terror_name: string | null\n\terror_message: string | null\n\t/** Soft triage for error runs: ignored, resolved, or null when open / not an error. */\n\terror_triage: \"ignored\" | \"resolved\" | null\n\ttriage_note: string | null\n\ttriaged_at: string | null\n\ttriaged_by: string | null\n\t/** Who started this run (person + client). Null for legacy rows recorded before started_by existed, or when begin had no request context. Background clients (schedule, webhook, inbound-email, platform-event) name the enablement owner, not an interactive click. */\n\tstarted_by: {\n\tuser_id: string | null\n\tusername: string | null\n\tclient: \"session\" | \"mcp\" | \"cli\" | \"api-token\" | \"package-app\" | \"schedule\" | \"webhook\" | \"inbound-email\" | \"platform-event\" | \"execution-context\"\n\t/** Optional display label such as an API token name. Never a secret. */\n\tlabel: string | null\n} | null\n\tmetadata: Record<string, unknown>\n\tlog_count: number\n}\n\t/** Return value of a finished run (same bounded snapshot as run.metadata.result, capped at 4 KiB). Omitted while running or when the run kept none. */\n\tresult?: unknown\n\tlogs: Array<{\n\trun_id: string\n\tsequence: number\n\tlevel: \"debug\" | \"info\" | \"log\" | \"warn\" | \"error\"\n\tmessage: string\n\tfields: Record<string, unknown> | null\n}>\n\thop_samples?: Array<{\n\tatMs: number\n\tms: number\n\tconnectMs?: number\n\tserverMs?: number\n\tleaseMs?: number\n\tleaseSessionMs?: number\n\tleaseOutsideSessionMs?: number\n\taccessMs?: number\n\taccountStateMs?: number\n\twriteLeaseMs?: number\n\toperationMs?: number\n\tdispatchMs?: number\n\tstorageAuthorityMs?: number\n\tstorageLimitMs?: number\n\tstorageUsageMs?: number\n\tstorageUsageMeterMs?: number\n\tstorageUsageInventoryMs?: number\n\tstorageInventorySqlMs?: number\n\tstorageInventoryRowsRead?: number\n\tstorageInventoryRetryCount?: number\n\tstorageInventoryD1RetryCount?: number\n\tstorageInventoryBackoffMs?: number\n\tstorageUsageProbeMs?: number\n\tstorageSetRpcMs?: number\n\tstorageSetSetupMs?: number\n\tstorageSetToDoEntryMs?: number\n\tstorageSetSqliteMs?: number\n\tstorageSetPostWriteMs?: number\n\top: string\n\tstorageInventoryRegion?: string\n\tstorageInventoryPrimary?: boolean\n}> | null\n}"
+					"outputTypeDefinition": "type RunGetOutput = {\n\trun: {\n\tid: string\n\tsurface: \"execute\" | \"export\" | \"subscription\" | \"app_fetch\" | \"app_realtime\" | \"job\" | \"workflow\" | \"webhook\"\n\tstatus: \"running\" | \"success\" | \"error\"\n\tname: string | null\n\tpackage_id: string | null\n\tkody_id: string | null\n\tsource_id: string | null\n\t/** Immutable commit SHA of the package source this run executed. Package workflow runs record it per attempt; see metadata.enqueued_commit for the commit resolved at enqueue. */\n\tpublished_commit: string | null\n\tstorage_id: string | null\n\tjob_id: string | null\n\tworkflow_id: string | null\n\tinvocation_id: string | null\n\tsession_id: string | null\n\tidempotency_key: string | null\n\tparent_run_id: string | null\n\tstarted_at: string\n\tfinished_at: string | null\n\tduration_ms: number | null\n\terror_name: string | null\n\terror_message: string | null\n\t/** Execution start evidence and retry guidance for a failed hosted execute. Null started means Kody could not verify whether module code ran. */\n\texecution_failure?: {\n\tstarted: false\n\tsafe_to_retry: true\n\tkind: \"d1_transient\" | \"durable_object_transient\" | \"artifact_preparation_failed\"\n\tmessage: string\n} | {\n\tstarted: boolean | null\n\tsafe_to_retry: false\n\tkind: \"d1_transient\" | \"durable_object_transient\" | \"artifact_preparation_failed\" | null\n\tmessage: string\n}\n\t/** Soft triage for error runs: ignored, resolved, or null when open / not an error. */\n\terror_triage: \"ignored\" | \"resolved\" | null\n\ttriage_note: string | null\n\ttriaged_at: string | null\n\ttriaged_by: string | null\n\t/** Who started this run (person + client). Null for legacy rows recorded before started_by existed, or when begin had no request context. Background clients (schedule, webhook, inbound-email, platform-event) name the enablement owner, not an interactive click. */\n\tstarted_by: {\n\tuser_id: string | null\n\tusername: string | null\n\tclient: \"session\" | \"mcp\" | \"cli\" | \"api-token\" | \"package-app\" | \"schedule\" | \"webhook\" | \"inbound-email\" | \"platform-event\" | \"execution-context\"\n\t/** Optional display label such as an API token name. Never a secret. */\n\tlabel: string | null\n} | null\n\tmetadata: Record<string, unknown>\n\tlog_count: number\n}\n\t/** Return value of a finished run (same bounded snapshot as run.metadata.result, capped at 4 KiB). Omitted while running or when the run kept none. */\n\tresult?: unknown\n\tlogs: Array<{\n\trun_id: string\n\tsequence: number\n\tlevel: \"debug\" | \"info\" | \"log\" | \"warn\" | \"error\"\n\tmessage: string\n\tfields: Record<string, unknown> | null\n}>\n\thop_samples?: Array<{\n\tatMs: number\n\tms: number\n\tconnectMs?: number\n\tserverMs?: number\n\tleaseMs?: number\n\tleaseSessionMs?: number\n\tleaseOutsideSessionMs?: number\n\taccessMs?: number\n\taccountStateMs?: number\n\twriteLeaseMs?: number\n\toperationMs?: number\n\tdispatchMs?: number\n\tstorageAuthorityMs?: number\n\tstorageLimitMs?: number\n\tstorageUsageMs?: number\n\tstorageUsageMeterMs?: number\n\tstorageUsageInventoryMs?: number\n\tstorageInventorySqlMs?: number\n\tstorageInventoryRowsRead?: number\n\tstorageInventoryRetryCount?: number\n\tstorageInventoryD1RetryCount?: number\n\tstorageInventoryBackoffMs?: number\n\tstorageUsageProbeMs?: number\n\tstorageSetRpcMs?: number\n\tstorageSetSetupMs?: number\n\tstorageSetToDoEntryMs?: number\n\tstorageSetSqliteMs?: number\n\tstorageSetPostWriteMs?: number\n\top: string\n\tstorageInventoryRegion?: string\n\tstorageInventoryPrimary?: boolean\n}> | null\n}"
 				},
 				{
 					"name": "runWorkerLogsQuery",
@@ -85902,6 +86054,82 @@ export const capabilityManifest = {
 											"null"
 										]
 									},
+									"execution_failure": {
+										"anyOf": [
+											{
+												"type": "object",
+												"properties": {
+													"started": {
+														"type": "boolean",
+														"const": false
+													},
+													"safe_to_retry": {
+														"type": "boolean",
+														"const": true
+													},
+													"kind": {
+														"type": "string",
+														"enum": [
+															"d1_transient",
+															"durable_object_transient",
+															"artifact_preparation_failed"
+														]
+													},
+													"message": {
+														"type": "string"
+													}
+												},
+												"required": [
+													"started",
+													"safe_to_retry",
+													"kind",
+													"message"
+												],
+												"additionalProperties": false
+											},
+											{
+												"type": "object",
+												"properties": {
+													"started": {
+														"type": [
+															"boolean",
+															"null"
+														]
+													},
+													"safe_to_retry": {
+														"type": "boolean",
+														"const": false
+													},
+													"kind": {
+														"anyOf": [
+															{
+																"type": "string",
+																"enum": [
+																	"d1_transient",
+																	"durable_object_transient",
+																	"artifact_preparation_failed"
+																]
+															},
+															{
+																"type": "null"
+															}
+														]
+													},
+													"message": {
+														"type": "string"
+													}
+												},
+												"required": [
+													"started",
+													"safe_to_retry",
+													"kind",
+													"message"
+												],
+												"additionalProperties": false
+											}
+										],
+										"description": "Execution start evidence and retry guidance for a failed hosted execute. Null started means Kody could not verify whether module code ran."
+									},
 									"error_triage": {
 										"anyOf": [
 											{
@@ -86040,7 +86268,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type RunUpdateInput = {\n\t/** Run id from runList, runGet, jobGet recent_runs, or another run reference. */\n\trun_id: string\n\t/** Set soft triage on a retained error run: ignored (noise / soft-failure), resolved (already fixed), or open (clear triage and show it again in default listings). Does not delete the run or change error_name / error_message. */\n\ttriage: \"ignored\" | \"resolved\" | \"open\"\n\t/** Optional note (at most 2000 characters). Omit to preserve the current note when setting ignored/resolved; pass an empty string to clear it. Cleared automatically when triage is set to open. */\n\tnote?: string\n}",
-					"outputTypeDefinition": "type RunUpdateOutput = {\n\trun: {\n\tid: string\n\tsurface: \"execute\" | \"export\" | \"subscription\" | \"app_fetch\" | \"app_realtime\" | \"job\" | \"workflow\" | \"webhook\"\n\tstatus: \"running\" | \"success\" | \"error\"\n\tname: string | null\n\tpackage_id: string | null\n\tkody_id: string | null\n\tsource_id: string | null\n\t/** Immutable commit SHA of the package source this run executed. Package workflow runs record it per attempt; see metadata.enqueued_commit for the commit resolved at enqueue. */\n\tpublished_commit: string | null\n\tstorage_id: string | null\n\tjob_id: string | null\n\tworkflow_id: string | null\n\tinvocation_id: string | null\n\tsession_id: string | null\n\tidempotency_key: string | null\n\tparent_run_id: string | null\n\tstarted_at: string\n\tfinished_at: string | null\n\tduration_ms: number | null\n\terror_name: string | null\n\terror_message: string | null\n\t/** Soft triage for error runs: ignored, resolved, or null when open / not an error. */\n\terror_triage: \"ignored\" | \"resolved\" | null\n\ttriage_note: string | null\n\ttriaged_at: string | null\n\ttriaged_by: string | null\n\t/** Who started this run (person + client). Null for legacy rows recorded before started_by existed, or when begin had no request context. Background clients (schedule, webhook, inbound-email, platform-event) name the enablement owner, not an interactive click. */\n\tstarted_by: {\n\tuser_id: string | null\n\tusername: string | null\n\tclient: \"session\" | \"mcp\" | \"cli\" | \"api-token\" | \"package-app\" | \"schedule\" | \"webhook\" | \"inbound-email\" | \"platform-event\" | \"execution-context\"\n\t/** Optional display label such as an API token name. Never a secret. */\n\tlabel: string | null\n} | null\n\tmetadata: Record<string, unknown>\n\tlog_count: number\n}\n}"
+					"outputTypeDefinition": "type RunUpdateOutput = {\n\trun: {\n\tid: string\n\tsurface: \"execute\" | \"export\" | \"subscription\" | \"app_fetch\" | \"app_realtime\" | \"job\" | \"workflow\" | \"webhook\"\n\tstatus: \"running\" | \"success\" | \"error\"\n\tname: string | null\n\tpackage_id: string | null\n\tkody_id: string | null\n\tsource_id: string | null\n\t/** Immutable commit SHA of the package source this run executed. Package workflow runs record it per attempt; see metadata.enqueued_commit for the commit resolved at enqueue. */\n\tpublished_commit: string | null\n\tstorage_id: string | null\n\tjob_id: string | null\n\tworkflow_id: string | null\n\tinvocation_id: string | null\n\tsession_id: string | null\n\tidempotency_key: string | null\n\tparent_run_id: string | null\n\tstarted_at: string\n\tfinished_at: string | null\n\tduration_ms: number | null\n\terror_name: string | null\n\terror_message: string | null\n\t/** Execution start evidence and retry guidance for a failed hosted execute. Null started means Kody could not verify whether module code ran. */\n\texecution_failure?: {\n\tstarted: false\n\tsafe_to_retry: true\n\tkind: \"d1_transient\" | \"durable_object_transient\" | \"artifact_preparation_failed\"\n\tmessage: string\n} | {\n\tstarted: boolean | null\n\tsafe_to_retry: false\n\tkind: \"d1_transient\" | \"durable_object_transient\" | \"artifact_preparation_failed\" | null\n\tmessage: string\n}\n\t/** Soft triage for error runs: ignored, resolved, or null when open / not an error. */\n\terror_triage: \"ignored\" | \"resolved\" | null\n\ttriage_note: string | null\n\ttriaged_at: string | null\n\ttriaged_by: string | null\n\t/** Who started this run (person + client). Null for legacy rows recorded before started_by existed, or when begin had no request context. Background clients (schedule, webhook, inbound-email, platform-event) name the enablement owner, not an interactive click. */\n\tstarted_by: {\n\tuser_id: string | null\n\tusername: string | null\n\tclient: \"session\" | \"mcp\" | \"cli\" | \"api-token\" | \"package-app\" | \"schedule\" | \"webhook\" | \"inbound-email\" | \"platform-event\" | \"execution-context\"\n\t/** Optional display label such as an API token name. Never a secret. */\n\tlabel: string | null\n} | null\n\tmetadata: Record<string, unknown>\n\tlog_count: number\n}\n}"
 				},
 				{
 					"name": "runUpdateBulk",

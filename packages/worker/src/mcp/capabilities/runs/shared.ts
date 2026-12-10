@@ -1,4 +1,8 @@
 import { historyRanOn } from '#worker/execution-contexts/routing.ts'
+import {
+	executeFailureSchema,
+	readExecuteFailure,
+} from '#mcp/execute-failure.ts'
 import { z } from 'zod'
 import {
 	type RunRecord,
@@ -57,6 +61,7 @@ export const runRecordSchema = z.object({
 	duration_ms: z.number().int().nonnegative().nullable(),
 	error_name: z.string().nullable(),
 	error_message: z.string().nullable(),
+	execution_failure: executeFailureSchema.optional(),
 	error_triage: runErrorTriageSchema
 		.nullable()
 		.describe(
@@ -142,6 +147,10 @@ export const runTriageNoteSchema = z
 export function formatRunRecord(
 	run: RunRecord,
 ): z.infer<typeof runRecordSchema> {
+	const executionFailure =
+		run.surface === 'execute' && run.status === 'error'
+			? readExecuteFailure(run.metadata)
+			: undefined
 	return {
 		id: run.id,
 		surface: run.surface,
@@ -163,6 +172,7 @@ export function formatRunRecord(
 		duration_ms: run.durationMs,
 		error_name: run.errorName,
 		error_message: run.errorMessage,
+		...(executionFailure && { execution_failure: executionFailure }),
 		error_triage: run.errorTriage,
 		triage_note: run.triageNote,
 		triaged_at: run.triagedAt,

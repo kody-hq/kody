@@ -299,6 +299,7 @@ type DynamicWorkerExecutorInput = {
 	 * meters). Use to stamp run metadata before evaluate finishes.
 	 */
 	onWorkerId?: (workerId: string) => void
+	onEvaluateDispatched?: () => void
 	/**
 	 * Capped unique-worker-day claim. Awaited before the worker loads, so a
 	 * throw (plan limit) stops the run without a load. Must record the
@@ -771,6 +772,7 @@ export function createExecuteExecutor(input: {
 	 * meters). Use to stamp run metadata before evaluate finishes.
 	 */
 	onWorkerId?: (workerId: string) => void
+	onEvaluateDispatched?: () => void
 	/** Capped unique-worker-day claim awaited before load (hosted execute). */
 	claimWorkerDay?: ClaimWorkerDay
 	/**
@@ -822,6 +824,7 @@ export function createExecuteExecutor(input: {
 		packageId: input.packageId,
 		executeShape: input.executeShape,
 		onWorkerId: input.onWorkerId,
+		onEvaluateDispatched: input.onEvaluateDispatched,
 		claimWorkerDay: input.claimWorkerDay,
 		waitUntil: input.waitUntil,
 	})
@@ -988,13 +991,16 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 									signal,
 									sideEffects,
 								})
-								const evaluate = () =>
-									entrypoint.evaluate(
+								const evaluate = () => {
+									const runFetcher = input.createRunFetcher?.() ?? null
+									input.onEvaluateDispatched?.()
+									return entrypoint.evaluate(
 										dispatchers,
 										evaluateInvocation,
 										packageBindings,
-										input.createRunFetcher?.() ?? null,
+										runFetcher,
 									)
+								}
 								return grantedSecretAuthorityPackageIds
 									? await runWithSecretAuthorityScope(
 											grantedSecretAuthorityPackageIds,

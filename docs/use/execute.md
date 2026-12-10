@@ -148,6 +148,18 @@ Progress notifications do not extend the client timeout (`-32001`). Follow
 key. After the follow response, Kody can keep cloud work alive about 20 s
 longer. CLI cloud execute waits for the sandbox budget instead.
 
+For failed hosted runs, `execute` can return `executionFailure`. `runGet` and
+`runList` expose the retained guidance as `execution_failure`, without replacing
+the raw `error_message`. Retry a transient platform failure only when
+`safe_to_retry` is true: Kody verified that the module did not start. If
+`started` is true or null (unknown), side effects may have happened. An absent
+field, including on older runs, does not establish retry safety. A keyed request
+can fail before claiming its key while another request with that key starts the
+module. If the start is unknown, keep the original key to check or recover the
+run; switching keys could repeat side effects. If a retained error says
+`safe_to_retry: true`, use a fresh key to rerun because the original key replays
+the retained error.
+
 If an API error after startup contains `error.details.run_id` (CLI JSON:
 `runId`), follow that run. Do not start a second mutation.
 

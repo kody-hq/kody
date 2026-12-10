@@ -46,6 +46,11 @@ import {
 	isCallerDisconnectAbort,
 } from '#worker/caller-disconnect.ts'
 import { recordExecuteInterpretableEvent } from '#mcp/execute-interpretable.ts'
+import {
+	classifyExecuteFailure,
+	recordExecuteFailure,
+	type ExecuteStartEvidence,
+} from '#mcp/execute-failure.ts'
 import { executeWorkerIdMetadataKey } from '#worker/run-records/execute-attribution.ts'
 import {
 	classifyExecuteThinGlue,
@@ -938,6 +943,7 @@ export async function runModuleWithRegistry(
 		rawFetchHostSink?: RawFetchHostSink
 		/** Capped unique-worker-day claim for the top-level hosted execute worker. */
 		claimWorkerDay?: ClaimWorkerDay
+		startEvidence?: ExecuteStartEvidence
 		/**
 		 * When set (MCP public `execute` tool), static/dynamic `kody:@…`
 		 * package deps are credited toward agent-facing package popularity.
@@ -1096,6 +1102,16 @@ export async function runModuleWithRegistry(
 			const recordedError = disconnect
 				? createCallerDisconnectedExecutionError()
 				: error
+			if (options?.startEvidence) {
+				recordExecuteFailure(
+					runRecordHandle,
+					classifyExecuteFailure(
+						options.startEvidence.started,
+						recordedError,
+						true,
+					),
+				)
+			}
 			await finishRunRecord({
 				env,
 				handle: runRecordHandle,
@@ -1443,6 +1459,7 @@ export async function runBundledModuleWithRegistry(
 		 */
 		executeShape?: ExecuteThinGlueClass | null
 		claimWorkerDay?: ClaimWorkerDay
+		startEvidence?: ExecuteStartEvidence
 		credentialCallMap?: RunCredentialCallMap | null
 		taskModule?: ExecuteTaskModuleMode
 		/** The package a computed-import library load runs. */
@@ -1500,6 +1517,8 @@ export async function runBundledModuleWithRegistry(
 			options.runRecordHandle.context.surface === 'job')
 	let exposeRunId = runRecordHandle?.persistence === 'eager'
 	let capturedLogs: Array<string> | undefined
+	const startEvidence = options?.startEvidence
+	let preparingArtifact = false
 	// The metering span covers the whole bundled run (module hydration,
 	// provider assembly, and sandbox execution) so pre-executor failures are
 	// still counted as failed package runs.
@@ -1531,10 +1550,21 @@ export async function runBundledModuleWithRegistry(
 		status: 'success' | 'error'
 		logs?: Array<string>
 		error?: unknown
+		classificationError?: unknown
 		result?: unknown
 	}) {
 		if (input.status === 'error') {
 			exposeRunId = Boolean(runRecordHandle)
+			if (startEvidence) {
+				recordExecuteFailure(
+					runRecordHandle,
+					classifyExecuteFailure(
+						startEvidence.started,
+						input.classificationError ?? input.error,
+						preparingArtifact,
+					),
+				)
+			}
 		}
 		if (runRecordHandle && cloudCallTiming) {
 			runRecordHandle.context.metadata = {
@@ -1829,6 +1859,7 @@ export async function runBundledModuleWithRegistry(
 			options?.taskModule && 'prepare' in options.taskModule
 				? options.taskModule
 				: null
+		preparingArtifact = true
 		const {
 			modules: hydratedModules,
 			dynamicDependencyPackageIds,
@@ -1845,6 +1876,7 @@ export async function runBundledModuleWithRegistry(
 					userId: ownerIdFromCaller(callerContext),
 					modules: bundle.modules,
 				})
+		preparingArtifact = false
 		// After every build cache and dynamic-import hydration, so a takedown
 		// reaches warm exports, jobs, and execute within the denylist TTL.
 		await assertWorkerModulesWasmAllowed(env, hydratedModules)
@@ -2045,6 +2077,11 @@ export async function runBundledModuleWithRegistry(
 						return { created: taskDispatch.workerDayCreated }
 					}
 				: options?.claimWorkerDay,
+			onEvaluateDispatched: startEvidence
+				? () => {
+						if (startEvidence.started === false) startEvidence.started = null
+					}
+				: undefined,
 			waitUntil: options?.waitUntil,
 		})
 		const workflowTools =
@@ -2140,6 +2177,7 @@ export async function runBundledModuleWithRegistry(
 			Object.entries(provider.fns).map(([name, fn]) => [
 				name,
 				async (...args: Array<unknown>) => {
+					if (startEvidence) startEvidence.started = true
 					try {
 						return await fn(...args)
 					} catch (error) {
@@ -2375,6 +2413,9 @@ ${runtimeHelperRuntimePropertySource}
 			}
 			const sanitizedResult = sanitizeExecuteResult(result, secretRedactor)
 			capturedLogs = sanitizedResult.logs
+			if (startEvidence && !result.error) {
+				startEvidence.started = true
+			}
 			if (prepared && isTransientDurableObjectResetError(result.error)) {
 				throw new Error(sanitizedResult.error)
 			}
@@ -2443,6 +2484,7 @@ ${runtimeHelperRuntimePropertySource}
 				status: 'error',
 				logs: finalResult.logs ?? [],
 				error: namedExecutionError,
+				classificationError: capabilityError,
 			})
 			// Prefer TimeoutError naming for sandbox timeouts; keep the original
 			// error otherwise so structured codes / names survive stringification.
