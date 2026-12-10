@@ -49,6 +49,11 @@ function isDocumentNavigation(headers: Headers) {
 }
 
 function supportsAutomaticSwitch(pathname: string) {
+	try {
+		pathname = decodeURI(pathname.replace(/%25/gi, '%2525'))
+	} catch {
+		return false
+	}
 	return (
 		(pathname === '/account' ||
 			pathname.startsWith('/account/') ||
@@ -74,10 +79,7 @@ export async function resolveAuthuserNavigation(
 		!isDocumentNavigation(request.headers)
 	)
 		return null
-	const query = stripAccountHint(url)
-	const location = normalizeRedirectTo(
-		url.pathname + (query ? `?${query}` : ''),
-	)
+	const location = normalizeRedirectTo(url.pathname + stripAccountHint(url))
 	if (!location) return new Response(null, { status: 400, headers })
 	headers.set('Location', location)
 	if (

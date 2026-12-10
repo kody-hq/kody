@@ -1,7 +1,7 @@
 export const authuserParam = 'authuser'
 
 export function stripAccountHint(url: URL) {
-	return url.search
+	const query = url.search
 		.slice(1)
 		.split('&')
 		.filter((pair) => {
@@ -9,6 +9,7 @@ export function stripAccountHint(url: URL) {
 			return new URLSearchParams(`name=${name}`).get('name') !== authuserParam
 		})
 		.join('&')
+	return query ? `?${query}` : ''
 }
 
 export function withAccountHint(href: string, recipientUserId: string) {
@@ -16,7 +17,7 @@ export function withAccountHint(href: string, recipientUserId: string) {
 	const base = 'https://kody.invalid'
 	const url = new URL(href, base)
 	const clean = stripAccountHint(url)
-	url.search = `${clean ? clean + '&' : ''}${authuserParam}=${recipientUserId}`
+	url.search = `${clean ? clean + '&' : '?'}${authuserParam}=${recipientUserId}`
 	return url.origin === base
 		? `${url.pathname}${url.search}${url.hash}`
 		: url.href

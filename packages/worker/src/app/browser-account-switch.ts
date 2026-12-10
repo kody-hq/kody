@@ -7,6 +7,7 @@ import {
 import {
 	createAuthCookie,
 	destroyAuthCookie,
+	getAuthSessionExpiresAtMs,
 	getAuthSessionId,
 	isAuthSessionExpired,
 	isSecureRequest,
@@ -245,7 +246,7 @@ export async function switchBrowserAccount(
 	const user = users.get(target.stableUserId)
 	if (!user || !(await canActivate(env, target, user)))
 		throw new Error('Sign in again to use this account.')
-	return publishBrowserAccountSwitch(
+	const cookies = await publishBrowserAccountSwitch(
 		request,
 		env,
 		current,
@@ -254,6 +255,8 @@ export async function switchBrowserAccount(
 		user,
 		users,
 	)
+	if (!cookies) throw new Error('Sign in again to use this account.')
+	return cookies
 }
 
 async function publishBrowserAccountSwitch(
@@ -265,6 +268,8 @@ async function publishBrowserAccountSwitch(
 	user: AccountUser,
 	users: Map<string, AccountUser>,
 ) {
+	const now = Date.now()
+	if (getAuthSessionExpiresAtMs(target) - now < 1000) return null
 	const remaining = background.filter(
 		(entry) =>
 			entry.stableUserId !== target.stableUserId &&
@@ -275,6 +280,7 @@ async function publishBrowserAccountSwitch(
 		await restoreAuthCookie(
 			{ ...target, email: user.email },
 			isSecureRequest(request),
+			now,
 		),
 		await writeBackgroundAccounts(
 			request,
@@ -353,16 +359,18 @@ export async function switchToHintedBrowserAccount(
 		)
 	const user = target ? users.get(target.stableUserId) : undefined
 	if (!target || !user || !(await canActivate(env, target, user))) return []
+	const cookies = await publishBrowserAccountSwitch(
+		request,
+		env,
+		current,
+		background,
+		target,
+		user,
+		users,
+	)
+	if (!cookies) return []
 	return [
-		...(await publishBrowserAccountSwitch(
-			request,
-			env,
-			current,
-			background,
-			target,
-			user,
-			users,
-		)),
+		...cookies,
 		await writeAccountSwitchMarker(
 			request,
 			env.COOKIE_SECRET,

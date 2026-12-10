@@ -124,6 +124,20 @@ test('adds a password account, scopes organizations to the active account, and s
 		await expect(page.getByTestId('account-menu')).toHaveAccessibleName(
 			new RegExp(first.username, 'i'),
 		)
+		await expect(otherTab.getByTestId('account-menu')).toHaveAccessibleName(
+			new RegExp(first.username, 'i'),
+		)
+		const denied = await page.goto(
+			`/@${first.username}/-/files?authuser=${second.username}`,
+		)
+		expect(denied?.status()).toBe(404)
+		await expect(otherTab.getByTestId('account-menu')).toHaveAccessibleName(
+			new RegExp(second.username, 'i'),
+		)
+		await page.goto(`/account?authuser=${first.username}`)
+		await expect(page.getByTestId('account-menu')).toHaveAccessibleName(
+			new RegExp(first.username, 'i'),
+		)
 	} finally {
 		await otherTab.close()
 		executeE2eD1Command(

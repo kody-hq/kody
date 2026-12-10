@@ -6,13 +6,14 @@ import {
 	seedUser,
 	testCookieSecret,
 } from '#worker/test-support/auth-provider-harness.ts'
-import { withAccountHint } from '#universal/authuser-link.ts'
+import { stripAccountHint, withAccountHint } from '#universal/authuser-link.ts'
 import {
 	readAccountSwitchMarker,
 	writeBackgroundAccounts,
 } from './account-switch-cookies.ts'
 import {
 	createAuthCookie,
+	getAuthSessionExpiresAtMs,
 	readParsedAuthSession,
 	setAuthSessionSecret,
 } from './auth-session.ts'
@@ -51,6 +52,13 @@ test('only exact stable IDs and canonical current usernames qualify', () => {
 	}
 	expect(withAccountHint('/account?x=%20&x=+#section', first)).toBe(
 		`/account?x=%20&x=+&authuser=${first}#section`,
+	)
+	const url = new URL('/account?authuser=old&?authuser=keep', origin)
+	url.search = stripAccountHint(url)
+	expect(url.searchParams.has('authuser')).toBe(false)
+	expect(url.searchParams.get('?authuser')).toBe('keep')
+	expect(withAccountHint(url.pathname + url.search, first)).toBe(
+		`/account??authuser=keep&authuser=${first}`,
 	)
 })
 
@@ -200,14 +208,32 @@ test('valid signed roster targets switch by ID or current username and share nor
 	).toHaveLength(4)
 	expect((await resolve(first))?.headers.getSetCookie()).toEqual([])
 	expect((await resolve(second, [active]))?.headers.getSetCookie()).toEqual([])
-	const approval = toRequest(
-		`${origin}/account/packages/example/approve-publish?authuser=${second}`,
-		[active, roster],
+	for (const segment of ['approve-publish', '%61pprove-publish', '%ZZ']) {
+		const approval = toRequest(
+			`${origin}/account/packages/example/${segment}?authuser=${second}`,
+			[active, roster],
+		)
+		expect(
+			(
+				await resolveAuthuserNavigation(approval, new URL(approval.url), env)
+			)?.headers.getSetCookie(),
+		).toEqual([])
+	}
+	const lifetime =
+		getAuthSessionExpiresAtMs({ ...secondAccount, issuedAt: now }) - now
+	const expiringRoster = await writeBackgroundAccounts(
+		toRequest(origin, []),
+		testCookieSecret,
+		[
+			{
+				...secondAccount,
+				issuedAt: Date.now() - lifetime + 900,
+				lastActiveAt: now,
+			},
+		],
 	)
 	expect(
-		(
-			await resolveAuthuserNavigation(approval, new URL(approval.url), env)
-		)?.headers.getSetCookie(),
+		(await resolve(second, [active, expiringRoster]))?.headers.getSetCookie(),
 	).toEqual([])
 
 	sqlite.exec("UPDATE users SET username = 'sam-new' WHERE id = 2")

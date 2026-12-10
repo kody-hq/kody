@@ -179,10 +179,11 @@ export async function readAccountSwitchMarker(
 	secret: string,
 	sessionId: string,
 ) {
-	const header = cookieHeader(request)
-	if (!/(?:^|;\s*)(?:__Host-)?kody_account_switch=/.test(header)) return null
+	if (!hasAccountSwitchMarker(request)) return null
 	const value = readJson(
-		await browserCookie('kody_account_switch', request, secret).parse(header),
+		await browserCookie('kody_account_switch', request, secret).parse(
+			cookieHeader(request),
+		),
 	)
 	if (!value || typeof value !== 'object') return null
 	return 'sessionId' in value &&
@@ -194,6 +195,12 @@ export async function readAccountSwitchMarker(
 		typeof value.eventId === 'string'
 		? value.eventId
 		: null
+}
+
+export function hasAccountSwitchMarker(request: Request) {
+	return /(?:^|;\s*)(?:__Host-)?kody_account_switch=/.test(
+		cookieHeader(request),
+	)
 }
 
 export function clearAccountSwitchMarker(request: Request, secret: string) {

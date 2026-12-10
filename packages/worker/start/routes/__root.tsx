@@ -33,6 +33,11 @@ import {
 } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
 import {
+	createIsomorphicFn,
+	getGlobalStartContext,
+} from '@tanstack/react-start'
+import type {} from '../request-context.ts'
+import {
 	useExternalInstanceSync,
 	useResourceLifetime,
 } from '../lib/primitives.ts'
@@ -262,11 +267,7 @@ function LoadedAppLayout() {
 	useResourceLifetime(listenForAccountChanges, [])
 	const { shellLocation, appShell } = Route.useLoaderData()
 	const pathname = shellLocation.pathname
-	const { session, youtubeWatch, accountSwitchEvent } = useShellData()
-	useExternalInstanceSync(
-		() => announceAccountSwitch(accountSwitchEvent),
-		[accountSwitchEvent],
-	)
+	const { session, youtubeWatch } = useShellData()
 	const router = useRouter()
 	const { queryClient, actorKey, pageNavigation, pageLocation } =
 		Route.useRouteContext()
@@ -384,7 +385,22 @@ function LoadedAppLayout() {
 }
 
 /** The document must render even when beforeLoad prevents every loader. */
+const accountSwitchEventMetaName = 'kody-account-switch-event'
+const readDocumentAccountSwitchEvent = createIsomorphicFn()
+	.server(() => getGlobalStartContext()?.accountSwitchEvent ?? null)
+	.client(
+		() =>
+			document.querySelector<HTMLMetaElement>(
+				`meta[name="${accountSwitchEventMetaName}"]`,
+			)?.content ?? null,
+	)
+
 function DocumentShell({ children }: { children: ReactNode }) {
+	const accountSwitchEvent = readDocumentAccountSwitchEvent()
+	useExternalInstanceSync(
+		() => announceAccountSwitch(accountSwitchEvent),
+		[accountSwitchEvent],
+	)
 	const nonce = useRouter().options.ssr?.nonce
 	const homeDocument = useRouterState({
 		select: (state) =>
@@ -520,6 +536,12 @@ function DocumentShell({ children }: { children: ReactNode }) {
 					/>
 				) : null}
 				<meta name={documentActorMetaName} content={JSON.stringify(actorKey)} />
+				{accountSwitchEvent ? (
+					<meta
+						name={accountSwitchEventMetaName}
+						content={accountSwitchEvent}
+					/>
+				) : null}
 				<PageHead overrideHead={failureHead} />
 				<FathomTracker siteId={loaded?.fathomSiteId} />
 			</head>
