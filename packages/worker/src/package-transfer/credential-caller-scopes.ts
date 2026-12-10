@@ -247,12 +247,16 @@ async function readScopeInputs({
 			db
 				.prepare(
 					excludedAppPackageIds
-						? `SELECT a.package_id FROM package_app_authority a
+						? `SELECT a.package_id, a.profile_id, a.published_by_person_id,
+					     a.publisher_unknown, a.updated_at
+					   FROM package_app_authority a
 					   JOIN saved_packages p ON p.id = a.package_id AND p.user_id = a.owner_id
 					   WHERE a.owner_id = ? AND p.deleted_at IS NULL AND p.source_id IS NOT NULL
 					     AND a.package_id NOT IN (SELECT value FROM json_each(?))
 					   ORDER BY a.package_id`
-						: `SELECT package_id FROM package_app_authority WHERE owner_id = ?
+						: `SELECT package_id, profile_id, published_by_person_id,
+					     publisher_unknown, updated_at
+					   FROM package_app_authority WHERE owner_id = ?
 					   AND package_id IN (SELECT value FROM json_each(?)) ORDER BY package_id`,
 				)
 				.bind(
@@ -261,7 +265,13 @@ async function readScopeInputs({
 						excludedAppPackageIds ? [...excludedAppPackageIds] : packageIds,
 					),
 				)
-				.all<{ package_id: string }>(),
+				.all<{
+					package_id: string
+					profile_id: string | null
+					published_by_person_id: string | null
+					publisher_unknown: number
+					updated_at: string
+				}>(),
 			excludedAppPackageIds
 				? db
 						.prepare(
@@ -275,18 +285,26 @@ async function readScopeInputs({
 						.then((rows) => rows.results.map((row) => row.id))
 				: Promise.resolve([...packageIds].toSorted()),
 			// Role and team changes bump the epoch; grant and profile edits
-			// (credential grants, token profiles) move these stamps.
+			// (credential grants, token profiles) move these stamps. The next
+			// grant expiry changes once that grant expires, so the key misses.
 			db
 				.prepare(
 					`SELECT
 				 (SELECT access_epoch FROM orgs WHERE id = ?1 AND deleted_at IS NULL) AS epoch,
 				 (SELECT json_array(COUNT(*), MAX(updated_at))
 				    FROM grants WHERE org_id = ?1 AND deleted_at IS NULL) AS grants,
+				 (SELECT MIN(expires_at) FROM grants
+				    WHERE org_id = ?1 AND deleted_at IS NULL AND expires_at > ?2) AS next_grant_expiry,
 				 (SELECT json_array(COUNT(*), MAX(updated_at), MAX(revoked_at))
 				    FROM profiles WHERE org_id = ?1) AS profiles`,
 				)
-				.bind(ownerId)
-				.first<{ epoch: unknown; grants: string; profiles: string }>(),
+				.bind(ownerId, now)
+				.first<{
+					epoch: unknown
+					grants: string
+					next_grant_expiry: string | null
+					profiles: string
+				}>(),
 		])
 	return {
 		now,

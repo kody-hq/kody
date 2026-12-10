@@ -615,7 +615,12 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 		excludedAppPackageIds: input.excludedAppPackageIds,
 		keyPackageIds: [...packageKeys.keys()],
 		credentialsDigest: await sha256Hex(
-			JSON.stringify([credentialsDigest, packageKeyRows]),
+			JSON.stringify([
+				credentialsDigest,
+				packageKeyRows,
+				// Expiry flips without a row change; the scopes pick keys by it.
+				[...packageKeys.values()].flat().map((key) => [key.id, key.expired]),
+			]),
 		),
 		concurrency: budget.concurrency,
 		timeoutMs:

@@ -12,7 +12,7 @@ import {
 	testEnv,
 	transfer,
 } from '#worker/test-support/credential-transfer.ts'
-import { dst, pkgB, pkgC, src } from '#worker/test-support/org-transfer.ts'
+import { dst, now, pkgB, pkgC, src } from '#worker/test-support/org-transfer.ts'
 
 vi.mock('#mcp/memory/memory-vectorize.ts', () => ({
 	memoryVectorId: (memoryId: string) => `memory_${memoryId}`,
@@ -211,4 +211,38 @@ test('the apply workflow refuses as transient when caller scopes fail on every r
 	])
 	expect(names.filter((name) => name === 'scan page 2')).toHaveLength(4)
 	expect(names).not.toContain('apply')
+})
+
+test('cached caller scopes miss once a grant they depend on expires', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	declareUnmatchedNeed(sqlite, 'alpha')
+	declareUnmatchedNeed(sqlite, 'gamma')
+	const startedAt = Date.parse('2026-06-01T00:00:00.000Z')
+	vi.useFakeTimers({ toFake: ['Date'], now: startedAt })
+	try {
+		sqlite
+			.prepare(
+				`INSERT INTO grants (id, org_id, resource_type, resource_id, subject_type, subject_id, preset, created_by_user_id, created_at, updated_at, expires_at)
+				 VALUES ('grant-expiring', ?, 'package', ?, 'user', 'person-ann', 'use', 'person-brad', ?, ?, ?)`,
+			)
+			.run(src, pkgC, now, now, new Date(startedAt + 60 * 60_000).toISOString())
+		await scanUsage({ db, credentialIds: [credentialId] })
+		expect(callerScopeCacheKeys()).toHaveLength(1)
+		const cachedScan = () =>
+			scanUsage({
+				db,
+				credentialIds: [credentialId],
+				cursor: pkgC,
+				budget: {
+					...packageTransferCredentialUseBudget,
+					callerScopesBudgetMs: 0,
+				},
+			})
+		expect((await cachedScan()).next_cursor).toBeNull()
+		vi.setSystemTime(startedAt + 2 * 60 * 60_000)
+		// Recomputing is needed, and a zero budget defers instead.
+		expect((await cachedScan()).next_cursor).toBe(pkgC)
+	} finally {
+		vi.useRealTimers()
+	}
 })
