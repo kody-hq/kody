@@ -2,7 +2,7 @@ import { readDrBackupS3Config } from '#worker/dr/backup-s3.ts'
 
 /**
  * Nightly DR export window: 00:30 to 06:10 UTC on the worker's
- * every-5-minute cron (69 ticks, up to about 138 minutes of staging work).
+ * every-5-minute cron (69 ticks, up to about 172.5 minutes of staging work).
  * Ticks outside this window are skipped so daytime traffic is not competing
  * with a full-platform export. Inside the window, each tick prefers the
  * oldest stranded day in the lookback (progress without summary), then today.

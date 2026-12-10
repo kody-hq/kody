@@ -23,7 +23,7 @@ with too much work leaves `staging/{day}/exporter/progress.json` without
 incomplete and not deferred for older backlog; without a summary the day can
 never seal. Nightly and daytime catch-up ticks (table above) should finish a day
 well inside 24h: Mailbox and RunLog read 8 owners at a time, and each nightly
-tick budgets 120s of staging work. Daytime catch-up and operator ticks budget
+tick budgets 150s of staging work. Daytime catch-up and operator ticks budget
 45s. The storage export logs both pages processed and dumps completed, since one
 large dump can advance across multiple ticks. When more than one day in the
 lookback is stranded, both lanes finish the oldest first so earlier days seal

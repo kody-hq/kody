@@ -179,13 +179,14 @@ function createMemoryS3() {
 function useBudgetClock(
 	client: DrBackupS3Client,
 	exhaustAfter: (key: string, body: string | Uint8Array) => boolean,
+	putDurationMs = 50_000,
 ) {
 	const clock = { nowMs: 1_000_000 }
 	const dateNow = vi.spyOn(Date, 'now').mockImplementation(() => clock.nowMs)
 	const originalPut = client.put.bind(client)
 	client.put = async (key, body, options) => {
 		const result = await originalPut(key, body, options)
-		if (exhaustAfter(key, body)) clock.nowMs += 50_000
+		if (exhaustAfter(key, body)) clock.nowMs += putDurationMs
 		return result
 	}
 	return {
@@ -669,15 +670,17 @@ test('nightly storage gets a longer slice and daytime catch-up resumes the same 
 		async ({ startAfter }: { startAfter: string | null }) => {
 			const page = Number(startAfter) + 1
 			return {
-				entries: page < 5 ? [{ key: String(page), value: page }] : [],
-				truncated: page < 5,
-				nextStartAfter: page < 5 ? String(page) : null,
+				entries: page < 6 ? [{ key: String(page), value: page }] : [],
+				truncated: page < 6,
+				nextStartAfter: page < 6 ? String(page) : null,
 			}
 		},
 	)
 	const { client, readNdjson } = createMemoryS3()
-	using budget = useBudgetClock(client, (key) =>
-		key.includes('/chunks/storage-dump/'),
+	using budget = useBudgetClock(
+		client,
+		(key) => key.includes('/chunks/storage-dump/'),
+		49_000,
 	)
 	const ownerId = ownerIdFromStored('user-a')
 	const storageId = 'job:1'
@@ -691,7 +694,7 @@ test('nightly storage gets a longer slice and daytime catch-up resumes the same 
 		mode: 'nightly',
 		phase: 'storage',
 		timeBudgetExhausted: true,
-		storagePagesProcessed: 3,
+		storagePagesProcessed: 4,
 		storageDumpsCompleted: 0,
 		summaryWritten: false,
 	})
@@ -715,11 +718,11 @@ test('nightly storage gets a longer slice and daytime catch-up resumes the same 
 	})
 	expect(
 		storageMocks.exportStorage.mock.calls.map(([input]) => input.startAfter),
-	).toEqual([null, '1', '2', '3', '4'])
+	).toEqual([null, '1', '2', '3', '4', '5'])
 	const dump = await readNdjson<{ key: string }>(
 		stagingStorageDumpKey(day, encodeStorageIdentity(ownerId, storageId)),
 	)
-	expect(dump.map(({ key }) => key)).toEqual(['1', '2', '3', '4'])
+	expect(dump.map(({ key }) => key)).toEqual(['1', '2', '3', '4', '5'])
 })
 
 test('catch-up prefers the oldest stranded day in the lookback', async () => {

@@ -88,7 +88,7 @@ export {
 
 // The 69 nightly slots need to cover large multipage dumps as well as the
 // owner, R2, and artifact inventories. Keep daytime and operator slices short.
-const drExportNightlyBudgetMs = 120_000
+const drExportNightlyBudgetMs = 150_000
 const drExportResumeBudgetMs = 45_000
 /**
  * Mailbox and RunLog owners are independent. Fetch this many first pages at
