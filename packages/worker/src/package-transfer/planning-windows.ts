@@ -1,15 +1,15 @@
 import type { DeadlineClock } from '@kody-internal/shared/with-deadline.ts'
 
-const initialWindowMs = 10 * 60_000
-const cutoverHeadroomMs = 2 * 60_000
+export const backgroundTransferStagingTtlSeconds = 60 * 60
 export const transferCheckpointTimeoutMinutes = 2
 
 export function packageTransferPlanningWindows(
 	startedAt: number,
 	stagingTtlMs: number,
 ) {
-	const initialDeadline = startedAt + initialWindowMs
-	const finalDeadline = startedAt + stagingTtlMs - cutoverHeadroomMs
+	const initialDeadline = startedAt + Math.floor((stagingTtlMs * 2) / 3)
+	const finalDeadline = startedAt + Math.floor((stagingTtlMs * 3) / 4)
+	const credentialScanCutoff = startedAt + Math.floor((stagingTtlMs * 5) / 6)
 	let deadline = initialDeadline
 	let lastCheckpoint = -Infinity
 	const clock: DeadlineClock = {
@@ -38,6 +38,7 @@ export function packageTransferPlanningWindows(
 			return deadline
 		},
 		clock,
+		credentialScanCutoff,
 		checkpointCompleted() {
 			lastCheckpoint = Date.now()
 		},

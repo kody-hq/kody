@@ -4393,7 +4393,10 @@ class RepoSessionBase extends DurableObject<Env> {
 				const stagedBundle = input.saveStagedBundles
 					? await writeStagedCheckBundle({
 							kv: this.env.BUNDLE_ARTIFACTS_KV,
-							stagingKey: input.stagingKey,
+							stagingKey: input.stagedBundleScope
+								? `${input.stagingKey}:${input.stagedBundleScope}`
+								: input.stagingKey,
+							stagingTtlSeconds: input.stagingTtlSeconds,
 							bundle,
 							writes: stagedWrites,
 						})

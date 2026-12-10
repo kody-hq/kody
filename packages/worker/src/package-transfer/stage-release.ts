@@ -30,6 +30,7 @@ import {
 } from '#worker/package-runtime/staged-transfer-overlay.ts'
 import { PublishedSourceUnavailableError } from '#worker/repo/published-source.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { mapWithConcurrency } from '#worker/concurrency.ts'
 import { summarizeInvocationError } from '#worker/package-invocations/invocation-error-summary.ts'
 import { getSavedPackageBySourceId } from '#worker/package-registry/repo.ts'
 import { resolveSavedPackageImport } from '#worker/package-runtime/package-import-resolution.ts'
@@ -50,6 +51,7 @@ import { putStagedJson } from '#worker/repo/chunked-kv-staging.ts'
 import {
 	chunkArtifactTargetsPerIsolate,
 	createIsolatedArtifactRebuildRunner,
+	createStagingRefresher,
 	isolatedArtifactRebuildStagingTtlSeconds,
 } from '#worker/repo/isolated-artifact-rebuild.ts'
 import { runPackageCheckArtifactBuild } from '#worker/repo/package-check-artifact-build.ts'
@@ -69,6 +71,7 @@ const transferSnapshotMaxBytes = 8 * 1024 * 1024
 const transferMaxArtifactTargets = 128
 const backgroundTransferMaxArtifactTargets = 512
 const backgroundTransferWaveBuilds = 8
+const backgroundTransferWaveConcurrency = 3
 
 export type TransferStageCheckpoint = <T>(
 	name: string,
@@ -336,6 +339,7 @@ type StageRenamedTransferReleaseInput = {
 	serialBuildChunks?: boolean
 	checkpoint?: TransferStageCheckpoint
 	dryRunJobId?: string
+	stagingTtlSeconds?: number
 	/** Staged releases of co-moving packages this one imports. */
 	stagedDependencies?: ReadonlyArray<StagedTransferPackageRef>
 }
@@ -378,6 +382,8 @@ async function stageRelease(
 	input: StageRenamedTransferReleaseInput,
 ): Promise<{ stage: TransferStage } | TransferStageFailure> {
 	const { env } = input
+	const stagingTtlSeconds =
+		input.stagingTtlSeconds ?? isolatedArtifactRebuildStagingTtlSeconds
 	let failure: TransferStagingFailure = 'published_source_read_failed'
 	try {
 		const readSource =
@@ -485,11 +491,11 @@ async function stageRelease(
 		const { stagingKey, expiresAt } = await checkpoint(
 			`${prefix}-tree`,
 			async () => ({
-				expiresAt:
-					Date.now() + isolatedArtifactRebuildStagingTtlSeconds * 1_000,
+				expiresAt: Date.now() + stagingTtlSeconds * 1_000,
 				stagingKey: await runner.stage({
 					userId: input.to.id,
 					sourceFiles: files,
+					stagingTtlSeconds,
 				}),
 			}),
 		)
@@ -509,8 +515,15 @@ async function stageRelease(
 			build?.finish ?? input.timings?.start('builds', input.packageId)
 		try {
 			input.signal?.throwIfAborted()
-			const pinned = new Map<string, string>()
-			for (const [index, waveTargets] of waves.entries()) {
+			const refreshStaging = createStagingRefresher(
+				runner,
+				stagingKey,
+				stagingTtlSeconds,
+			)
+			const buildWave = async (
+				index: number,
+				waveTargets: Array<PublishedPackageArtifactBuildTarget>,
+			) => {
 				input.signal?.throwIfAborted()
 				const step = build?.startStep(index + 1)
 				const wave = await checkpoint(
@@ -534,12 +547,15 @@ async function stageRelease(
 							expectedPackageScope: input.to.slug,
 							rootPackageId: input.packageId,
 							saveStagedBundles: true,
+							stagingTtlSeconds,
+							refreshStaging,
 							stagedPackages: input.stagedDependencies,
 							signal: input.signal,
 							serialChunks: input.serialBuildChunks,
 							...(input.checkpoint
 								? {
 										targets: waveTargets,
+										stagedBundleScope: `wave-${index}`,
 										retryStagedWrites: true,
 										verifyCredentialImports: true,
 										onUnverifiedCredentialPackages: (names: Array<string>) => {
@@ -580,16 +596,51 @@ async function stageRelease(
 				if (!wave.result.ok) {
 					step?.recordError(wave.result.message)
 					step?.finish(false)
-					return renamedBuildFailure(wave.result.message)
+					return { failure: renamedBuildFailure(wave.result.message) }
 				}
 				if (input.checkpoint && wave.completed.length !== waveTargets.length) {
 					step?.recordError('The wave did not stage every artifact target.')
 					step?.finish(false)
-					return renamedBuildFailure(
-						'The wave did not stage every artifact target.',
-					)
+					return {
+						failure: renamedBuildFailure(
+							'The wave did not stage every artifact target.',
+						),
+					}
 				}
 				step?.finish(true)
+				return { wave }
+			}
+			let failed = false
+			const builtWaves = await mapWithConcurrency(
+				[...waves.entries()],
+				backgroundTransferWaveConcurrency,
+				async ([index, waveTargets]) => {
+					if (failed) return null
+					try {
+						const outcome = await buildWave(index, waveTargets)
+						if (outcome.failure) failed = true
+						return outcome
+					} catch (error) {
+						failed = true
+						return { error }
+					}
+				},
+			)
+			input.signal?.throwIfAborted()
+			for (const built of builtWaves) {
+				if (
+					built &&
+					'error' in built &&
+					built.error instanceof TransferCheckpointRefused
+				)
+					throw built.error
+			}
+			const pinned = new Map<string, string>()
+			for (const built of builtWaves) {
+				if (!built) continue
+				if ('error' in built) throw built.error
+				if (built.failure) return built.failure
+				const { wave } = built
 				for (const {
 					sourceId,
 					publishedCommit,
@@ -662,6 +713,7 @@ async function stageRelease(
 										const evidenceKey = await runner.stage({
 											userId: input.to.id,
 											sourceFiles: files,
+											stagingTtlSeconds,
 										})
 										try {
 											signal.throwIfAborted()
@@ -735,7 +787,7 @@ async function stageRelease(
 				kv: env.BUNDLE_ARTIFACTS_KV,
 				key: filesKey,
 				value: rewritten.files,
-				expirationTtl: isolatedArtifactRebuildStagingTtlSeconds,
+				expirationTtl: stagingTtlSeconds,
 			})
 			input.signal?.throwIfAborted()
 			failure = 'staged_git_ref_unavailable'

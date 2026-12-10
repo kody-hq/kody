@@ -36,19 +36,21 @@ the job is complete. To apply a successful plan, call `adminPackageTransfer`
 with `mode: 'apply'`, the same selection and options, the instance ID as
 `dryRunJobId`, and `result.plan.fingerprint` as `expectedFingerprint`.
 
-The planner can continue beyond the initial ten-minute window if it finished a
-staging checkpoint in the final two minutes of that window. The continuation
-ends no later than thirteen minutes after the job started, leaving two minutes
-of headroom before the earliest possible staged artifact expiry. It does not
-restart planning or change checkpoint retries or apply validation.
+Background transfer staging has a 60-minute lifetime. The planner starts with 40
+minutes and can continue to minute 45 if a staging checkpoint finished in the
+last two minutes of the initial window. Credential-use scans stop starting new
+pages at minute 50 to leave time for review and apply. The continuation does not
+restart planning, renew staged releases, or change apply validation. A
+synchronous dry run still has 60 seconds.
 
 The `builds` phase in `result.plan.timings` reports each package's build
 progress: the current step (if any), completed and total steps, and the time,
 status, and last observed error category and sanitized message for each started
 step. Step durations measure time spent waiting on the checkpoint, including
 retries or replay. If the job refuses before returning a plan, check
-`result.timings`. A planning-budget refusal also includes those diagnostics in
-its reason. Timing and progress are not part of the fingerprint.
+`result.timings`. A planning-budget refusal also returns `result.progress` with
+packages staged out of the total and the current wave, if any. Timing and
+progress are not part of the fingerprint.
 
 For the shared transfer engine, see
 [org resource transfer](./org-resource-transfer.md).

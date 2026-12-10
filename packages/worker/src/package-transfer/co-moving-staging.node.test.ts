@@ -13,11 +13,13 @@ import {
 } from '#worker/package-runtime/staged-transfer-overlay.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
+import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import {
 	orderCoMovingPackages,
 	readCoMovingImports,
 } from './co-moving-order.ts'
 import { reviewTransferReleases } from './release-plan.ts'
+import { backgroundTransferStagingTtlSeconds } from './planning-windows.ts'
 import { reviewStagedTransferCapabilities } from './review-staged-capabilities.ts'
 import {
 	stageRenamedTransferRelease,
@@ -161,6 +163,31 @@ async function review(
 	})
 	return { result, staged }
 }
+
+test('the stored review uses the background staging TTL', async () => {
+	const { kv } = createMemoryKvNamespace()
+	const put = vi.spyOn(kv, 'put')
+	const ttl = backgroundTransferStagingTtlSeconds
+	vi.mocked(stageRenamedTransferRelease).mockResolvedValueOnce(
+		stageOf('package'),
+	)
+	const reviewed = await reviewTransferReleases({
+		env: { BUNDLE_ARTIFACTS_KV: kv } as Env,
+		baseUrl: 'https://example.test',
+		plan: plan(['package']),
+		snapshot: { targetMembers: new Map() } as unknown as OrgTransferSnapshot,
+		actorUserId: 'person-admin',
+		canStage: true,
+		mappingsMoved: [],
+		stagingTtlSeconds: ttl,
+	})
+	await reviewed.remember('fingerprint')
+	expect(put).toHaveBeenCalledWith(
+		'package-transfer:plan:fingerprint:person-admin',
+		expect.any(String),
+		{ expirationTtl: ttl },
+	)
+})
 
 test('staging builds each package against the staged releases of the co-moving packages it imports', async () => {
 	const visibleAtReview = new Map<string, Array<string>>()

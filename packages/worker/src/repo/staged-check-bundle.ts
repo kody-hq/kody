@@ -11,6 +11,7 @@ type Bundle = Awaited<
 export async function writeStagedCheckBundle(input: {
 	kv: KVNamespace
 	stagingKey: string
+	stagingTtlSeconds?: number
 	bundle: Bundle
 	writes: Map<string, Promise<{ key: string; sha256: string }>>
 }) {
@@ -45,7 +46,8 @@ export async function writeStagedCheckBundle(input: {
 			kv: input.kv,
 			key,
 			value: content,
-			expirationTtl: isolatedArtifactRebuildStagingTtlSeconds,
+			expirationTtl:
+				input.stagingTtlSeconds ?? isolatedArtifactRebuildStagingTtlSeconds,
 		}).then(() => ({ key, sha256 }))
 		input.writes.set(key, write)
 	}
