@@ -1275,6 +1275,44 @@ test('an enabler outside the target org blocks with a coded finding', async () =
 	])
 })
 
+test('dry run and apply refuse to move an OAuth source with a pending copy', async () => {
+	const { sqlite, db } = await seed()
+	const original = sqlite.prepare(
+		`SELECT id FROM user_integrations WHERE user_id = ? AND name = 'github'`,
+	)
+	sqlite.exec(`INSERT INTO platform_oauth_apps (slug, provider, client_id, token_url, authorize_url, flow)
+		VALUES ('test-app', 'test', 'client', 'https://example.com/token', 'https://example.com/auth', 'pkce')`)
+	sqlite
+		.prepare(`INSERT INTO user_integrations (
+		user_id, name, platform_app_slug, pending_source_org_id, pending_source_id, pending_source_grant_version
+	) SELECT ?, 'pending-copy', 'test-app', user_id, id, oauth_grant_version FROM user_integrations
+		WHERE user_id = ? AND name = 'github'`)
+		.run(dst, src)
+	const args = {
+		db,
+		effects: createEffects({ db, calls: [], backups: [] }),
+		actorUserId: 'person-admin',
+		fromOrgId: src,
+		toOrgId: dst,
+		skipOrphans: true,
+	}
+	const plan = await runOrgResourceTransfer({ ...args, mode: 'dry-run' })
+	expect(plan.refusals).toContainEqual(
+		expect.objectContaining({
+			code: 'credential_not_movable',
+			subject: 'github',
+		}),
+	)
+	const applied = await runOrgResourceTransfer({
+		...args,
+		mode: 'apply',
+		expectedFingerprint: plan.fingerprint,
+	})
+	expect(applied.applied).toBe(false)
+	expect(applied.refusals).toEqual(plan.refusals)
+	expect(original.get(src)).toBeDefined()
+})
+
 test('a source credential granted to another org as a personal credential blocks', async () => {
 	const { sqlite, db } = await seed()
 	const entry = sqlite

@@ -19,6 +19,10 @@ import { orgTransferOwnerTables, type OrgTransferRow } from './snapshot.ts'
 
 const rowidChunkSize = 500
 
+export const pendingOAuthSourcesSql = `SELECT pending_source_id FROM user_integrations
+	WHERE pending_source_org_id = ? AND deleted_at IS NULL
+		AND pending_source_id IN (SELECT value FROM json_each(?))`
+
 /** Tables re-pointed by owner column with no other column rewritten. */
 export const orgTransferRepointedTables = [
 	'user_repos',
@@ -157,6 +161,19 @@ export function buildOrgTransferStatements(input: {
 	]
 	const sealedFor = (table: string, row: OrgTransferRow) =>
 		sealed.get(sealedRowKey(table, row.__rowid)) ?? {}
+
+	if (plan.moves.user_integrations.length > 0) {
+		statements.push(
+			db
+				.prepare(
+					`SELECT CASE WHEN EXISTS (${pendingOAuthSourcesSql}) THEN json('OAuth copy started during transfer') END`,
+				)
+				.bind(
+					fromId,
+					JSON.stringify(plan.moves.user_integrations.map((row) => row['id'])),
+				),
+		)
+	}
 
 	if (plan.enablementMode === 'leave') {
 		statements.push(
