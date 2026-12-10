@@ -2,7 +2,10 @@ import {
 	loadPackageAppProfileGrantNeeds,
 	loadPackageAppProfileSiteRoleNeed,
 } from '#worker/package-runtime/package-app-profile.ts'
-import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import type {
+	OwnerId,
+	PersonId,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { listSecrets } from '#mcp/secrets/service.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
@@ -178,6 +181,12 @@ export async function computePackageCapabilitySet(input: {
 		siteRole: Awaited<ReturnType<typeof loadPackageAppProfileSiteRoleNeed>>
 		dependencies?: Array<BundleArtifactDependency>
 	}
+	/**
+	 * When set (for example during publish-time app profile reconciliation),
+	 * only include this actor's own personal credentials granted to the org so
+	 * another member's personal credentials are not treated as publisher bindings.
+	 */
+	actorPersonId?: PersonId | null
 }): Promise<PackageCapabilityComputeResult> {
 	const baseUrl = getAppBaseUrl({
 		env: input.env,
@@ -200,6 +209,7 @@ export async function computePackageCapabilitySet(input: {
 				db: input.env.APP_DB,
 				orgId: input.ownerUserId,
 				packageId,
+				actorPersonId: input.actorPersonId,
 			})
 		).then(liveUsableCredentials)
 		reachableByPackage.set(packageId, next)
