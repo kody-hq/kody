@@ -76,7 +76,7 @@ export type PackageTransferDryRunPayload = Omit<
 /** Room left for apply before the dry run's staged releases expire. */
 const dryRunCredentialScanHeadroomMs = 3 * 60_000
 
-export type DryRunCredentialUseScan = Pick<
+type DryRunCredentialUseScan = Pick<
 	CredentialSourceUsageScan,
 	'scanned' | 'next_cursor' | 'source_users' | 'unknown' | 'stopped_at'
 > & {
