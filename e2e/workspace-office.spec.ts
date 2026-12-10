@@ -11134,6 +11134,21 @@ test('imports Markdown as an editable Page', async ({
 		selection?.removeAllRanges()
 		selection?.addRange(range)
 	})
+	await expect
+		.poll(() =>
+			headingText.evaluate((element) => {
+				const selection = window.getSelection()
+				if (!selection?.rangeCount || !selection.isCollapsed) return false
+				const node = selection.anchorNode
+				return Boolean(
+					node &&
+					element.contains(
+						node.nodeType === Node.TEXT_NODE ? node.parentNode : node,
+					),
+				)
+			}),
+		)
+		.toBe(true)
 	await page.keyboard.insertText(' for the copy')
 	await expect(headingText).toHaveText('Review steps for the copy')
 	const copyUrl = page.url()
