@@ -100,6 +100,21 @@ test('remote name labels escape a wide table and follow layout shifts and horizo
 	await expect(label).toBeHidden()
 	await table.evaluate((element) => (element.scrollLeft = 0))
 	await expect(label).toBeVisible()
+
+	await page.getByRole('button', { name: 'More actions', exact: true }).click()
+	await page.getByRole('button', { name: 'Print page', exact: true }).click()
+	const printDialog = page.getByRole('dialog', { name: 'Print page' })
+	await expect(printDialog).toBeVisible()
+	await expect(label).toBeVisible()
+	const labelLayer = await label.evaluate((element) =>
+		Number(getComputedStyle(element.parentElement!).zIndex),
+	)
+	const printLayer = await printDialog.evaluate((element) =>
+		Number(getComputedStyle(element).zIndex),
+	)
+	expect(labelLayer).toBeLessThan(printLayer)
+	await printDialog.getByRole('button', { name: 'Cancel' }).click()
+
 	await remote.getByRole('textbox', { name: 'Page title' }).focus()
 	await expect(label).toHaveCount(0)
 })

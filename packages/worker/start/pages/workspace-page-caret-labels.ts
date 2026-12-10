@@ -15,7 +15,7 @@ export function mountPageCaretLabels(
 	Object.assign(layer.style, {
 		position: 'fixed',
 		pointerEvents: 'none',
-		zIndex: String(overlayPositionerCss.zIndex + 1),
+		zIndex: String(overlayPositionerCss.zIndex - 1),
 	})
 	doc.body.append(layer)
 
