@@ -68,11 +68,30 @@ and Login for token exchange.
 The
 [client's host and transport checks](../../packages/worker/src/credentials/credential-hosts.node.test.ts)
 reject unapproved or insecure destinations. A Key with no allowed hosts sends
-nowhere. Use the error's approval URL or
-`/@<org-slug>/-/connect/secrets?names=<name1>,<name2>&hosts=api.example.com`.
-One link can review multiple Keys and hosts. Enter exact host names, not
-wildcards, ports, paths, or truncated links. An agent sends the link and waits;
-a successful smoke test does not add hosts.
+nowhere. Share the approval URL Kody returns from a fetch denial, or ask for one
+before fetching:
+
+```ts
+const { secrets } = await kody.secretList({
+	scope: 'package',
+	requested_hosts: ['api.example.com'],
+})
+const approvalUrl = secrets.find(
+	(secret) =>
+		secret.name === 'exampleKey' && secret.package_id === owningPackageId,
+)?.host_approval_url
+```
+
+`secretSet` accepts the same `requested_hosts` input while saving a Key. Neither
+call approves hosts or changes `allowed_hosts` when `requested_hosts` is used.
+Give the user the matching URL unchanged and wait for approval. Use exact
+hostnames, not wildcards, ports, or paths.
+
+`/@<org-slug>/-/connect/secrets?name=exampleKey&hosts=api.example.com` is the
+user-scope form. A package-owned Key needs
+`&scope=package&packageId=<owning-package-id>`, and a session-owned Key needs
+`&scope=session&sessionId=<owning-session-id>`. Kody fills in the correct scope
+and ID when it returns the link.
 
 Use **Edit hosts** to update the list separately from the Key value.
 [Host review applies additions and removals to the stored lists](../../packages/worker/src/mcp/secrets/repo.ts)

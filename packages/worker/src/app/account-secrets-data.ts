@@ -23,6 +23,7 @@ import { normalizeBulkPackageSecretApprovalNames } from '#mcp/secrets/package-ap
 import { listSavedPackagesByUserId } from '#worker/package-registry/repo.ts'
 import { AuthorizationError } from '#worker/authorization/authorize.ts'
 import { authorizeSecret } from '#mcp/capabilities/secrets/authorize-secret.ts'
+import { findScopedHostApprovalLinks } from '#app/secret-approval-scopes.ts'
 
 const noListedSecretsFound = 'None of the listed secrets were found.'
 const secretNotFound = 'Secret not found.'
@@ -115,6 +116,7 @@ export async function loadAccountSecretsSelection(input: {
 	}
 	packageOptions?: Array<SavedPackageOption>
 	savedPackages?: Array<SavedPackageSummary>
+	hostApprovalSearch?: string
 }): Promise<AccountSecretsLoaderData> {
 	const requestedApprovalHosts = classifyBulkApprovalHosts(
 		input.approval.hosts.flatMap((value) => value.split(',')),
@@ -211,6 +213,24 @@ export async function loadAccountSecretsSelection(input: {
 		packageOptionsRead,
 	])
 
+	const scopedHostApprovalLinks =
+		input.hostApprovalSearch &&
+		requestedHostScope === 'user' &&
+		!input.selectedSecretId &&
+		!requestedPackageId &&
+		approvalError === noListedSecretsFound &&
+		(requestedApprovalHosts.valid.length > 0 ||
+			rejectedApprovalHosts.length > 0) &&
+		!new URLSearchParams(input.hostApprovalSearch).has('scope')
+			? await findScopedHostApprovalLinks({
+					env: input.env,
+					user: input.user,
+					names: requestedSecretNames,
+					packages,
+					search: new URLSearchParams(input.hostApprovalSearch),
+				})
+			: []
+
 	return {
 		ok: true,
 		email: input.user.email,
@@ -226,6 +246,7 @@ export async function loadAccountSecretsSelection(input: {
 		selectedSecret,
 		approval,
 		approvalError,
+		...(scopedHostApprovalLinks.length > 0 && { scopedHostApprovalLinks }),
 	}
 }
 

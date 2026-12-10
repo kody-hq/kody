@@ -34,6 +34,11 @@ import {
 } from './secret-set-opt-in.ts'
 import { saveSealedTokenSecret } from './secret-set-sealed.ts'
 import { secretMetadataSchema, toSecretCapabilityOutput } from './shared.ts'
+import {
+	hostApprovalOutputFields,
+	requestedHostsSchema,
+	secretHostApprovalOutput,
+} from './host-approval-output.ts'
 
 const secretSetInputSchema = z
 	.object({
@@ -76,6 +81,7 @@ const secretSetInputSchema = z
 			.describe(
 				"With scope 'package': the saved package (id from packageList or search, in this org) that owns the secret, so only that package can use it. Needs the same secret create/write permission as the website. Package code may only name its own package; omit it there to use the running package.",
 			),
+		requested_hosts: requestedHostsSchema,
 		...optInCredentialInputFields,
 	})
 	.superRefine((value, ctx) => {
@@ -119,7 +125,7 @@ export const secretSetCapability = defineDomainCapability(
 		contextRuns: 'deny',
 		orgPermission: ['secret:write', 'secret:create'],
 		description:
-			'Save a static credential already available in trusted execution. Do not store connection access or refresh tokens here; use `/connect/oauth` or createAuthenticatedFetch / integrationTokenRefresh. For a sealed exchange token (e.g. Plaid /item/public_token/exchange), use sealed_token instead of value from execute; it stays bound to its minted hosts. Package code keeps refreshed tokens as login credentials via credential(key). expires_at accepts UTC ISO or YYYY-MM-DD; null clears it. Description/expiry-only updates may omit value. New credentials fill headers only; placement null means anywhere. The owner must opt in before query, path or body fill; widening placement or changing inject is website-only. If the user holds the value, never ask for it in chat or call secretSet. Send `/@<org-slug>/-/credentials/new?kind=secret&name=<name>` (guide:connect_secret) and wait for confirmation. Always set org; name is required, packageId is required for scope=package. Optional params: description, allowedHosts (comma-separated), expiresAt, scope (user/package), allowedPackages. Use the same link to rotate. For host approval use `/@<org-slug>/-/connect/secrets?name=<name>&hosts=<host>` in the owning org. Packages declare kody.credentials and use credential(key).fetch; only approved hosts receive values.',
+			'Save a static credential already available in trusted execution. Do not store connection access or refresh tokens here; use `/connect/oauth` or createAuthenticatedFetch / integrationTokenRefresh. For a sealed exchange token (e.g. Plaid /item/public_token/exchange), use sealed_token instead of value from execute; it stays bound to its minted hosts. Package code keeps refreshed tokens as login credentials via credential(key). expires_at accepts UTC ISO or YYYY-MM-DD; null clears it. Description/expiry-only updates may omit value. New credentials fill headers only; placement null means anywhere. The owner must opt in before query, path or body fill; widening placement or changing inject is website-only. If the user holds the value, never ask for it in chat or call secretSet. Send `/@<org-slug>/-/credentials/new?kind=secret&name=<name>` (guide:connect_secret) and wait for confirmation. Always set org; name is required, packageId is required for scope=package. Optional params: description, allowedHosts (comma-separated), expiresAt, scope (user/package), allowedPackages. Use the same link to rotate. Pass requested_hosts to get a scoped host_approval_url for the user to review. It never changes allowed_hosts. Use the returned link, not a hand-built URL. Package links include scope=package and packageId; session links include scope=session and sessionId. Packages declare kody.credentials and use credential(key).fetch; only approved hosts receive values.',
 		keywords: [
 			'secret',
 			'persist',
@@ -138,7 +144,7 @@ export const secretSetCapability = defineDomainCapability(
 		destructive: false,
 		// Zod (not z.toJSONSchema): wrapper parse_input → McpCallerError (KODY-8T).
 		inputSchema: secretSetInputSchema,
-		outputSchema: secretMetadataSchema,
+		outputSchema: secretMetadataSchema.extend(hostApprovalOutputFields),
 		async handler(parsed, ctx: CapabilityContext) {
 			requireMcpUser(ctx.callerContext)
 			const { authorityPackageId, storageContext: callerStorageContext } =
@@ -163,6 +169,17 @@ export const secretSetCapability = defineDomainCapability(
 				authorityPackageId,
 				storageContext: callerStorageContext,
 			})
+			const toOutput = (
+				secret: Parameters<typeof toSecretCapabilityOutput>[0],
+			) => ({
+				...toSecretCapabilityOutput(secret),
+				...secretHostApprovalOutput({
+					secret,
+					caller: ctx.callerContext,
+					storageContext,
+					requestedHosts: parsed.requested_hosts,
+				}),
+			})
 			await authorizeSecretSet(ctx, {
 				name: parsed.name,
 				scope: parsed.scope,
@@ -181,7 +198,7 @@ export const secretSetCapability = defineDomainCapability(
 					),
 					storageContext,
 				})
-				return { ...toSecretCapabilityOutput(saved), ...report }
+				return { ...toOutput(saved), ...report }
 			}
 			const optIn = await planOptInCredentialFields(ctx, {
 				input: parsed,
@@ -196,7 +213,7 @@ export const secretSetCapability = defineDomainCapability(
 					name: parsed.name,
 					storageContext,
 				})
-				return { ...toSecretCapabilityOutput(metadata), ...report }
+				return { ...toOutput(metadata), ...report }
 			}
 			let saved
 			if (parsed.scope === 'user' && authorityPackageId) {
@@ -284,7 +301,7 @@ export const secretSetCapability = defineDomainCapability(
 					storageContext,
 				})
 			}
-			const output = toSecretCapabilityOutput(saved)
+			const output = toOutput(saved)
 			return optIn.mode === 'with-value'
 				? { ...output, ...optIn.report }
 				: output

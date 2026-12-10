@@ -8,7 +8,7 @@ import { normalizeBulkPackageSecretApprovalNames } from './package-approval-url.
 import type { SecretScope } from './types.ts'
 
 const legacyConnectSecretsPath = '/connect/secrets'
-const maxBulkHostApprovalHosts = 20
+export const maxBulkHostApprovalHosts = 20
 
 export function classifyBulkApprovalHosts(
 	hosts: Array<string>,

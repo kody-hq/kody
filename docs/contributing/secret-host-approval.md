@@ -41,11 +41,25 @@ correct behavior is:
 3. Ask the user whether they want to approve that host in the admin UI.
 4. Retry only after the user approves it.
 
-The same stop-and-surface rule applies to package secret access denies. When
-several secrets or hosts need approval together, prefer the bulk host approval
-URL (`/@<org-slug>/-/connect/secrets?names=...&hosts=...`) or the bulk package
-approval URL (`/@<slug>/-/secrets/approve?package_id=...&names=...`) over one
-link per secret. Agents must never auto-approve host or package access.
+To get an approval link without attempting the outbound request, pass
+`requested_hosts: ['api.example.com']` to `secretSet` while saving the Key or to
+`secretList` for existing Keys. Give the user the matching `host_approval_url`
+unchanged. This input never changes `allowed_hosts`. Without it, Kody can build
+a link from already-approved hosts or return a `host_approval_hint` asking for
+the destination hostnames.
+
+The unscoped form (`/@<org-slug>/-/connect/secrets?names=...&hosts=...`) targets
+user-owned secrets. Package-owned secrets need
+`scope=package&packageId=<owning-package-id>`; session-owned secrets need
+`scope=session&sessionId=<owning-session-id>`. Use the URL Kody returns rather
+than constructing it. If an unscoped link finds no user-owned secret in the org,
+the page can offer scoped review links for matching secrets the viewer can
+approve there. Opening a review link grants nothing.
+
+The same stop-and-surface rule applies to package secret access denies. Use
+Kody's bulk host or package approval URL when available. Package access
+approvals, including `pending_secret_package_approvals`, do not grant host
+access. Agents must never auto-approve host or package access.
 
 ## Placement in the same approval
 
@@ -186,6 +200,6 @@ sequence:
 
 1. Save the credential as a secret (`/connect/secret-set` or `secretSet`).
 2. Attempt the outbound request with secret placeholders.
-3. If the request is blocked on host approval, send the user to
-   `/@<org-slug>/-/connect/secrets`.
+3. If the request is blocked on host approval, share the approval URL Kody
+   returns.
 4. Retry after approval.

@@ -150,6 +150,40 @@ async function setup() {
 	}
 }
 
+test('URL credentials do not offer host approval for a different destination', async () => {
+	const t = await setup()
+	const name = 'deploy-hook'
+	const requested_hosts = ['other.example.com']
+	const saved = await t.set({
+		name,
+		value: hookUrl,
+		kind: 'url',
+		hosts: ['hooks.example.com'],
+		requested_hosts,
+	})
+	const updated = await t.set({
+		name,
+		description: 'Deploy webhook',
+		requested_hosts,
+	})
+	const listed = await secretListCapability.handler(
+		{ scope: 'user', requested_hosts },
+		t.owner,
+	)
+	for (const result of [
+		saved,
+		updated,
+		listed.secrets.find((secret) => secret.name === name),
+	]) {
+		expect(result).toMatchObject({
+			allowed_hosts: ['hooks.example.com'],
+			host_approval_hint: expect.stringContaining('stored URL'),
+		})
+		expect(result).not.toHaveProperty('host_approval_url')
+		expect(JSON.stringify(result)).not.toContain('hook-secret-part')
+	}
+})
+
 test('secretSet stores a url credential with its hosts, and audits the kind', async () => {
 	const t = await setup()
 	const saved = await t.set({
