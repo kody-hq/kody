@@ -1079,7 +1079,7 @@ function countingDb(db: D1Database) {
 	}
 }
 
-test('credential scan refuses over-budget organization metadata without reporting no use', async () => {
+test('credential digest scan pages through more than 2000 organization metadata rows', async () => {
 	const { sqlite, db } = await seed()
 	sqlite
 		.prepare(`WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n < 2001)
@@ -1093,19 +1093,23 @@ test('credential scan refuses over-budget organization metadata without reportin
 			ownerId: src,
 			packages: [{ id: pkgA, name: '@bradhave/alpha', sourceId: 'src-alpha' }],
 			credentials: [],
+			digestsOnly: true,
 		})
 	const first = await scan()
 	expect(first).toEqual([
 		{
 			package_id: pkgA,
 			package: '@bradhave/alpha',
-			status: 'unknown',
-			unknown_reason:
-				'Credential usage scan exceeded the metadata budget of 2000 rows per lookup.',
+			status: 'resolved',
+			digest: expect.stringMatching(/^credential-use:v\d+:[a-f0-9]{64}$/),
 			uses: [],
 		},
 	])
 	expect(await scan()).toEqual(first)
+	sqlite
+		.prepare('DELETE FROM saved_packages WHERE id = ?')
+		.run('large-metadata-999')
+	expect((await scan())[0]?.digest).not.toBe(first[0]?.digest)
 })
 
 /** Sized like a large personal org: hundreds of packages, two bundles each. */

@@ -40,6 +40,7 @@ export async function readCredentialCallerScopes(input: {
 	env: Env
 	ownerId: string
 	packageIds: ReadonlyArray<string>
+	excludedAppPackageIds?: ReadonlySet<string>
 	keyPackageIds: ReadonlyArray<string>
 	concurrency: number
 	timeoutMs: number
@@ -64,6 +65,7 @@ async function loadScopes(
 		env,
 		ownerId,
 		packageIds,
+		excludedAppPackageIds,
 		keyPackageIds,
 		concurrency,
 	}: Parameters<typeof readCredentialCallerScopes>[0],
@@ -111,10 +113,21 @@ async function loadScopes(
 		listEnablementsForOrg({ db, orgId: ownerId }),
 		db
 			.prepare(
-				`SELECT package_id FROM package_app_authority WHERE owner_id = ?
-			 AND package_id IN (SELECT value FROM json_each(?)) ORDER BY package_id`,
+				excludedAppPackageIds
+					? `SELECT a.package_id FROM package_app_authority a
+					   JOIN saved_packages p ON p.id = a.package_id AND p.user_id = a.owner_id
+					   WHERE a.owner_id = ? AND p.deleted_at IS NULL AND p.source_id IS NOT NULL
+					     AND a.package_id NOT IN (SELECT value FROM json_each(?))
+					   ORDER BY a.package_id`
+					: `SELECT package_id FROM package_app_authority WHERE owner_id = ?
+					   AND package_id IN (SELECT value FROM json_each(?)) ORDER BY package_id`,
 			)
-			.bind(ownerId, JSON.stringify(packageIds))
+			.bind(
+				ownerId,
+				JSON.stringify(
+					excludedAppPackageIds ? [...excludedAppPackageIds] : packageIds,
+				),
+			)
 			.all<{ package_id: string }>(),
 	])
 	const tokensByPerson = new Map<string, typeof tokens.results>()
