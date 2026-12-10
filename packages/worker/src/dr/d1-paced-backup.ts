@@ -54,6 +54,7 @@ import {
 	shouldRunD1PacedBackupCron,
 } from '#worker/dr/d1-paced-backup-schedule.ts'
 import {
+	D1PacedBackupLeaseLostError,
 	claimD1PacedBackupLease,
 	guardDrBackupS3Writes,
 } from '#worker/dr/d1-paced-backup-lease.ts'
@@ -1426,6 +1427,12 @@ export async function runD1PacedBackupTick(input: {
 				walkerOpts: input.walkerOpts,
 				partMaxBytes: input.partMaxBytes,
 				tickByteBudget,
+			}).catch(async (error: unknown) => {
+				if (!(error instanceof D1PacedBackupLeaseLostError)) {
+					lane.nextSourceIndex = (index + 1) % sources.length
+					await persistLaneProgress(s3, lane)
+				}
+				throw error
 			})
 			sourcesWorked += 1
 			tablesCompleted += result.tablesCompleted

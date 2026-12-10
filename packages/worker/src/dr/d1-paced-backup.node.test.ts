@@ -1935,6 +1935,36 @@ test('a slow completed seal prefix advances across ticks without being checked a
 	}
 })
 
+test('a recurring seal failure does not block the next staged source', async () => {
+	const { client, objects } = createMemoryS3()
+	const env = createEnv({
+		DR_D1_PACED_SOURCES: sourcesJson([
+			{ binding: 'AUDIT_DB', name: 'kody-audit', id: auditId },
+			{ binding: 'APP_DB', name: 'kody', id: appId },
+		]),
+	})
+	const tier = pacedD1RetentionTierForDay(day)
+	const auditManifest = pacedD1SealedManifestKey(tier, auditId, day)
+	const appManifest = pacedD1SealedManifestKey(tier, appId, day)
+	const tick = () =>
+		runD1PacedBackupTick({ env, day, s3: client, now: at('12:00') })
+	expect((await tick()).nightsSealed).toBe(2)
+	objects.delete(auditManifest)
+	objects.delete(appManifest)
+
+	const put = client.put.bind(client)
+	client.put = async (key, body, options) => {
+		if (key === auditManifest) throw new Error('audit seal write failed')
+		return put(key, body, options)
+	}
+
+	await expect(tick()).rejects.toThrow('audit seal write failed')
+	expect(objects.has(appManifest)).toBe(false)
+	await expect(tick()).rejects.toThrow('audit seal write failed')
+	expect(objects.has(appManifest)).toBe(true)
+	expect(objects.has(auditManifest)).toBe(false)
+})
+
 test('seal resumes an interrupted part pair without rewriting its immutable half', async () => {
 	const { client, objects } = createMemoryS3()
 	const env = createEnv({ APP_DB: createAppD1(seedWideItems(4)) })
