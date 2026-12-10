@@ -279,9 +279,9 @@ async function readScopeInputs({
 			db
 				.prepare(
 					`SELECT
-				 (SELECT access_epoch FROM orgs WHERE id = ?1) AS epoch,
-				 (SELECT json_array(COUNT(*), COUNT(deleted_at), MAX(updated_at), MAX(deleted_at))
-				    FROM grants WHERE org_id = ?1) AS grants,
+				 (SELECT access_epoch FROM orgs WHERE id = ?1 AND deleted_at IS NULL) AS epoch,
+				 (SELECT json_array(COUNT(*), MAX(updated_at))
+				    FROM grants WHERE org_id = ?1 AND deleted_at IS NULL) AS grants,
 				 (SELECT json_array(COUNT(*), MAX(updated_at), MAX(revoked_at))
 				    FROM profiles WHERE org_id = ?1) AS profiles`,
 				)
