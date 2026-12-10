@@ -35,18 +35,17 @@ Session cookie behavior is implemented in
 - `remember me` login max age: 30 days
 - remembered sessions are renewed with a fresh 30-day cookie after 14 days of
   age
-- the browser `Max-Age` and `resolveRequestAuth` both enforce that absolute
-  lifetime: a cookie whose `issuedAt` plus TTL is in the past is treated as
-  signed out and the cookie is cleared. A cookie that omits `issuedAt` is
-  rejected the same way.
+- The browser uses `Max-Age`.
+  [`resolveRequestAuth`](../../../packages/worker/src/app/request-auth-cache.ts)
+  also checks `issuedAt` on the server and clears missing or expired sessions,
+  even if a client still sends the cookie.
 - sign-out (`signOut` in `start/server/security-mutations.ts` and
   `/oauth/logout`) records the cookie's session id in D1 `revoked_auth_sessions`
   (`app/auth-session-revocation.ts`) as well as clearing it, and
-  `resolveRequestAuth` refuses any copy of a revoked id. That check reads the
-  primary even when the request reads a D1 replica, so a lagging replica cannot
-  accept a signed-out cookie. The id survives remember-me renewal, so a copy
-  that renews itself is still revoked. Rows are pruned 30 days after sign-out,
-  past the longest cookie lifetime.
+  [request auth checks the id on the primary](../../../packages/worker/src/app/request-auth-cache.ts).
+  The [cookie renewal code](../../../packages/worker/src/app/auth-session.ts)
+  preserves that id, so renewal does not create a new session family. Revocation
+  rows are pruned after 30 days.
 
 Referral share links set a separate last-wins `kody_ref` cookie (one week, not
 `httpOnly`) so a later `?ref=` on any page (for example `/?ref=<username>`)
@@ -68,8 +67,8 @@ The cookie payload stores:
 - `email`
 - `issuedAt` (epoch ms when the cookie was issued or last renewed)
 - `rememberMe` when the login used remember-me
-- `sid` (random session id, kept across renewal; cookies minted before it use
-  `legacy-<issuedAt>` as their revocation key)
+- `sid` (random session id, kept across renewal; cookies with `issuedAt` but no
+  `sid` use `legacy-<issuedAt>` as their revocation key)
 
 Password reset confirmation and signed-in password change revoke every MCP OAuth
 grant for that user, write `users.password_changed_at`, then revoke again so a
@@ -80,13 +79,12 @@ methods.
 
 Session resolution rejects cookies whose `issuedAt` is missing or at/before that
 timestamp, so a reset invalidates every existing browser and package-app
-session. It also rejects cookies past the absolute lifetime (`issuedAt` plus 7
-or 30 days) and cookies that omit `issuedAt`, clearing the cookie. A signed-in
-change re-issues the current `kody_session` cookie with a later `issuedAt` so
-that browser stays signed in and leaves second factors and linked providers in
-place. `/mcp` rejects access tokens whose `createdAt` is at or before that
-timestamp (`invalid_token`), so already-issued bearers die immediately; hosts
-that refresh then hit the revoked grant and must start a new OAuth flow.
+session. A signed-in change re-issues the current `kody_session` cookie with a
+later `issuedAt` so that browser stays signed in and leaves second factors and
+linked providers in place. `/mcp` rejects access tokens whose `createdAt` is at
+or before that timestamp (`invalid_token`), so already-issued bearers die
+immediately; hosts that refresh then hit the revoked grant and must start a new
+OAuth flow.
 
 `users.id` never crosses the cookie boundary. Session resolution looks up the
 stable id and only then uses the numeric primary key for internal D1 joins.
@@ -113,6 +111,16 @@ See [Explicit state machines](../state-machines.md#loginform).
 - Hashes passwords with `@kody-internal/shared/password-hash.ts`
 - Returns signed session cookie via `Set-Cookie` on success
 - Emits structured audit events through `packages/worker/src/audit-log.ts`
+
+### Desktop sign-in with the CLI
+
+The CLI can use an existing interactive login to start a desktop session.
+[`POST /desktop/cli-grant`](../../../packages/worker/src/app/desktop-cli-grant.ts)
+checks the CLI credential and binds a short-lived grant to the desktop
+challenge.
+[Desktop session exchange](../../../packages/worker/start/server/desktop-session.ts)
+checks the verifier and source token status and consumes the grant before
+issuing a browser cookie.
 
 ### Signup posture
 
@@ -446,9 +454,11 @@ Both are opt-in and adapted from the Epic Stack.
 - Registration and authentication ceremonies live in
   `packages/worker/src/identity/webauthn-operations.ts` using
   `@simplewebauthn/server`; challenges ride in the short-lived signed
-  `kody_webauthn_challenge` cookie with a signed `issuedAt` and a single-use
-  nonce in D1 `auth_ceremony_nonces`, so verify rejects expired, replayed or
-  cleared challenges server-side.
+  `kody_webauthn_challenge` cookie. The server
+  [rejects expired and replayed challenges](../../../packages/worker/src/app/webauthn.node.test.ts):
+  it checks the signed `issuedAt` against a ten-minute window and consumes the
+  D1 nonce before verifying the WebAuthn response. Clearing the browser cookie
+  does not itself consume the nonce.
 - The relying party id/origin derive from the request host. WebAuthn requires a
   registrable domain, so Playwright passkey tests navigate via `localhost`
   rather than `127.0.0.1`.
@@ -463,10 +473,9 @@ Both are opt-in and adapted from the Epic Stack.
 - Re-enrolling a new authenticator while two-factor is active is rejected; users
   must disable first (which requires a current code), so a hijacked session
   cannot silently swap the second factor.
-- Known limitation: sessions are stateless signed cookies, so enabling
-  two-factor (like changing a password) cannot revoke session cookies issued
-  earlier; they stay valid until they expire. Starting a new login does clear
-  that browser's session cookie while the second factor is pending.
+- Enabling TOTP does not itself revoke earlier sessions. Password changes and
+  sign-out have separate revocation checks; see
+  [Browser app sessions](#browser-app-sessions).
 
 ## Account deletion
 
@@ -851,6 +860,11 @@ plaintext shown once, metadata in `user_mcp_oauth_clients`, scoped to the owning
 `user_id`). CIMD fetches rely on the `global_fetch_strictly_public`
 compatibility flag for SSRF safety.
 
+**Authorization-code exchange.** The
+[`/oauth/token` exchange guard](../../../packages/worker/src/oauth-authorization-code-claim.ts)
+claims codes that match a stored grant in D1 before letting the provider redeem
+them. See the [lease and replay details](#authorization-code-claims).
+
 **Account, Agents** (`/@<slug>/-/agents`) lists inbound grants from
 `listUserGrants` joined with `lookupClient`, grouped by display name. Last used
 comes from UserMeter `inbound_mcp_connection_last_used` (stamped on successful
@@ -967,6 +981,24 @@ module so it stays off platform and runtime startup).
   refresh without a new login.
 - Then email verification (`403 email_verification_required`), suspension
   (`403 account_suspended`) and password-change gates.
+
+### Authorization-code claims
+
+The
+[exchange guard](../../../packages/worker/src/oauth-authorization-code-claim.ts)
+arbitrates redemption in D1 because the provider stores its grants in eventually
+consistent KV. A competing request gets `invalid_grant` while the claim is
+pending. A provider 4xx releases the claim for retry; success, 5xx, or an
+exception mark it consumed when the request still owns the claim. Replays of
+consumed codes go through the provider; if stale KV allows another success, the
+guard revokes the grant and returns `invalid_grant` instead of the tokens.
+
+The
+[lease tests](../../../packages/worker/src/oauth-authorization-code-claim.workers.test.ts)
+cover renewing the lease before the provider writes the grant and rejecting the
+response of a holder that loses its claim. KV does not support conditional
+writes: a stalled write can still land after takeover and overwrite the
+replacement's refresh state.
 
 ## What to read when changing auth
 

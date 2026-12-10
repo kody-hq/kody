@@ -13,6 +13,10 @@ import { mintDesktopLoginGrant } from './desktop-login-grant.ts'
 
 export const desktopCliGrantPath = '/desktop/cli-grant'
 
+/**
+ * Exchanges an interactive CLI login token for a challenge-bound desktop grant.
+ * Grant redemption and browser session issuance live in `desktopSessionHttp`.
+ */
 export async function handleDesktopCliGrant(request: Request, env: Env) {
 	const headers = { 'Cache-Control': 'private, no-store' }
 	if (request.method !== 'POST')

@@ -119,8 +119,7 @@ function isSvgMarkup(bytes: Uint8Array) {
 }
 
 /**
- * Require both an allowlisted extension and matching magic bytes so a
- * renamed `.js` or HTML file cannot be served as an image.
+ * Match the image extension against the bytes (or parsed markup for SVG).
  */
 export function sniffPackageReadmeImageContentType(
 	bytes: Uint8Array,
@@ -181,9 +180,7 @@ async function readPackageReadmeAssetSnapshotBytes(input: {
 }
 
 /**
- * Published or pinned image bytes. Prefer the git blob so rasters stay
- * byte-accurate; fall back to the published source snapshot the way
- * `/raw/` does when that blob is missing.
+ * Read published or pinned image bytes, preferring the Git blob.
  */
 export async function loadPackageReadmeAssetBytes(input: {
 	env: Env

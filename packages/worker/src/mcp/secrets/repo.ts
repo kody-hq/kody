@@ -604,6 +604,10 @@ export async function upsertSecretEntriesAtomically(input: {
 	])
 }
 
+/**
+ * Replaces host lists, or applies additions and removals to the stored lists.
+ * No list is updated if any requested entry is missing.
+ */
 export async function updateSecretHostLists(input: {
 	db: D1Database
 	bucketId: string

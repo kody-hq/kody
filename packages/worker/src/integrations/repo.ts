@@ -210,6 +210,7 @@ export async function listJoinedIntegrationsForUser(input: {
 	return joined
 }
 
+/** Uses a named shared connection for this app, or the sole match. */
 export async function loadSharedOAuthScopeDefaults(input: {
 	db: D1Database
 	orgId: string
@@ -431,6 +432,7 @@ export async function countConnectionsForApp(input: {
 export const oauthClientSecretReentryMessage =
 	'Re-enter the client secret to change the OAuth app client ID, endpoints, or token exchange style. Nothing was changed.'
 
+/** Requires secret re-entry when the stored secret's client or endpoints change. */
 export async function upsertOauthApp(input: {
 	db: D1Database
 	clientSecretEncrypted?: string
@@ -1077,6 +1079,7 @@ export type OauthClientSecretBinding = Pick<
 	| 'tokenExchangeStyle'
 >
 
+/** Loads the secret only when the stored app still matches the selected configuration. */
 export async function getOauthAppClientSecretCiphertext(input: {
 	db: D1Database
 	userId: string

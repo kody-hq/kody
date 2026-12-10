@@ -225,6 +225,7 @@ export async function listFiles(ctx: CapabilityContext, includeTrash = false) {
 		},
 	}
 }
+/** Lists readable Pages that link to a readable target. */
 export async function listPageBacklinks(
 	ctx: CapabilityContext,
 	fileId: string,
@@ -688,6 +689,7 @@ export async function manageFile(
 	})
 }
 
+/** Applies presentation edits against the supplied base revision. */
 export async function patchPresentation(
 	ctx: CapabilityContext,
 	input: z.infer<typeof presentationPatchSchema>,
@@ -923,6 +925,7 @@ async function replaceWorkbookText(
 	return patchWorkspaceWorkbook(content, updates)
 }
 
+/** Applies workbook edits against the supplied base revision. */
 export async function patchWorkbook(
 	ctx: CapabilityContext,
 	input: z.infer<typeof workbookPatchSchema>,

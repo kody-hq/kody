@@ -28,6 +28,10 @@ async function slideId(fileId: string, scene: string, index: number) {
 	return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-8${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`
 }
 
+/**
+ * Extracts a deck and timeline from one HyperFrames slideshow manifest.
+ * See docs/contributing/architecture/hyperframes-import.md for bundle setup.
+ */
 export async function importHyperFramesPresentation(
 	fileId: string,
 	html: string,

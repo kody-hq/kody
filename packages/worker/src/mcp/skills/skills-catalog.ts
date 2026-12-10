@@ -142,6 +142,7 @@ async function rebuildPackageSkillsIndex(input: {
  * snapshot. A failed rebuild for one package is logged and skipped so one
  * miss cannot blank the caller's catalog.
  */
+/** Indexes visible packages at their serving commit, excluding held publishes. */
 export async function loadCallerSkillsCatalog(input: {
 	/** Human-facing inventories must not silently omit broken packages. */
 	failOnError?: boolean

@@ -168,6 +168,13 @@ tables, file embeds), edited by stable block ID with
   returns the original revision, conflicting bases return both, deleted ids
   never reuse. Upload intents reserve capacity before R2 writes so interrupted
   commits recover.
+  [`workbookPatch` and `presentationPatch`](../../../packages/worker/src/files/service.ts)
+  edit the supplied base revision and use the same revision-aware write path.
+- **Page backlinks:** `filePageBacklinks` returns Page names and IDs with a
+  continuation cursor.
+  [The service](../../../packages/worker/src/files/service.ts) checks read
+  access to the target and filters out unreadable or trashed sources, including
+  when access changes during the scan.
 - **Access:** existing read, write, delete, manage-access permissions; the panel
   reuses `listResourceCollaborators` (profile grants stay package-only). Creator
   grants, profile intersection, audit events and account write leases apply to
@@ -240,28 +247,17 @@ Custom HTML can read `globalThis.kodyPresentationPosition` for the current
 `kody-presentation-position` to update the slide on each reveal. Read
 `globalThis.kodyPresentationData` for named JSON values and listen for
 `kody-presentation-data` to react to changes. Declare those names in
-`presentationPatch.data_sources`. Viewers see live values from files they can
-read, with the approved snapshot as a fallback.
+`presentationPatch.data_sources`. Signed-in playback can resolve live values
+through the viewer's file access. The
+[public reader](../../../packages/worker/src/files/public-links.ts) uses
+approved audience data for the published revision, not the underlying source
+files. A [live invitation](../../../packages/worker/src/files/room.ts) uses the
+session's pinned revision and audience snapshot.
 
 Use `presentationImportHyperFrames` for an existing deck with a shared animation
-timeline. Supply its HTML and bundled assets, then read `importDiagnostics` on
-the resulting deck to see which issues need fixing before sharing. Kody drives
-its slide order, reveals, and presenter controls. Keep speaker notes in the
-deck's notes fields so Kody can keep them private.
-
-Supply `timeline_asset` with its own file ID and write ID when the deck exceeds
-the 64 KiB inline limit. The deck then points to an immutable revision of a
-sibling HTML file. The importer can assemble a timeline up to 16 MiB. Bundle the
-exact script and stylesheet URLs the deck references so playback can run without
-network access. Keep `animationFragments` from the source manifest. They can
-include animation cues between the reveal stops Kody uses for navigation.
-
-The React Summit deck exercises this path with 32 slides, 105 reveal stops,
-pinned GSAP scripts, and a timeline of about 1.8 MiB. To check it after player
-changes, leave the title slide open until the prompt rotates and check that its
-caret blinks. Start a live session in a second browser tab, advance through
-`about-me`, and check that the audience follows both the slide and the next
-reveal while the teleprompter advances only in the presenter tab.
+timeline. Supply its HTML and assets, then review `importDiagnostics` before
+sharing. See [HyperFrames import](./hyperframes-import.md) for bundle and
+timeline details.
 
 See the [workbook parity backlog](./workbook-parity.md) for Google Sheets gaps
 to revisit when users ask.
