@@ -70,7 +70,7 @@ test('remote name labels escape a wide table and follow layout shifts and horizo
 	expect(initial.y).toBeLessThan((await table.boundingBox())!.y)
 
 	const initialCaret = (await caret.boundingBox())!
-	await outline.evaluate((summary) => summary.click())
+	await outline.evaluate((summary) => (summary as HTMLElement).click())
 	await expect(
 		page.getByRole('navigation', { name: 'Page outline' }),
 	).toBeVisible()
