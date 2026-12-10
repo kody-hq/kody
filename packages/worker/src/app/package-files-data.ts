@@ -940,16 +940,24 @@ export async function loadPackagePageHasAgentsDocs(input: {
 	env: Env
 	request: Request
 	listingId?: string | null
+	listingSnapshot?: { sourceId: string; pinnedCommit: string } | null
 	ownerSourceId?: string | null
 	viewerIsOwner: boolean
 	ownerUserId?: string
 }): Promise<boolean> {
-	if (input.listingId && input.env.BUNDLE_ARTIFACTS_KV) {
+	if (
+		(input.listingSnapshot || input.listingId) &&
+		input.env.BUNDLE_ARTIFACTS_KV
+	) {
 		try {
-			const listing = await getCommunityListingById(input.env.APP_DB, {
-				listingId: input.listingId,
-				includeDelisted: false,
-			})
+			const listing =
+				input.listingSnapshot ??
+				(input.listingId
+					? await getCommunityListingById(input.env.APP_DB, {
+							listingId: input.listingId,
+							includeDelisted: false,
+						})
+					: null)
 			const snapshot = listing
 				? await readPublishedSourceSnapshot({
 						env: input.env,

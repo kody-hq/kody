@@ -13,6 +13,15 @@ type ChunkManifest = {
 	byteLength: number
 }
 
+type ChunkMetadata = {
+	publishedPayloadChunk: 1
+	key: string
+	hash: string
+	writtenAt: number
+}
+
+export const publishedPayloadOrphanChunkGraceMs = 60 * 60 * 1000
+
 export class PublishedPayloadLimitError extends Error {}
 
 function chunkManifest(value: unknown): ChunkManifest | null {
@@ -25,6 +34,20 @@ function chunkManifest(value: unknown): ChunkManifest | null {
 		Number.isSafeInteger(manifest.byteLength) &&
 		manifest.byteLength > kvValueMaxBytes
 		? (manifest as ChunkManifest)
+		: null
+}
+
+function chunkMetadata(value: unknown): ChunkMetadata | null {
+	if (!value || typeof value !== 'object') return null
+	const meta = value as Partial<ChunkMetadata>
+	return meta.publishedPayloadChunk === 1 &&
+		typeof meta.key === 'string' &&
+		meta.key.length > 0 &&
+		typeof meta.hash === 'string' &&
+		/^[a-f0-9]{64}$/.test(meta.hash) &&
+		typeof meta.writtenAt === 'number' &&
+		Number.isFinite(meta.writtenAt)
+		? (meta as ChunkMetadata)
 		: null
 }
 
@@ -59,7 +82,11 @@ async function writeChunkGeneration(
 	kv: KVNamespace,
 	key: string,
 	byteLength: number,
-	write: (chunkKey: (index: number) => string, count: number) => Promise<void>,
+	write: (
+		chunkKey: (index: number) => string,
+		count: number,
+		chunkOptions: KVNamespacePutOptions,
+	) => Promise<void>,
 ) {
 	const prefix = await publishedPayloadChunkPrefix(key)
 	const hash = toHex(crypto.getRandomValues(new Uint8Array(32)))
@@ -68,14 +95,26 @@ async function writeChunkGeneration(
 		hash,
 		byteLength,
 	}
+	const chunkOptions: KVNamespacePutOptions = {
+		metadata: {
+			publishedPayloadChunk: 1,
+			key,
+			hash,
+			writtenAt: Date.now(),
+		} satisfies ChunkMetadata,
+	}
 	const chunkKey = (index: number) => `${prefix}${hash}:${index}`
 	const attempted: Array<string> = []
 	try {
-		await write((index) => {
-			const name = chunkKey(index)
-			attempted.push(name)
-			return name
-		}, chunkCount(manifest))
+		await write(
+			(index) => {
+				const name = chunkKey(index)
+				attempted.push(name)
+				return name
+			},
+			chunkCount(manifest),
+			chunkOptions,
+		)
 	} catch (error) {
 		const results = await Promise.allSettled(
 			attempted.map((name) => kv.delete(name)),
@@ -89,7 +128,9 @@ async function writeChunkGeneration(
 		}
 		throw error
 	}
-	// A failed pointer response does not prove that KV did not commit it.
+	// A failed pointer response does not prove that KV did not commit it;
+	// unpointed or superseded generations are reclaimed by retention after the
+	// orphan grace window.
 	await kv.put(key, JSON.stringify(manifest), { metadata: manifest })
 }
 
@@ -129,15 +170,20 @@ async function putStreamedPayload(
 		return
 	}
 
-	await writeChunkGeneration(kv, key, byteLength, async (chunkKey, count) => {
-		for (let index = 0; index < count; index += 1) {
-			const size = Math.min(
-				kvChunkMaxBytes,
-				byteLength - index * kvChunkMaxBytes,
-			)
-			await kv.put(chunkKey(index), stream(size))
-		}
-	})
+	await writeChunkGeneration(
+		kv,
+		key,
+		byteLength,
+		async (chunkKey, count, chunkOptions) => {
+			for (let index = 0; index < count; index += 1) {
+				const size = Math.min(
+					kvChunkMaxBytes,
+					byteLength - index * kvChunkMaxBytes,
+				)
+				await kv.put(chunkKey(index), stream(size), chunkOptions)
+			}
+		},
+	)
 }
 
 export async function putPublishedPayload(
@@ -169,8 +215,12 @@ export async function putPublishedPayload(
 		(await hasCompleteChunkGeneration(kv, key, bytes.byteLength))
 	)
 		return
-	await writeChunkGeneration(kv, key, bytes.byteLength, (chunkKey) =>
-		putKvChunks({ kv, bytes, chunkKey }),
+	await writeChunkGeneration(
+		kv,
+		key,
+		bytes.byteLength,
+		(chunkKey, _count, chunkOptions) =>
+			putKvChunks({ kv, bytes, chunkKey, options: chunkOptions }),
 	)
 }
 
@@ -330,5 +380,93 @@ export async function deletePublishedPayload(kv: KVNamespace, key: string) {
 			kv,
 			prefix: await publishedPayloadChunkPrefix(key),
 		})
+	}
+}
+
+async function readLiveChunkGenerationHash(
+	kv: KVNamespace,
+	key: string,
+): Promise<string | null> {
+	if (typeof kv.getWithMetadata === 'function') {
+		const { value, metadata } = await kv.getWithMetadata(key, 'stream')
+		await value?.cancel()
+		return chunkManifest(metadata)?.hash ?? null
+	}
+	const stored = await kv.get(key, 'json')
+	return chunkManifest(stored)?.hash ?? null
+}
+
+/**
+ * Reclaim chunk keys whose generation is no longer referenced by their logical
+ * manifest key (failed pointer writes, concurrent write races, overwrites, or
+ * incomplete deletes) once past the orphan grace window.
+ */
+export async function pruneOrphanedPublishedPayloadChunks(input: {
+	kv: KVNamespace
+	now?: Date
+	cursor?: string
+	limit?: number
+	graceMs?: number
+}): Promise<{
+	deletedChunkKeys: number
+	kvDeleteErrors: number
+	cursor: string | undefined
+	hasMore: boolean
+}> {
+	if (typeof input.kv.list !== 'function') {
+		return {
+			deletedChunkKeys: 0,
+			kvDeleteErrors: 0,
+			cursor: undefined,
+			hasMore: false,
+		}
+	}
+	const nowMs = (input.now ?? new Date()).getTime()
+	const graceMs = input.graceMs ?? publishedPayloadOrphanChunkGraceMs
+	const listed = await input.kv.list({
+		cursor: input.cursor,
+		limit: input.limit ?? 200,
+	})
+	const liveHashByKey = new Map<string, string | null>()
+	let deletedChunkKeys = 0
+	let kvDeleteErrors = 0
+	for (const entry of listed.keys) {
+		const meta = chunkMetadata(entry.metadata)
+		if (!meta) continue
+		if (nowMs - meta.writtenAt < graceMs) continue
+		let liveHash = liveHashByKey.get(meta.key)
+		if (liveHash === undefined) {
+			try {
+				liveHash = await readLiveChunkGenerationHash(input.kv, meta.key)
+			} catch (error) {
+				kvDeleteErrors += 1
+				console.warn('published-payload-orphan-chunk-manifest-read-failed', {
+					key: meta.key,
+					chunkKey: entry.name,
+					error,
+				})
+				continue
+			}
+			liveHashByKey.set(meta.key, liveHash)
+		}
+		if (liveHash === meta.hash) continue
+		try {
+			await input.kv.delete(entry.name)
+			deletedChunkKeys += 1
+		} catch (error) {
+			kvDeleteErrors += 1
+			console.warn('published-payload-orphan-chunk-delete-failed', {
+				key: meta.key,
+				chunkKey: entry.name,
+				error,
+			})
+		}
+	}
+	const nextCursor = listed.list_complete ? undefined : listed.cursor
+	return {
+		deletedChunkKeys,
+		kvDeleteErrors,
+		cursor: nextCursor,
+		hasMore: !listed.list_complete && Boolean(nextCursor),
 	}
 }
