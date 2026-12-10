@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -112,6 +112,105 @@ test('account use changes the default while --account only selects one command',
 		assert.match(await run('org', 'list', '--account', 'second'), /second/)
 		assert.match(await run('org', 'list'), /first/)
 		assert.match(await run('account', 'list'), /\* first/)
+	})
+})
+
+test('a registered runner resolves its original account after switching logins', async (t) => {
+	await withTempKodyHome(async () => {
+		const apiUrl = 'http://localhost:8787'
+		const mcpUrl = `${apiUrl}/mcp`
+		const ecid = 'ec_pinned'
+		const firstToken = 'kody_at_first_fixture'
+		const secondToken = 'kody_at_second_fixture'
+		const keySet = JSON.parse(
+			readFileSync(
+				new URL(
+					'../../shared/src/execution-context-protocol/vectors/signing.json',
+					import.meta.url,
+				),
+				'utf8',
+			),
+		).keySet.document
+		const previousTrust = process.env.KODY_ECP_TRUST_TEST_ROOT
+		process.env.KODY_ECP_TRUST_TEST_ROOT = '1'
+		t.after(() => {
+			if (previousTrust === undefined)
+				delete process.env.KODY_ECP_TRUST_TEST_ROOT
+			else process.env.KODY_ECP_TRUST_TEST_ROOT = previousTrust
+		})
+		const registration: Array<string | null> = []
+		const loginChecks: Array<string | null> = []
+		t.mock.method(globalThis, 'fetch', (url: URL, init?: RequestInit) => {
+			const authorization = new Headers(init?.headers).get('authorization')
+			switch (url.pathname) {
+				case '/v1/execution-contexts/registration-challenge':
+					registration.push(authorization)
+					return Response.json({ challenge: 'fixture' })
+				case '/v1/execution-contexts':
+					if (init?.method !== 'POST') return Response.json({ contexts: [] })
+					registration.push(authorization)
+					return Response.json({
+						ecid,
+						name: 'runner',
+						owner: { orgSlug: 'shared' },
+					})
+				case '/v1/execution-contexts/server-keys':
+					return Response.json(keySet)
+				case '/v1/execution-contexts/login':
+					loginChecks.push(authorization)
+					process.emit('SIGTERM')
+					return Response.json({ changed: false })
+				default:
+					return new Response(null, { status: 404 })
+			}
+		})
+		const save = (id: string, username: string, accessToken: string) =>
+			saveInteractiveLogin(
+				sampleLoginCredentials({ mcpUrl, org: 'shared', accessToken }),
+				{ apiUrl, identity: { id: id.repeat(64), username } },
+			)
+		let stop: ReturnType<typeof setTimeout> | undefined
+		const run = async (...args: Array<string>) => {
+			let output = ''
+			let errors = ''
+			const code = await runCli(
+				[...args, '--api-url', apiUrl, '--mcp-url', mcpUrl],
+				{
+					stdout: (value) => {
+						output += value
+						if (value.includes(`Starting runner (${ecid})`)) {
+							stop = setTimeout(() => process.emit('SIGTERM'), 10_000)
+						}
+					},
+					stderr: (value) => (errors += value),
+				},
+			)
+			assert.equal(code, 0, errors)
+			return output
+		}
+		save('b', 'second', secondToken)
+		save('a', 'first', firstToken)
+		await run(
+			'context',
+			'register',
+			'--name',
+			'runner',
+			'--key-storage',
+			'file',
+			'--json',
+		)
+		assert.deepEqual(registration, [
+			`Bearer ${firstToken}`,
+			`Bearer ${firstToken}`,
+		])
+		await run('account', 'use', 'second')
+		assert.match(await run('account', 'list'), /\* second/)
+		try {
+			await run('daemon', '--context', ecid)
+		} finally {
+			clearTimeout(stop)
+		}
+		assert.deepEqual(loginChecks, [`Bearer ${firstToken}`])
 	})
 })
 
