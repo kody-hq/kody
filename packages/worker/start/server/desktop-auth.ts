@@ -31,7 +31,8 @@ export const loadDesktopLogin = createServerFn({ method: 'GET' })
 			email: user.email,
 			personId: user.sessionUserId,
 			canChooseAccount:
-				data.adding === '1' && (await browserAccountSwitchingEnabled(env)),
+				data.adding === '1' &&
+				(await browserAccountSwitchingEnabled(env, request)),
 		}))
 	})
 export const approveDesktopLogin = createServerFn({ method: 'POST' })

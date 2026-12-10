@@ -403,28 +403,35 @@ test('global on/off and percentage rollout evaluation', async () => {
 	expect(db.globals.get('demo-indicator')?.note).toBe('')
 })
 
-test('browser account switching is global on or off and rejects percentage configuration', async () => {
+test('browser account switching honors actor overrides without enabling signed-out browsers', async () => {
 	const db = createFeatureFlagsTestDb()
 	const key = 'browser-account-switching'
-	const evaluate = () => evaluateFeatureFlag(db, key, null)
+	const evaluate = (userId: number | null = null) =>
+		evaluateFeatureFlag(db, key, userId)
 	await expect(evaluate()).resolves.toEqual({
 		enabled: false,
 		source: 'default',
 	})
-	await expect(
-		setGlobal(db, true, { key, rolloutPercent: 100 }),
-	).rejects.toThrow(/not a percentage rollout/)
+	await setFeatureFlagUserOverride(db, {
+		key,
+		userId: 42,
+		enabled: true,
+		updatedBy: 1,
+	})
+	await expect(evaluate(42)).resolves.toEqual({
+		enabled: true,
+		source: 'override',
+	})
+	await expect(evaluate(43)).resolves.toEqual({
+		enabled: false,
+		source: 'default',
+	})
+	await expect(evaluate()).resolves.toEqual({
+		enabled: false,
+		source: 'default',
+	})
 	await setGlobal(db, true, { key })
 	await expect(evaluate()).resolves.toEqual({ enabled: true, source: 'global' })
-	const global = db.globals.get(key)!
-	global.rollout_percent = 0
-	global.audience = 'experiments_opt_in'
-	await expect(evaluate()).resolves.toEqual({ enabled: true, source: 'global' })
-	const flags = await listFeatureFlagsForAdmin(db)
-	expect(flags.find((flag) => flag.key === key)?.global).toMatchObject({
-		audience: 'everyone',
-		rolloutPercent: null,
-	})
 	await setGlobal(db, false, { key })
 	await expect(evaluate()).resolves.toEqual({
 		enabled: false,
