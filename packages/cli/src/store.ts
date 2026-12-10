@@ -1417,23 +1417,33 @@ function wipeStore(
 			if (store.kind !== 'keyring' || backend) throw error
 			const fallback = fileBackendFor(target, resolution)
 			fallback.set(reduced)
-			try {
-				store.delete()
-			} catch {
-				// best-effort; file has the reduced store either way
-			}
+			clearKeyringLogin(store)
 			return { deleted: true, backend: fallback, remaining: 0 }
 		}
 	}
 	let deleted = false
-	try {
-		deleted = store.delete()
-	} catch {
-		deleted = false
+	if (snapshot && store.kind === 'keyring') deleted = clearKeyringLogin(store)
+	else {
+		try {
+			deleted = store.delete()
+		} catch {
+			deleted = false
+		}
 	}
 	if (store.kind === 'keyring' && !backend) {
 		const file = fileBackendFor(target, resolution)
 		deleted = file.delete() || deleted
 	}
 	return { deleted, backend: store, remaining: 0 }
+}
+
+function clearKeyringLogin(store: SecretBackend) {
+	const message =
+		'Could not remove the stored login from the OS keyring. Unlock the keyring and retry kody logout.'
+	try {
+		if (store.delete() && store.get() === null) return true
+	} catch {
+		throw new Error(message)
+	}
+	throw new Error(message)
 }

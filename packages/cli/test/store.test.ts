@@ -317,6 +317,46 @@ test('logging out of the last org preserves other accounts when keyring writes f
 	)
 })
 
+test('last-org logout fails if the keyring still serves the removed login', () => {
+	for (const multipleAccounts of [true, false]) {
+		const keyring = memoryKeyring()
+		const path = tempFilePath()
+		const resolution = {
+			createKeyring: () => keyring,
+			fileStorePath: () => path,
+		}
+		const apiUrl = 'https://api.kody.codes'
+		const owner = { id: 'a'.repeat(64) }
+		if (multipleAccounts)
+			saveInteractiveLogin(
+				{ ...sample, org: 'shared' },
+				{ apiUrl, identity: { id: 'b'.repeat(64) }, resolution },
+			)
+		saveInteractiveLogin(
+			{ ...sample, org: 'shared' },
+			{ apiUrl, identity: owner, resolution },
+		)
+		keyring.set = () => {
+			throw new Error('setPassword failed')
+		}
+		keyring.delete = () => false
+		assert.throws(
+			() =>
+				deleteCredentials(sample.mcpUrl, undefined, resolution, {
+					apiUrl,
+					org: 'shared',
+				}),
+			/Could not remove the stored login from the OS keyring/,
+		)
+		assert.equal(
+			listStoredAccounts(sample.mcpUrl, undefined, resolution, { apiUrl }).find(
+				(row) => row.active,
+			)?.key,
+			owner.id,
+		)
+	}
+})
+
 test('loadCredentials surfaces invalid file credentials after a keyring miss', () => {
 	const path = tempFilePath()
 	createFileBackend(path).set('{"version":1}')
