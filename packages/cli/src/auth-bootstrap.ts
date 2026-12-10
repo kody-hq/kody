@@ -15,6 +15,7 @@ import { storedCredentialsFromApiToken } from './cli-credential.js'
 import {
 	loadCredentials,
 	saveCredentials,
+	saveInteractiveLogin,
 	type SecretBackend,
 	type StoreResolution,
 } from './store.js'
@@ -83,6 +84,7 @@ export type BootstrapRedeemResponse = {
 	max_expires_at?: string | null
 	created_via?: string
 	login_org?: { slug: string } | null
+	user_id?: string
 	org_binding?: 'org' | 'user'
 }
 
@@ -335,12 +337,14 @@ function saveRedeemedCredential(input: {
 	mcpUrl?: string
 	org?: string
 	orgBinding?: 'org' | 'user'
+	userId?: string
+	mintedByCaller?: boolean
 	backend?: SecretBackend
 	resolution?: StoreResolution
 }): { backend: SecretBackend } {
 	const mcpUrl = input.mcpUrl || defaultMcpUrl
 	const apiUrl = input.stored.apiUrl
-	if (!input.org) {
+	if (!input.org && !input.userId) {
 		// Without an org the token would sit in `pending` while commands keep
 		// using the active org's older login for this API host.
 		const active = loadCredentials(mcpUrl, input.backend, input.resolution, {
@@ -355,20 +359,26 @@ function saveRedeemedCredential(input: {
 	const expiresAt = input.stored.expiresAt
 		? Date.parse(input.stored.expiresAt)
 		: undefined
-	return saveCredentials(
-		storedCredentialsFromApiToken({
-			mcpUrl,
-			token: input.stored.token,
-			expiresAt,
-			scopes: input.stored.scopes ?? [],
-			...(input.org ? { org: input.org } : {}),
+	const credentials = storedCredentialsFromApiToken({
+		mcpUrl,
+		token: input.stored.token,
+		expiresAt,
+		scopes: input.stored.scopes ?? [],
+		...(input.org ? { org: input.org } : {}),
+		apiUrl,
+		...(input.orgBinding ? { orgBinding: input.orgBinding } : {}),
+	})
+	if (input.userId || !input.mintedByCaller) {
+		return saveInteractiveLogin(credentials, {
 			apiUrl,
-			...(input.orgBinding ? { orgBinding: input.orgBinding } : {}),
-		}),
-		input.backend,
-		input.resolution,
-		{ apiUrl },
-	)
+			identity: input.userId ? { id: input.userId } : undefined,
+			backend: input.backend,
+			resolution: input.resolution,
+		})
+	}
+	return saveCredentials(credentials, input.backend, input.resolution, {
+		apiUrl,
+	})
 }
 
 /**
@@ -405,6 +415,7 @@ export async function authBootstrap(input: {
 		stored,
 		mcpUrl: input.mcpUrl,
 		org: redeemed.login_org?.slug,
+		userId: redeemed.user_id,
 		orgBinding: redeemed.org_binding,
 		backend: input.backend,
 		resolution: input.resolution,
@@ -530,6 +541,8 @@ export async function authBootstrapWithScopes(input: {
 	const saved = saveRedeemedCredential({
 		stored,
 		mcpUrl: input.mcpUrl,
+		userId: redeemed.user_id,
+		mintedByCaller: true,
 		org:
 			redeemed.login_org?.slug ??
 			input.org ??
@@ -601,6 +614,9 @@ function parseRedeemResponse(body: unknown): BootstrapRedeemResponse {
 			isRecord(body.login_org) && typeof body.login_org.slug === 'string'
 				? { slug: body.login_org.slug }
 				: null,
+		...(typeof body.user_id === 'string' && /^[a-f0-9]{64}$/.test(body.user_id)
+			? { user_id: body.user_id }
+			: {}),
 		...(body.org_binding === 'user' || body.org_binding === 'org'
 			? { org_binding: body.org_binding }
 			: {}),

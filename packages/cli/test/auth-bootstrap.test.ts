@@ -25,6 +25,7 @@ import {
 	createFileBackend,
 	deleteCredentials,
 	loadCredentials,
+	withCredentialAccount,
 } from '../src/store.js'
 import { redact } from '../src/redact.js'
 
@@ -236,6 +237,28 @@ test('authBootstrap saves the login org the redeem response names', async () => 
 	assert.equal(
 		loadCredentials(undefined, backend, undefined, { org: 'acme' })?.org,
 		'acme',
+	)
+})
+
+test('redeeming another account’s code keeps both credentials for the same org', async () => {
+	const backend = tempBackend()
+	const first = 'a'.repeat(64)
+	const second = 'b'.repeat(64)
+	for (const userId of [first, second]) {
+		reset()
+		redeemBody = {
+			...(redeemBody as Record<string, unknown>),
+			login_org: { slug: 'acme' },
+			user_id: userId,
+			token: `kody_at_${userId}`,
+		}
+		await authBootstrap({ code: goodCode, apiUrl, backend, fetchFn: fetch })
+	}
+	const load = () => loadCredentials(undefined, backend)
+	assert.equal(load()?.accessToken, `kody_at_${second}`)
+	assert.equal(
+		withCredentialAccount(first, load)?.accessToken,
+		`kody_at_${first}`,
 	)
 })
 
