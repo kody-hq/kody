@@ -7,6 +7,7 @@ export async function mintDesktopLoginGrant(input: {
 	issuedAt: number
 	sessionExpiresAt: number
 	rememberMe: boolean
+	sourceTokenId?: string
 	now?: number
 }) {
 	const code = desktopAuthSecret()
@@ -17,7 +18,7 @@ export async function mintDesktopLoginGrant(input: {
 		.run()
 	await input.db
 		.prepare(
-			'INSERT INTO desktop_login_grants (code_hash, challenge, person_id, session_issued_at, session_expires_at, remember_me, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+			'INSERT INTO desktop_login_grants (code_hash, challenge, person_id, session_issued_at, session_expires_at, remember_me, expires_at, source_token_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
 		)
 		.bind(
 			await desktopAuthHash(code),
@@ -27,6 +28,7 @@ export async function mintDesktopLoginGrant(input: {
 			input.sessionExpiresAt,
 			input.rememberMe ? 1 : 0,
 			Math.min(now + 90_000, input.sessionExpiresAt),
+			input.sourceTokenId ?? null,
 		)
 		.run()
 	return code

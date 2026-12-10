@@ -90,6 +90,7 @@ export async function handleDesktopCliGrant(request: Request, env: Env) {
 			issuedAt,
 			sessionExpiresAt: Date.parse(auth.record.expires_at),
 			rememberMe: false,
+			sourceTokenId: auth.record.id,
 			now,
 		})
 		await audit('success', user.email)

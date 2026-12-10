@@ -41,7 +41,19 @@ beforeEach(async () => {
 		),
 	)
 	db.exec(
+		readFileSync(
+			new URL(
+				'../../migrations/0398-desktop-grant-source-token.sql',
+				import.meta.url,
+			),
+			'utf8',
+		),
+	)
+	db.exec(
 		'CREATE TABLE users (stable_user_id TEXT, email TEXT, email_verified_at TEXT, password_changed_at TEXT, deleted_at TEXT, deleting_at TEXT, suspended_at TEXT)',
+	)
+	db.exec(
+		'CREATE TABLE api_tokens (id TEXT, user_id TEXT, created_via TEXT, expires_at TEXT, revoked_at TEXT, rotated_at TEXT, deleted_at TEXT)',
 	)
 	db.prepare('INSERT INTO users (stable_user_id,email) VALUES (?,?)').run(
 		'a'.repeat(64),
@@ -49,7 +61,7 @@ beforeEach(async () => {
 	)
 	const now = Date.now()
 	db.prepare(
-		'INSERT INTO desktop_login_grants VALUES (?, ?, ?, ?, ?, ?, ?)',
+		'INSERT INTO desktop_login_grants VALUES (?, ?, ?, ?, ?, ?, ?, NULL)',
 	).run(
 		await desktopAuthHash(code),
 		await desktopAuthHash(verifier),
@@ -73,13 +85,18 @@ beforeEach(async () => {
 })
 
 function mint(createdVia: string, extra: Record<string, unknown> = {}) {
+	const expiresAt = new Date(Date.now() + 60_000).toISOString()
+	db.prepare(
+		'INSERT INTO api_tokens VALUES (?, ?, ?, ?, NULL, NULL, NULL)',
+	).run('source-token', 'b'.repeat(64), createdVia, expiresAt)
 	state.authenticate.mockResolvedValue({
 		ok: true,
 		record: {
+			id: 'source-token',
 			created_via: createdVia,
 			user_id: 'b'.repeat(64),
 			created_at: new Date(Date.now() - 10_000).toISOString(),
-			expires_at: new Date(Date.now() + 60_000).toISOString(),
+			expires_at: expiresAt,
 			...extra,
 		},
 	})
@@ -148,6 +165,25 @@ test('a CLI grant is hashed, bound to the bearer owner, PKCE protected and singl
 	expect(JSON.stringify(state.audit.mock.calls)).not.toContain(cookie)
 	db.close()
 })
+test.each(['revoked_at', 'rotated_at', 'deleted_at', 'expires_at'])(
+	'a CLI grant cannot redeem after its source token changes %s',
+	async (column) => {
+		db.prepare(
+			'INSERT INTO users (stable_user_id, email, email_verified_at) VALUES (?, ?, ?)',
+		).run('b'.repeat(64), 'second@example.com', new Date().toISOString())
+		const result = await mint('cli-login')
+		expect(result.status).toBe(200)
+		const { code } = await result.json<{ code: string }>()
+		db.prepare(`UPDATE api_tokens SET ${column} = ? WHERE id = ?`).run(
+			new Date(Date.now() - 1_000).toISOString(),
+			'source-token',
+		)
+		const rejected = await redeem({ code, verifier })
+		expect(rejected.status).toBe(400)
+		expect(rejected.headers.has('Set-Cookie')).toBe(false)
+		db.close()
+	},
+)
 function redeem(
 	body: unknown = { code, verifier },
 	headers: Record<string, string> = {},

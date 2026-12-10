@@ -48,12 +48,22 @@ export async function desktopSessionHttp({ request }: { request: Request }) {
 	)
 		return reject()
 	const grant = await env.APP_DB.prepare(
-		'DELETE FROM desktop_login_grants WHERE code_hash = ? AND challenge = ? AND expires_at >= ? RETURNING *',
+		`DELETE FROM desktop_login_grants
+		WHERE code_hash = ? AND challenge = ? AND expires_at >= ?
+		AND (source_token_id IS NULL OR EXISTS (
+			SELECT 1 FROM api_tokens
+			WHERE id = desktop_login_grants.source_token_id
+			AND user_id = desktop_login_grants.person_id
+			AND created_via = 'cli-login' AND revoked_at IS NULL
+			AND rotated_at IS NULL AND deleted_at IS NULL AND expires_at > ?
+		))
+		RETURNING *`,
 	)
 		.bind(
 			await desktopAuthHash(data.code),
 			await desktopAuthHash(data.verifier),
 			now,
+			new Date(now).toISOString(),
 		)
 		.first<{
 			person_id: string
