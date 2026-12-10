@@ -4,11 +4,14 @@ import {
 	OrgTransferApplyWorkflow,
 	type PackageTransferDryRunPayload,
 } from './apply-workflow.ts'
-import { runPackageTransfer } from './run.ts'
+import { PackageTransferPlanningDeadline, runPackageTransfer } from './run.ts'
 import { callerScopesDeferredReason } from './credential-use.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import { TransferCheckpointRefused } from './stage-release.ts'
-import { packageTransferPlanningWindows } from './planning-windows.ts'
+import {
+	backgroundTransferStagingTtlSeconds,
+	packageTransferPlanningWindows,
+} from './planning-windows.ts'
 import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 import {
 	scanCredentialSourceUsage,
@@ -20,7 +23,10 @@ vi.mock('@sentry/cloudflare', async (importOriginal) => ({
 	instrumentWorkflowWithSentry: (_options: unknown, entrypoint: unknown) =>
 		entrypoint,
 }))
-vi.mock('./run.ts', () => ({ runPackageTransfer: vi.fn() }))
+vi.mock(import('./run.ts'), async (importOriginal) => ({
+	...(await importOriginal()),
+	runPackageTransfer: vi.fn(),
+}))
 vi.mock('./credentials.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof import('./credentials.ts')>()),
 	scanCredentialSourceUsage: vi.fn(),
@@ -116,7 +122,7 @@ test('expired or hung authorization refuses without invoking the planner', async
 		)
 		const step = { do: vi.fn(() => new Promise(() => {})) }
 		const expired = await entry.run(
-			dryRunEvent(new Date(Date.now() - 600_000)),
+			dryRunEvent(new Date(Date.now() - 40 * 60_000)),
 			step as unknown as WorkflowStep,
 		)
 		expect(expired).toMatchObject({
@@ -126,7 +132,7 @@ test('expired or hung authorization refuses without invoking the planner', async
 		})
 		expect(step.do).not.toHaveBeenCalled()
 		const pending = entry.run(
-			dryRunEvent(new Date(Date.now() - 599_000)),
+			dryRunEvent(new Date(Date.now() - 40 * 60_000 + 1_000)),
 			step as unknown as WorkflowStep,
 		)
 		await vi.advanceTimersByTimeAsync(1_000)
@@ -134,6 +140,7 @@ test('expired or hung authorization refuses without invoking the planner', async
 			outcome: 'refused',
 			plan: null,
 			reason: expect.stringContaining('authorization'),
+			progress: { packages_staged: 0, packages_total: 1, current_wave: null },
 		})
 		expect(step.do).toHaveBeenCalledWith(
 			'authorize dry run',
@@ -151,6 +158,7 @@ test('expired or hung authorization refuses without invoking the planner', async
 
 test('oversized checkpoint results replay from a bounded reference and deterministic refusals do not retry', async () => {
 	const { kv } = createMemoryKvNamespace()
+	const put = vi.spyOn(kv, 'put')
 	const env = {
 		BUNDLE_ARTIFACTS_KV: kv,
 		APP_DB: {
@@ -169,7 +177,8 @@ test('oversized checkpoint results replay from a bounded reference and determini
 	const work = vi.fn(async () => longResult)
 	const steps = new Map<string, unknown>()
 	vi.mocked(runPackageTransfer).mockImplementationOnce(
-		async ({ background }) => {
+		async ({ background, stagingTtlSeconds }) => {
+			expect(stagingTtlSeconds).toBe(backgroundTransferStagingTtlSeconds)
 			const checkpoint = background!.checkpoint!
 			expect(await checkpoint('large', work)).toEqual(longResult)
 			expect(await checkpoint('large', work)).toEqual(longResult)
@@ -199,9 +208,42 @@ test('oversized checkpoint results replay from a bounded reference and determini
 	})
 	expect(JSON.stringify(steps.get('large')).length).toBeLessThan(256)
 	expect(work).toHaveBeenCalledOnce()
+	expect(put).toHaveBeenCalledWith(
+		expect.stringMatching(/^package-transfer:checkpoint:/u),
+		expect.any(String),
+		{ expirationTtl: backgroundTransferStagingTtlSeconds },
+	)
 	expect(steps.get('missing-dependency')).toMatchObject({
 		refused: expect.stringContaining('No fingerprint'),
 	})
+})
+
+test('workflow deadline refusal preserves staged package and current wave progress without a fingerprint', async () => {
+	vi.mocked(runPackageTransfer).mockImplementationOnce(
+		async ({ background }) => {
+			const timings = background!.timings!
+			timings.setStagingTotal(3)
+			timings.packageStaged('first')
+			const build = timings.startBuilds('second', 6)
+			build.startStep(1)
+			build.startStep(2).finish(true)
+			build.startStep(3)
+			throw new PackageTransferPlanningDeadline('No fingerprint was issued.')
+		},
+	)
+	const entry = new OrgTransferApplyWorkflow({} as ExecutionContext, {} as Env)
+	const step = { do: async () => null } as unknown as WorkflowStep
+	const result = await entry.run(dryRunEvent(), step)
+	expect(result).toMatchObject({
+		outcome: 'refused',
+		plan: null,
+		progress: {
+			packages_staged: 1,
+			packages_total: 3,
+			current_wave: { index: 1, total: 6 },
+		},
+	})
+	expect(result).not.toHaveProperty('fingerprint')
 })
 
 test.each([false, true])(
@@ -210,27 +252,32 @@ test.each([false, true])(
 		vi.useFakeTimers()
 		try {
 			const startedAt = Date.now()
-			const { deadline, clock, checkpointCompleted } =
-				packageTransferPlanningWindows(startedAt, 900_000)
+			const { deadline, clock, checkpointCompleted, credentialScanCutoff } =
+				packageTransferPlanningWindows(
+					startedAt,
+					backgroundTransferStagingTtlSeconds * 1_000,
+				)
+			expect(deadline - startedAt).toBe(40 * 60_000)
+			expect(credentialScanCutoff - startedAt).toBe(50 * 60_000)
 			const result = withDeadline(
 				{ label: 'planning', timeoutMs: deadline - startedAt, clock },
 				() => new Promise<never>(() => {}),
 			)
 			const settled = vi.fn()
 			const failure = result.catch(settled)
-			await vi.advanceTimersByTimeAsync(599_000)
+			await vi.advanceTimersByTimeAsync(40 * 60_000 - 1_000)
 			if (progress) checkpointCompleted()
 			await vi.advanceTimersByTimeAsync(1_000)
 			if (progress) {
 				expect(settled).not.toHaveBeenCalled()
-				await vi.advanceTimersByTimeAsync(179_999)
+				await vi.advanceTimersByTimeAsync(5 * 60_000 - 1)
 				checkpointCompleted()
 				expect(settled).not.toHaveBeenCalled()
 				await vi.advanceTimersByTimeAsync(1)
 			}
 			await failure
 			expect(settled).toHaveBeenCalledOnce()
-			expect(Date.now() - startedAt).toBe(progress ? 780_000 : 600_000)
+			expect(Date.now() - startedAt).toBe((progress ? 45 : 40) * 60_000)
 		} finally {
 			vi.useRealTimers()
 		}

@@ -1,5 +1,8 @@
 import { expect, vi } from 'vitest'
-import { packageTransferPlanningWindows } from './planning-windows.ts'
+import {
+	backgroundTransferStagingTtlSeconds,
+	packageTransferPlanningWindows,
+} from './planning-windows.ts'
 import { runPackageTransfer } from './run.ts'
 
 export async function expectWindowedDryRunToMatch(
@@ -7,6 +10,7 @@ export async function expectWindowedDryRunToMatch(
 ) {
 	const singleWindow = await runPackageTransfer({
 		...input,
+		stagingTtlSeconds: backgroundTransferStagingTtlSeconds,
 		background: {
 			deadline: Date.now() + 600_000,
 			checkpoint: async (_name, work) => await work(),
@@ -15,10 +19,15 @@ export async function expectWindowedDryRunToMatch(
 	vi.useFakeTimers({ shouldAdvanceTime: true })
 	try {
 		const startedAt = Date.now()
-		const windows = packageTransferPlanningWindows(startedAt, 900_000)
+		const windows = packageTransferPlanningWindows(
+			startedAt,
+			backgroundTransferStagingTtlSeconds * 1_000,
+		)
+		const windowMs = windows.deadline - startedAt
 		let checkpointCount = 0
 		const windowed = await runPackageTransfer({
 			...input,
+			stagingTtlSeconds: backgroundTransferStagingTtlSeconds,
 			background: {
 				get deadline() {
 					return windows.deadline
@@ -26,7 +35,8 @@ export async function expectWindowedDryRunToMatch(
 				clock: windows.clock,
 				checkpoint: async (_name, work) => {
 					checkpointCount += 1
-					if (checkpointCount === 1) await vi.advanceTimersByTimeAsync(599_000)
+					if (checkpointCount === 1)
+						await vi.advanceTimersByTimeAsync(windowMs - 1_000)
 					if (checkpointCount === 2) await vi.advanceTimersByTimeAsync(2_000)
 					const completed = await work()
 					windows.checkpointCompleted()
@@ -34,7 +44,7 @@ export async function expectWindowedDryRunToMatch(
 				},
 			},
 		})
-		expect(Date.now() - startedAt).toBeGreaterThan(600_000)
+		expect(Date.now() - startedAt).toBeGreaterThan(windowMs)
 		const stableSummary = ({ summary }: typeof windowed) => ({
 			...summary,
 			package_releases: summary.package_releases?.map((release) => {

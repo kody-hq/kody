@@ -87,6 +87,8 @@ export type IsolatedArtifactBuildCheckRequest = {
 	/** The saved package's id, when the checked package was published before. */
 	rootPackageId?: string
 	saveStagedBundles?: true
+	stagingTtlSeconds?: number
+	stagedBundleScope?: string
 	verifyCredentialImports?: true
 	/** Co-moving transfer packages to resolve from their staged releases. */
 	stagedPackages?: Array<StagedTransferPackageRef>
@@ -196,7 +198,7 @@ export type IsolatedArtifactRebuildRunner = {
 	 * Re-put the existing staging payload so its TTL resets. Call between
 	 * rebuild chunks so multi-target publishes do not expire mid-fan-out.
 	 */
-	touch(stagingKey: string): Promise<void>
+	touch(stagingKey: string, stagingTtlSeconds?: number): Promise<void>
 	run(
 		request: IsolatedArtifactRebuildRequest,
 	): Promise<IsolatedArtifactRebuildOutcome>
@@ -212,6 +214,7 @@ export type IsolatedArtifactRebuildRunner = {
 	stage(input: {
 		userId: OwnerId
 		sourceFiles: Record<string, string>
+		stagingTtlSeconds?: number
 	}): Promise<string>
 	buildCheck(
 		request: IsolatedArtifactBuildCheckRequest,
@@ -286,11 +289,11 @@ export function createIsolatedArtifactRebuildRunner(
 		}
 	}
 	return {
-		async touch(stagingKey) {
+		async touch(stagingKey, ttlSeconds = stagingTtlSeconds) {
 			await touchStagedValue({
 				kv: stagingKv,
 				key: stagingKey,
-				expirationTtl: stagingTtlSeconds,
+				expirationTtl: ttlSeconds,
 			})
 		},
 		async run(request) {
@@ -324,7 +327,7 @@ export function createIsolatedArtifactRebuildRunner(
 				kv: stagingKv,
 				key: stagingKey,
 				value: { sourceFiles: input.sourceFiles },
-				expirationTtl: stagingTtlSeconds,
+				expirationTtl: input.stagingTtlSeconds ?? stagingTtlSeconds,
 			})
 			return stagingKey
 		},
@@ -543,13 +546,14 @@ export async function runChunkSplittingOnIsolateLimit(
 export function createStagingRefresher(
 	runner: Pick<IsolatedArtifactRebuildRunner, 'touch'>,
 	stagingKey: string,
+	stagingTtlSeconds?: number,
 ) {
 	let refreshedAt = Date.now()
 	let refresh: Promise<void> | undefined
 	return async () => {
 		if (!refresh && Date.now() - refreshedAt >= 1_000) {
 			refresh = runner
-				.touch(stagingKey)
+				.touch(stagingKey, stagingTtlSeconds)
 				.then(() => {
 					refreshedAt = Date.now()
 				})

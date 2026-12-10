@@ -43,6 +43,29 @@ test('createIsolatedArtifactRebuildRunner returns null without bindings', () => 
 	).toBeNull()
 })
 
+test('stage and touch both honor a custom staging TTL', async () => {
+	const { kv } = createMemoryKvNamespace()
+	const put = vi.spyOn(kv, 'put')
+	const runner = createIsolatedArtifactRebuildRunner({
+		BUNDLE_ARTIFACTS_KV: kv,
+		REPO_SESSION: {},
+	} as unknown as Env)!
+	const ttl = 3600
+	const key = await runner.stage({
+		userId: ownerIdFromStored('user-1'),
+		sourceFiles: { 'package.json': '{}' },
+		stagingTtlSeconds: ttl,
+	})
+	expect(put).toHaveBeenCalledWith(key, expect.any(String), {
+		expirationTtl: ttl,
+	})
+	put.mockClear()
+	await runner.touch(key, ttl)
+	expect(put).toHaveBeenCalledWith(key, expect.any(String), {
+		expirationTtl: ttl,
+	})
+})
+
 test('runner touches staging TTL, fans out one target chunk per throwaway DO, and maps reset errors', async () => {
 	const { kv: memory } = createMemoryKvNamespace()
 	const put = vi.fn(memory.put.bind(memory))

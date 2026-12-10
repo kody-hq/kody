@@ -54,6 +54,9 @@ export async function runPackageCheckArtifactBuild(input: {
 	/** The saved package's id, when the checked package was published before. */
 	rootPackageId?: string
 	saveStagedBundles?: true
+	stagingTtlSeconds?: number
+	stagedBundleScope?: string
+	refreshStaging?: () => Promise<void>
 	signal?: AbortSignal
 	serialChunks?: boolean
 	targets?: Array<PublishedPackageArtifactBuildTarget>
@@ -103,6 +106,9 @@ async function buildStagedTargets(input: {
 	baseUrl: string
 	rootPackageId?: string
 	saveStagedBundles?: true
+	stagingTtlSeconds?: number
+	stagedBundleScope?: string
+	refreshStaging?: () => Promise<void>
 	signal?: AbortSignal
 	serialChunks?: boolean
 	retryStagedWrites?: true
@@ -159,7 +165,9 @@ async function buildStagedTargets(input: {
 	let platformError: unknown = null
 	let built = 0
 	const chunks = chunkArtifactTargetsPerIsolate(targets)
-	const refreshStaging = createStagingRefresher(input.runner, stagingKey)
+	const refreshStaging =
+		input.refreshStaging ??
+		createStagingRefresher(input.runner, stagingKey, input.stagingTtlSeconds)
 	const totalChunks = chunks.length
 	let doneChunks = 0
 	await input.onChunkDone?.({ done: 0, total: totalChunks })
@@ -175,7 +183,11 @@ async function buildStagedTargets(input: {
 						stagingKey,
 						userId: input.userId,
 						baseUrl: input.baseUrl,
-						...(input.saveStagedBundles ? { saveStagedBundles: true } : {}),
+						...(input.saveStagedBundles && {
+							saveStagedBundles: true,
+							stagingTtlSeconds: input.stagingTtlSeconds,
+							stagedBundleScope: input.stagedBundleScope,
+						}),
 						...(input.verifyCredentialImports
 							? { verifyCredentialImports: true }
 							: {}),
