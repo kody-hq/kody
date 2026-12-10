@@ -18,6 +18,7 @@ import { useRouteContext } from '@tanstack/react-router'
 import { connectSecretsQuery } from '../connect-approval-queries.ts'
 import type { AccountSecretsLoaderData } from '#universal/loader-data.ts'
 import { builtInOAuthHostsGuidance } from '#universal/credential-host-link.ts'
+import { normalizeBulkPackageSecretApprovalNames } from '#mcp/secrets/package-approval-url.ts'
 import { ConnectSecretsPlacementApproval } from './connect-secrets-placement.tsx'
 import {
 	ConnectSecretsOrg,
@@ -147,15 +148,28 @@ export function ConnectSecretsRoute({
 	})
 	const { onlyInvalid, fullyAllowed, leftoverInvalid, showBackToSecrets } = view
 	const oauthTargets = data.oauthHostApprovalTargets ?? []
-	const unmatchedNames = data.oauthHostApprovalUnmatchedNames ?? []
 	const scopedLinks = data.scopedHostApprovalLinks ?? []
-	const approvalError = oauthTargets.length
-		? unmatchedNames.length
-			? `No Key or OAuth connection was found in this org for: ${unmatchedNames.join(', ')}.`
+	const otherOrgs = data.approvalOtherOrgs ?? []
+	let approvalError = data.approvalError
+	if (scopedLinks.length || oauthTargets.length || otherOrgs.length) {
+		const recoveredNames = new Set([
+			...scopedLinks.map(({ name }) => name),
+			...otherOrgs.flatMap(({ names }) => names),
+		])
+		const unmatchedNames = (
+			data.oauthHostApprovalUnmatchedNames ??
+			normalizeBulkPackageSecretApprovalNames(
+				connectSecretsHrefInput(href).approval.names.flatMap((name) =>
+					name.split(','),
+				),
+			)
+		).filter((name) => !recoveredNames.has(name))
+		approvalError = unmatchedNames.length
+			? oauthTargets.length
+				? `No Key or OAuth connection was found in this org for: ${unmatchedNames.join(', ')}.`
+				: `No Key was found for: ${unmatchedNames.join(', ')}.`
 			: null
-		: !scopedLinks.length && !data.approvalOtherOrgs?.length
-			? data.approvalError
-			: null
+	}
 
 	if (data.placementApproval || data.placementApprovalError) {
 		return <ConnectSecretsPlacementApproval data={data} href={href} />
