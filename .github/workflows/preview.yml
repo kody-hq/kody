@@ -181,6 +181,16 @@ jobs:
       PREVIEW_CHECKOUT_SHA:
         ${{ needs.route.outputs.checkout_sha || github.sha }}
     steps:
+      - name: Require the preview Artifacts credential
+        env:
+          CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN:
+            ${{ secrets.CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN }}
+        run: |
+          if [[ -z "${CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN//[[:space:]]/}" ]]; then
+            echo "::error::Set the repository Actions secret CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN to an Artifacts-only Cloudflare token."
+            exit 1
+          fi
+
       - name: 📦 Checkout
         uses: actions/checkout@v6.0.2
         with:
@@ -771,6 +781,8 @@ jobs:
       - name: 🔐 Sync preview app Worker secrets (bulk)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN:
+            ${{ secrets.CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           APP_WORKER_NAME: ${{ steps.names.outputs.worker_name }}
           OVERRIDES_FILE: ${{ steps.deploy_mocks.outputs.overrides_file }}
@@ -844,18 +856,18 @@ jobs:
 
           # Intentionally omit KIT_API_KEY so preview/E2E do not write to
           # production Kit.
-          # CLOUDFLARE_ARTIFACTS_API_TOKEN carries the real deploy token so
+          # CLOUDFLARE_ARTIFACTS_API_TOKEN carries the dedicated Artifacts token so
           # Artifacts createToken/fork REST hits api.cloudflare.com while
           # CLOUDFLARE_API_TOKEN stays the per-PR mock credential for email.
-          node tools/ci/sync-worker-secrets.ts --env "" --name "$APP_WORKER_NAME" --config "$WRANGLER_CONFIG" --from-dotenv "$ENV_FILE" --from-dotenv "$OVERRIDES_FILE" --set-from-env-optional AI_GATEWAY_ID --set-from-env-optional SENTRY_DSN --set-from-env-optional YOUTUBE_DATA_API_KEY --set-from-env-optional CLOUDFLARE_ARTIFACTS_API_TOKEN=CLOUDFLARE_API_TOKEN --include-empty "${app_extra_args[@]}"
+          node tools/ci/sync-worker-secrets.ts --env "" --name "$APP_WORKER_NAME" --config "$WRANGLER_CONFIG" --from-dotenv "$ENV_FILE" --from-dotenv "$OVERRIDES_FILE" --set-from-env-optional AI_GATEWAY_ID --set-from-env-optional SENTRY_DSN --set-from-env-optional YOUTUBE_DATA_API_KEY --require-live --set-from-env CLOUDFLARE_ARTIFACTS_API_TOKEN=CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN --include-empty "${app_extra_args[@]}"
           # The runtime worker intentionally reuses the same dotenv-based sync
           # here (unlike production, which uses a strict runtime-lane
           # allowlist): the preview values are .env.example placeholders plus
           # per-PR mock-endpoint overrides — capability execution on the
           # runtime worker needs the mock endpoints, and no production secret
           # is present in either file.
-          node tools/ci/sync-worker-secrets.ts --env "" --name "$RUNTIME_WORKER_NAME" --config "$RUNTIME_WRANGLER_CONFIG" --from-dotenv "$ENV_FILE" --from-dotenv "$OVERRIDES_FILE" --set-from-env-optional AI_GATEWAY_ID --set-from-env-optional SENTRY_DSN --set-from-env-optional CLOUDFLARE_ARTIFACTS_API_TOKEN=CLOUDFLARE_API_TOKEN --include-empty "${extra_args[@]}"
-          node tools/ci/sync-worker-secrets.ts --env "" --name "$PLATFORM_WORKER_NAME" --config "$PLATFORM_WRANGLER_CONFIG" --from-dotenv "$ENV_FILE" --from-dotenv "$OVERRIDES_FILE" --set-from-env-optional AI_GATEWAY_ID --set-from-env-optional SENTRY_DSN --set-from-env-optional CLOUDFLARE_ARTIFACTS_API_TOKEN=CLOUDFLARE_API_TOKEN --include-empty "${extra_args[@]}"
+          node tools/ci/sync-worker-secrets.ts --env "" --name "$RUNTIME_WORKER_NAME" --config "$RUNTIME_WRANGLER_CONFIG" --from-dotenv "$ENV_FILE" --from-dotenv "$OVERRIDES_FILE" --set-from-env-optional AI_GATEWAY_ID --set-from-env-optional SENTRY_DSN --require-live --set-from-env CLOUDFLARE_ARTIFACTS_API_TOKEN=CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN --include-empty "${extra_args[@]}"
+          node tools/ci/sync-worker-secrets.ts --env "" --name "$PLATFORM_WORKER_NAME" --config "$PLATFORM_WRANGLER_CONFIG" --from-dotenv "$ENV_FILE" --from-dotenv "$OVERRIDES_FILE" --set-from-env-optional AI_GATEWAY_ID --set-from-env-optional SENTRY_DSN --require-live --set-from-env CLOUDFLARE_ARTIFACTS_API_TOKEN=CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN --include-empty "${extra_args[@]}"
 
       - name: 📤 Upload Worker source maps to Sentry
         env:

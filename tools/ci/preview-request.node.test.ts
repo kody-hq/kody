@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { expect, test } from 'vitest'
 import {
 	advisePreview,
@@ -196,4 +197,30 @@ test('does not advise a deployment for docs, isolated tests, or locally testable
 			'packages/worker/src/pricing.ts',
 		]),
 	).toEqual({ advised: false, reasons: [] })
+})
+
+test('preview Workers receive Artifacts credentials only from the required repository secret', () => {
+	const workflow = readFileSync(
+		new URL('../../.github/workflows/preview.yml', import.meta.url),
+		'utf8',
+	)
+	const syncStep = workflow
+		.split('Sync preview app Worker secrets (bulk)')[1]
+		?.split('\n      - name:')[0]
+	expect(syncStep).toMatch(
+		/CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN:\s+\$\{\{ secrets\.CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN \}\}/,
+	)
+	const syncCommands = syncStep
+		?.split('\n')
+		.filter((line) => line.includes('node tools/ci/sync-worker-secrets.ts'))
+	expect(syncCommands).toHaveLength(3)
+	for (const command of syncCommands ?? []) {
+		expect(
+			command.match(
+				/--set-from-env(?:-optional)? CLOUDFLARE_ARTIFACTS_API_TOKEN=\S+/g,
+			),
+		).toEqual([
+			'--set-from-env CLOUDFLARE_ARTIFACTS_API_TOKEN=CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN',
+		])
+	}
 })
