@@ -1,8 +1,13 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { withAccountWriteLease } from '#worker/account/deletion-state.ts'
 import { maxConcurrentDynamicWorkerEvaluationsPerRequest } from '#worker/dynamic-worker-evaluation-budget.ts'
+import { readPreExecutionPackageInvocationInfrastructureErrorCode } from '#worker/package-invocations/infrastructure-codes.ts'
 import { recordUsage } from '#worker/usage/record-usage.ts'
 import { createUserInboundDeliveryAuthority } from './inbound-delivery-authority.ts'
+import {
+	inboundEffectRetryMs,
+	inboundPreExecutionFastEffectRetryMs,
+} from './inbound-delivery-transitions.ts'
 import {
 	dispatchInboundEmailSubscriptionEvents,
 	dispatchSystemInboundEmailSubscriptionEvents,
@@ -38,11 +43,32 @@ async function forEachWithConcurrency<T>(
 	)
 }
 
-export function resolveSubscriptionEffectFailure(attemptCount: number) {
-	const nextAttempt = Math.max(0, Math.floor(attemptCount)) + 1
+export function resolveSubscriptionEffectFailure(
+	attemptCount: number,
+	options?: {
+		preExecutionFailure?: boolean
+		fastRetryUsed?: boolean
+	},
+) {
+	const currentAttemptCount = Math.max(0, Math.floor(attemptCount))
+	const fastRetry =
+		options?.preExecutionFailure === true &&
+		currentAttemptCount === 0 &&
+		!options.fastRetryUsed
+	if (fastRetry) {
+		return {
+			attemptCount: currentAttemptCount,
+			deadLettered: false,
+			fastRetry: true,
+			retryDelayMs: inboundPreExecutionFastEffectRetryMs,
+		}
+	}
+	const nextAttempt = currentAttemptCount + 1
 	return {
 		attemptCount: nextAttempt,
 		deadLettered: nextAttempt >= maxSubscriptionEffectAttempts,
+		fastRetry: false,
+		retryDelayMs: inboundEffectRetryMs,
 	}
 }
 
@@ -183,11 +209,14 @@ async function processUserInboundDeliveryEffectsWithLeaseHeld(input: {
 		}
 		return { outcome: 'complete' as const }
 	} catch (error) {
+		const preExecutionFailure =
+			readPreExecutionPackageInvocationInfrastructureErrorCode(error) !== null
 		const failure = await authority.failSubscriptionEffect({
 			deliveryId: delivery.deliveryId,
 			subscriptionEffectLease: effectLease,
 			expectedFinalizationToken: delivery.finalizationToken,
 			error: error instanceof Error ? error.message : String(error),
+			preExecutionFailure,
 			now,
 		})
 		if (failure.status === 'lease-lost') {
@@ -292,8 +321,14 @@ async function processDedicatedSystemInboundDeliveryEffects(
 		if (!completed) return { outcome: 'stale' as const }
 		return { outcome: 'complete' as const }
 	} catch (error) {
+		const preExecutionFailure =
+			readPreExecutionPackageInvocationInfrastructureErrorCode(error) !== null
 		const failure = resolveSubscriptionEffectFailure(
 			delivery.subscriptionEffectAttemptCount ?? 0,
+			{
+				preExecutionFailure,
+				fastRetryUsed: delivery.subscriptionEffectFastRetryUsedAt != null,
+			},
 		)
 		const failed = await failSystemInboundSubscriptionEffect({
 			db: input.env.APP_DB,
@@ -302,6 +337,7 @@ async function processDedicatedSystemInboundDeliveryEffects(
 			error: error instanceof Error ? error.message : String(error),
 			attemptCount: failure.attemptCount,
 			deadLettered: failure.deadLettered,
+			fastRetry: failure.fastRetry,
 			now,
 		})
 		if (!failed) return { outcome: 'stale' as const }

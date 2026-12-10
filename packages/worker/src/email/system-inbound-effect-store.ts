@@ -9,6 +9,7 @@ import type { InboundDelivery } from './inbound-delivery.ts'
 import {
 	inboundEffectLeaseMs,
 	inboundEffectRetryMs,
+	inboundPreExecutionFastEffectRetryMs,
 } from './inbound-delivery-transitions.ts'
 import { assertSystemEmailGraphAuthority } from './system-email-authority.ts'
 import { commitSystemInboundEventMutation } from './system-inbound-delivery-transaction.ts'
@@ -197,6 +198,7 @@ export async function failSystemInboundSubscriptionEffect(input: {
 	error: string
 	attemptCount: number
 	deadLettered: boolean
+	fastRetry?: boolean
 	now: Date
 }) {
 	await assertSystemEmailGraphAuthority(input.db)
@@ -220,9 +222,16 @@ export async function failSystemInboundSubscriptionEffect(input: {
 			}
 		})(),
 	})
+	const retryDelayMs = input.fastRetry
+		? inboundPreExecutionFastEffectRetryMs
+		: inboundEffectRetryMs
 	const retryAt = input.deadLettered
 		? null
-		: new Date(input.now.getTime() + inboundEffectRetryMs).toISOString()
+		: new Date(input.now.getTime() + retryDelayMs).toISOString()
+	const nowIso = input.now.toISOString()
+	const detailSetFastRetry = input.fastRetry
+		? `, '$.subscriptionEffectFastRetryUsedAt', ?`
+		: ''
 	const { dedicatedResult } = await commitSystemInboundEventMutation({
 		db: input.db,
 		eventId: input.deliveryId,
@@ -243,7 +252,7 @@ export async function failSystemInboundSubscriptionEffect(input: {
 								'$.subscriptionEffectRetryAt', ?,
 								'$.subscriptionEffectAttemptCount', ?,
 								'$.subscriptionEffectDeadLetterAt', ?,
-								'$.subscriptionEffectLastError', ?
+								'$.subscriptionEffectLastError', ?${detailSetFastRetry}
 							), '$.subscriptionEffectLease'
 						), '$.subscriptionEffectLeaseAt'
 					),
@@ -259,15 +268,16 @@ export async function failSystemInboundSubscriptionEffect(input: {
 				input.deadLettered ? 'dead-letter' : 'pending',
 				retryAt,
 				input.attemptCount,
-				input.deadLettered ? input.now.toISOString() : null,
+				input.deadLettered ? nowIso : null,
 				input.error,
 				input.deadLettered ? 'dead-letter' : 'pending',
 				retryAt,
 				input.attemptCount,
-				input.deadLettered ? input.now.toISOString() : null,
+				input.deadLettered ? nowIso : null,
 				input.error,
+				...(input.fastRetry ? [nowIso] : []),
 				input.deadLettered,
-				input.now.toISOString(),
+				nowIso,
 				input.deliveryId,
 				input.lease,
 			),

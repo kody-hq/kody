@@ -9,7 +9,10 @@ import {
 } from '#worker/package-registry/repo.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import {
+	isPreExecutionPackageInvocationInfrastructureCode,
+	PreExecutionPackageInvocationInfrastructureError,
 	readPreExecutionPackageInvocationInfrastructureCode,
+	readPreExecutionPackageInvocationInfrastructureErrorCode,
 	readRetryablePackageInvocationInfrastructureCode,
 } from './infrastructure-codes.ts'
 import {
@@ -432,10 +435,13 @@ export async function dispatchAdminPackageSubscriptionEvent(input: {
 	const responses = invoked.map((result, index) => {
 		if (result.status === 'fulfilled') {
 			if (result.value.retryableInfrastructureCode) {
+				const code = result.value.retryableInfrastructureCode
 				invocationInfrastructureErrors.push(
-					new Error(
-						`Retryable package invocation infrastructure response: ${result.value.retryableInfrastructureCode}.`,
-					),
+					isPreExecutionPackageInvocationInfrastructureCode(code)
+						? new PreExecutionPackageInvocationInfrastructureError(code)
+						: new Error(
+								`Retryable package invocation infrastructure response: ${code}.`,
+							),
 				)
 			}
 			return result.value.response
@@ -462,9 +468,13 @@ export async function dispatchAdminPackageSubscriptionEvent(input: {
 		})
 	}
 	if (invocationInfrastructureErrors.length > 0) {
+		const nonPreExecutionError = invocationInfrastructureErrors.find(
+			(error) =>
+				!readPreExecutionPackageInvocationInfrastructureErrorCode(error),
+		)
 		throw new Error(
 			'Admin package subscription dispatch encountered retryable package invocation infrastructure errors.',
-			{ cause: invocationInfrastructureErrors[0] },
+			{ cause: nonPreExecutionError ?? invocationInfrastructureErrors[0] },
 		)
 	}
 	return responses

@@ -23,6 +23,13 @@ export const mailboxStaleInboundDeliveryAgeMs = 48 * 60 * 60 * 1000
 export const mailboxUsageEffectLeaseMs = 5 * 60 * 1000
 export const mailboxSubscriptionEffectLeaseMs = 5 * 60 * 1000
 export const mailboxEffectRetryMs = 15 * 60 * 1000
+/**
+ * First-retry delay for pre-execution platform failures (artifact preparation,
+ * idempotency lookup, etc.). Kept slightly under the 30s package-events Queue
+ * redelivery delay so redelivery claims it instead of waiting for the 5-minute
+ * reconciliation sweep.
+ */
+export const mailboxPreExecutionFastEffectRetryMs = 25 * 1000
 export const mailboxMaxSubscriptionEffectAttempts = 3
 const mailboxInboundDueWorkDefaultLimit = 20
 
@@ -63,6 +70,7 @@ export type MailboxInboundDeliverySnapshot = {
 	subscriptionEffectLeaseAt?: string
 	subscriptionEffectRetryAt?: string
 	subscriptionEffectAttemptCount?: number
+	subscriptionEffectFastRetryUsedAt?: string
 	subscriptionEffectDeadLetterAt?: string
 	subscriptionEffectLastError?: string
 	createdAt: string
@@ -282,6 +290,11 @@ export function snapshotFromMailboxDeliveryEventRow(
 		'subscriptionEffectAttemptCount',
 		row.subscriptionEffectAttemptCount ??
 			optionalDetailNumber(detail['subscriptionEffectAttemptCount']),
+	)
+	assignOpt(
+		snapshot,
+		'subscriptionEffectFastRetryUsedAt',
+		optionalDetailString(detail['subscriptionEffectFastRetryUsedAt']),
 	)
 	assignOpt(
 		snapshot,

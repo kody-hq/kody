@@ -894,6 +894,7 @@ class MailboxBase extends DurableObject<Env> implements MailboxRpc {
 		subscriptionEffectLease: string
 		expectedFinalizationToken: string
 		error: string
+		preExecutionFailure?: boolean
 		now?: string
 	}) {
 		this.assertReadable()

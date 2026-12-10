@@ -293,3 +293,39 @@ test('quarantined inbound messages dispatch email.message.quarantined and not re
 		}),
 	)
 })
+
+test('inbound email dispatch tags pre-execution infrastructure responses on the thrown cause chain', async () => {
+	const { readPreExecutionPackageInvocationInfrastructureErrorCode } =
+		await import('#worker/package-invocations/infrastructure-codes.ts')
+	mocks.invokePackageSubscription.mockReset()
+	mocks.listInternalEmailAttachmentsForMessage.mockResolvedValueOnce([])
+	subscribePackage('inbound-pre-exec', inboundEmailReceiptTopic)
+	mocks.invokePackageSubscription.mockResolvedValueOnce({
+		status: 503,
+		body: {
+			error: {
+				code: 'artifact_preparation_failed',
+				message: 'Package artifact preparation failed before execution.',
+			},
+		},
+	})
+
+	let caught: unknown = null
+	try {
+		await dispatchInboundEmailSubscriptionEvents({
+			env,
+			userId: ownerIdFromStored('user-1'),
+			message: inboundMessageFixture({
+				id: 'pre-exec-1',
+				classification: 'accepted',
+				classificationReason: null,
+			}) as never,
+		})
+	} catch (error) {
+		caught = error
+	}
+	expect(caught).toBeInstanceOf(Error)
+	expect(readPreExecutionPackageInvocationInfrastructureErrorCode(caught)).toBe(
+		'artifact_preparation_failed',
+	)
+})

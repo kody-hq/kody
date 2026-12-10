@@ -130,6 +130,7 @@ type UserInboundSubscriptionEffectFailInput = {
 	subscriptionEffectLease: string
 	expectedFinalizationToken: string
 	error: string
+	preExecutionFailure?: boolean
 	now?: Date
 }
 
@@ -778,6 +779,7 @@ export function createUserInboundDeliveryAuthority(
 						subscriptionEffectLease: input.subscriptionEffectLease,
 						expectedFinalizationToken: input.expectedFinalizationToken,
 						error: input.error,
+						...(input.preExecutionFailure ? { preExecutionFailure: true } : {}),
 						now: (input.now ?? new Date()).toISOString(),
 					}),
 			)

@@ -13,6 +13,10 @@ import {
 	loadMatchingPackageSubscriptions,
 	readPreExecutionPackageInvocationInfrastructureCode,
 } from '#worker/package-invocations/admin-package-subscriptions.ts'
+import {
+	PreExecutionPackageInvocationInfrastructureError,
+	readPreExecutionPackageInvocationInfrastructureErrorCode,
+} from '#worker/package-invocations/infrastructure-codes.ts'
 import { invokePackageSubscription } from '#worker/package-invocations/service.ts'
 import {
 	latestInvocationReclaimDeferral,
@@ -293,22 +297,29 @@ export async function dispatchInboundEmailSubscriptionEvents(input: {
 					const retryableCode =
 						readPreExecutionPackageInvocationInfrastructureCode(response)
 					if (retryableCode) {
-						throw new Error(
-							`Retryable package invocation infrastructure response: ${retryableCode}.`,
+						throw new PreExecutionPackageInvocationInfrastructureError(
+							retryableCode,
 						)
 					}
 					return response
 				}),
 			),
 	)
-	const invocationError = settled.find(
-		(result): result is PromiseRejectedResult => result.status === 'rejected',
-	)
-	if (discoveryErrors.length > 0 || invocationError) {
+	const invocationErrors = settled
+		.filter(
+			(result): result is PromiseRejectedResult => result.status === 'rejected',
+		)
+		.map((result) => result.reason)
+	if (discoveryErrors.length > 0 || invocationErrors.length > 0) {
+		const nonPreExecutionError = invocationErrors.find(
+			(error) =>
+				!readPreExecutionPackageInvocationInfrastructureErrorCode(error),
+		)
 		throw new Error(
 			'Inbound email package subscription dispatch was incomplete.',
 			{
-				cause: discoveryErrors[0] ?? invocationError?.reason,
+				cause:
+					discoveryErrors[0] ?? nonPreExecutionError ?? invocationErrors[0],
 			},
 		)
 	}
