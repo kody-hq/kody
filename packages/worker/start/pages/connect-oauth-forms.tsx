@@ -42,6 +42,7 @@ function renderScopePicker(input: {
 	offeredScopeMenu: Array<string>
 	onToggleScope: (scope: string) => void
 	orgSlug?: string | null
+	memberConnectionName?: string
 }) {
 	if (input.currentStep !== 'connect') return null
 	const currentConfig = input.config
@@ -52,7 +53,7 @@ function renderScopePicker(input: {
 				: input.offeredScopeMenu,
 		selectedScopes: currentConfig.scopes,
 	})
-	if (menu.length === 0) return null
+	if (menu.length === 0 && !currentConfig.pinnedAppSlug) return null
 	const selectedCount = currentConfig.scopes.length
 	const canAddFromMenu = menu.some(
 		(scope) => !currentConfig.scopes.includes(scope),
@@ -98,16 +99,20 @@ function renderScopePicker(input: {
 					<div css={{ display: 'grid', gap: spacing.sm }}>
 						<p css={descriptionCss}>
 							Need access that is not listed? Copy this prompt for your agent.
-							It updates the integration&apos;s reconnect scopes, then asks
-							whether to reconnect this account.
+							{currentConfig.pinnedAppSlug
+								? ' It prepares a link to request more scopes for your connection only.'
+								: ' It updates the integration’s reconnect scopes, then asks whether to reconnect this account.'}
 						</p>
 						<CopyTextButton
 							value={buildChangeIntegrationScopesPrompt({
-								name: currentConfig.providerKey,
+								name: currentConfig.pinnedAppSlug
+									? (input.memberConnectionName ?? '')
+									: currentConfig.providerKey,
 								platform: Boolean(currentConfig.platformAppSlug),
 								currentScopes: currentConfig.scopes,
 								allowedScopes: currentConfig.platformAllowedScopes,
 								orgSlug: input.orgSlug,
+								memberAppSlug: currentConfig.pinnedAppSlug,
 							})}
 							idleLabel="Copy scope prompt"
 							variant="secondary"
@@ -231,6 +236,7 @@ export function renderConnectStep(input: {
 	wouldReplace: boolean
 	/** Explicit `?org=` target, carried into the copied scope prompt. */
 	orgSlug?: string | null
+	memberConnectionName?: string
 	onEditCredentials?: () => void
 	connectLabel?: string
 }) {
@@ -288,6 +294,7 @@ export function renderConnectStep(input: {
 						offeredScopeMenu: input.offeredScopeMenu,
 						onToggleScope: input.onToggleScope,
 						orgSlug: input.orgSlug,
+						memberConnectionName: input.memberConnectionName,
 					})}
 		</section>
 	)

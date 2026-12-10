@@ -1,5 +1,6 @@
 import { normalizeProviderKey } from '@kody-internal/shared/url-hosts.ts'
 import { buildIncompleteConnectOauthAgentPrompt } from '#universal/error-agent-prompt-presets.ts'
+import { buildConnectOauthHref } from '#universal/oauth-connect.ts'
 
 /**
  * Shared OAuth scope-menu helpers for the connect page and account
@@ -74,6 +75,7 @@ export function buildChangeIntegrationScopesPrompt(input: {
 	allowedScopes?: ReadonlyArray<string> | null
 	/** Team org that owns the connection; omit for the personal org. */
 	orgSlug?: string | null
+	memberAppSlug?: string | null
 }): string {
 	const name = input.name.trim() || 'this'
 	const current = uniqueOauthScopes(input.currentScopes)
@@ -82,6 +84,21 @@ export function buildChangeIntegrationScopesPrompt(input: {
 			? current.map((scope) => `\`${scope}\``).join(', ')
 			: 'none'
 	const orgSlug = input.orgSlug?.trim()
+	if (input.memberAppSlug && orgSlug) {
+		const href = buildConnectOauthHref({
+			name: input.memberAppSlug,
+			appSlug: input.memberAppSlug,
+			orgSlug,
+			mode: 'personal',
+		})
+		return [
+			`Add the missing scopes to my connection${input.name.trim() ? ` "${name}"` : ''} through the "${input.memberAppSlug}" OAuth app in ${orgSlug}. This is my own connection, not the shared org connection.`,
+			`It currently requests: ${currentList}.`,
+			`Check the provider's documentation for the least-privilege scopes the failing API requires. Do not call integrationSave or change the shared connection or OAuth app.`,
+			`Send me ${href} with a scopes query parameter containing the URL-encoded additional scopes separated by spaces. Keep mode=personal and app unchanged.`,
+			`I must choose Reconnect and approve the request at the provider. The current token is unchanged until then.`,
+		].join(' ')
+	}
 	const reconnectHref = `/connect/oauth?provider=${encodeURIComponent(name)}${orgSlug ? `&org=${encodeURIComponent(orgSlug)}` : ''}`
 	if (input.platform) {
 		const allowed = uniqueOauthScopes(input.allowedScopes)

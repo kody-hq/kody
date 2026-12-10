@@ -10,6 +10,7 @@ import {
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { normalizeAllowedHosts } from '#mcp/secrets/allowed-hosts.ts'
 import { credentialHostsLimitError } from '#universal/credential-host-input.ts'
+import { builtInOAuthHostsGuidance } from '#universal/credential-host-link.ts'
 import type { CredentialHostSettings } from '#universal/credentials-list.ts'
 import {
 	type OrgAuditWriter,
@@ -73,8 +74,7 @@ async function readHostSettings(
 			// edit there would silently disappear.
 			if (row.platform_app_slug !== null) {
 				return {
-					refused:
-						'Kody sets the hosts of a connection to a built-in app. Ask support to add a host.',
+					refused: builtInOAuthHostsGuidance,
 				}
 			}
 			const apiHost = row.api_base_url ? safeParseHost(row.api_base_url) : null

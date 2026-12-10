@@ -60,6 +60,7 @@ export type ConnectOauthConfig = {
 	 * host-side with its secret; the connection is the member's (ADR 0068).
 	 */
 	pinnedAppSlug: string | null
+	memberConnectionName?: string
 	/** Relative path of the operator-uploaded provider logo, when present. */
 	platformLogoPath: string | null
 	/** Explicit user-uploaded OAuth app logo (beats catalog and favicon). */

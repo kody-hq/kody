@@ -92,23 +92,40 @@ export const readConnectSecrets = createServerOnlyFn(
 		const approvalNames = normalizeBulkPackageSecretApprovalNames(
 			data.approval.names.flatMap((value) => value.split(',')),
 		)
-		const approvalOtherOrgs =
+		const missingUserSecrets =
 			path === '/connect/secrets' &&
 			data.approval.scope === 'user' &&
 			selection.approvalError &&
 			approvalSecretsMissingErrors.has(selection.approvalError)
-				? await findApprovalSecretsInOtherOrgs({
+		const [approvalOtherOrgs, oauthHostApproval] = missingUserSecrets
+			? await Promise.all([
+					findApprovalSecretsInOtherOrgs({
 						env: bindings,
 						user,
 						names: approvalNames,
-					})
-				: []
+					}),
+					data.approval.hosts.length > 0 &&
+					!placement &&
+					!data.approval.packageId
+						? import('../../src/app/oauth-host-approval-targets.ts').then(
+								({ findOAuthHostApprovalTargets }) =>
+									findOAuthHostApprovalTargets({
+										env: bindings,
+										request: user.request,
+										names: approvalNames,
+									}),
+							)
+						: null,
+				])
+			: [[], null]
 		const scoped: AccountSecretsLoaderData = {
 			...selection,
 			approvalOrg: approvalOrgSlug
 				? { slug: approvalOrgSlug, fromLink: Boolean(data.orgSlug) }
 				: null,
 			approvalOtherOrgs,
+			oauthHostApprovalTargets: oauthHostApproval?.targets,
+			oauthHostApprovalUnmatchedNames: oauthHostApproval?.unmatchedNames,
 		}
 		const payload: AccountSecretsLoaderData = placement
 			? { ...scoped, ...placement }

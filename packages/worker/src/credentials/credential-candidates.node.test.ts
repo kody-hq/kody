@@ -814,3 +814,56 @@ test('several expired-only matches stay expired, not ambiguous', async () => {
 		autoPick: null,
 	})
 })
+
+test('listOrgReachableCredentials with actorPersonId excludes other members personal credentials', async () => {
+	const t = await setup()
+	await t.storeSecret({
+		ownerId: t.acmeId,
+		name: 'org-shared-key',
+		provider: 'vendor',
+	})
+	const annPersonalOrg = personalOrgId(t.people.ann.personId)
+	const beaPersonalOrg = personalOrgId(t.people.bea.personId)
+	const annSecretId = await t.storeSecret({
+		ownerId: annPersonalOrg,
+		name: 'ann-personal-key',
+		provider: 'vendor',
+	})
+	const beaSecretId = await t.storeSecret({
+		ownerId: beaPersonalOrg,
+		name: 'bea-personal-key',
+		provider: 'vendor',
+	})
+	await grantPersonalCredentialToOrg({
+		db: t.db,
+		ownerPersonId: t.people.ann.personId,
+		credentialId: annSecretId,
+		orgId: t.acmeId,
+	})
+	await grantPersonalCredentialToOrg({
+		db: t.db,
+		ownerPersonId: t.people.bea.personId,
+		credentialId: beaSecretId,
+		orgId: t.acmeId,
+	})
+
+	const allReachable = await listOrgReachableCredentials({
+		db: t.db,
+		orgId: t.acmeId,
+	})
+	expect(allReachable.map((credential) => credential.name).sort()).toEqual([
+		'ann-personal-key',
+		'bea-personal-key',
+		'org-shared-key',
+	])
+
+	const beaReachable = await listOrgReachableCredentials({
+		db: t.db,
+		orgId: t.acmeId,
+		actorPersonId: t.people.bea.personId,
+	})
+	expect(beaReachable.map((credential) => credential.name).sort()).toEqual([
+		'bea-personal-key',
+		'org-shared-key',
+	])
+})

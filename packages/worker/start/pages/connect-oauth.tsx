@@ -933,6 +933,9 @@ export function ConnectOauthRoute({
 		)
 	}
 	const currentConfig = config
+	const memberConnectionName =
+		initialData.pinnedConnect?.connectionName ??
+		currentConfig.memberConnectionName
 	return (
 		<section css={connectOauthPageCss}>
 			<header css={connectOauthHeaderCss}>
@@ -955,7 +958,7 @@ export function ConnectOauthRoute({
 							orgSlug: flowOrg ?? '',
 							appSlug: currentConfig.pinnedAppSlug,
 							appLabel: null,
-							existing: null,
+							connectionName: memberConnectionName,
 						},
 					})
 				: null}
@@ -1080,6 +1083,7 @@ export function ConnectOauthRoute({
 						},
 						onToggleScope: toggleRequestedScope,
 						orgSlug: flowOrg,
+						memberConnectionName,
 						wouldReplace: wouldReplaceDifferentApp({
 							config: currentConfig,
 							existingConnection,
