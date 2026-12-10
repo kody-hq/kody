@@ -216,13 +216,25 @@ export default {
   credential they picked at consent. Usage is still attributed to their user id.
 - Signed out: the call throws "Authenticated MCP user is required".
 
-The same identity arrives in the unforgeable `X-Kody-Visitor` header (JSON
-`userId`, `username`, `role`; absent for anonymous). The OAuth helper's
+The same identity arrives in the
+[platform-set `X-Kody-Visitor` header](../../packages/worker/src/package-runtime/package-app-visitor-header.ts)
+(JSON `userId`, `username`, `role`; absent for anonymous). The OAuth helper's
 `getUser`, `requireUser` and `resolveUser` read it; `/-/auth/me` adds avatar and
-consented email. Visitors share one isolate per commit per mount; identity and
-authority travel per request (visitor header plus a short-lived host-signed
-visit ticket on every bridge and gateway call), never in the cached worker.
-Responses to a request naming a visitor are forced `private`.
+consented email. Visitors share one isolate per commit per mount; the
+[host binds identity and authority per request](../../packages/worker/src/package-runtime/package-app.ts)
+using a visitor header and a signed visit ticket rather than putting visitor
+identity in the cached build. The
+[ticket verifier](../../packages/worker/src/package-runtime/package-app-visit-ticket.ts)
+requires a matching app audience and a live nonce on the D1 primary. For
+signed-in HTTP responses, the
+[response rewriter](../../packages/worker/src/package-runtime/package-app-response-rewrite.ts)
+removes shared-cache directives and sets `private` unless `no-store` is set.
+
+For hosted apps, the runtime tracks background work registered via the handler's
+`ctx.waitUntil()` or `waitUntil()` imported from `cloudflare:workers`. The
+[response and work lifecycle](../../packages/worker/src/package-runtime/package-app-visit-ticket.ts)
+keeps the nonce live until both the response and tracked work finish, subject to
+the fixed visit lifetime cap.
 
 Default claims: user id, name, avatar, access level; email only when requested
 and consented. Consent is skipped for apps the user or their org can execute,

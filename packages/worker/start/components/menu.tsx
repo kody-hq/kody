@@ -60,7 +60,7 @@ export type MenuContentProps = Omit<
 	scopeHotkeys?: boolean
 }
 
-/** The floating panel: portal, positioning, and light dismiss. */
+/** The floating panel, with optional exclusive hotkeys while open. */
 export function MenuContent({
 	align = 'start',
 	side,
@@ -170,7 +170,7 @@ export function MenuSeparator(
 	return <BaseMenu.Separator css={separatorCss} {...props} />
 }
 
-/** Labels a run of related items. */
+/** Groups related items with an optional label. */
 export function MenuGroup({
 	label,
 	children,

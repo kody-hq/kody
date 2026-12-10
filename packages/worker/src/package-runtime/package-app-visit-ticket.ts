@@ -7,8 +7,9 @@
  * attaches it to every bridge and gateway call. The ticket is HMAC-signed with a
  * host-held key package code never sees, bound to one request nonce, and
  * stamped with a 60-second expiry. Verification requires a valid HMAC,
- * matching audience, and a live nonce on the D1 primary. Only the live
- * request can extend use past the signed expiry, up to the streaming cap.
+ * matching audience, and a live nonce on the D1 primary. The nonce can
+ * outlive the signed expiry while the response or tracked work is pending,
+ * subject to the fixed visit lifetime cap.
  *
  * A ticket records the live grant and scopes observed at serve time. Visitor
  * credential access checks the grant again before each use.
@@ -430,8 +431,8 @@ async function beginPackageAppVisit(
 }
 
 /**
- * End-of-request revocation across all verifiers. Later verify of the same
- * nonce is a replay and is refused.
+ * Mark the response complete on the D1 primary. Delete the nonce immediately
+ * if no tracked work is pending; otherwise work settlement clears it.
  */
 export async function endPackageAppVisit(
 	db: D1Database,
@@ -491,9 +492,8 @@ export async function setPackageAppVisitWork(
 }
 
 /**
- * Burn the nonce when the returned body completes, cancels, or cannot be
- * watched. Header resolve is not the end of the visit: streamed bodies and
- * waitUntil work still need the ticket.
+ * Signal response completion when the returned body ends, is canceled, or
+ * cannot be watched. HEAD, upgrades, and bodyless responses signal immediately.
  */
 export async function endPackageAppVisitWithResponse(
 	response: Response,

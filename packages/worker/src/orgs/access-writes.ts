@@ -6,8 +6,8 @@ import {
 	nextState,
 } from '@kody-internal/shared/state-machine.ts'
 /**
- * Writes that change org access (memberships, teams, grants, invites) and bump
- * access_epoch in the same D1 batch so the next request recompiles.
+ * Org access writes and planners for memberships, teams, grants, and invites.
+ * Access mutations and their epoch bumps commit in the same D1 batch.
  */
 import {
 	grantPresets,
@@ -416,6 +416,7 @@ function grantFamilyOf(
 	return resourceType
 }
 
+/** Prepare the grant and epoch writes, audit event, and resulting grant without committing them. */
 export async function planGrantUpsert(input: {
 	db: D1Database
 	orgId: string

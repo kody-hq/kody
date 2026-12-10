@@ -1221,6 +1221,7 @@ export async function resolveArtifactSourceBranchTip(
 	return refs.find((ref) => ref.ref === fullRef)?.oid ?? null
 }
 
+/** Resolve an exact advertised branch or tag, preferring an eligible branch over a same-named tag. */
 export async function resolveArtifactSourceNamedRef(
 	env: Env,
 	repoId: string,

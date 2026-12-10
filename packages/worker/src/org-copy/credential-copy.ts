@@ -466,6 +466,11 @@ async function planCredentialCopy(
 	return { plan, fingerprint, rows: copyableRows, targetBucket, from, to }
 }
 
+/**
+ * Plans or applies independent copies of selected org-level credentials.
+ * See the credential copy section of docs/contributing/package-transfer.md
+ * for the review, reconnect, and apply flow.
+ */
 export async function runCredentialCopy(input: CopyInput) {
 	const { env, request, fromOrgId, toOrgId } = input
 	const db = env.APP_DB

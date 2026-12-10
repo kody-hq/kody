@@ -44,8 +44,8 @@ export type CredentialCallerScopes = Map<string, Array<CallerPool>>
 /** Bump when the computed scopes change shape or meaning. */
 const callerScopesCacheVersion = 1
 /**
- * Every page of one scan reads the same scopes. The key digests every input
- * the scopes come from, so a change misses; the TTL bounds anything else.
+ * Pages can reuse computed scopes while their recorded inputs match.
+ * The TTL bounds cache reuse.
  */
 const callerScopesCacheTtlSeconds = 900
 
@@ -73,9 +73,9 @@ type ScopeInput = {
 }
 
 /**
- * Each scope-able caller's credential pool, per package it can run. Null
- * when the scopes could not be computed in `timeoutMs`; the caller defers
- * the packages that need them, so a later page retries.
+ * Each scope-able caller's credential pool, per package it can run. Null on
+ * input-read or computation failure (including either deadline); the caller
+ * defers packages that need scopes so a later page can retry.
  */
 export async function readCredentialCallerScopes(
 	input: ScopeInput,

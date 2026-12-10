@@ -157,7 +157,8 @@ export async function loadPackageSourceRowsForUser(input: {
 
 /**
  * Loads the entity-source row for a saved package, rejecting rows owned by a
- * different user. Always a fresh D1 read: publish and rebuild flows depend on
+ * different user. A staged transfer row takes precedence inside its overlay.
+ * Otherwise this is a fresh D1 read: publish and rebuild flows depend on
  * observing the current `published_commit`. Invocation hot paths that can
  * tolerate a bounded-staleness row wrap this in the invoke contract cache
  * instead (see `#worker/package-invocations/invoke-contract-cache.ts`).
@@ -331,6 +332,7 @@ export async function loadServingPackageSourceBySourceId(input: {
 	)
 }
 
+/** Outside a transfer overlay, read the unheld snapshot only if it matches the expected commit. */
 export async function loadUnheldPackageSourceBySourceId(input: {
 	env: Env
 	baseUrl: string

@@ -343,7 +343,8 @@ type StageRenamedTransferReleaseInput = {
 /**
  * Stages `input.packageId` renamed for the target org. Imports of co-moving
  * packages in `stagedDependencies` build against their staged releases, which
- * apply saves in the target in the same batch.
+ * apply saves in the target in the same batch. An unavailable staged
+ * dependency returns `renamed_build_failed` before building the importer.
  */
 export async function stageRenamedTransferRelease(
 	input: StageRenamedTransferReleaseInput,

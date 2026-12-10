@@ -7,8 +7,9 @@
  * user-scope bucket; this file picks the rows, reviews what still uses them,
  * and adds the credential rows the engine does not know about.
  *
- * The entry row moves as is, so its id, kind, provider, host approvals,
- * capabilities, allowed packages and fill placement carry over exactly.
+ * Apart from re-sealing and changing buckets, moving an entry preserves its
+ * id, kind, provider, host approvals, capabilities, allowed packages and fill
+ * placement.
  * Local reads and raw signing reset to off. Platform OAuth connections
  * keep their grant and id; BYO OAuth connections and MCP servers stay.
  */
@@ -1218,7 +1219,7 @@ export async function driveCredentialSourceUsageScan(input: {
 	return done([])
 }
 
-/** Caller scopes timed out on every retry; nothing about the source is known. */
+/** Caller scopes remained unavailable, leaving the source scan incomplete. */
 export function callerScopesUnscannedFinding(slug: string): OrgTransferFinding {
 	return {
 		code: 'credential_use_unscanned',

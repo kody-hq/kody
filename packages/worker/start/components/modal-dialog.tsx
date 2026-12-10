@@ -5,6 +5,7 @@ import { HotkeysProvider } from '@tanstack/react-hotkeys'
 import { useId, type ReactNode, type RefObject } from 'react'
 import { colors, radius, shadows } from '#universal/styles/tokens.ts'
 
+/** A mount-controlled modal or alert dialog with its own hotkey scope. */
 export function ModalDialog({
 	label,
 	alert = false,

@@ -1,19 +1,7 @@
 /**
- * Which credentials a package uses in its owner org, including through the
- * packages it imports (the whole recorded import graph), for transfer dry
- * runs. Declared needs resolve against the credentials visible to each
- * scanned caller. Three ways a package reaches a credential:
- *
- * - `mapping`: a published need resolves through a stored mapping.
- * - `auto`: a need in the published needs closure (own and inherited) that
- *   auto-resolves to it with no mapping.
- * - `name`: a `{{secret:name}}` placeholder in its bundle or a dependency's
- *   bundle, which fills from the run org's secret of that name.
- *
- * `literal` is weaker: a dependency or the package names the credential in a
- * string literal (for example an SDK option), which may or may not reach it.
- * A package whose bundle or closure cannot be read is `unknown`, never "uses
- * nothing". Names built at runtime stay invisible.
+ * Scans source-org credential use across a package's recorded import graph.
+ * For match types, caller pools, and unknown results, see “Credentials the
+ * packages use” in docs/contributing/package-transfer.md.
  */
 import {
 	outboundTimeoutMs,
