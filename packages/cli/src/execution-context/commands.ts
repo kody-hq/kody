@@ -21,6 +21,7 @@ import {
 	importContextKey,
 	registerContext,
 	checkContextLogin,
+	readContextOperator,
 	setContextCommands,
 	syncContextCapabilities,
 	experimentOffError,
@@ -175,8 +176,8 @@ export type ExecutionContextCommandInput = {
 	}>
 	runnerLoginToken?: (
 		context: StoredContext,
-		account: string,
-	) => Promise<string>
+		readOperator: () => Promise<string | null>,
+	) => Promise<string | undefined>
 	clientVersion: string
 	write: (text: string) => void
 	fetchFn?: typeof fetch
@@ -986,9 +987,15 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 					apiUrl: input.apiUrl,
 					ecid: context.ecid,
 					privateKey,
-					token: await (context.credentialAccount && input.runnerLoginToken
-						? input.runnerLoginToken(context, context.credentialAccount)
-						: input.token()),
+					token:
+						(await input.runnerLoginToken?.(context, () =>
+							readContextOperator({
+								apiUrl: input.apiUrl,
+								ecid: context.ecid,
+								privateKey,
+								fetchFn: input.fetchFn,
+							}),
+						)) ?? (await input.token()),
 					org: context.orgSlug,
 					...(input.fetchFn ? { fetchFn: input.fetchFn } : {}),
 				})

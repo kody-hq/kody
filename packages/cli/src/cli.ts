@@ -30,6 +30,7 @@ import { isRemoteDaemonCommand } from './execution-context/daemon-remote.js'
 import { orgSlugFromFlag, resolveOrgSlug } from './org-resolve.js'
 import { refreshGitCredentialHelperPinIfNeeded } from './setup-git.js'
 import {
+	credentialAccountForPerson,
 	credentialAccountKey,
 	deleteCredentials,
 	hasCredentialAccountSelection,
@@ -809,13 +810,33 @@ async function dispatch(
 					)
 					return { token, credentialAccount }
 				},
-				runnerLoginToken: (context, account) =>
-					runnerLoginToken({
-						account,
+				runnerLoginToken: async (context, readOperator) => {
+					const target = {
 						apiUrl,
 						mcpUrl,
 						...(context.orgSlug ? { org: context.orgSlug } : {}),
-					}),
+					}
+					if (context.credentialAccount)
+						return runnerLoginToken({
+							...target,
+							account: context.credentialAccount,
+						})
+					const operator = await readOperator()
+					if (!operator) return undefined
+					const account = credentialAccountForPerson(mcpUrl, apiUrl, operator)
+					if (account) return runnerLoginToken({ ...target, account })
+					if (
+						listStoredAccounts(mcpUrl, undefined, undefined, target).some(
+							(row) => row.key === legacyCredentialAccount,
+						)
+					) {
+						try {
+							return await verifiedLegacyRunnerLogin(target, operator)
+						} catch {
+							return undefined
+						}
+					}
+				},
 				token: () =>
 					accessTokenForOpenApi({
 						tokenValues: tokenFlagValues(parsed.values),
@@ -3103,13 +3124,20 @@ async function runnerLoginToken(input: {
 		return withCredentialAccount(account, () =>
 			accessTokenForOpenApi({ ...target, tokenValues: {} }),
 		)
+	return verifiedLegacyRunnerLogin(target, account)
+}
+
+function verifiedLegacyRunnerLogin(
+	target: { apiUrl: string; mcpUrl: string; org?: string },
+	operator: string,
+) {
 	return withCredentialAccount(legacyCredentialAccount, async () => {
 		const { ensureOpenApiCredentials } = await import('./auth.js')
 		const { discoverLoginIdentity } =
 			await import('./discover-login-identity.js')
 		const { accessToken } = await ensureOpenApiCredentials(target)
 		const { personId } = await discoverLoginIdentity({ ...target, accessToken })
-		if (personId !== account)
+		if (personId !== operator)
 			throw new Error('The saved legacy login does not belong to this runner.')
 		return accessToken
 	})

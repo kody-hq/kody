@@ -158,6 +158,7 @@ test('a registered runner resolves its original account after switching logins',
 		})
 		const registration: Array<string | null> = []
 		const loginChecks: Array<string | null> = []
+		let operator: string | undefined
 		let legacyOwner = 'a'.repeat(64)
 		t.mock.method(globalThis, 'fetch', (url: URL, init?: RequestInit) => {
 			const authorization = new Headers(init?.headers).get('authorization')
@@ -183,6 +184,13 @@ test('a registered runner resolves its original account after switching logins',
 				case '/v1/execution-contexts/server-keys':
 					return Response.json(keySet)
 				case '/v1/execution-contexts/login':
+					if (init?.method === 'GET') {
+						assert.equal(authorization, null)
+						assert.ok(new Headers(init?.headers).has('Kody-ECP-Signature'))
+						return operator
+							? Response.json({ operatorUserId: operator })
+							: new Response(null, { status: 405 })
+					}
 					loginChecks.push(authorization)
 					process.emit('SIGTERM')
 					return Response.json({ changed: false })
@@ -285,6 +293,15 @@ test('a registered runner resolves its original account after switching logins',
 		try {
 			await run('daemon', '--context', ecid, '--token', 'kody_at_flag_fixture')
 			assert.equal(loginChecks.at(-1), 'Bearer kody_at_flag_fixture')
+			await run('daemon', '--context', ecid)
+			assert.equal(loginChecks.at(-1), `Bearer ${secondToken}`)
+			legacy.set(JSON.stringify(saved))
+			save('a', 'first', firstToken)
+			await run('account', 'use', 'second')
+			operator = 'a'.repeat(64)
+			await run('daemon', '--context', ecid)
+			assert.equal(loginChecks.at(-1), `Bearer ${firstToken}`)
+			operator = 'c'.repeat(64)
 			await run('daemon', '--context', ecid)
 			assert.equal(loginChecks.at(-1), `Bearer ${secondToken}`)
 		} finally {

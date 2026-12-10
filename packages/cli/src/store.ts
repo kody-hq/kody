@@ -771,6 +771,17 @@ export function listStoredAccounts(
 	}))
 }
 
+export function credentialAccountForPerson(
+	mcpUrl: string,
+	apiUrl: string,
+	personId: string,
+) {
+	const snapshot = loadAccountStore(mcpUrl, undefined, undefined, { apiUrl })
+	return Object.entries(snapshot?.accounts ?? {}).find(
+		([, row]) => row.identity?.id === personId,
+	)?.[0]
+}
+
 export function credentialAccountKey(
 	mcpUrl: string,
 	apiUrl: string,
