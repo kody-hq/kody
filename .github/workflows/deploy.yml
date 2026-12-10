@@ -112,7 +112,7 @@ jobs:
           ref:
             ${{ github.event_name == 'workflow_dispatch' && github.sha ||
             github.event.workflow_run.head_sha }}
-          fetch-depth: 0
+          fetch-depth: 1
 
       - name: 🟢 Setup Node
         uses: actions/setup-node@v6
@@ -144,7 +144,7 @@ jobs:
             exit 1
           fi
 
-          git fetch origin main
+          git fetch --unshallow --no-tags origin +refs/heads/main:refs/remotes/origin/main
           HEAD_SHA="$(git rev-parse origin/main)"
           echo "deploy_sha=$DEPLOY_SHA" >> "$GITHUB_OUTPUT"
           {

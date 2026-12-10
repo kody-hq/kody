@@ -220,8 +220,6 @@ test('desktop sign-in succeeds or a compatible client fix has desktop release in
 		await expect(probe(desktopSignInClient())).resolves.toBeUndefined()
 		return
 	}
-	if (!/^[a-f0-9]{40}$/.test(source))
-		throw new Error('Expected a published desktop Source commit SHA.')
 	const published = desktopSignInClient(source)
 	try {
 		await probe(published)

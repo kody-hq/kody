@@ -1193,7 +1193,6 @@ jobs:
       - name: 📦 Checkout
         uses: actions/checkout@v6.0.2
         with:
-          fetch-depth: 0
           persist-credentials: false
 
       - name: 🧰 Setup
@@ -1211,6 +1210,14 @@ jobs:
 
       - name: Desktop validate
         run: npm run desktop:validate
+
+      - name: Fetch main history for the desktop sign-in contract
+        if:
+          github.event_name == 'pull_request' || github.event_name ==
+          'merge_group'
+        run:
+          git fetch --unshallow --no-tags origin
+          +refs/heads/main:refs/remotes/origin/main
 
       - name: Desktop sign-in contract
         if:

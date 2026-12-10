@@ -8,6 +8,26 @@ type Cookie = { url: string; name: string; value: string }
 type Transport = (request: Request) => Promise<Response>
 
 export function desktopSignInClient(source?: string) {
+	if (source !== undefined) {
+		if (!/^[a-f0-9]{40}$/.test(source))
+			throw new Error('Expected a published desktop Source commit SHA.')
+		try {
+			execFileSync(
+				'git',
+				['merge-base', '--is-ancestor', source, 'origin/main'],
+				{
+					stdio: 'ignore',
+				},
+			)
+		} catch (cause) {
+			throw new Error(
+				`Published desktop Source ${source} is not verified on origin/main.`,
+				{
+					cause,
+				},
+			)
+		}
+	}
 	const desktop = new URL('../../desktop/', import.meta.url)
 	const require = createRequire(new URL('main.cjs', desktop))
 	const read = (file: string) =>
