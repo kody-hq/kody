@@ -68,6 +68,7 @@ export async function reviewTransferReleases(input: {
 	signal?: AbortSignal
 	checkpoint?: TransferStageCheckpoint
 	dryRunJobId?: string
+	stagingTtlSeconds?: number
 	timings?: PackageTransferTimings
 	subscriptionRepoints?: ReadonlyArray<VerifiedSubscriptionRepoint>
 	dependencyRewrites?: ReadonlyArray<VerifiedDependencyRewrite>
@@ -76,6 +77,7 @@ export async function reviewTransferReleases(input: {
 	>[0]['mappingsMoved']
 }) {
 	const { env, plan, snapshot, actorUserId } = input
+	input.timings?.setStagingTotal(plan.moves.saved_packages.length)
 	const stagingBudgetExceeded =
 		input.maxPackages !== undefined &&
 		plan.moves.saved_packages.length > input.maxPackages
@@ -167,12 +169,14 @@ export async function reviewTransferReleases(input: {
 								signal: input.signal,
 								checkpoint: input.checkpoint,
 								dryRunJobId: input.dryRunJobId,
+								stagingTtlSeconds: input.stagingTtlSeconds,
 								timings: input.timings,
 								serialBuildChunks: stageConcurrency > 1,
 								stagedDependencies: staging.stagedDependencies,
 							})
 						: { failure: 'no_published_source' }))
 		input.signal?.throwIfAborted()
+		if ('stage' in release) input.timings?.packageStaged(id)
 		let reviewedCapabilities: Awaited<
 			ReturnType<typeof reviewStagedTransferCapabilities>
 		> | null = null
@@ -399,7 +403,8 @@ export async function reviewTransferReleases(input: {
 			await putStagedJson({
 				kv,
 				key: transferPlanKey(fingerprint, actorUserId, input.dryRunJobId),
-				expirationTtl: isolatedArtifactRebuildStagingTtlSeconds,
+				expirationTtl:
+					input.stagingTtlSeconds ?? isolatedArtifactRebuildStagingTtlSeconds,
 				value: {
 					from: plan.from.id,
 					to: plan.to.id,

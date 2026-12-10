@@ -657,6 +657,7 @@ type PackageTransferInput = {
 	mode: OrgTransferMode
 	expectedFingerprint?: string
 	dryRunJobId?: string
+	stagingTtlSeconds?: number
 	/** `next_cursor` from an earlier dry run's source reference scan. */
 	sourceReferenceCursor?: string
 	/** `next_cursor` from an earlier dry run's credential source-usage scan. */
@@ -675,6 +676,8 @@ type PackageTransferInput = {
 		timings?: PackageTransferTimings
 	}
 }
+
+export class PackageTransferPlanningDeadline extends McpCallerError {}
 
 /** Move selected packages between orgs (adminPackageTransfer). */
 export async function runPackageTransfer(input: PackageTransferInput) {
@@ -695,7 +698,7 @@ export async function runPackageTransfer(input: PackageTransferInput) {
 		if (!(error instanceof DeadlineExceededError) || error.label !== label)
 			throw error
 		timings.markPlanningDeadlineExceeded()
-		throw new McpCallerError(
+		throw new PackageTransferPlanningDeadline(
 			`Transfer refused: the dry run did not complete within the ${input.background ? 'background' : `${packageTransferDryRunBudgetMs / 1000}s`} planning budget. No fingerprint was issued. Phase timings: ${JSON.stringify(timings.report())}`,
 		)
 	}
@@ -717,6 +720,7 @@ async function runPackageTransferPlan(
 			planningSignal: signal,
 			stageCheckpoint: input.background?.checkpoint,
 			dryRunJobId: input.dryRunJobId,
+			stagingTtlSeconds: input.stagingTtlSeconds,
 			timings,
 		}),
 		actorUserId: input.actor.userId,

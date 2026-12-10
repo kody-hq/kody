@@ -148,13 +148,18 @@ test('profiles a seven-package dry run without exceeding two concurrent build ch
 	}
 	let active = 0
 	let peak = 0
-	let pinnedCommit = 'dep-one'
+	let driftWave = 'none'
 	let verifyCredentialRead = false
 	let evidenceOutcome: 'built' | 'failed' = 'built'
 	const previousBuild = buildCheck.getMockImplementation()
 	const previousStage = git.stage.getMockImplementation()
 	buildCheck.mockImplementation(
-		async ({ targets, verifyCredentialImports, saveStagedBundles }) => {
+		async ({
+			targets,
+			verifyCredentialImports,
+			saveStagedBundles,
+			stagedBundleScope,
+		}) => {
 			if (verifyCredentialImports && !saveStagedBundles) {
 				const ok = evidenceOutcome === 'built'
 				return {
@@ -179,6 +184,8 @@ test('profiles a seven-package dry run without exceeding two concurrent build ch
 			peak = Math.max(peak, ++active)
 			await new Promise<void>((resolve) => setTimeout(resolve, 25))
 			active--
+			const publishedCommit =
+				driftWave === stagedBundleScope ? 'dep-two' : 'dep-one'
 			return {
 				ok: true,
 				message: 'Built',
@@ -190,7 +197,7 @@ test('profiles a seven-package dry run without exceeding two concurrent build ch
 						key: 'fixture',
 						sha256: 'fixture',
 						dependencyPins: [
-							{ sourceId: 'dependency', publishedCommit: pinnedCommit },
+							{ sourceId: 'dependency', publishedCommit },
 							...(verifyCredentialRead
 								? [
 										{
@@ -624,12 +631,14 @@ test('profiles a seven-package dry run without exceeding two concurrent build ch
 						name.endsWith('-build-wave-1') ? await blockedWave() : await work(),
 				},
 			})
-			const refused = expect(run).rejects.toThrow(
-				/No fingerprint was issued.*"current_step":2,"steps_completed":1,"steps_total":\d+,"error_category":"deadline"/u,
-			)
+			const refused = run.catch((error: unknown) => error)
 			await vi.waitFor(() => expect(blockedWave).toHaveBeenCalledOnce())
 			await vi.advanceTimersByTimeAsync(600_000)
-			await refused
+			expect(await refused).toMatchObject({
+				message: expect.stringMatching(
+					/No fingerprint was issued.*"current_step":2,"steps_completed":1,"steps_total":\d+,"error_category":"deadline"/u,
+				),
+			})
 			expect(timings.report()).toContainEqual(
 				expect.objectContaining({
 					phase: 'builds',
@@ -653,17 +662,13 @@ test('profiles a seven-package dry run without exceeding two concurrent build ch
 		} finally {
 			vi.useRealTimers()
 		}
+		driftWave = 'wave-1'
 		await expect(
 			runPackageTransfer({
 				...input,
 				background: {
 					deadline: Date.now() + 600_000,
-					checkpoint: async (name, work) => {
-						pinnedCommit = name.endsWith('-build-wave-1')
-							? 'dep-two'
-							: 'dep-one'
-						return await work()
-					},
+					checkpoint: async (_name, work) => await work(),
 				},
 			}),
 		).rejects.toThrow(

@@ -35,6 +35,10 @@ export function createPackageTransferTimings() {
 		build?: { total: number; steps: Array<BuildStep> }
 	}> = []
 	let planningDeadlineExceeded = false
+	let packagesTotal: number | undefined
+	const stagedPackages = new Set<string>()
+	const currentStep = (build: NonNullable<(typeof phases)[number]['build']>) =>
+		build.steps.find((step) => step.end === undefined)?.step ?? null
 	function start(
 		phase: string,
 		packageId?: string,
@@ -53,6 +57,26 @@ export function createPackageTransferTimings() {
 	}
 	return {
 		start,
+		setStagingTotal(total: number) {
+			packagesTotal = total
+		},
+		packageStaged(packageId: string) {
+			stagedPackages.add(packageId)
+		},
+		stagingProgress(requestedTotal: number) {
+			const activeBuild = phases.find(
+				(phase) => phase.end === undefined && phase.build,
+			)?.build
+			const step = activeBuild && currentStep(activeBuild)
+			return {
+				packages_staged: stagedPackages.size,
+				packages_total: packagesTotal ?? requestedTotal,
+				current_wave:
+					activeBuild && step
+						? { index: step, total: activeBuild.total }
+						: null,
+			}
+		},
 		startBuilds(packageId: string, total: number) {
 			const steps: Array<BuildStep> = []
 			const finish = start('builds', packageId, { total, steps })
@@ -98,10 +122,7 @@ export function createPackageTransferTimings() {
 				completed: end !== undefined,
 				...(build && {
 					build_progress: {
-						current_step:
-							end === undefined && build.steps.at(-1)?.end === undefined
-								? (build.steps.at(-1)?.step ?? null)
-								: null,
+						current_step: end === undefined ? currentStep(build) : null,
 						steps_completed: build.steps.filter((step) => step.completed)
 							.length,
 						steps_total: build.total,

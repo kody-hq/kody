@@ -27,7 +27,7 @@ import {
 	type CredentialSourceUsageScan,
 } from './credentials.ts'
 import type { PackageTransferDetails } from './review.ts'
-import { runPackageTransfer } from './run.ts'
+import { PackageTransferPlanningDeadline, runPackageTransfer } from './run.ts'
 import { reconcileTransferReleases } from './reconcile-releases.ts'
 import type { SubscriptionRepoint } from './subscription-repoints.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -40,11 +40,11 @@ import {
 	getStagedJson,
 	putStagedJson,
 } from '#worker/repo/chunked-kv-staging.ts'
-import { isolatedArtifactRebuildStagingTtlSeconds } from '#worker/repo/isolated-artifact-rebuild.ts'
 import { TransferCheckpointRefused } from './stage-release.ts'
 import type { DependencyRewrite } from './dependency-rewrites.ts'
 import { createPackageTransferTimings } from './timings.ts'
 import {
+	backgroundTransferStagingTtlSeconds,
 	packageTransferPlanningWindows,
 	transferCheckpointTimeoutMinutes,
 } from './planning-windows.ts'
@@ -77,9 +77,6 @@ export type PackageTransferDryRunPayload = Omit<
 	sourceReferenceCursor?: string
 	credentialUseCursor?: string
 }
-
-/** Room left for apply before the dry run's staged releases expire. */
-const dryRunCredentialScanHeadroomMs = 3 * 60_000
 
 type DryRunCredentialUseScan = Pick<
 	CredentialSourceUsageScan,
@@ -217,7 +214,7 @@ async function runPackageTransferDryRunJob(input: {
 	}
 	const windows = packageTransferPlanningWindows(
 		input.startedAt,
-		isolatedArtifactRebuildStagingTtlSeconds * 1_000,
+		backgroundTransferStagingTtlSeconds * 1_000,
 	)
 	const { deadline } = windows
 	const authorizationLabel = 'package_transfer.dry_run.authorize'
@@ -242,6 +239,7 @@ async function runPackageTransferDryRunJob(input: {
 			env,
 			transferId: instanceId,
 			dryRunJobId: instanceId,
+			stagingTtlSeconds: backgroundTransferStagingTtlSeconds,
 			mode: 'dry-run',
 			background: {
 				get deadline() {
@@ -272,7 +270,7 @@ async function runPackageTransferDryRunJob(input: {
 									kv: env.BUNDLE_ARTIFACTS_KV,
 									key,
 									value: completed,
-									expirationTtl: isolatedArtifactRebuildStagingTtlSeconds,
+									expirationTtl: backgroundTransferStagingTtlSeconds,
 								})
 								return { key, digest }
 							} catch (error) {
@@ -316,10 +314,7 @@ async function runPackageTransferDryRunJob(input: {
 					packageIds: new Set(payload.packageIds),
 					cursor: payload.credentialUseCursor ?? null,
 					first: plan.credentialUseScan,
-					scanUntil:
-						input.startedAt +
-						isolatedArtifactRebuildStagingTtlSeconds * 1_000 -
-						dryRunCredentialScanHeadroomMs,
+					scanUntil: windows.credentialScanCutoff,
 				})
 			: null
 		return {
@@ -346,6 +341,9 @@ async function runPackageTransferDryRunJob(input: {
 				? 'Transfer refused: authorization did not complete within the background planning budget. No fingerprint was issued.'
 				: error.message,
 			plan: null,
+			...((timedOut || error instanceof PackageTransferPlanningDeadline) && {
+				progress: timings.stagingProgress(new Set(payload.packageIds).size),
+			}),
 			timings: timings.report(),
 		}
 	}
@@ -436,6 +434,7 @@ export async function runOrgTransferApply(input: {
 							env,
 							baseUrl: args.baseUrl,
 							actor: args.actor,
+							stagingTtlSeconds: args.stagingTtlSeconds,
 						}),
 						actorUserId: args.actor.userId,
 						fromOrgId: args.fromOrgId,
@@ -477,6 +476,7 @@ export async function runOrgTransferApply(input: {
 			mode: 'dry-run',
 			expectedFingerprint: payload.expectedFingerprint,
 			dryRunJobId: payload.dryRunJobId,
+			stagingTtlSeconds: backgroundTransferStagingTtlSeconds,
 			skipScans: true,
 		})
 		return {
@@ -579,6 +579,7 @@ export async function runOrgTransferApply(input: {
 			mode: 'apply',
 			expectedFingerprint: payload.expectedFingerprint,
 			dryRunJobId: payload.dryRunJobId,
+			stagingTtlSeconds: backgroundTransferStagingTtlSeconds,
 			transferId: input.instanceId,
 			applyGate: async () => {
 				// Under both write leases: the actor may have lost admin or
