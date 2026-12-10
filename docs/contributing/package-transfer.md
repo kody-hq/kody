@@ -208,6 +208,17 @@ or record the staged credential needs, it reports
 the default branch tip to match the published commit and pushes to a staging ref
 instead of advancing the default branch.
 
+Packages that import other packages in the same batch stage in dependency order
+([co-moving order](../../packages/worker/src/package-transfer/co-moving-order.ts)).
+Their builds resolve those imports from the staged, not yet saved releases under
+the target names, so a batch does not need its dependencies to exist in the
+target first. Do not add `dependencyRewrites` for a package that moves in the
+batch: the batch rename already points its importers at the target name. If a
+co-moving dependency fails to stage, its importers are refused with
+`renamed_build_failed` naming it. Packages that import each other in a cycle are
+refused with `transfer_dependency_cycle`; break the cycle or move them in
+separate transfers.
+
 ### Source branch reconciliation
 
 The D1 cutover changes ownership and published and serving pointers together.

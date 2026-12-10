@@ -5,6 +5,7 @@ import {
 	collectPublishedPackageArtifactTargets,
 	type PublishedPackageArtifactBuildTarget,
 } from '#worker/package-runtime/published-bundle-artifacts.ts'
+import type { StagedTransferPackageRef } from '#worker/package-runtime/staged-transfer-packages.ts'
 import type { RepoCheckRunResult } from './checks.ts'
 import type { EntitySourceRow } from './types.ts'
 import {
@@ -58,6 +59,8 @@ export async function runPackageCheckArtifactBuild(input: {
 	targets?: Array<PublishedPackageArtifactBuildTarget>
 	retryStagedWrites?: true
 	verifyCredentialImports?: true
+	/** Co-moving transfer packages to resolve from their staged releases. */
+	stagedPackages?: ReadonlyArray<StagedTransferPackageRef>
 	onUnverifiedCredentialPackages?: (packages: Array<string>) => void
 	onStagedBundle?: (
 		target: PublishedPackageArtifactBuildTarget,
@@ -104,6 +107,8 @@ async function buildStagedTargets(input: {
 	serialChunks?: boolean
 	retryStagedWrites?: true
 	verifyCredentialImports?: true
+	/** Co-moving transfer packages to resolve from their staged releases. */
+	stagedPackages?: ReadonlyArray<StagedTransferPackageRef>
 	onUnverifiedCredentialPackages?: (packages: Array<string>) => void
 	onStagedBundle?: (
 		target: PublishedPackageArtifactBuildTarget,
@@ -176,6 +181,9 @@ async function buildStagedTargets(input: {
 							: {}),
 						...(input.rootPackageId
 							? { rootPackageId: input.rootPackageId }
+							: {}),
+						...(input.stagedPackages?.length
+							? { stagedPackages: [...input.stagedPackages] }
 							: {}),
 						targets,
 					})

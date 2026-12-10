@@ -17,6 +17,8 @@ import {
 	packageResource,
 } from '#worker/authorization/authorize.ts'
 
+import { stagedTransferPackageByName } from './staged-transfer-packages.ts'
+
 export const packageSpecifierPrefix = 'kody:@'
 
 export async function missingSavedPackageAdvice(input: {
@@ -205,6 +207,8 @@ export async function resolveSavedPackageImport(input: {
 		typeof input.specifier === 'string'
 			? parseKodyPackageSpecifier(input.specifier)
 			: input.specifier
+	const staged = stagedTransferPackageByName(input.userId, parsed.packageName)
+	if (staged) return { row: staged.row }
 	const own = await getSavedPackageByName(input.db, {
 		userId: input.userId,
 		name: parsed.packageName,

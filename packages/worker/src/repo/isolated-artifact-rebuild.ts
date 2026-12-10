@@ -1,4 +1,5 @@
 import type { StagedCredentialImport } from '#worker/package-runtime/module-graph-workspace.ts'
+import type { StagedTransferPackageRef } from '#worker/package-runtime/staged-transfer-packages.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { chunkArray } from '@kody-internal/shared/chunk.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -87,6 +88,8 @@ export type IsolatedArtifactBuildCheckRequest = {
 	rootPackageId?: string
 	saveStagedBundles?: true
 	verifyCredentialImports?: true
+	/** Co-moving transfer packages to resolve from their staged releases. */
+	stagedPackages?: Array<StagedTransferPackageRef>
 	targets: Array<PublishedPackageArtifactBuildTarget>
 }
 

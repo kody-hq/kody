@@ -400,7 +400,8 @@ async function planWithFingerprint(input: {
 		if ('failure' in pkg.release && pkg.release.message) {
 			refusals.push({
 				code:
-					pkg.release.failure === 'pinned_dependency_stays_in_source'
+					pkg.release.failure === 'pinned_dependency_stays_in_source' ||
+					pkg.release.failure === 'transfer_dependency_cycle'
 						? pkg.release.failure
 						: 'plan_drifted',
 				message: pkg.release.message,

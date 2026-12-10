@@ -19,6 +19,13 @@ import {
 	UnresolvedStagedCredentialDependencyError,
 } from '#worker/credentials/credential-needs-closure.ts'
 import type { StagedCredentialImport } from '#worker/package-runtime/module-graph-workspace.ts'
+import {
+	loadStagedTransferPackages,
+	runWithStagedTransferPackages,
+	StagedTransferPackageUnavailable,
+	type StagedTransferPackage,
+	type StagedTransferPackageRef,
+} from '#worker/package-runtime/staged-transfer-packages.ts'
 import { PublishedSourceUnavailableError } from '#worker/repo/published-source.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { summarizeInvocationError } from '#worker/package-invocations/invocation-error-summary.ts'
@@ -309,7 +316,7 @@ export async function checkUnstagedTransferDependencies(input: {
 		: null
 }
 
-export async function stageRenamedTransferRelease(input: {
+type StageRenamedTransferReleaseInput = {
 	env: Env
 	baseUrl: string
 	packageId: string
@@ -327,7 +334,39 @@ export async function stageRenamedTransferRelease(input: {
 	serialBuildChunks?: boolean
 	checkpoint?: TransferStageCheckpoint
 	dryRunJobId?: string
-}): Promise<{ stage: TransferStage } | TransferStageFailure> {
+	/** Staged releases of co-moving packages this one imports. */
+	stagedDependencies?: ReadonlyArray<StagedTransferPackageRef>
+}
+
+/**
+ * Stages `input.packageId` renamed for the target org. Imports of co-moving
+ * packages in `stagedDependencies` build against their staged releases, which
+ * apply saves in the target in the same batch.
+ */
+export async function stageRenamedTransferRelease(
+	input: StageRenamedTransferReleaseInput,
+): Promise<{ stage: TransferStage } | TransferStageFailure> {
+	const refs = input.stagedDependencies ?? []
+	if (refs.length === 0) return await stageRelease(input)
+	let staged: Array<StagedTransferPackage>
+	try {
+		staged = await loadStagedTransferPackages({
+			env: input.env,
+			toOwnerId: input.to.id,
+			refs,
+		})
+	} catch (error) {
+		if (!(error instanceof StagedTransferPackageUnavailable)) throw error
+		return { failure: 'renamed_build_failed', message: error.message }
+	}
+	return await runWithStagedTransferPackages(input.to.id, staged, () =>
+		stageRelease(input),
+	)
+}
+
+async function stageRelease(
+	input: StageRenamedTransferReleaseInput,
+): Promise<{ stage: TransferStage } | TransferStageFailure> {
 	const { env } = input
 	let failure: TransferStagingFailure = 'published_source_read_failed'
 	try {
@@ -485,6 +524,7 @@ export async function stageRenamedTransferRelease(input: {
 							expectedPackageScope: input.to.slug,
 							rootPackageId: input.packageId,
 							saveStagedBundles: true,
+							stagedPackages: input.stagedDependencies,
 							signal: input.signal,
 							serialChunks: input.serialBuildChunks,
 							...(input.checkpoint
@@ -621,6 +661,9 @@ export async function stageRenamedTransferRelease(input: {
 												baseUrl: input.baseUrl,
 												rootPackageId: packageId,
 												verifyCredentialImports: true,
+												...(input.stagedDependencies?.length
+													? { stagedPackages: [...input.stagedDependencies] }
+													: {}),
 												targets: [
 													{
 														kind: 'importable-module',

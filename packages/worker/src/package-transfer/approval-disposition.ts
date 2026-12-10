@@ -10,6 +10,7 @@ export type TransferStagingFailure =
 	| 'staged_git_ref_unavailable'
 	| 'target_review_unavailable'
 	| 'staged_credential_needs_unavailable'
+	| 'transfer_dependency_cycle'
 
 type TransferCapabilityReview =
 	| { fingerprint: string }
