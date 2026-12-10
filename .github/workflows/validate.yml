@@ -12,6 +12,7 @@ on:
       - reopened
       - synchronize
       - ready_for_review
+      - edited
   merge_group:
     types: [checks_requested]
   workflow_dispatch:
@@ -1180,6 +1181,9 @@ jobs:
       inputs.runner) || vars.CI_RUNNER || 'ubuntu-latest' }}
     name: 🧰 CLI
     timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: read
     needs: tested_tree
     if: >-
       !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
@@ -1215,9 +1219,12 @@ jobs:
         if:
           github.event_name == 'pull_request' || github.event_name ==
           'merge_group'
-        run:
-          git fetch --unshallow --no-tags origin
-          +refs/heads/main:refs/remotes/origin/main
+        run: |
+          refs=(+refs/heads/main:refs/remotes/origin/main)
+          if [[ "$GITHUB_EVENT_NAME" == 'merge_group' ]]; then
+            refs+=("$GITHUB_SHA")
+          fi
+          git fetch --unshallow --no-tags origin "${refs[@]}"
 
       - name: Desktop sign-in contract
         if:

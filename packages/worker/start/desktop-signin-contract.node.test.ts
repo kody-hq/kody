@@ -14,6 +14,7 @@ import {
 } from '#app/auth-session.ts'
 import { secureNativeResponse } from '#app/native-response-envelope.ts'
 import { approveDesktopLogin } from '#start/server/desktop-auth'
+import { desktopPullRequestReleaseIntent } from '../../../tools/ci/desktop-signin-intent.ts'
 import { clientReleaseIntents } from '../../../tools/client-release-intent.ts'
 import { desktopSignInClient } from './desktop-signin-client.fixture.ts'
 import { routeTree } from './routeTree.gen.ts'
@@ -229,15 +230,18 @@ test('desktop sign-in succeeds or a compatible client fix has desktop release in
 	} catch (publishedError) {
 		await probe(desktopSignInClient())
 		const base = process.env.DESKTOP_SIGNIN_INTENT_BASE
-		const head = process.env.DESKTOP_SIGNIN_INTENT_HEAD ?? 'HEAD'
 		if (!base)
 			throw new Error(
 				`Published desktop Source ${source} cannot sign in against this server. Publish a compatible desktop release before deploying. ${String(publishedError)}`,
 				{ cause: publishedError },
 			)
-		if (!clientReleaseIntents('desktop', base, head).length)
+		const hasIntent =
+			process.env.GITHUB_EVENT_NAME === 'pull_request'
+				? desktopPullRequestReleaseIntent(base)
+				: clientReleaseIntents('desktop', base, 'HEAD').length > 0
+		if (!hasIntent)
 			throw new Error(
-				`Published desktop Source ${source} cannot sign in. Preserve compatibility or add Client-Release: desktop to the matching client fix. ${String(publishedError)}`,
+				`Published desktop Source ${source} cannot sign in. Preserve compatibility or ensure the squash merge message carries desktop release intent for the matching fix. ${String(publishedError)}`,
 				{ cause: publishedError },
 			)
 		console.log(

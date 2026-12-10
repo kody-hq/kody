@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { desktopSquashReleaseIntent } from './ci/desktop-signin-intent.ts'
 import {
 	clientReleaseIntents,
 	featureReleaseIntent,
@@ -434,6 +435,37 @@ function withReleaseRepo(
 		rmSync(cwd, { recursive: true, force: true })
 	}
 }
+
+test('desktop PR intent must survive GitHub squash formatting', () => {
+	withReleaseRepo(({ cwd, commit }) => {
+		const base = commit('README.md', 'Initial commit', '')
+		const head = commit('packages/desktop/main.cjs', 'fix(desktop): retry', '')
+		const squash = {
+			cwd,
+			base,
+			head,
+			number: 1,
+			title: 'fix(desktop): retry',
+		}
+		const intent = 'fix(desktop): retry\n\nClient-Release: desktop'
+		const later = 'fix(desktop): handle a timeout'
+		expect(desktopSquashReleaseIntent({ ...squash, messages: [intent] })).toBe(
+			true,
+		)
+		expect(
+			desktopSquashReleaseIntent({ ...squash, messages: [intent, later] }),
+		).toBe(false)
+		expect(
+			desktopSquashReleaseIntent({ ...squash, messages: [later, intent] }),
+		).toBe(true)
+		expect(
+			desktopSquashReleaseIntent({
+				...squash,
+				messages: [later, 'feat(desktop): add sign-in retry'],
+			}),
+		).toBe(true)
+	})
+})
 
 test('scoped features require client ship paths and only actual trailers opt in a fix', () => {
 	withReleaseRepo(({ cwd, commit }) => {
