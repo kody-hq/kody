@@ -53,12 +53,13 @@ and [package approval](./credentials.md#package-approval) for which packages may
 use or mutate it. These are separate: a package allowed to use a Key still needs
 approved hosts.
 
-Share the host-approval URL Kody returns from a fetch denial. To get one before
-fetching, pass `requested_hosts: ['api.example.com']` to `secretSet` while
-saving the Key or to `secretList` for an existing Key. Send its
-`host_approval_url` to the owner unchanged. This input is only for the link; it
-does not change the allowlist. If Kody has no hosts to put in the link, it
-returns a `host_approval_hint`.
+If a `credential(key).fetch` denial includes a host-approval URL, share it with
+the owner unchanged. If the error has no URL, call `secretList` with
+`requested_hosts: ['api.example.com']` (using the denied hostname) and share the
+matching Key's `host_approval_url`. You can also pass `requested_hosts` to
+`secretSet` while saving the Key to get a link before fetching. This input is
+only for the link; it does not change the allowlist. If Kody has no hosts to put
+in the link, it returns a `host_approval_hint`.
 
 An unscoped link targets a user-owned Key. Package-owned Keys need
 `scope=package&packageId=<owning-package-id>`; session-owned Keys need
