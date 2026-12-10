@@ -2,6 +2,7 @@ import {
 	ownerIdFromStored,
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
+import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { safeParseHost } from '@kody-internal/shared/url-hosts.ts'
 import {
 	integrationAuthFailureCopy,
@@ -26,6 +27,11 @@ import {
 } from './oauth-token-exchange.ts'
 import { isAccountEmailLabel } from './account-identity.ts'
 import { getPlatformOauthAppClientSecret } from './platform-apps.ts'
+import {
+	readOAuthTransferTokens,
+	readPendingOAuthSource,
+	syncPendingOAuthAccess,
+} from './pending-oauth-transfer.ts'
 import { isPublicCredentialEndpoint } from './secure-credential-url.ts'
 import { getJoinedIntegration } from './service.ts'
 import type { JoinedIntegration } from './types.ts'
@@ -365,6 +371,7 @@ export async function refreshIntegrationTokens(input: {
 	userEmail?: string | undefined
 	name: string
 	waitUntil?: (promise: Promise<unknown>) => void
+	expectedGrant?: { id: string; version: number; access: string }
 }): Promise<IntegrationTokenRefreshResult> {
 	const key = integrationTokenRefreshDedupeKey(input.userId, input.name)
 	const outcome = await inFlightIntegrationTokenRefreshes.getOrCreate({
@@ -385,6 +392,7 @@ async function refreshIntegrationTokensAttempt(input: {
 	userEmail?: string | undefined
 	name: string
 	waitUntil?: (promise: Promise<unknown>) => void
+	expectedGrant?: { id: string; version: number; access: string }
 }): Promise<IntegrationTokenRefreshResult> {
 	try {
 		return await refreshIntegrationTokensOrThrow(input)
@@ -418,6 +426,7 @@ async function refreshIntegrationTokensOrThrow(input: {
 	userEmail?: string | undefined
 	name: string
 	waitUntil?: (promise: Promise<unknown>) => void
+	expectedGrant?: { id: string; version: number; access: string }
 }): Promise<IntegrationTokenRefreshResult> {
 	// Read before the connection: a reconnect after this point changes the
 	// access token, which the lease-fenced refresh-token read then refuses.
@@ -426,6 +435,24 @@ async function refreshIntegrationTokensOrThrow(input: {
 		userId: input.userId,
 		name: input.name,
 	})
+	if (
+		input.expectedGrant &&
+		(!observedGrant ||
+			observedGrant.pendingSourceId ||
+			observedGrant.credentialId !== input.expectedGrant.id ||
+			observedGrant.grantVersion !== input.expectedGrant.version ||
+			observedGrant.accessTokenEncrypted !== input.expectedGrant.access)
+	) {
+		throw callerRefreshError(
+			'The original OAuth grant changed during refresh.',
+			{
+				reason: 'not_found',
+			},
+		)
+	}
+	if (observedGrant?.pendingSourceId) {
+		return refreshPendingOAuthCopy(input, observedGrant.credentialId)
+	}
 	const joined = await getJoinedIntegration({
 		env: input.env,
 		userId: input.userId,
@@ -525,6 +552,69 @@ async function refreshIntegrationTokensOrThrow(input: {
 // still overruns it, the lease-fenced token write refuses its stale tokens.
 const tokenRefreshLeaseMs = 60_000
 const tokenRefreshLeasePollMs = 250
+
+async function refreshPendingOAuthCopy(
+	input: {
+		env: Env
+		userId: OwnerId
+		waitUntil?: (promise: Promise<unknown>) => void
+	},
+	targetId: string,
+): Promise<IntegrationTokenRefreshResult> {
+	const { env, userId } = input
+	const unavailable = () =>
+		callerRefreshError(
+			'The original OAuth grant is unavailable or has changed. Review the pending transfer or reconnect the target.',
+			{ reason: 'not_found' },
+		)
+	for (let attempt = 0; attempt < 3; attempt++) {
+		const target = await readOAuthTransferTokens(env.APP_DB, userId, targetId)
+		if (!target) throw unavailable()
+		const source = await readPendingOAuthSource(env.APP_DB, target)
+		const access = source?.access_token_encrypted
+		if (!source || !access) throw unavailable()
+		if ((await sha256Hex(access)) !== target.pending_source_access_revision) {
+			if (await syncPendingOAuthAccess({ env, target, source })) {
+				return {
+					refreshed: true,
+					refreshedAt: source.token_refreshed_at ?? new Date().toISOString(),
+					refreshTokenRotated: false,
+				}
+			}
+			continue
+		}
+		if (source.refresh_policy === 'not_applicable') {
+			return {
+				refreshed: false,
+				skippedReason: 'refresh_not_applicable',
+				refreshedAt: null,
+				refreshTokenRotated: false,
+			}
+		}
+		try {
+			await refreshIntegrationTokens({
+				env,
+				userId: ownerIdFromStored(source.user_id),
+				name: source.name,
+				waitUntil: input.waitUntil,
+				expectedGrant: {
+					id: source.id,
+					version: source.oauth_grant_version,
+					access,
+				},
+			})
+		} catch {
+			const current = await readPendingOAuthSource(env.APP_DB, target)
+			if (!current) throw unavailable()
+			if (current.access_token_encrypted !== access) continue
+			throw callerRefreshError(
+				'The original OAuth connection could not refresh. Check it in the source organization before retrying.',
+				{ reason: 'provider_rejected' },
+			)
+		}
+	}
+	throw unavailable()
+}
 
 /**
  * One refresh per connection at a time across isolates. Rotating providers

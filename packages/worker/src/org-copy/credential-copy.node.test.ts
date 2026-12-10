@@ -4,8 +4,20 @@ import {
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import {
+	decryptUserOauthClientSecret,
+	encryptUserOauthClientSecret,
+	userOauthAppCredentialContext,
+} from '#mcp/secrets/crypto.ts'
 import { resolveSecret, saveSecret } from '#mcp/secrets/service.ts'
 import { mintCliToken } from '#worker/api-tokens/cli-token.ts'
+import {
+	persistIntegrationTokens,
+	resolveIntegrationAccessToken,
+	resolveIntegrationRefreshToken,
+} from '#worker/integrations/credentials.ts'
+import { deleteIntegrationConnection } from '#worker/integrations/repo.ts'
+import { refreshIntegrationTokens } from '#worker/integrations/token-refresh.ts'
 import { upsertGrant } from '#worker/orgs/access-writes.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
@@ -136,6 +148,7 @@ async function setup() {
 		write,
 		getRow,
 		sourceId,
+		args,
 		name,
 		fakeValue,
 		grant,
@@ -434,7 +447,7 @@ test('connections are listed for reconnect and not copied', async () => {
 	expect(t.getRow(t.target)).toBeUndefined()
 })
 
-test('platform, bring-your-own, and external OAuth connections have distinct reconnect reasons', async () => {
+test('unconnected platform and bring-your-own OAuth and external OAuth report distinct reconnect reasons', async () => {
 	const t = await setup()
 	const tokenUrl = 'https://example.com/token'
 	t.sqlite
@@ -475,6 +488,371 @@ test('platform, bring-your-own, and external OAuth connections have distinct rec
 		),
 	)
 	expect(plan.reconnect).toHaveLength(connections.length)
+	expect(
+		plan.reconnect.find(({ code }) => code === 'external_oauth')?.message,
+	).toContain('delegation decision')
+})
+
+async function seedOAuthCopy(
+	t: Awaited<ReturnType<typeof setup>>,
+	kind: 'platform' | 'byo',
+) {
+	const name = `test-${kind}`
+	const id = crypto.randomUUID()
+	const slug = `app-${kind}`
+	const clientSecret = 'synthetic-client-secret'
+	const tokenUrl = 'https://example.com/token'
+	const authorizeUrl = 'https://example.com/authorize'
+	const apiUrl = 'https://example.com/api'
+	if (kind === 'platform') {
+		t.sqlite
+			.prepare(`INSERT INTO platform_oauth_apps (slug, provider, client_id, token_url, authorize_url, api_base_url, flow)
+			VALUES (?, 'example', 'test-client', ?, ?, ?, 'pkce')`)
+			.run(slug, tokenUrl, authorizeUrl, apiUrl)
+	} else {
+		t.sqlite
+			.prepare(`INSERT INTO user_oauth_apps (user_id, slug, provider, client_id, client_secret_encrypted, token_url, authorize_url, api_base_url, flow, scope_separator, token_exchange_style)
+			VALUES (?, ?, 'example', 'test-client', ?, ?, ?, ?, 'confidential', ',', 'basic-form')`)
+			.run(
+				t.source,
+				slug,
+				await encryptUserOauthClientSecret(
+					t.env,
+					clientSecret,
+					userOauthAppCredentialContext(t.source, slug),
+				),
+				tokenUrl,
+				authorizeUrl,
+				apiUrl,
+			)
+	}
+	t.sqlite
+		.prepare(`INSERT INTO user_integrations (user_id, id, name, app_slug, platform_app_slug, provider,
+		account_label, scopes_json, granted_scopes_json, granted_scopes_source, required_hosts_json)
+		VALUES (?, ?, ?, ?, ?, 'example', 'Provider user', '["read","write"]', '["read"]', 'token-response', '["example.com"]')`)
+		.run(
+			t.source,
+			id,
+			name,
+			kind === 'byo' ? slug : null,
+			kind === 'platform' ? slug : null,
+		)
+	const accessToken = 'synthetic-access-token'
+	const refreshToken = 'synthetic-refresh-token'
+	const persist = (
+		userId: typeof t.source,
+		access = accessToken,
+		refresh = refreshToken,
+	) =>
+		persistIntegrationTokens({
+			env: t.env,
+			userId,
+			name,
+			accessToken: access,
+			refreshToken: refresh,
+			refreshPolicy: 'required',
+			audit: null,
+		})
+	await persist(t.source)
+	const args = { ...t.args, credentialIds: [id] }
+	const dryRun = (mode: 'dry-run' | 'finalize-dry-run' = 'dry-run') =>
+		runCredentialCopy({ ...args, mode })
+	const apply = (
+		expectedFingerprint: string,
+		mode: 'apply' | 'finalize-apply' = 'apply',
+	) => runCredentialCopy({ ...args, mode, expectedFingerprint })
+	const row = (owner = t.source) =>
+		t.sqlite
+			.prepare('SELECT * FROM user_integrations WHERE user_id = ? AND name = ?')
+			.get(owner, name)
+	const tokenArgs = (userId = t.source) => ({ env: t.env, userId, name })
+	return {
+		name,
+		id,
+		slug,
+		tokenUrl,
+		authorizeUrl,
+		apiUrl,
+		clientSecret,
+		accessToken,
+		refreshToken,
+		persist,
+		dryRun,
+		apply,
+		row,
+		tokenArgs,
+		args,
+	}
+}
+
+test.each(['platform', 'byo'] as const)(
+	'%s OAuth copy preserves grant metadata and app configuration without exposing values',
+	async (kind) => {
+		const t = await setup()
+		const oauth = await seedOAuthCopy(t, kind)
+		const plan = await oauth.dryRun()
+		expect(plan.findings).toEqual([])
+		expect(plan.oauth).toEqual([
+			expect.objectContaining({
+				source_id: oauth.id,
+				kind: kind === 'platform' ? 'platform_oauth' : 'byo_oauth',
+				account_label: 'Provider user',
+				requested_scopes: ['read', 'write'],
+				granted_scopes: ['read'],
+				refresh_policy: 'required',
+				app: expect.objectContaining({
+					slug: oauth.slug,
+					configuration:
+						kind === 'platform' ? 'shared_platform_app' : 'target_owned_clone',
+					has_client_secret: kind === 'byo',
+				}),
+			}),
+		])
+		await oauth.persist(t.source)
+		const refused = await oauth.apply(plan.fingerprint)
+		expect(refused.findings).toContainEqual(
+			expect.objectContaining({ code: 'plan_drifted' }),
+		)
+		expect(oauth.row(t.target)).toBeUndefined()
+		const result = await oauth.apply((await oauth.dryRun()).fingerprint)
+		expect(result.outcome).toBe('applied')
+		const copy = oauth.row(t.target)!
+		expect(copy).toMatchObject({
+			pending_source_id: oauth.id,
+			refresh_token_encrypted: null,
+		})
+		expect(copy['access_token_encrypted']).not.toEqual(
+			oauth.row()!['access_token_encrypted'],
+		)
+		expect(copy['id']).not.toBe(oauth.id)
+		for (const owner of [t.source, t.target]) {
+			expect(
+				await resolveIntegrationAccessToken(oauth.tokenArgs(owner)),
+			).toMatchObject({ accessToken: oauth.accessToken })
+		}
+		if (kind === 'byo') {
+			const app = t.sqlite
+				.prepare('SELECT * FROM user_oauth_apps WHERE user_id = ? AND slug = ?')
+				.get(t.target, oauth.slug)!
+			expect(app).toMatchObject({
+				client_id: 'test-client',
+				token_url: oauth.tokenUrl,
+				authorize_url: oauth.authorizeUrl,
+				api_base_url: oauth.apiUrl,
+				token_exchange_style: 'basic-form',
+				scope_separator: ',',
+			})
+			expect(copy['app_owner_id']).toBe(t.target)
+			expect(
+				await decryptUserOauthClientSecret(
+					t.env,
+					String(app['client_secret_encrypted']),
+					userOauthAppCredentialContext(t.target, oauth.slug),
+				),
+			).toBe(oauth.clientSecret)
+		} else {
+			expect(copy).toMatchObject({
+				platform_app_slug: oauth.slug,
+				app_owner_id: null,
+			})
+		}
+		const output = JSON.stringify([plan, result, refused])
+		for (const value of [
+			oauth.clientSecret,
+			oauth.accessToken,
+			oauth.refreshToken,
+			String(copy['access_token_encrypted']),
+		]) {
+			expect(output).not.toContain(value)
+		}
+
+		await oauth.persist(t.target, 'replacement-access', 'replacement-refresh')
+		expect(oauth.row(t.target)?.['pending_source_id']).toBeNull()
+		expect(
+			await deleteIntegrationConnection({
+				db: t.env.APP_DB,
+				userId: t.target,
+				name: oauth.name,
+			}),
+		).toBe(true)
+		expect(
+			await resolveIntegrationAccessToken(oauth.tokenArgs()),
+		).toMatchObject({ accessToken: oauth.accessToken })
+		expect(await resolveIntegrationRefreshToken(oauth.tokenArgs())).toBe(
+			oauth.refreshToken,
+		)
+	},
+)
+
+test('a rotating grant uses only the original until explicit finalize and does not revoke upstream', async () => {
+	const t = await setup()
+	const oauth = await seedOAuthCopy(t, 'platform')
+	await upsertGrant({
+		db: t.env.APP_DB,
+		orgId: t.source,
+		resourceType: 'credential',
+		resourceId: oauth.id,
+		family: 'integration',
+		subject: { type: 'user', id: t.copier },
+		permissions: ['integration:use'],
+		preset: null,
+		createdByUserId: t.other,
+		audit: createTestOrgAuditWriter({
+			appDb: t.env.APP_DB,
+			db: t.auditDb,
+			actorUserId: t.other,
+		}),
+	})
+	const plan = await oauth.dryRun()
+	expect(plan.source_dependents).toContainEqual(
+		expect.objectContaining({ credential: oauth.name, kind: 'grant' }),
+	)
+	expect(plan.findings).toEqual([])
+	expect((await oauth.apply(plan.fingerprint)).outcome).toBe('applied')
+	const blocked = await oauth.dryRun('finalize-dry-run')
+	expect(blocked.findings).toContainEqual(
+		expect.objectContaining({ code: 'credential_used_in_source' }),
+	)
+	expect(
+		(await oauth.apply(blocked.fingerprint, 'finalize-apply')).outcome,
+	).toBe('refused')
+	expect(oauth.row()).toBeDefined()
+	t.sqlite
+		.prepare(
+			'UPDATE grants SET deleted_at = ? WHERE org_id = ? AND resource_id = ?',
+		)
+		.run(new Date().toISOString(), t.source, oauth.id)
+
+	let expected = oauth.refreshToken
+	let serial = 0
+	const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+		const token = new URLSearchParams(String(init.body)).get('refresh_token')
+		if (token !== expected)
+			return Response.json({ error: 'invalid_grant' }, { status: 400 })
+		expected = `rotated-refresh-${++serial}`
+		return Response.json({
+			access_token: `rotated-access-${serial}`,
+			refresh_token: expected,
+		})
+	})
+	vi.stubGlobal('fetch', fetchMock)
+	try {
+		expect(
+			await refreshIntegrationTokens(oauth.tokenArgs(t.target)),
+		).toMatchObject({ refreshed: true })
+		expect(fetchMock).toHaveBeenCalledTimes(1)
+		expect(
+			await resolveIntegrationAccessToken(oauth.tokenArgs(t.target)),
+		).toMatchObject({ accessToken: 'rotated-access-1' })
+		expect(await resolveIntegrationRefreshToken(oauth.tokenArgs())).toBe(
+			'rotated-refresh-1',
+		)
+		expect(
+			await resolveIntegrationRefreshToken(oauth.tokenArgs(t.target)),
+		).toBeNull()
+		const ready = await oauth.dryRun('finalize-dry-run')
+		expect(ready.findings).toEqual([])
+		expect(await refreshIntegrationTokens(oauth.tokenArgs())).toMatchObject({
+			refreshed: true,
+		})
+		expect(
+			(await oauth.apply(ready.fingerprint, 'finalize-apply')).findings,
+		).toContainEqual(expect.objectContaining({ code: 'plan_drifted' }))
+		const final = await oauth.apply(
+			(await oauth.dryRun('finalize-dry-run')).fingerprint,
+			'finalize-apply',
+		)
+		expect(final.outcome).toBe('applied')
+		expect(fetchMock).toHaveBeenCalledTimes(2)
+		expect(oauth.row()).toBeUndefined()
+		expect(oauth.row(t.target)?.['pending_source_id']).toBeNull()
+		expect(
+			await resolveIntegrationRefreshToken(oauth.tokenArgs(t.target)),
+		).toBe('rotated-refresh-2')
+		expect(
+			await refreshIntegrationTokens(oauth.tokenArgs(t.target)),
+		).toMatchObject({ refreshed: true })
+		expect(
+			await resolveIntegrationRefreshToken(oauth.tokenArgs(t.target)),
+		).toBe('rotated-refresh-3')
+		expect(JSON.stringify(final)).not.toContain('rotated-refresh')
+	} finally {
+		vi.unstubAllGlobals()
+	}
+	const events = (
+		await t.auditDb
+			.prepare(
+				`SELECT org_id, action FROM org_audit_events WHERE action IN (
+			'credential.copied_out', 'credential.copied_in', 'credential.transfer_finalized'
+		)`,
+			)
+			.all()
+	).results
+	expect(events).toHaveLength(4)
+	expect(events).toEqual(
+		expect.arrayContaining([
+			{ org_id: t.source, action: 'credential.copied_out' },
+			{ org_id: t.target, action: 'credential.copied_in' },
+			{ org_id: t.source, action: 'credential.transfer_finalized' },
+			{ org_id: t.target, action: 'credential.transfer_finalized' },
+		]),
+	)
+})
+
+test('a pending copy cannot refresh a replacement grant or a deleted original', async () => {
+	const t = await setup()
+	const oauth = await seedOAuthCopy(t, 'platform')
+	expect((await oauth.apply((await oauth.dryRun()).fingerprint)).outcome).toBe(
+		'applied',
+	)
+	await oauth.persist(t.source, 'replacement-access', 'replacement-refresh')
+	const unexpectedFetch = vi.fn()
+	vi.stubGlobal('fetch', unexpectedFetch)
+	try {
+		await expect(
+			refreshIntegrationTokens(oauth.tokenArgs(t.target)),
+		).rejects.toThrow('original OAuth grant is unavailable or has changed')
+		expect(
+			await resolveIntegrationAccessToken(oauth.tokenArgs(t.target)),
+		).toMatchObject({ accessToken: oauth.accessToken })
+		await deleteIntegrationConnection({
+			db: t.env.APP_DB,
+			userId: t.source,
+			name: oauth.name,
+		})
+		await expect(
+			refreshIntegrationTokens(oauth.tokenArgs(t.target)),
+		).rejects.toThrow('original OAuth grant is unavailable or has changed')
+		expect(unexpectedFetch).not.toHaveBeenCalled()
+	} finally {
+		vi.unstubAllGlobals()
+	}
+})
+
+test('finalize refuses when a staying package cannot be checked', async () => {
+	const t = await setup()
+	const oauth = await seedOAuthCopy(t, 'byo')
+	t.sqlite
+		.prepare(`INSERT INTO entity_sources (id, user_id, entity_kind, entity_id, repo_id, published_commit, created_at, updated_at)
+		VALUES ('staying-source', ?, 'package', 'staying-package', 'example-repo', 'test-commit', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`)
+		.run(t.source)
+	t.sqlite
+		.prepare(`INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id)
+		VALUES ('staying-package', ?, 'staying-package', 'staying-package', '', 'staying-source')`)
+		.run(t.source)
+	const plan = await oauth.dryRun()
+	expect(plan.source_usage_findings).toContainEqual(
+		expect.objectContaining({ code: 'credential_use_unknown' }),
+	)
+	expect((await oauth.apply(plan.fingerprint)).outcome).toBe('applied')
+	const finalPlan = await oauth.dryRun('finalize-dry-run')
+	expect(finalPlan.findings).toContainEqual(
+		expect.objectContaining({ code: 'credential_use_unknown' }),
+	)
+	expect(
+		(await oauth.apply(finalPlan.fingerprint, 'finalize-apply')).outcome,
+	).toBe('refused')
+	expect(oauth.row()).toBeDefined()
 })
 
 test('a vault-backed credential and a package-scoped key are reported with distinct reasons', async () => {

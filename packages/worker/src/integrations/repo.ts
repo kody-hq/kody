@@ -858,10 +858,13 @@ export async function getIntegrationCredentialCiphertexts(input: {
 	credentialId: string
 	accessTokenEncrypted: string | null
 	refreshTokenEncrypted: string | null
+	grantVersion: number
+	pendingSourceId: string | null
 } | null> {
 	const row = await input.db
 		.prepare(
-			`SELECT id, access_token_encrypted, refresh_token_encrypted
+			`SELECT id, access_token_encrypted, refresh_token_encrypted,
+				oauth_grant_version, pending_source_id
 			FROM user_integrations
 			WHERE user_id = ? AND name = ?
 			${andLiveDeletedAtSql()} LIMIT 1`,
@@ -871,12 +874,16 @@ export async function getIntegrationCredentialCiphertexts(input: {
 			id: string
 			access_token_encrypted: string | null
 			refresh_token_encrypted: string | null
+			oauth_grant_version: number
+			pending_source_id: string | null
 		}>()
 	if (!row) return null
 	return {
 		credentialId: row.id,
 		accessTokenEncrypted: row.access_token_encrypted,
 		refreshTokenEncrypted: row.refresh_token_encrypted,
+		grantVersion: row.oauth_grant_version,
+		pendingSourceId: row.pending_source_id,
 	}
 }
 
@@ -939,7 +946,12 @@ export async function updateIntegrationCredentialCiphertexts(input: {
 		input.refreshLeaseId === undefined
 			? `,
 				token_refresh_lease_id = NULL,
-				token_refresh_lease_expires_at = NULL`
+				token_refresh_lease_expires_at = NULL,
+				oauth_grant_version = oauth_grant_version + 1,
+				pending_source_org_id = NULL,
+				pending_source_id = NULL,
+				pending_source_grant_version = NULL,
+				pending_source_access_revision = NULL`
 			: ''
 	// Stamp connected_at on first successful token write (user-lane OAuth
 	// connect used to leave it null). COALESCE keeps the original connect
@@ -993,6 +1005,7 @@ function clearIntegrationRefreshTokenStatement(input: {
 			SET refresh_token_encrypted = NULL,
 				token_refresh_lease_id = NULL,
 				token_refresh_lease_expires_at = NULL,
+				oauth_grant_version = oauth_grant_version + 1,
 				updated_at = ?
 			WHERE user_id = ? AND name = ?${andLiveDeletedAtSql()}
 				${input.afterAppWrite ? 'AND changes() > 0' : ''}`,

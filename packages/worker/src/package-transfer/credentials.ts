@@ -337,12 +337,9 @@ export async function reviewCredentialTransfer(input: {
 }> {
 	const { plan, snapshot } = input
 	const { from, to } = plan
-	const db = input.env.APP_DB
 	const clashes: Array<OrgTransferFinding> = []
 	const blockers: Array<OrgTransferFinding> = []
-	const warnings: Array<OrgTransferFinding> = []
 	const ids = [...input.credentialIds].toSorted()
-	const packageIdsJson = JSON.stringify([...input.packageIds])
 
 	const buckets = new Map(
 		snapshot.source.secret_buckets.map((row) => [text(row, 'id'), row]),
@@ -355,12 +352,6 @@ export async function reviewCredentialTransfer(input: {
 	const integrationById = new Map(
 		snapshot.source.user_integrations.map((row) => [text(row, 'id'), row]),
 	)
-	const moved = new Map(
-		movedCredentialRows(plan).map((row) => [text(row, 'id'), row]),
-	)
-	const movedIds = new Set(moved.keys())
-	const idsJson = JSON.stringify([...movedIds])
-	const nameOf = (id: string) => text(moved.get(id) ?? {}, 'name') || id
 	for (const id of ids) {
 		const entry = entryById.get(id)
 		const integration = integrationById.get(id)
@@ -401,17 +392,75 @@ export async function reviewCredentialTransfer(input: {
 		}
 	}
 
+	const review = await reviewCredentialTransferRows({
+		...input,
+		from,
+		to,
+		moves: plan.moves,
+	})
+	return {
+		...review,
+		clashes: [...clashes, ...review.clashes],
+		blockers: [...blockers, ...review.blockers],
+	}
+}
+
+export async function reviewCredentialRemoval(input: {
+	env: Env
+	from: OrgTransferPlan['from']
+	to: OrgTransferPlan['to']
+	connections: Array<OrgTransferRow>
+}) {
+	return reviewCredentialTransferRows({
+		...input,
+		credentialIds: new Set(input.connections.map((row) => text(row, 'id'))),
+		packageIds: new Set(),
+		moves: {
+			user_integrations: input.connections,
+			secret_entries: [],
+			saved_packages: [],
+			grants: [],
+		},
+		removing: true,
+	})
+}
+
+async function reviewCredentialTransferRows(input: {
+	env: Env
+	from: OrgTransferPlan['from']
+	to: OrgTransferPlan['to']
+	moves: Pick<
+		OrgTransferPlan['moves'],
+		'user_integrations' | 'secret_entries' | 'saved_packages' | 'grants'
+	>
+	credentialIds: ReadonlySet<string>
+	packageIds: ReadonlySet<string>
+	removing?: boolean
+}) {
+	const { from, to, moves } = input
+	const db = input.env.APP_DB
+	const clashes: Array<OrgTransferFinding> = []
+	const blockers: Array<OrgTransferFinding> = []
+	const warnings: Array<OrgTransferFinding> = []
+	const ids = [...input.credentialIds].toSorted()
+	const packageIdsJson = JSON.stringify([...input.packageIds])
+	const moved = new Map(
+		[...moves.secret_entries, ...moves.user_integrations].map((row) => [
+			text(row, 'id'),
+			row,
+		]),
+	)
+	const movedIds = new Set(moved.keys())
+	const idsJson = JSON.stringify([...movedIds])
+	const nameOf = (id: string) => text(moved.get(id) ?? {}, 'name') || id
 	const persons = await personalOrgPersons(db, [from.id, to.id])
 	const fromPerson = persons.get(from.id) ?? null
 	const toPerson = persons.get(to.id) ?? null
 	const movedPackageNames = new Map(
-		plan.moves.saved_packages.map((row) => [
-			text(row, 'id'),
-			text(row, 'name'),
-		]),
+		moves.saved_packages.map((row) => [text(row, 'id'), text(row, 'name')]),
 	)
 	const movedKodyIds = new Set(
-		plan.moves.saved_packages.map((row) => text(row, 'kody_id').toLowerCase()),
+		moves.saved_packages.map((row) => text(row, 'kody_id').toLowerCase()),
 	)
 
 	const [
@@ -606,7 +655,7 @@ export async function reviewCredentialTransfer(input: {
 		}
 	}
 
-	const movedGrantIds = new Set(plan.moves.grants.map((row) => text(row, 'id')))
+	const movedGrantIds = new Set(moves.grants.map((row) => text(row, 'id')))
 	for (const row of grants) {
 		if (movedGrantIds.has(text(row, 'id'))) continue
 		const id = text(row, 'resource_id')
@@ -625,6 +674,15 @@ export async function reviewCredentialTransfer(input: {
 		const id = text(row, 'credential_id')
 		const orgId = text(row, 'org_id')
 		const grantor = text(row, 'user_id')
+		if (input.removing) {
+			if (fromPerson !== null && grantor === fromPerson) {
+				used(
+					{ credential: nameOf(id), kind: 'org_grant', subject: orgId },
+					`${nameOf(id)} is a personal credential granted to org ${orgId}, which would lose it; revoke that grant first.`,
+				)
+			}
+			continue
+		}
 		const live =
 			(fromPerson !== null && grantor === fromPerson) ||
 			(toPerson !== null && grantor === toPerson)
@@ -693,7 +751,7 @@ export async function reviewCredentialTransfer(input: {
 	// Older secret providers name the secret instead of its id.
 	const nameReferences = (
 		await Promise.all(
-			plan.moves.secret_entries.map(async (row) =>
+			moves.secret_entries.map(async (row) =>
 				(
 					await listKnownSecretNameReferences({
 						db,

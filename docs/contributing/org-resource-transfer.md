@@ -25,11 +25,11 @@ The engine lives in `packages/worker/src/org-transfer/`.
 
 ## Copy credentials without transferring them
 
-`adminCredentialCopy` is execute-only. Use a signed-in session or a device token
-from `kody login`. The caller must be a site admin and an owner or admin of the
-source org, and must be able to create credentials in the target org. Only the
-owner can copy credentials from their private vault. Switch the source gate to
-unified Reveal when #5916 lands.
+`adminCredentialCopy` is execute-only. Use a signed-in session or a user-owned
+device token from `kody login`. The caller must be a site admin and an owner or
+admin of the source org, and must be able to create credentials in the target
+org. Only the owner can copy credentials from their private vault. Switch the
+source gate to unified Reveal when #5916 lands.
 
 ```ts
 const selection = {
@@ -53,10 +53,35 @@ credential's allowed packages exist in the target, the plan reports
 `allowed_packages_unavailable` and apply is refused. Source grants do not carry
 over, and values are never returned.
 
-The dry run explains why platform OAuth, bring-your-own OAuth, external OAuth
-app connections, MCP servers, vault-backed credentials, package-scoped keys,
-rotating refresh-token logins, and compositions cannot be copied. Reconnect
-connections in the target or set up the unsupported credentials separately.
+### Stage and finalize OAuth transfers
+
+Applying an OAuth copy creates a pending transfer, with the original still
+usable. Platform OAuth copies reference the same global app. Bring-your-own
+OAuth copies use a new target-owned app with its own sealed client secret and
+the same provider configuration. A target app with the same slug blocks the
+copy. External OAuth stays pinned to the app owner and requires a delegation
+decision; the dry run lists it for reconnect rather than bypassing that pin.
+
+The dry run reports the app configuration strategy, account label, requested and
+granted scopes, refresh policy, and known source dependents. During the overlap,
+only the original sends refresh requests. The target uses a separate sealed copy
+of the access token and picks up the original's current access token when it
+needs refresh. It does not store a refresh token until finalize. Deleting the
+pending copy does not delete or revoke the original. Reconnecting the copy
+replaces its grant and ends the pending transfer. If the original is deleted or
+reconnected, the pending copy cannot pick up a replacement grant.
+
+Wire up and verify the target before finalizing. Use the same org and source
+credential IDs for `finalize-dry-run`, then pass that fingerprint to
+`finalize-apply`. Source usage does not block staging a copy. It blocks
+finalization with `credential_used_in_source`, and an incomplete usage scan also
+blocks finalization. Successful finalization seals the original's latest tokens
+for the target, hands over refresh, and deletes the original locally without
+revoking the upstream grant. It records an audit event in both orgs. The source
+bring-your-own app stays in place.
+
+MCP servers, vault-backed credentials, package-scoped keys, rotating
+refresh-token logins, and compositions still require separate setup.
 
 ## Copy a package without transferring it
 

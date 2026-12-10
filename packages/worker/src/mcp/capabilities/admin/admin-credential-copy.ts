@@ -25,12 +25,17 @@ export const adminCredentialCopyCapability = defineDomainCapability(
 		name: 'adminCredentialCopy',
 		contextRuns: 'deny',
 		description:
-			'Site admins who are owners or admins of the source organization and can create credentials in the target can copy stored org-level credentials as independent records. Only the owner can copy from their private vault. Dry-run lists copies, conflicts, connections that need reconnecting, and allowed package IDs omitted because they do not exist in the target. Apply requires the dry-run fingerprint. Values are never returned and source grants are not copied. Audited in both organizations.',
+			'Site admins who are owners or admins of the source organization and can create credentials in the target can copy stored org-level credentials and stage OAuth transfers. Dry-run lists copies, conflicts, reconnects and source dependents. Apply requires the dry-run fingerprint. For pending OAuth copies, use finalize-dry-run and finalize-apply to hand over refresh and delete the original only after source dependents are gone. Only the owner can copy from their private vault. Values are never returned and source access grants do not carry over. Audited in both organizations.',
 		keywords: ['admin', 'credential', 'secret', 'copy', 'org', 'reveal'],
 		inputSchema: z.discriminatedUnion('mode', [
 			copySelection.extend({ mode: z.literal('dry-run') }),
 			copySelection.extend({
 				mode: z.literal('apply'),
+				expectedFingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+			}),
+			copySelection.extend({ mode: z.literal('finalize-dry-run') }),
+			copySelection.extend({
+				mode: z.literal('finalize-apply'),
 				expectedFingerprint: z.string().regex(/^[a-f0-9]{64}$/),
 			}),
 		]),
@@ -48,6 +53,43 @@ export const adminCredentialCopyCapability = defineDomainCapability(
 					expires_at: z.string().nullable(),
 					allowed_package_ids: z.array(z.string()),
 					skipped_allowed_package_ids: z.array(z.string()),
+				}),
+			),
+			oauth: z.array(
+				z.object({
+					source_id: z.string(),
+					target_id: z.string().nullable(),
+					name: z.string(),
+					kind: z.enum(['platform_oauth', 'byo_oauth']),
+					app: z.object({
+						slug: z.string(),
+						configuration: z.enum([
+							'shared_platform_app',
+							'target_owned_clone',
+						]),
+						flow: z.string(),
+						has_client_secret: z.boolean(),
+					}),
+					provider: z.string(),
+					account_label: z.string().nullable(),
+					requested_scopes: z.array(z.string()),
+					granted_scopes: z.array(z.string()).nullable(),
+					refresh_policy: z.enum(['required', 'not_applicable']).nullable(),
+					allowed_package_ids: z.array(z.string()),
+					skipped_allowed_package_ids: z.array(z.string()),
+				}),
+			),
+			source_dependents: z.array(
+				z.object({
+					credential: z.string(),
+					kind: z.string(),
+					subject: z.string(),
+				}),
+			),
+			source_usage_findings: z.array(
+				z.object({
+					code: z.string(),
+					message: z.string(),
 				}),
 			),
 			reconnect: z.array(
