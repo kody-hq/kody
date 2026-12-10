@@ -6,9 +6,17 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import type { InboundDelivery } from './inbound-delivery.ts'
 import {
 	claimSystemInboundSubscriptionEffect,
+	failSystemInboundSubscriptionEffect,
 	listDueSystemInboundEffects,
 } from './system-inbound-effect-store.ts'
-import { claimSystemInboundDeliveryStorage } from './system-inbound-delivery-store.ts'
+import {
+	claimSystemInboundDeliveryStorage,
+	getSystemInboundDelivery,
+} from './system-inbound-delivery-store.ts'
+import {
+	inboundEffectRetryMs,
+	inboundPreExecutionFastEffectRetryMs,
+} from './inbound-delivery-transitions.ts'
 
 const migrationsDirectory = new URL('../../migrations/', import.meta.url)
 
@@ -140,4 +148,94 @@ test('NULL system lease timestamps remain due and reclaimable', async () => {
 			now,
 		}),
 	).toMatchObject({ claimed: true })
+})
+
+test('system inbound subscription fast retry schedules 25s delay without consuming attempt budget, then falls back to 15m', async () => {
+	using sqlite = createDatabase()
+	const t0 = new Date('2026-08-03T00:00:00.000Z')
+	const row = {
+		...delivery('system-fast-retry', 'received'),
+		usageEffectRecordedAt: t0.toISOString(),
+	}
+	sqlite
+		.prepare(
+			`INSERT INTO system_email_delivery_events (
+				id, event_type, provider, detail_json, created_at,
+				needs_effect_reconcile, state, fingerprint,
+				usage_effect_recorded_at, updated_at
+			) VALUES (?, 'received', 'cloudflare-email-routing', ?, ?, 1, 'received', ?, ?, ?)`,
+		)
+		.run(
+			row.deliveryId,
+			JSON.stringify(row),
+			t0.toISOString(),
+			row.fingerprint,
+			t0.toISOString(),
+			t0.toISOString(),
+		)
+	const db = createD1FromSqlite(sqlite)
+
+	const lease0 = await claimSystemInboundSubscriptionEffect({
+		db,
+		deliveryId: row.deliveryId,
+		finalizationToken: undefined,
+		now: t0,
+	})
+	expect(lease0).toEqual(expect.any(String))
+
+	expect(
+		await failSystemInboundSubscriptionEffect({
+			db,
+			deliveryId: row.deliveryId,
+			lease: lease0!,
+			error: 'artifact_preparation_failed',
+			attemptCount: 0,
+			deadLettered: false,
+			fastRetry: true,
+			now: t0,
+		}),
+	).toBe(true)
+
+	const afterFast = await getSystemInboundDelivery({
+		db,
+		deliveryId: row.deliveryId,
+	})
+	expect(afterFast?.subscriptionEffectAttemptCount).toBe(0)
+	expect(afterFast?.subscriptionEffectFastRetryUsedAt).toBe(t0.toISOString())
+	expect(afterFast?.subscriptionEffectRetryAt).toBe(
+		new Date(t0.getTime() + inboundPreExecutionFastEffectRetryMs).toISOString(),
+	)
+
+	// Claimable at +30s (queue redelivery)
+	const t30s = new Date(t0.getTime() + 30 * 1000)
+	const lease1 = await claimSystemInboundSubscriptionEffect({
+		db,
+		deliveryId: row.deliveryId,
+		finalizationToken: undefined,
+		now: t30s,
+	})
+	expect(lease1).toEqual(expect.any(String))
+
+	expect(
+		await failSystemInboundSubscriptionEffect({
+			db,
+			deliveryId: row.deliveryId,
+			lease: lease1!,
+			error: 'artifact_preparation_failed',
+			attemptCount: 1,
+			deadLettered: false,
+			fastRetry: false,
+			now: t30s,
+		}),
+	).toBe(true)
+
+	const afterNormal = await getSystemInboundDelivery({
+		db,
+		deliveryId: row.deliveryId,
+	})
+	expect(afterNormal?.subscriptionEffectAttemptCount).toBe(1)
+	expect(afterNormal?.subscriptionEffectFastRetryUsedAt).toBe(t0.toISOString())
+	expect(afterNormal?.subscriptionEffectRetryAt).toBe(
+		new Date(t30s.getTime() + inboundEffectRetryMs).toISOString(),
+	)
 })

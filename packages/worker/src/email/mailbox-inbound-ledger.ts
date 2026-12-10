@@ -23,12 +23,14 @@ import {
 import {
 	assertMailboxInboundNonNegativeFiniteNumber,
 	detailJsonFromMailboxInboundSnapshot,
+	mailboxEffectRetryMs,
 	mailboxInboundDedupeProvider,
 	mailboxInboundProvider,
 	mailboxInboundReconciliationRetryMs,
 	mailboxInboundStorageLeaseMs,
 	mailboxMaxSubscriptionEffectAttempts,
 	mailboxMessageExists,
+	mailboxPreExecutionFastEffectRetryMs,
 	mailboxStaleInboundDeliveryAgeMs,
 	needsMailboxEffectReconcile,
 	normalizeMailboxInboundLimit,
@@ -47,6 +49,7 @@ export {
 	mailboxInboundProvider,
 	mailboxInboundReconciliationRetryMs,
 	mailboxInboundStorageLeaseMs,
+	mailboxPreExecutionFastEffectRetryMs,
 	mailboxStaleInboundDeliveryAgeMs,
 	mailboxSubscriptionEffectLeaseMs,
 	mailboxUsageEffectLeaseMs,
@@ -244,11 +247,32 @@ export function mailboxInboundDedupePointerId(fingerprint: string) {
 	return `email-inbound-dedupe:${assertMailboxNonEmptyString(fingerprint, 'fingerprint')}`
 }
 
-export function resolveMailboxSubscriptionEffectFailure(attemptCount: number) {
-	const nextAttempt = Math.max(0, Math.floor(attemptCount)) + 1
+export function resolveMailboxSubscriptionEffectFailure(
+	attemptCount: number,
+	options?: {
+		preExecutionFailure?: boolean
+		fastRetryUsed?: boolean
+	},
+) {
+	const currentAttemptCount = Math.max(0, Math.floor(attemptCount))
+	const fastRetry =
+		options?.preExecutionFailure === true &&
+		currentAttemptCount === 0 &&
+		!options.fastRetryUsed
+	if (fastRetry) {
+		return {
+			attemptCount: currentAttemptCount,
+			deadLettered: false,
+			fastRetry: true,
+			retryDelayMs: mailboxPreExecutionFastEffectRetryMs,
+		}
+	}
+	const nextAttempt = currentAttemptCount + 1
 	return {
 		attemptCount: nextAttempt,
 		deadLettered: nextAttempt >= mailboxMaxSubscriptionEffectAttempts,
+		fastRetry: false,
+		retryDelayMs: mailboxEffectRetryMs,
 	}
 }
 

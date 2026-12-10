@@ -1,7 +1,10 @@
 import { expect, test } from 'vitest'
 import {
+	isPreExecutionPackageInvocationInfrastructureCode,
 	isRetryablePackageInvocationInfrastructureCode,
+	PreExecutionPackageInvocationInfrastructureError,
 	readPreExecutionPackageInvocationInfrastructureCode,
+	readPreExecutionPackageInvocationInfrastructureErrorCode,
 	readRetryablePackageInvocationInfrastructureCode,
 } from './infrastructure-codes.ts'
 
@@ -43,4 +46,30 @@ test('authorization_unavailable retries and frees its key; a real denial does ne
 	expect(
 		isRetryablePackageInvocationInfrastructureCode('execution_failed'),
 	).toBe(false)
+})
+
+test('PreExecutionPackageInvocationInfrastructureError is readable through cause chains', () => {
+	const inner = new PreExecutionPackageInvocationInfrastructureError(
+		'artifact_preparation_failed',
+	)
+	const wrapped = new Error('dispatch incomplete', { cause: inner })
+	expect(
+		isPreExecutionPackageInvocationInfrastructureCode(
+			'artifact_preparation_failed',
+		),
+	).toBe(true)
+	expect(
+		isPreExecutionPackageInvocationInfrastructureCode('durable_object_reset'),
+	).toBe(false)
+	expect(readPreExecutionPackageInvocationInfrastructureErrorCode(inner)).toBe(
+		'artifact_preparation_failed',
+	)
+	expect(
+		readPreExecutionPackageInvocationInfrastructureErrorCode(wrapped),
+	).toBe('artifact_preparation_failed')
+	expect(
+		readPreExecutionPackageInvocationInfrastructureErrorCode(
+			new Error('plain failure'),
+		),
+	).toBeNull()
 })

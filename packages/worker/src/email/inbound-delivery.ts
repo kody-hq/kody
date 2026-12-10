@@ -62,6 +62,7 @@ export type InboundDelivery = {
 	subscriptionEffectLeaseAt?: string
 	subscriptionEffectRetryAt?: string
 	subscriptionEffectAttemptCount?: number
+	subscriptionEffectFastRetryUsedAt?: string
 	subscriptionEffectDeadLetterAt?: string
 	subscriptionEffectLastError?: string
 }
@@ -242,6 +243,12 @@ export function parseInboundDeliveryDetailJson(
 				? {
 						subscriptionEffectAttemptCount:
 							detail.subscriptionEffectAttemptCount,
+					}
+				: {}),
+			...(typeof detail.subscriptionEffectFastRetryUsedAt === 'string'
+				? {
+						subscriptionEffectFastRetryUsedAt:
+							detail.subscriptionEffectFastRetryUsedAt,
 					}
 				: {}),
 			...(typeof detail.subscriptionEffectDeadLetterAt === 'string'

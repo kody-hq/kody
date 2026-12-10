@@ -84,6 +84,41 @@ export function readRetryablePackageInvocationInfrastructureCode(response: {
 	})
 }
 
+export function isPreExecutionPackageInvocationInfrastructureCode(
+	code: string | null | undefined,
+) {
+	return (
+		code != null && preExecutionPackageInvocationInfrastructureCodes.has(code)
+	)
+}
+
+export class PreExecutionPackageInvocationInfrastructureError extends Error {
+	readonly code: string
+
+	constructor(code: string) {
+		super(`Retryable package invocation infrastructure response: ${code}.`)
+		this.name = 'PreExecutionPackageInvocationInfrastructureError'
+		this.code = code
+	}
+}
+
+export function readPreExecutionPackageInvocationInfrastructureErrorCode(
+	error: unknown,
+): string | null {
+	const seen = new Set<unknown>()
+	let current: unknown = error
+	while (current && typeof current === 'object' && !seen.has(current)) {
+		seen.add(current)
+		if (current instanceof PreExecutionPackageInvocationInfrastructureError) {
+			return isPreExecutionPackageInvocationInfrastructureCode(current.code)
+				? current.code
+				: null
+		}
+		current = (current as { cause?: unknown }).cause
+	}
+	return null
+}
+
 export function readPreExecutionPackageInvocationInfrastructureCode(response: {
 	status: number
 	body: Record<string, unknown>
