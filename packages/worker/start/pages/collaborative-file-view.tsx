@@ -104,6 +104,7 @@ import { workspaceProse } from './workspace-prose.ts'
 
 const FileStorageSettings = lazy(() => import('./file-storage-settings.tsx'))
 const commentsSlideMs = 220
+const pageColumn = { maxWidth: workspaceProse.width, marginInline: 'auto' }
 
 const avatarButtonCss = {
 	position: 'relative',
@@ -1046,10 +1047,6 @@ function CollaborationView({
 							css={{
 								minWidth: 0,
 								width: '100%',
-								maxWidth:
-									props.mediaType === workspacePageMediaType
-										? workspaceProse.width
-										: undefined,
 								marginInline: 'auto',
 								position: 'relative',
 								...((isImage || fillDocument) && {
@@ -1059,7 +1056,17 @@ function CollaborationView({
 								}),
 							}}
 						>
-							{props.title && <div>{props.title}</div>}
+							{props.title && (
+								<div
+									css={
+										props.mediaType === workspacePageMediaType
+											? pageColumn
+											: undefined
+									}
+								>
+									{props.title}
+								</div>
+							)}
 							{isVideo || isAudio ? (
 								<VideoCommentPlayer
 									key={props.revisionId}
@@ -1506,17 +1513,26 @@ function CollaborationView({
 									/>
 								))
 							)}
-							{props.mediaType === workspacePageMediaType && props.pageChildren}
-							{access?.comment && !isVideo && !fillDocument && (
-								<Button
-									variant="ghost"
-									size="xs"
-									css={{ alignSelf: 'start', flexShrink: 0 }}
-									onClick={() => startComment({ kind: 'file' })}
-								>
-									<CommentIcon /> Comment
-								</Button>
-							)}
+							<div
+								css={
+									props.mediaType === workspacePageMediaType
+										? pageColumn
+										: { display: 'contents' }
+								}
+							>
+								{props.mediaType === workspacePageMediaType &&
+									props.pageChildren}
+								{access?.comment && !isVideo && !fillDocument && (
+									<Button
+										variant="ghost"
+										size="xs"
+										css={{ alignSelf: 'start', flexShrink: 0 }}
+										onClick={() => startComment({ kind: 'file' })}
+									>
+										<CommentIcon /> Comment
+									</Button>
+								)}
+							</div>
 						</div>
 					</ContextMenuSurface>
 				</FileAnchorContext>

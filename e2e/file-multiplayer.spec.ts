@@ -201,6 +201,19 @@ test('collaborators jump to a live caret and merge edits after a disconnect', as
 		).toHaveAttribute('data-page-block-id', movedBlockId!)
 		await guestEditor.press('ControlOrMeta+Shift+z')
 		await expect.poll(() => paragraphText(ownerEditor)).toBe(merged)
+
+		await collaborator
+			.getByRole('button', { name: 'Add block', exact: true })
+			.click()
+		await collaborator
+			.getByRole('option', { name: 'Table', exact: true })
+			.click()
+		const guestCell = guestEditor.getByRole('columnheader').first()
+		await guestCell.click()
+		await collaborator.keyboard.insertText('Status')
+		const ownerCell = ownerEditor.getByRole('columnheader').first()
+		await expect(ownerCell).toContainText('Status')
+		await expect(ownerCell.locator('[data-presence-session]')).toHaveCount(1)
 	} finally {
 		await context.close()
 	}

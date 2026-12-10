@@ -396,7 +396,6 @@ function PublicPreview({
 		return (
 			<div
 				css={{
-					maxWidth: workspaceProse.width,
 					width: '100%',
 					marginInline: 'auto',
 					padding: depth ? 0 : '0 28px 28px',

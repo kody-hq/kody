@@ -3135,8 +3135,6 @@ export function FilesPage({
 									) : isPage ? (
 										<div
 											css={{
-												maxWidth: workspaceProse.width,
-												margin: '0 auto',
 												padding: `0 0 ${spacing.xl}`,
 											}}
 										>
@@ -3160,32 +3158,39 @@ export function FilesPage({
 													loadLinkTitle={loadLinkTitle}
 												/>
 											</Suspense>
-											{selected &&
-												data.files
-													.filter(
-														(file) =>
-															file.parentId === selected.file.id &&
-															!embeddedFileIds.has(file.id),
-													)
-													.map((file) => (
-														<SiteLink
-															key={file.id}
-															data-workspace-item={file.id}
-															href={fileHref(file.id)}
-															css={{
-																display: 'flex',
-																gap: spacing.sm,
-																alignItems: 'center',
-																padding: `${spacing.xs} 0`,
-															}}
-														>
-															<FileGlyph
-																mediaType={file.mediaType}
-																name={file.name}
-															/>
-															{file.name}
-														</SiteLink>
-													))}
+											<div
+												css={{
+													maxWidth: workspaceProse.width,
+													marginInline: 'auto',
+												}}
+											>
+												{selected &&
+													data.files
+														.filter(
+															(file) =>
+																file.parentId === selected.file.id &&
+																!embeddedFileIds.has(file.id),
+														)
+														.map((file) => (
+															<SiteLink
+																key={file.id}
+																data-workspace-item={file.id}
+																href={fileHref(file.id)}
+																css={{
+																	display: 'flex',
+																	gap: spacing.sm,
+																	alignItems: 'center',
+																	padding: `${spacing.xs} 0`,
+																}}
+															>
+																<FileGlyph
+																	mediaType={file.mediaType}
+																	name={file.name}
+																/>
+																{file.name}
+															</SiteLink>
+														))}
+											</div>
 										</div>
 									) : binary || showFileViewer ? (
 										<FileViewer

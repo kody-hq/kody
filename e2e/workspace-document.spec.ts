@@ -3,6 +3,7 @@ import { build } from 'esbuild'
 import { peleAsset } from './pele-asset.ts'
 import { resolve } from 'node:path'
 import { readFile } from 'node:fs/promises'
+import { spacingTokenCss } from './design-token-css.ts'
 
 let script: string
 test.beforeAll(async () => {
@@ -40,7 +41,7 @@ test.beforeEach(async ({ page }) => {
 							'content-security-policy':
 								"default-src 'self'; script-src 'self' 'nonce-fixture'; frame-src 'self'; style-src 'unsafe-inline'",
 						},
-						body: '<html><head><meta property="csp-nonce" content="fixture"><style>body{font:16px system-ui;padding:60px;max-width:840px}output{display:none}</style></head><body><div id="root"></div><script src="/editor.js"></script></body></html>',
+						body: `<html><head><meta property="csp-nonce" content="fixture"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${spacingTokenCss}:root{--color-border:#cbd5e1;--color-border-subtle:#f1f5f9;--font-size-sm:14px}*,*::before,*::after{box-sizing:border-box}body{font:16px system-ui;margin:0;padding:0 clamp(18px,3vw,32px)}output{display:none}</style></head><body><div id="root"></div><script src="/editor.js"></script></body></html>`,
 					},
 		),
 	)
@@ -429,6 +430,63 @@ test('pasted tables preserve their cells and accept row edits', async ({
 	await expect(
 		page.getByRole('dialog', { name: 'Page word count' }).getByText('5 words'),
 	).toBeVisible()
+})
+
+test('wide tables use the page width and scroll within the table on mobile', async ({
+	page,
+}, testInfo) => {
+	await page.setViewportSize({ width: 1280, height: 800 })
+	const editor = page.getByRole('textbox', { name: 'Page content' })
+	await editor.press('ControlOrMeta+End')
+	await editor.press('Enter')
+	await editor.evaluate((element) => {
+		const row = (tag: 'th' | 'td', values: Array<string>) =>
+			`<tr>${values.map((value) => `<${tag}>${value}</${tag}>`).join('')}</tr>`
+		const clipboardData = new DataTransfer()
+		clipboardData.setData(
+			'text/html',
+			`<table>${row('th', ['Owner', 'Team', 'Status', 'Priority', 'Start', 'End', 'Source', 'Region', 'Notes', 'Next step'])}${row('td', ['Avery', 'Design', 'Ready', 'High', 'Monday', 'Friday', 'Referral', 'West', 'Reviewed', 'Schedule'])}</table>`,
+		)
+		element.dispatchEvent(
+			new ClipboardEvent('paste', {
+				clipboardData,
+				bubbles: true,
+				cancelable: true,
+			}),
+		)
+	})
+	const prose = editor.getByText('Notes for the team.', { exact: true })
+	const table = editor.getByRole('table')
+	const scroller = editor.locator('.workspace-table-scroll')
+	await expect(table.getByRole('columnheader').last()).toHaveText('Next step')
+	const desktopBounds = (await scroller.boundingBox())!
+	const proseBounds = (await prose.boundingBox())!
+	expect(proseBounds.width).toBe(840)
+	expect(desktopBounds.x).toBeLessThan(proseBounds.x)
+	expect(desktopBounds.width).toBe(1216)
+	expect((await table.boundingBox())!.width).toBeGreaterThan(proseBounds.width)
+	await expect(table.getByRole('columnheader').last()).toBeInViewport()
+	await page.screenshot({
+		path: testInfo.outputPath('files-table-desktop.png'),
+	})
+
+	await page.getByRole('button', { name: 'Toggle readonly' }).click()
+	await expect(editor).toHaveAttribute('contenteditable', 'false')
+	expect(await scroller.boundingBox()).toEqual(desktopBounds)
+
+	await page.setViewportSize({ width: 375, height: 800 })
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+		375,
+	)
+	expect((await scroller.boundingBox())!.width).toBeLessThan(375)
+	const lastCell = table.getByRole('cell', { name: 'Schedule' })
+	await expect(lastCell).not.toBeInViewport()
+	await scroller.evaluate((element) => {
+		element.scrollLeft = element.scrollWidth
+	})
+	await expect(lastCell).toBeInViewport()
+	expect(await page.evaluate(() => window.scrollX)).toBe(0)
+	await page.screenshot({ path: testInfo.outputPath('files-table-mobile.png') })
 })
 
 test('moves a selected group of blocks with their IDs and selection intact', async ({
