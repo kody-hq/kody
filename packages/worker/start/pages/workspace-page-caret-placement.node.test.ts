@@ -29,6 +29,14 @@ test('flips the remote Page name below the caret when there is no space above', 
 	).toEqual({ ...label, left: 18, top: 25 })
 })
 
+test('stacked names clear the full labeled line, including its leading', () => {
+	const line = { left: 40, top: 40, bottom: 78 }
+	const first = placePageCaretLabel(line, label, viewport, [])
+	const second = placePageCaretLabel(line, label, viewport, [first])
+	expect(first.top + first.height).toBeLessThanOrEqual(line.top)
+	expect(second.top).toBeGreaterThanOrEqual(line.bottom)
+})
+
 test('separates nearby remote Page names without moving a name in a different column', () => {
 	const caret = { left: 40, top: 70, bottom: 85 }
 	const first = placePageCaretLabel(caret, label, viewport, [])
