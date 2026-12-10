@@ -654,7 +654,15 @@ function writeStore(
 			? readAccountStore(store, snapshot.mcpUrl, snapshot.apiUrl)
 			: options.existing
 	const account = selectedAccount(existing)
-	const identity = options?.identity ?? existing?.accounts[account]?.identity
+	const previousIdentity = existing?.accounts[account]?.identity
+	const identity =
+		options?.identity && previousIdentity?.id === options.identity.id
+			? {
+					...previousIdentity,
+					...options.identity,
+					username: options.identity.username ?? previousIdentity.username,
+				}
+			: (options?.identity ?? previousIdentity)
 	const accounts = {
 		...existing?.accounts,
 		[account]: { store: snapshot, ...(identity ? { identity } : {}) },

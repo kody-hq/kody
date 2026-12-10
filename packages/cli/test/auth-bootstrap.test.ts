@@ -25,6 +25,8 @@ import {
 	createFileBackend,
 	deleteCredentials,
 	loadCredentials,
+	listStoredAccounts,
+	saveInteractiveLogin,
 	withCredentialAccount,
 } from '../src/store.js'
 import { redact } from '../src/redact.js'
@@ -260,6 +262,28 @@ test('redeeming another account’s code keeps both credentials for the same org
 		withCredentialAccount(first, load)?.accessToken,
 		`kody_at_${first}`,
 	)
+})
+
+test('bootstrapping a known owner preserves the saved username', async () => {
+	reset()
+	const backend = tempBackend()
+	const id = 'a'.repeat(64)
+	redeemBody = {
+		...(redeemBody as Record<string, unknown>),
+		user_id: id,
+		login_org: { slug: 'acme' },
+	}
+	await authBootstrap({ code: goodCode, apiUrl, backend, fetchFn: fetch })
+	const saved = loadCredentials(undefined, backend)!
+	saveInteractiveLogin(saved, {
+		apiUrl,
+		backend,
+		identity: { id, username: 'first' },
+	})
+	await authBootstrap({ code: goodCode, apiUrl, backend, fetchFn: fetch })
+	assert.deepEqual(listStoredAccounts(saved.mcpUrl, backend), [
+		{ key: id, username: 'first', active: true },
+	])
 })
 
 test('authBootstrap refuses to park an org-less token behind the active org login', async () => {
