@@ -4,7 +4,10 @@
  * serves. Kept apart from the runtime half so the app runtime does not load
  * the scanner and the capability-set builder.
  */
-import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	personIdFromStored,
+	type OwnerId,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import * as Sentry from '@sentry/cloudflare'
 import {
 	computeCredentialNeedsForPublishOrBackfill,
@@ -294,6 +297,7 @@ export async function reconcilePackageAppProfile(input: {
 		sourceFiles: own.files,
 		rootManifest: manifest,
 		importNodesCache,
+		actorPersonId: personIdFromStored(input.publisherId),
 	})
 	const registry = await getStaticRegistry()
 	const needs = packageAppProfileNeeds({

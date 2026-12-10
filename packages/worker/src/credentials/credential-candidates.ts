@@ -417,6 +417,11 @@ export async function listOrgReachableCredentials(input: {
 	 * Keys).
 	 */
 	packageId?: string | null
+	/**
+	 * When set, only include this person's personal credentials granted to the
+	 * org (never other members' personal credentials).
+	 */
+	actorPersonId?: PersonId | null
 }): Promise<Array<UsableCredential>> {
 	const now = (input.now ?? new Date()).toISOString()
 	const orgRows = await loadRows({
@@ -430,15 +435,18 @@ export async function listOrgReachableCredentials(input: {
 		},
 	})
 	const credentials = orgRows.map((row) => toUsable(row, 'org', now))
-	const grantors = await input.db
-		.prepare(
-			`SELECT DISTINCT user_id FROM credential_org_grants
-			WHERE org_id = ? ORDER BY user_id`,
-		)
-		.bind(input.orgId)
-		.all<{ user_id: string }>()
-	for (const { user_id } of grantors.results ?? []) {
-		const person = personIdFromStored(user_id)
+	const grantorIds = input.actorPersonId
+		? [input.actorPersonId]
+		: ((
+				await input.db
+					.prepare(
+						`SELECT DISTINCT user_id FROM credential_org_grants
+						WHERE org_id = ? ORDER BY user_id`,
+					)
+					.bind(input.orgId)
+					.all<{ user_id: string }>()
+			).results?.map((row) => personIdFromStored(row.user_id)) ?? [])
+	for (const person of grantorIds) {
 		const personal = await listPersonalCredentialCandidates({
 			db: input.db,
 			actorPersonId: person,

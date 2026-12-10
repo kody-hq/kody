@@ -89,12 +89,17 @@ export function packageAppProfileNeeds(input: {
 	}
 	for (const entry of input.capabilityEntries) {
 		if (entry.kind === 'credential' && entry.credentialId) {
+			const baseLabel = `credential "${entry.name ?? entry.credentialId}"`
+			const label =
+				entry.source === 'need' && entry.needKey
+					? `${baseLabel} (needed by "${entry.needKey}")`
+					: baseLabel
 			needs.push({
 				resourceType: 'credential',
 				resourceId: entry.credentialId,
 				orgId: input.orgId,
 				permissions: [credentialPermission(entry.credentialKind)],
-				label: `credential "${entry.name ?? entry.credentialId}"`,
+				label,
 			})
 		}
 		if (entry.kind === 'storage' && entry.storageId) {
