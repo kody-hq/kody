@@ -1,10 +1,18 @@
 /** @jsxImportSource @emotion/react */
 import { Button } from './button.tsx'
 import { AuthLayout } from './auth-layout.tsx'
-import { useState, useSyncExternalStore, type ReactNode } from 'react'
+import {
+	createContext,
+	useContext,
+	useState,
+	useSyncExternalStore,
+	type ReactNode,
+} from 'react'
 import { cancelAddAccount } from '#start/server/browser-account-switch'
-import type {} from '../desktop-shell.ts'
+import type { DesktopShell } from '../desktop-shell.ts'
 const subscribe = () => () => {}
+export const NativeAuthPreview =
+	createContext<DesktopShell['authentication']>(undefined)
 export function NativeAuth({
 	mode,
 	adding = false,
@@ -14,11 +22,13 @@ export function NativeAuth({
 	adding?: boolean
 	children: ReactNode
 }) {
-	const auth = useSyncExternalStore(
+	const preview = useContext(NativeAuthPreview)
+	const bridge = useSyncExternalStore(
 		subscribe,
 		() => window.kodyDesktop?.authentication,
 		() => undefined,
 	)
+	const auth = preview ?? bridge
 	const [busy, setBusy] = useState<'login' | 'signup' | 'cli' | null>(null)
 	const [error, setError] = useState('')
 	if (!auth || (adding && !auth.supportsCliLogin)) return children
@@ -79,6 +89,7 @@ export function NativeAuth({
 					variant="secondary"
 					size="md"
 					onClick={() => {
+						if (preview) return
 						void cancelAddAccount().then(
 							({ location }) => window.location.assign(location),
 							() => setError('Could not cancel. Reload and try again.'),
