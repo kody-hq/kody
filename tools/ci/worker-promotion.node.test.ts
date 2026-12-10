@@ -7,10 +7,12 @@ import {
 	deploymentProbeResult,
 	runPackageProbes,
 } from './deploy-package-probe.ts'
+import type { runRegionalHealthCheck } from './regional-health-check.ts'
 import {
 	runWorkerPromotion,
 	type PromotionOperations,
 } from './worker-promotion.ts'
+import { createWorkerReleaseHealthCheck } from './worker-release-health.ts'
 
 function fixture(overrides: Partial<PromotionOperations> = {}) {
 	const events: Array<string> = []
@@ -105,6 +107,118 @@ test('two failed live attempts freeze and only re-promote versions read at the s
 		'promote origin o1',
 	])
 })
+
+test.each([
+	'healthy',
+	'stale commit',
+	'missing cookie secret',
+	'regional failure',
+	'regional failure then inconclusive',
+	'regional failure then recovery',
+	'initially inconclusive',
+] as const)(
+	'production health is checked before recording the release: %s',
+	async (outcome) => {
+		const { operations, events } = fixture()
+		const targets = {
+			origin: { url: 'https://origin.example.test', expectedCommit: 'next' },
+			platform: {
+				url: 'https://platform.example.test',
+				expectedCommit: 'next',
+			},
+			runtime: {
+				url: 'https://runtime.example.test',
+				expectedCommit: 'current',
+			},
+		}
+		const healthUrls = new Set<string>()
+		const checkRegions = vi.fn<typeof runRegionalHealthCheck>()
+		checkRegions.mockResolvedValue({
+			status: outcome === 'regional failure' ? 'failed' : 'healthy',
+			lines: [],
+			pendingRecovery: outcome === 'regional failure' ? ['Paris, FR'] : [],
+		})
+		if (outcome.startsWith('regional failure then '))
+			checkRegions.mockResolvedValueOnce({
+				status: 'failed',
+				lines: [],
+				pendingRecovery: ['Paris, FR'],
+			})
+		if (
+			outcome === 'initially inconclusive' ||
+			outcome === 'regional failure then inconclusive'
+		)
+			checkRegions.mockImplementation(async ({ pendingRecovery = [] }) => ({
+				status: 'inconclusive',
+				lines: [],
+				pendingRecovery: [...pendingRecovery],
+			}))
+		const checkWorkerReleaseHealth = createWorkerReleaseHealthCheck({
+			fetchImpl: async (url) => {
+				const endpoint = new URL(String(url)).pathname
+				healthUrls.add(endpoint)
+				return Response.json({
+					ok: true,
+					status: 'ok',
+					cookieSecretConfigured:
+						endpoint !== '/__platform/health' ||
+						outcome !== 'missing cookie secret',
+					commitSha:
+						endpoint === '/__runtime/health' || outcome === 'stale commit'
+							? 'current'
+							: 'next',
+				})
+			},
+			pause: async () => {},
+			checkRegions,
+			summaryPath: '',
+		})
+		operations.probe = async (phase) => {
+			events.push(phase)
+			if (phase === 'before') return
+			expect(events).toContain('promote origin o2')
+			await checkWorkerReleaseHealth(targets)
+		}
+		if (
+			[
+				'healthy',
+				'initially inconclusive',
+				'regional failure then recovery',
+			].includes(outcome)
+		) {
+			await runWorkerPromotion(operations)
+			expect(events.at(-1)).toBe('record')
+			expect(events).not.toContain('freeze')
+		} else {
+			await expect(runWorkerPromotion(operations)).rejects.toThrow(
+				'freeze and rollback attempted',
+			)
+			expect(events.filter((event) => event === 'after')).toHaveLength(2)
+			expect(events.slice(-4)).toEqual([
+				'freeze',
+				'promote platform p1',
+				'pause',
+				'promote origin o1',
+			])
+			expect(events).not.toContain('record')
+		}
+		expect(healthUrls).toEqual(
+			new Set(['/health', '/__platform/health', '/__runtime/health']),
+		)
+		expect(checkRegions).toHaveBeenCalledTimes(
+			outcome.startsWith('regional failure')
+				? 2
+				: outcome === 'healthy' || outcome === 'initially inconclusive'
+					? 1
+					: 0,
+		)
+		if (outcome.startsWith('regional failure'))
+			expect(checkRegions).toHaveBeenNthCalledWith(
+				2,
+				expect.objectContaining({ pendingRecovery: ['Paris, FR'] }),
+			)
+	},
+)
 
 test.each([
 	['recovery', 10_000],

@@ -50,28 +50,6 @@ test('manual recovery and rehearsal ignore the ref suffix on the Validate workfl
 	}
 })
 
-test('production probe measurements run only from main, never a pull request', () => {
-	const probe = readFileSync(
-		new URL(
-			'../../.github/workflows/deploy-package-probe.yml',
-			import.meta.url,
-		),
-		'utf8',
-	)
-	expect(probe).toMatch(
-		/\non:\n  schedule:\n    - cron: .*\n  workflow_dispatch:\n\n/,
-	)
-	expect(probe).toMatch(
-		/\njobs:\n  probe:\n    if: github\.ref == 'refs\/heads\/main'\n/,
-	)
-	expect(probe.match(/environment: production/g)).toHaveLength(1)
-	expect(probe).toContain('group: deploy-production')
-	expect(probe).toContain('node tools/ci/deploy-package-probe.ts --measure')
-	expect(probe).toContain('EVENT_NAME: ${{ github.event_name }}')
-	expect(probe).toContain('if [[ "$EVENT_NAME" == "schedule" ]]; then')
-	expect(probe).not.toMatch(/pull_request|premerge_probe|CLOUDFLARE|wrangler/)
-})
-
 test('deploy run name and summary show the SHA the run deploys', () => {
 	const runName = /^run-name: >-\n((?: {2}.*\n)+)/m.exec(workflow)?.[1] ?? ''
 	expect(runName).toContain('github.event.workflow_run.head_sha')
@@ -136,19 +114,8 @@ test('the exact candidate tree must pass its isolated probes before production c
 	)
 })
 
-test('a matching live bundle still has to pass Worker health checks', () => {
-	for (const [name, worker] of [
-		['Healthcheck (production)', 'origin'],
-		['Healthcheck platform worker (production)', 'platform'],
-		['Healthcheck runtime worker (production)', 'runtime'],
-		['Multi-region healthcheck (production)', 'origin'],
-	] as const) {
-		const step = workflow
-			.split('\n      - name:')
-			.find((step) => step.includes(name))
-		expect(step).toContain("if: steps.deploy.outcome == 'success'")
-		expect(step).toContain(`steps.deploy.outputs.${worker}_commit`)
-	}
+test('the production release does not request saved-package probe credentials', () => {
+	expect(workflow).not.toContain('DEPLOY_PROBE_')
 })
 
 test('production follow-up work requires the successful release verdict', () => {
@@ -160,9 +127,6 @@ test('production follow-up work requires the successful release verdict', () => 
 	const maps = workflow.indexOf('name: 📤 Upload Worker source maps to Sentry')
 	const reindex = workflow.indexOf('name: 🧭 Reindex capability vectors')
 	expect(release).toBeGreaterThan(workflow.indexOf('id: candidate_probe'))
-	expect(verdict).toBeGreaterThan(
-		workflow.indexOf('name: 🌍 Multi-region healthcheck'),
-	)
 	expect(verdict).toBeGreaterThan(release)
 	expect(workflow.slice(verdict, assets)).toMatch(
 		/success\(\) && steps\.candidate_probe\.outcome == 'success' &&\s+steps\.deploy\.outcome == 'success'/,

@@ -13,10 +13,6 @@ import {
 import path from 'node:path'
 import { isExecutedDirectly, resolveLocalBinary } from '../node-runtime.ts'
 import { retainClientAssets } from '../retain-client-assets.ts'
-import {
-	deployPackageProbeConfigFromEnv,
-	runPackageProbes,
-} from './deploy-package-probe.ts'
 import { cloudflareApiRequest, parseJsonc } from './resource-utils.ts'
 import { freezeProductionMerges } from './production-merge-freeze.ts'
 import {
@@ -25,6 +21,7 @@ import {
 	uploadWorkerVersion,
 } from './split-worker-deploy.ts'
 import { runWorkerPromotion } from './worker-promotion.ts'
+import { createWorkerReleaseHealthCheck } from './worker-release-health.ts'
 
 export const releaseWorkers = ['platform', 'runtime', 'origin'] as const
 export type ReleaseWorker = (typeof releaseWorkers)[number]
@@ -269,7 +266,6 @@ async function deployReleaseBundles(root: string) {
 		platform: PLATFORM_CONFIG,
 		runtime: RUNTIME_CONFIG,
 	}
-	const liveProbe = await deployPackageProbeConfigFromEnv()
 	const manifest = await readReleaseBundles(root, buildTree)
 	const command = resolveLocalBinary('wrangler')
 	const targets = await Promise.all(
@@ -317,13 +313,9 @@ async function deployReleaseBundles(root: string) {
 	const subdomain = result?.subdomain
 	if (!subdomain || !/^[a-z\d-]+$/.test(subdomain))
 		throw new Error('Missing Worker healthcheck subdomain.')
-	const outputs = [
-		`url=${APP_BASE_URL || 'https://kody.codes'}`,
-		...(['platform', 'runtime'] as const).map(
-			(worker) =>
-				`${worker}_url=https://${releaseWorkerNames[worker]}.${subdomain}.workers.dev`,
-		),
-	]
+	const origin = APP_BASE_URL || 'https://kody.codes'
+	const outputs = [`url=${origin}`]
+	const checkWorkerReleaseHealth = createWorkerReleaseHealthCheck()
 	const versions = await runWorkerPromotion({
 		async readLive() {
 			return {
@@ -346,7 +338,7 @@ async function deployReleaseBundles(root: string) {
 				throw new Error(`Could not prepare candidate Worker: ${worker}`)
 			return uploaded.versionId
 		},
-		async probe(phase) {
+		async probe(phase, tuple) {
 			if (phase === 'before') {
 				if (process.env.CANDIDATE_PROBE_TREE !== buildTree)
 					throw new Error(
@@ -354,7 +346,27 @@ async function deployReleaseBundles(root: string) {
 					)
 				return
 			}
-			await runPackageProbes(liveProbe)
+			const healthTarget = (worker: ReleaseWorker, url: string) => {
+				const { live } = getTarget(worker)
+				const expectedCommit =
+					tuple[worker] === live.versionId ? live.commit : commit
+				if (!expectedCommit || !/^[a-f0-9]{40}$/.test(expectedCommit))
+					throw new Error(
+						`Missing expected commit for ${worker} health checks.`,
+					)
+				return { url, expectedCommit }
+			}
+			await checkWorkerReleaseHealth({
+				origin: healthTarget('origin', origin),
+				platform: healthTarget(
+					'platform',
+					`https://${releaseWorkerNames.platform}.${subdomain}.workers.dev`,
+				),
+				runtime: healthTarget(
+					'runtime',
+					`https://${releaseWorkerNames.runtime}.${subdomain}.workers.dev`,
+				),
+			})
 		},
 		async promote(worker, versionId) {
 			const { input, live } = getTarget(worker)
@@ -373,14 +385,6 @@ async function deployReleaseBundles(root: string) {
 			freezeProductionMerges()
 		},
 	})
-	for (const worker of releaseWorkers) {
-		const { live } = getTarget(worker)
-		const expectedCommit =
-			versions[worker] === live.versionId ? live.commit : commit
-		if (!expectedCommit || !/^[a-f0-9]{40}$/.test(expectedCommit))
-			throw new Error(`Missing expected commit for ${worker} health checks.`)
-		outputs.push(`${worker}_commit=${expectedCommit}`)
-	}
 	await appendFile(
 		output,
 		[...outputs, `versions=${JSON.stringify(versions)}`].join('\n') + '\n',

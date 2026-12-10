@@ -124,7 +124,12 @@ function clock() {
 test('retries through propagation and passes once every region serves the deploy', async () => {
 	const { calls, fetchImpl } = fakeGlobalping([
 		europeDown,
-		[healthy('Paris', 'CDG'), healthy('Chicago', 'ORD')],
+		[
+			healthy('Paris', 'CDG'),
+			healthy('London', 'LHR'),
+			healthy('Amsterdam', 'AMS'),
+			healthy('Chicago', 'ORD'),
+		],
 	])
 	const outcome = await runRegionalHealthCheck({
 		url: 'https://kody.codes/health',
@@ -133,9 +138,57 @@ test('retries through propagation and passes once every region serves the deploy
 		fetchImpl,
 		...clock(),
 	})
-	expect(outcome.exitCode).toBe(0)
+	expect(outcome.status).toBe('healthy')
 	expect(calls.filter((call) => call.startsWith('POST'))).toHaveLength(2)
 })
+
+test.each([
+	['missing previously failing cities', [healthy('Chicago', 'ORD')]],
+	[
+		'one remaining outage',
+		[
+			error1105('Paris', 'CDG'),
+			healthy('London', 'LHR'),
+			healthy('Chicago', 'ORD'),
+		],
+	],
+	[
+		'recovered cities',
+		[
+			healthy('Paris', 'CDG'),
+			healthy('London', 'LHR'),
+			healthy('Chicago', 'ORD'),
+		],
+	],
+] as const)(
+	'checks previously observed failures across windows: %s',
+	async (scenario, retry) => {
+		const { fetchImpl } = fakeGlobalping([
+			[error1105('Paris', 'CDG'), error1105('London', 'LHR')],
+			[...retry],
+		])
+		const input = {
+			url: 'https://kody.codes/health',
+			expectedCommitSha: sha,
+			windowMs: 0,
+			fetchImpl,
+		}
+		const first = await runRegionalHealthCheck({ ...input, ...clock() })
+		expect(first.status).toBe('failed')
+		expect(first.pendingRecovery).toEqual(['Paris, XX', 'London, XX'])
+		const second = await runRegionalHealthCheck({
+			...input,
+			...clock(),
+			pendingRecovery: first.pendingRecovery,
+		})
+		expect(second.status).toBe(
+			scenario === 'recovered cities' ? 'healthy' : 'inconclusive',
+		)
+		expect(second.pendingRecovery).toEqual(
+			scenario === 'recovered cities' ? [] : first.pendingRecovery,
+		)
+	},
+)
 
 test('a persistent regional outage fails loudly with colo, CF-RAY, status, and body', async () => {
 	const { fetchImpl } = fakeGlobalping(
@@ -148,7 +201,7 @@ test('a persistent regional outage fails loudly with colo, CF-RAY, status, and b
 		fetchImpl,
 		...clock(),
 	})
-	expect(outcome.exitCode).toBe(1)
+	expect(outcome.status).toBe('failed')
 	const errors = outcome.lines.filter((line) => line.startsWith('::error'))
 	expect(errors[0]).toContain(
 		'3 probes got a Cloudflare 503 or error code 1105',
@@ -158,7 +211,7 @@ test('a persistent regional outage fails loudly with colo, CF-RAY, status, and b
 			'colo=CDG cf-ray=a5d5135e2d7e98a1-CDG status=503 kind=outage body="error code: 1105"',
 		),
 	)
-	expect(errors.at(-1)).toContain('Re-run this deploy job')
+	expect(errors.at(-1)).toContain('production freeze and rollback procedure')
 })
 
 test('an unavailable or rate-limited Globalping API warns without failing', async () => {
@@ -172,9 +225,9 @@ test('an unavailable or rate-limited Globalping API warns without failing', asyn
 		fetchImpl,
 		...clock(),
 	})
-	expect(outcome.exitCode).toBe(0)
+	expect(outcome.status).toBe('inconclusive')
 	expect(outcome.lines.at(-1)).toMatch(
-		/^::warning title=Regional health check skipped::.*HTTP 429/,
+		/^::warning title=Regional health check inconclusive::.*HTTP 429/,
 	)
 
 	const offline = await runRegionalHealthCheck({
@@ -186,7 +239,7 @@ test('an unavailable or rate-limited Globalping API warns without failing', asyn
 		}) as typeof fetch,
 		...clock(),
 	})
-	expect(offline.exitCode).toBe(0)
+	expect(offline.status).toBe('inconclusive')
 
 	const malformed = await runRegionalHealthCheck({
 		url: 'https://kody.codes/health',
@@ -195,6 +248,6 @@ test('an unavailable or rate-limited Globalping API warns without failing', asyn
 		fetchImpl: (async () => new Response('not json')) as typeof fetch,
 		...clock(),
 	})
-	expect(malformed.exitCode).toBe(0)
+	expect(malformed.status).toBe('inconclusive')
 	expect(malformed.lines.at(-1)).toContain('malformed JSON')
 })

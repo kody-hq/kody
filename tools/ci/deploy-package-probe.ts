@@ -5,11 +5,6 @@ import {
 	transientOverloadHeader,
 } from '@kody-internal/shared/d1-retry.ts'
 import { readExecuteResult } from '../control-kody/mcp-tool-result.ts'
-import { isExecutedDirectly } from '../node-runtime.ts'
-import {
-	refreshProductionProbeAccessToken,
-	requiredProbeSetting,
-} from './deploy-probe-oauth.ts'
 
 export const deploymentProbeResult = 'kody-deploy-probe-import-ok'
 const probeTimeoutMs = 15_000
@@ -194,59 +189,5 @@ export async function runPackageProbes(
 	if (failures.length) {
 		// Do not log upstream bodies or package names from the synthetic org.
 		throw new SavedPackageProbeError(failures)
-	}
-}
-
-export async function deployPackageProbeConfigFromEnv(
-	env = process.env,
-	refresh = refreshProductionProbeAccessToken,
-) {
-	const mcpOrigin = requiredProbeSetting(
-		env,
-		'DEPLOY_PROBE_MCP_ORIGIN',
-		'input',
-	)
-	const apiOrigin = requiredProbeSetting(
-		env,
-		'DEPLOY_PROBE_API_ORIGIN',
-		'input',
-	)
-	const apiToken = requiredProbeSetting(env, 'DEPLOY_PROBE_API_TOKEN')
-	const packageImport = requiredProbeSetting(env, 'DEPLOY_PROBE_PACKAGE_IMPORT')
-	validateOrigin(apiOrigin)
-	const config = {
-		mcpOrigin,
-		apiOrigin,
-		apiToken,
-		packageImport,
-		mcpToken: await refresh(validateOrigin(mcpOrigin), env),
-	}
-	validatePackageProbeConfig(config)
-	return config
-}
-
-export async function measurePackageProbe(probe: () => Promise<void>) {
-	try {
-		await probe()
-		return 'pass'
-	} catch {
-		try {
-			await probe()
-			return 'passed-on-retry'
-		} catch {
-			return 'failed-twice'
-		}
-	}
-}
-
-if (isExecutedDirectly(import.meta.url)) {
-	const config = await deployPackageProbeConfigFromEnv()
-	if (process.argv[2] === '--measure') {
-		const outcome = await measurePackageProbe(() => runPackageProbes(config))
-		console.log(outcome)
-		if (outcome === 'failed-twice') process.exitCode = 1
-	} else {
-		await runPackageProbes(config)
-		console.log('MCP and scoped public API package probes passed.')
 	}
 }

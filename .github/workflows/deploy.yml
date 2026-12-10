@@ -131,7 +131,7 @@ jobs:
           # Tip-of-main workflow ↔ checkout contract. Bump together with
           # DEPLOY_WORKFLOW_CONTRACT_VERSION in tools/ci/deploy-workflow-contract.ts
           # when this workflow gains a checkout-coupled requirement.
-          EXPECTED_DEPLOY_WORKFLOW_CONTRACT: '10'
+          EXPECTED_DEPLOY_WORKFLOW_CONTRACT: '11'
         run: |
           set -euo pipefail
           DEPLOY_SHA="$WORKFLOW_RUN_SHA"
@@ -1086,153 +1086,11 @@ jobs:
             ${{ steps.runtime_config.outputs.runtime_wrangler_config }}
           RELEASE_TREE: ${{ steps.tested_bundle.outputs.tree }}
           CANDIDATE_PROBE_TREE: ${{ steps.candidate_probe.outputs.tree }}
-          DEPLOY_PROBE_MCP_ORIGIN:
-            ${{ vars.APP_BASE_URL || 'https://kody.codes' }}
-          DEPLOY_PROBE_API_ORIGIN:
-            ${{ vars.API_BASE_URL || 'https://api.kody.codes' }}
-          DEPLOY_KODY_API_TOKEN: ${{ secrets.DEPLOY_KODY_API_TOKEN }}
-          DEPLOY_PROBE_MCP_CLIENT_ID: ${{ secrets.DEPLOY_PROBE_MCP_CLIENT_ID }}
-          DEPLOY_PROBE_MCP_CLIENT_SECRET:
-            ${{ secrets.DEPLOY_PROBE_MCP_CLIENT_SECRET }}
-          DEPLOY_PROBE_MCP_REFRESH_TOKEN:
-            ${{ secrets.DEPLOY_PROBE_MCP_REFRESH_TOKEN }}
-          DEPLOY_PROBE_API_TOKEN: ${{ secrets.DEPLOY_PROBE_API_TOKEN }}
-          DEPLOY_PROBE_PACKAGE_IMPORT:
-            ${{ secrets.DEPLOY_PROBE_PACKAGE_IMPORT }}
           KODY_SPLIT_DEPLOY_TAG:
             gh-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           set -euo pipefail
           node tools/ci/worker-release-bundles.ts deploy .tmp/worker-release 2>&1 | tee deploy.log
-
-      - name: 🩺 Healthcheck (production)
-        if: steps.deploy.outcome == 'success'
-        shell: bash
-        env:
-          DEPLOY_URL: ${{ steps.deploy.outputs.url }}
-          EXPECTED_COMMIT_SHA: ${{ steps.deploy.outputs.origin_commit }}
-        run: |
-          set -euo pipefail
-
-          if [ -z "${DEPLOY_URL:-}" ]; then
-            echo "Missing deploy URL output; cannot run healthcheck." >&2
-            exit 1
-          fi
-
-          if [ -z "${EXPECTED_COMMIT_SHA:-}" ]; then
-            echo "Missing expected commit SHA; cannot verify deployment version." >&2
-            exit 1
-          fi
-
-          HEALTHCHECK_URL="${DEPLOY_URL%/}/health"
-          echo "Healthcheck URL: $HEALTHCHECK_URL"
-
-          attempts=20
-          delay_seconds=3
-
-          for i in $(seq 1 "$attempts"); do
-            echo "Attempt $i/$attempts"
-            if curl --fail --silent --show-error --location --max-time 10 \
-              --header "Accept: application/json" \
-              "$HEALTHCHECK_URL" > health.json && \
-              node -e "const fs = require('node:fs'); const body = fs.readFileSync('health.json','utf8'); const json = JSON.parse(body); const expected = process.env.EXPECTED_COMMIT_SHA; if (json?.ok !== true) { console.error('healthcheck-unexpected-response', json); process.exit(1); } if (json?.commitSha !== expected) { console.error('healthcheck-unexpected-commit-sha', { expected, actual: json?.commitSha }); process.exit(1); } console.log('healthcheck-ok', json);"; then
-              exit 0
-            fi
-            sleep "$delay_seconds"
-          done
-
-          echo "Healthcheck failed after ${attempts} attempts: $HEALTHCHECK_URL" >&2
-          if [ -f health.json ]; then
-            echo "Last response body:" >&2
-            cat health.json >&2
-          fi
-          exit 1
-
-      - name: 🩺 Healthcheck platform worker (production)
-        if: steps.deploy.outcome == 'success'
-        shell: bash
-        env:
-          PLATFORM_URL: ${{ steps.deploy.outputs.platform_url }}
-          EXPECTED_COMMIT_SHA: ${{ steps.deploy.outputs.platform_commit }}
-        run: |
-          set -euo pipefail
-
-          if [ -z "${PLATFORM_URL:-}" ]; then
-            echo "Missing platform worker deploy URL output; cannot run healthcheck." >&2
-            exit 1
-          fi
-
-          if [ -z "${EXPECTED_COMMIT_SHA:-}" ]; then
-            echo "Missing expected commit SHA; cannot verify platform deployment version." >&2
-            exit 1
-          fi
-
-          HEALTHCHECK_URL="${PLATFORM_URL%/}/__platform/health"
-          echo "Healthcheck URL: $HEALTHCHECK_URL"
-
-          attempts=20
-          delay_seconds=3
-
-          for i in $(seq 1 "$attempts"); do
-            echo "Attempt $i/$attempts"
-            if curl --fail --silent --show-error --location --max-time 10 \
-              --header "Accept: application/json" \
-              "$HEALTHCHECK_URL" > platform-health.json && \
-              node -e "const fs = require('node:fs'); const json = JSON.parse(fs.readFileSync('platform-health.json','utf8')); const expected = process.env.EXPECTED_COMMIT_SHA; if (json?.status !== 'ok') { console.error('platform-healthcheck-unexpected-response', json); process.exit(1); } if (json?.commitSha !== expected) { console.error('platform-healthcheck-unexpected-commit-sha', { expected, actual: json?.commitSha }); process.exit(1); } if (json?.cookieSecretConfigured !== true) { console.error('platform-healthcheck-missing-cookie-secret', json); process.exit(1); } console.log('platform-healthcheck-ok', json);"; then
-              exit 0
-            fi
-            sleep "$delay_seconds"
-          done
-
-          echo "Platform worker healthcheck failed after ${attempts} attempts: $HEALTHCHECK_URL" >&2
-          if [ -f platform-health.json ]; then
-            echo "Last response body:" >&2
-            cat platform-health.json >&2
-          fi
-          exit 1
-
-      - name: 🩺 Healthcheck runtime worker (production)
-        if: steps.deploy.outcome == 'success'
-        shell: bash
-        env:
-          RUNTIME_URL: ${{ steps.deploy.outputs.runtime_url }}
-          EXPECTED_COMMIT_SHA: ${{ steps.deploy.outputs.runtime_commit }}
-        run: |
-          set -euo pipefail
-
-          if [ -z "${RUNTIME_URL:-}" ]; then
-            echo "Missing runtime worker deploy URL output; cannot run healthcheck." >&2
-            exit 1
-          fi
-
-          if [ -z "${EXPECTED_COMMIT_SHA:-}" ]; then
-            echo "Missing expected commit SHA; cannot verify runtime deployment version." >&2
-            exit 1
-          fi
-
-          HEALTHCHECK_URL="${RUNTIME_URL%/}/__runtime/health"
-          echo "Healthcheck URL: $HEALTHCHECK_URL"
-
-          attempts=20
-          delay_seconds=3
-
-          for i in $(seq 1 "$attempts"); do
-            echo "Attempt $i/$attempts"
-            if curl --fail --silent --show-error --location --max-time 10 \
-              --header "Accept: application/json" \
-              "$HEALTHCHECK_URL" > runtime-health.json && \
-              node -e "const fs = require('node:fs'); const json = JSON.parse(fs.readFileSync('runtime-health.json','utf8')); const expected = process.env.EXPECTED_COMMIT_SHA; if (json?.status !== 'ok') { console.error('runtime-healthcheck-unexpected-response', json); process.exit(1); } if (json?.commitSha !== expected) { console.error('runtime-healthcheck-unexpected-commit-sha', { expected, actual: json?.commitSha }); process.exit(1); } if (json?.cookieSecretConfigured !== true) { console.error('runtime-healthcheck-missing-cookie-secret', json); process.exit(1); } console.log('runtime-healthcheck-ok', json);"; then
-              exit 0
-            fi
-            sleep "$delay_seconds"
-          done
-
-          echo "Runtime worker healthcheck failed after ${attempts} attempts: $HEALTHCHECK_URL" >&2
-          if [ -f runtime-health.json ]; then
-            echo "Last response body:" >&2
-            cat runtime-health.json >&2
-          fi
-          exit 1
 
       - name: 🧪 Origin-only execute smoke check (production)
         if: steps.deploy.outcome == 'success'
@@ -1277,29 +1135,6 @@ jobs:
 
           echo "Execute smoke check failed after ${attempts} attempts: ${smoke_url}" >&2
           exit 1
-
-      - name: 🌍 Multi-region healthcheck (production)
-        if: steps.deploy.outcome == 'success'
-        shell: bash
-        env:
-          DEPLOY_URL: ${{ steps.deploy.outputs.url }}
-          EXPECTED_COMMIT_SHA: ${{ steps.deploy.outputs.origin_commit }}
-        run: |
-          set -euo pipefail
-          # The healthcheck above runs from this US runner only. Globalping
-          # probes in Europe and the US catch a colo that cannot load the new
-          # Worker version (Cloudflare error 1105, 2026-11-20). Older deploy
-          # SHAs lack the script and skip.
-          # Remove when: every deployable main SHA includes
-          # tools/ci/regional-health-check.ts (drop the -f guard below).
-          if [ ! -f tools/ci/regional-health-check.ts ]; then exit 0; fi
-          if [ -z "${DEPLOY_URL:-}" ]; then
-            echo "::warning::Missing deploy URL output; skipping multi-region healthcheck."
-            exit 0
-          fi
-          REGIONAL_HEALTH_URL="${DEPLOY_URL%/}/health" \
-            REGIONAL_HEALTH_WINDOW_SECONDS=150 \
-            node tools/ci/regional-health-check.ts
 
       - name: Record successful production Worker tuple
         id: release_verdict
@@ -1419,21 +1254,12 @@ jobs:
             "CLOUDFLARE_STATUS_API_TOKEN": ${{
             toJSON(secrets.CLOUDFLARE_STATUS_API_TOKEN) }},
             "DEPLOY_KODY_API_TOKEN": ${{ toJSON(secrets.DEPLOY_KODY_API_TOKEN)
-            }}, "DEPLOY_PROBE_MCP_CLIENT_ID": ${{
-            toJSON(secrets.DEPLOY_PROBE_MCP_CLIENT_ID) }},
-            "DEPLOY_PROBE_MCP_CLIENT_SECRET": ${{
-            toJSON(secrets.DEPLOY_PROBE_MCP_CLIENT_SECRET) }},
-            "DEPLOY_PROBE_MCP_REFRESH_TOKEN": ${{
-            toJSON(secrets.DEPLOY_PROBE_MCP_REFRESH_TOKEN) }},
-            "DEPLOY_PROBE_API_TOKEN": ${{ toJSON(secrets.DEPLOY_PROBE_API_TOKEN)
-            }}, "DEPLOY_PROBE_PACKAGE_IMPORT": ${{
-            toJSON(secrets.DEPLOY_PROBE_PACKAGE_IMPORT) }}, "COOKIE_SECRET": ${{
-            toJSON(secrets.COOKIE_SECRET) }}, "DISCORD_BOT_TOKEN": ${{
-            toJSON(secrets.DISCORD_BOT_TOKEN) }}, "DISCORD_GUILD_ID": ${{
-            toJSON(secrets.DISCORD_GUILD_ID) }}, "DISCORD_MEMBER_ROLE_ID": ${{
-            toJSON(secrets.DISCORD_MEMBER_ROLE_ID) }}, "DISCORD_PRO_ROLE_ID":
-            ${{ toJSON(secrets.DISCORD_PRO_ROLE_ID) }},
-            "DISCORD_STANDARD_ROLE_ID": ${{
+            }}, "COOKIE_SECRET": ${{ toJSON(secrets.COOKIE_SECRET) }},
+            "DISCORD_BOT_TOKEN": ${{ toJSON(secrets.DISCORD_BOT_TOKEN) }},
+            "DISCORD_GUILD_ID": ${{ toJSON(secrets.DISCORD_GUILD_ID) }},
+            "DISCORD_MEMBER_ROLE_ID": ${{ toJSON(secrets.DISCORD_MEMBER_ROLE_ID)
+            }}, "DISCORD_PRO_ROLE_ID": ${{ toJSON(secrets.DISCORD_PRO_ROLE_ID)
+            }}, "DISCORD_STANDARD_ROLE_ID": ${{
             toJSON(secrets.DISCORD_STANDARD_ROLE_ID) }},
             "ECP_FRAME_SIGNING_KEYS": ${{ toJSON(secrets.ECP_FRAME_SIGNING_KEYS)
             }}, "GITHUB_TOKEN": ${{ toJSON(secrets.GITHUB_TOKEN) }},
