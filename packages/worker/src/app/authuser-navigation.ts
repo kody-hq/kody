@@ -53,7 +53,7 @@ function supportsAutomaticSwitch(pathname: string) {
 		(pathname === '/account' ||
 			pathname.startsWith('/account/') ||
 			/^\/@[a-z0-9_-]+(?:\/|$)/i.test(pathname)) &&
-		!/(?:\.git|\/approve)(?:\/|$)/i.test(pathname)
+		!/(?:\.git(?:\/|$)|\/(?:approve|authorize)(?:[-/]|$))/i.test(pathname)
 	)
 }
 

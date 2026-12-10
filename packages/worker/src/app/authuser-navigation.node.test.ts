@@ -76,18 +76,17 @@ test('only eligible top-level interactive or same-origin navigations switch', ()
 			),
 		).toBe(true)
 	}
-	for (const override of [
+	const nonNavigationHeaders: Array<Record<string, string>> = [
 		{ 'Sec-Fetch-Dest': 'iframe' },
 		{ 'Sec-Fetch-Dest': 'image' },
 		{ 'Sec-Fetch-Site': 'unknown' },
 		{ 'Sec-Fetch-Mode': 'cors' },
 		{ 'Sec-Purpose': 'prefetch;prerender' },
 		{ Purpose: 'prefetch' },
-	]) {
+	]
+	for (const override of nonNavigationHeaders) {
 		expect(
-			canSwitchOnDocumentNavigation(
-				request({ ...navigation, ...override } as Record<string, string>),
-			),
+			canSwitchOnDocumentNavigation(request({ ...navigation, ...override })),
 		).toBe(false)
 	}
 })
@@ -201,6 +200,15 @@ test('valid signed roster targets switch by ID or current username and share nor
 	).toHaveLength(4)
 	expect((await resolve(first))?.headers.getSetCookie()).toEqual([])
 	expect((await resolve(second, [active]))?.headers.getSetCookie()).toEqual([])
+	const approval = toRequest(
+		`${origin}/account/packages/example/approve-publish?authuser=${second}`,
+		[active, roster],
+	)
+	expect(
+		(
+			await resolveAuthuserNavigation(approval, new URL(approval.url), env)
+		)?.headers.getSetCookie(),
+	).toEqual([])
 
 	sqlite.exec("UPDATE users SET username = 'sam-new' WHERE id = 2")
 	expect((await resolve('sam-sample'))?.headers.getSetCookie()).toEqual([])
