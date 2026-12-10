@@ -821,6 +821,7 @@ async function dispatch(
 							...target,
 							account: context.credentialAccount,
 						})
+					if (tokenFlagValues(parsed.values).token?.trim()) return undefined
 					const operator = await readOperator()
 					if (!operator) return undefined
 					const account = credentialAccountForPerson(mcpUrl, apiUrl, operator)

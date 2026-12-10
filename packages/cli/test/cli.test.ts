@@ -301,6 +301,8 @@ test('a registered runner resolves its original account after switching logins',
 			operator = 'a'.repeat(64)
 			await run('daemon', '--context', ecid)
 			assert.equal(loginChecks.at(-1), `Bearer ${firstToken}`)
+			await run('daemon', '--context', ecid, '--token', 'kody_at_flag_fixture')
+			assert.equal(loginChecks.at(-1), 'Bearer kody_at_flag_fixture')
 			operator = 'c'.repeat(64)
 			await run('daemon', '--context', ecid)
 			assert.equal(loginChecks.at(-1), `Bearer ${secondToken}`)
