@@ -8,13 +8,7 @@
  * window, and fails when two or more probes get a Cloudflare error page or
  * any probe still serves a different commit after the window. When the
  * Globalping API itself is unavailable or rate-limited it warns and passes.
- *
- * Env: `REGIONAL_HEALTH_URL` (default https://kody.codes/health),
- * `EXPECTED_COMMIT_SHA` (required), `REGIONAL_HEALTH_WINDOW_SECONDS`
- * (default 150).
  */
-import { appendFileSync } from 'node:fs'
-import { isExecutedDirectly } from '../node-runtime.ts'
 
 export const globalpingApi = 'https://api.globalping.io/v1/measurements'
 
@@ -317,7 +311,7 @@ export async function runRegionalHealthCheck(input: {
 			log(`::error title=Regional probe ${probe.kind}::${formatProbe(probe)}`)
 		}
 		log(
-			'::error title=Remediation::Re-run this deploy job. A new run attempt uploads a fresh Worker version of the same build (new split deploy tag), which cleared the 2026-11-20 error 1105 outage. If it fails again, follow docs/contributing/rollback.md.',
+			'::error title=Remediation::Follow the production freeze and rollback procedure in docs/contributing/rollback.md.',
 		)
 		return { exitCode: 1, lines }
 	}
@@ -325,37 +319,4 @@ export async function runRegionalHealthCheck(input: {
 		`::warning title=Regional health check skipped::Globalping gave no conclusive result (${lastProblem || 'unknown'}); not failing the deploy.`,
 	)
 	return { exitCode: 0, lines }
-}
-
-async function main() {
-	const expectedCommitSha = process.env.EXPECTED_COMMIT_SHA?.trim()
-	if (!expectedCommitSha) {
-		console.error('Missing EXPECTED_COMMIT_SHA.')
-		process.exit(1)
-	}
-	const windowSeconds = Number(process.env.REGIONAL_HEALTH_WINDOW_SECONDS)
-	const outcome = await runRegionalHealthCheck({
-		url: process.env.REGIONAL_HEALTH_URL?.trim() || 'https://kody.codes/health',
-		expectedCommitSha,
-		windowMs:
-			(Number.isFinite(windowSeconds) && windowSeconds > 0
-				? windowSeconds
-				: 150) * 1000,
-		log: (line) => console.log(line),
-	})
-	const summaryPath = process.env.GITHUB_STEP_SUMMARY
-	if (summaryPath) {
-		const rows = outcome.lines
-			.filter((line) => !line.startsWith('::'))
-			.join('\n')
-		appendFileSync(
-			summaryPath,
-			`### Regional health check\n\n\`\`\`\n${rows}\n\`\`\`\n`,
-		)
-	}
-	process.exit(outcome.exitCode)
-}
-
-if (isExecutedDirectly(import.meta.url)) {
-	await main()
 }

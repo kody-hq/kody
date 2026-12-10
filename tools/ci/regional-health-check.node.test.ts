@@ -158,7 +158,7 @@ test('a persistent regional outage fails loudly with colo, CF-RAY, status, and b
 			'colo=CDG cf-ray=a5d5135e2d7e98a1-CDG status=503 kind=outage body="error code: 1105"',
 		),
 	)
-	expect(errors.at(-1)).toContain('Re-run this deploy job')
+	expect(errors.at(-1)).toContain('production freeze and rollback procedure')
 })
 
 test('an unavailable or rate-limited Globalping API warns without failing', async () => {

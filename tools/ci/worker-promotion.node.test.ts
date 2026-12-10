@@ -7,10 +7,12 @@ import {
 	deploymentProbeResult,
 	runPackageProbes,
 } from './deploy-package-probe.ts'
+import type { runRegionalHealthCheck } from './regional-health-check.ts'
 import {
 	runWorkerPromotion,
 	type PromotionOperations,
 } from './worker-promotion.ts'
+import { checkWorkerReleaseHealth } from './worker-release-health.ts'
 
 function fixture(overrides: Partial<PromotionOperations> = {}) {
 	const events: Array<string> = []
@@ -105,6 +107,82 @@ test('two failed live attempts freeze and only re-promote versions read at the s
 		'promote origin o1',
 	])
 })
+
+test.each([
+	'healthy',
+	'stale commit',
+	'missing cookie secret',
+	'regional failure',
+] as const)(
+	'production health is checked before recording the release: %s',
+	async (outcome) => {
+		const { operations, events } = fixture()
+		const targets = {
+			origin: { url: 'https://origin.example.test', expectedCommit: 'next' },
+			platform: {
+				url: 'https://platform.example.test',
+				expectedCommit: 'next',
+			},
+			runtime: {
+				url: 'https://runtime.example.test',
+				expectedCommit: 'current',
+			},
+		}
+		const healthUrls = new Set<string>()
+		const checkRegions = vi.fn<typeof runRegionalHealthCheck>(async () => ({
+			exitCode: outcome === 'regional failure' ? 1 : 0,
+			lines: [],
+		}))
+		operations.probe = async (phase) => {
+			events.push(phase)
+			if (phase === 'before') return
+			expect(events).toContain('promote origin o2')
+			await checkWorkerReleaseHealth(targets, {
+				fetchImpl: async (url) => {
+					const endpoint = new URL(String(url)).pathname
+					healthUrls.add(endpoint)
+					return Response.json({
+						ok: true,
+						status: 'ok',
+						cookieSecretConfigured:
+							endpoint !== '/__platform/health' ||
+							outcome !== 'missing cookie secret',
+						commitSha:
+							endpoint === '/__runtime/health' || outcome === 'stale commit'
+								? 'current'
+								: 'next',
+					})
+				},
+				pause: async () => {},
+				checkRegions,
+				summaryPath: '',
+			})
+		}
+		if (outcome === 'healthy') {
+			await runWorkerPromotion(operations)
+			expect(events.at(-1)).toBe('record')
+			expect(events).not.toContain('freeze')
+		} else {
+			await expect(runWorkerPromotion(operations)).rejects.toThrow(
+				'freeze and rollback attempted',
+			)
+			expect(events.filter((event) => event === 'after')).toHaveLength(2)
+			expect(events.slice(-4)).toEqual([
+				'freeze',
+				'promote platform p1',
+				'pause',
+				'promote origin o1',
+			])
+			expect(events).not.toContain('record')
+		}
+		expect(healthUrls).toEqual(
+			new Set(['/health', '/__platform/health', '/__runtime/health']),
+		)
+		expect(checkRegions).toHaveBeenCalledTimes(
+			outcome === 'regional failure' ? 2 : outcome === 'healthy' ? 1 : 0,
+		)
+	},
+)
 
 test.each([
 	['recovery', 10_000],

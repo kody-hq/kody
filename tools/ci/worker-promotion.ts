@@ -43,7 +43,7 @@ export async function runWorkerPromotion(operations: PromotionOperations) {
 		try {
 			await operations.probe('after', candidate)
 		} catch (error) {
-			console.log('First post-promotion package probe failed; retrying.')
+			console.log('First post-promotion check failed; retrying.')
 			const retryDelayMs =
 				error instanceof SavedPackageProbeError &&
 				error.failures.length > 0 &&
@@ -57,7 +57,7 @@ export async function runWorkerPromotion(operations: PromotionOperations) {
 					: standardPauseMs
 			await pause(retryDelayMs)
 			await operations.probe('after', candidate)
-			console.log('Post-promotion package probe passed on retry.')
+			console.log('Post-promotion check passed on retry.')
 		}
 	} catch (error) {
 		const repairs: Array<unknown> = []
