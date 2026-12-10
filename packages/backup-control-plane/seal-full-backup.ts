@@ -208,20 +208,29 @@ async function sealedObjectMatchesExpectedBytes(
  * against the staging summary/index entry is enough for resume; a first-time
  * seal still verifies sha-256 from staging.
  */
-async function copyStagingObjectIfNeeded(
+async function copyStagingDumps(
 	bucket: R2Bucket,
 	day: string,
-	summary: StagingFileSummary,
-	contentType: string,
+	dumps: ReadonlyArray<StagingFileSummary>,
 ): Promise<void> {
-	const sealedKey = sealedKeyForStagingObject(day, summary.objectKey)
-	if (
-		await sealedObjectMatchesExpectedBytes(bucket, sealedKey, summary.bytes)
-	) {
-		return
+	for (let start = 0; start < dumps.length; start += sealHeadConcurrency) {
+		const wave = dumps.slice(start, start + sealHeadConcurrency)
+		const checked = await mapPool(wave, sealHeadConcurrency, async (dump) => {
+			const sealedKey = sealedKeyForStagingObject(day, dump.objectKey)
+			const copied = await sealedObjectMatchesExpectedBytes(
+				bucket,
+				sealedKey,
+				dump.bytes,
+			)
+			return { dump, sealedKey, copied }
+		})
+		// Buffer only one dump body at a time, even when the whole wave is new.
+		for (const { dump, sealedKey, copied } of checked) {
+			if (copied) continue
+			const bytes = await verifyStagingFile(bucket, dump)
+			await putImmutableBytes(bucket, sealedKey, bytes, 'application/x-ndjson')
+		}
 	}
-	const bytes = await verifyStagingFile(bucket, summary)
-	await putImmutableBytes(bucket, sealedKey, bytes, contentType)
 }
 
 async function sealOwnerDumps(input: {
@@ -238,18 +247,7 @@ async function sealOwnerDumps(input: {
 		input.day,
 		input.kind,
 	)
-	for (const entry of index.entries) {
-		await copyStagingObjectIfNeeded(
-			input.bucket,
-			input.day,
-			{
-				objectKey: entry.objectKey,
-				bytes: entry.bytes,
-				sha256: entry.sha256,
-			},
-			'application/x-ndjson',
-		)
-	}
+	await copyStagingDumps(input.bucket, input.day, index.entries)
 	const sealedIndex = toSealedRef(input.day, input.summary)
 	await putImmutableBytes(
 		input.bucket,
@@ -430,7 +428,7 @@ function collectReferencedBlobHashes(input: {
 // ~227ms CPU, observability "Network connection lost.") — an R2/runtime
 // drop during long sequential binding I/O, not only browser disconnect.
 // Keep this in the 20–50 range; cheap sealed-object skip alone is not enough.
-const referencedBlobHeadConcurrency = 32
+const sealHeadConcurrency = 32
 
 async function mapPool<T, R>(
 	items: ReadonlyArray<T>,
@@ -470,10 +468,8 @@ async function verifyReferencedBlobs(
 	| { kind: 'missing'; reason: 'blob-missing' }
 > {
 	// Hashes are already unique from collectReferencedBlobHashes.
-	const heads = await mapPool(
-		hashes,
-		referencedBlobHeadConcurrency,
-		async (hash) => bucket.head(backupBlobKey(hash)),
+	const heads = await mapPool(hashes, sealHeadConcurrency, async (hash) =>
+		bucket.head(backupBlobKey(hash)),
 	)
 	if (heads.some((head) => head === null)) {
 		return { kind: 'missing', reason: 'blob-missing' }
@@ -631,18 +627,7 @@ export async function sealFullBackupDay(
 		JSON.parse(new TextDecoder().decode(storageIndexBytes)),
 		day,
 	)
-	for (const entry of storageIndex.entries) {
-		await copyStagingObjectIfNeeded(
-			env.BACKUP_BUCKET,
-			day,
-			{
-				objectKey: entry.objectKey,
-				bytes: entry.bytes,
-				sha256: entry.sha256,
-			},
-			'application/x-ndjson',
-		)
-	}
+	await copyStagingDumps(env.BACKUP_BUCKET, day, storageIndex.entries)
 	await putImmutableBytes(
 		env.BACKUP_BUCKET,
 		toSealedRef(day, summary.storageIndex).objectKey,
