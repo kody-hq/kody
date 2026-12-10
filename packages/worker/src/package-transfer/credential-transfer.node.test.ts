@@ -15,6 +15,9 @@ import {
 	addPackage,
 	msPerRead,
 	setMsPerRead,
+	fakeStep,
+	startWorkflow,
+	workflowTransfer,
 } from '#worker/test-support/credential-transfer.ts'
 import { expect, test, vi } from 'vitest'
 import type { DatabaseSync } from 'node:sqlite'
@@ -31,7 +34,6 @@ import {
 	loadCredentialMappings,
 	resolveStoredMapping,
 } from '#worker/credentials/credential-mappings.ts'
-import { runOrgResourceTransfer } from '#worker/org-transfer/apply.ts'
 import {
 	buildPublishedCredentialNeedsKvKey,
 	buildPublishedSourceSnapshotKvKey,
@@ -55,12 +57,10 @@ import {
 	credentialTransferApplyScanBudgetMs,
 	movedPackagesCredentialUse,
 	packageTransferDryRunBudgetMs,
-	packageTransferScope,
 	type runPackageTransfer,
 } from '#worker/package-transfer/run.ts'
 import {
 	connectionId,
-	createEffects,
 	dst,
 	env as cryptoEnv,
 	expectNoSecretMaterial,
@@ -1023,7 +1023,9 @@ test('apply on a kentcdodds-sized org with production-slow reads uses the dry ru
 	} while (cursor !== null)
 	expect(pages).toBeGreaterThan(1)
 	// Every page shared one caller-scope result.
-	const scopeKeys = callerScopeCacheKeys()
+	const scopeKeys = [...cacheValues.keys()].filter((key) =>
+		key.startsWith('credential-caller-scopes:'),
+	)
 	expect(scopeKeys).toHaveLength(1)
 	const keys = [...cacheValues.keys()].filter((key) => !scopeKeys.includes(key))
 	expect(keys.length).toBeGreaterThanOrEqual(staying)
@@ -1281,104 +1283,6 @@ test('a package Key shadows the org secret only for default-scope placeholders w
 	expect(await users()).toEqual(['@bradhave/beta'])
 })
 
-type StepConfig = { retries?: { limit: number } }
-/** Runs steps like Workflows: JSON round-trip outputs, bounded retries. */
-function fakeStep(
-	hooks: {
-		before?: (name: string, attempt: number) => void | Promise<void>
-	} = {},
-) {
-	const names: Array<string> = []
-	const outputs: Array<string> = []
-	const step = {
-		do: async (
-			name: string,
-			configOrFn: StepConfig | (() => Promise<unknown>),
-			maybeFn?: () => Promise<unknown>,
-		) => {
-			const config = typeof configOrFn === 'function' ? {} : configOrFn
-			const fn = typeof configOrFn === 'function' ? configOrFn : maybeFn!
-			const attempts = (config.retries?.limit ?? 0) + 1
-			for (let attempt = 1; ; attempt += 1) {
-				names.push(name)
-				try {
-					await hooks.before?.(name, attempt)
-					const output = JSON.stringify((await fn()) ?? null)
-					outputs.push(output)
-					return JSON.parse(output)
-				} catch (error) {
-					if (attempt >= attempts) throw error
-				}
-			}
-		},
-	}
-	return { names, outputs, step: step as never }
-}
-
-function workflowTransfer(db: D1Database, nowMs?: () => number) {
-	return (async (input: {
-		fromOrgId: string
-		toOrgId: string
-		packageIds: Array<string>
-		credentialIds?: Array<string>
-		mode: 'dry-run' | 'apply'
-		expectedFingerprint?: string
-		applyGate?: () => Promise<Array<never>>
-		transferId?: string
-	}) =>
-		await runOrgResourceTransfer({
-			db,
-			effects: createEffects({ db, calls: [], backups: [] }),
-			actorUserId: 'person-brad',
-			fromOrgId: input.fromOrgId,
-			toOrgId: input.toOrgId,
-			mode: input.mode,
-			skipOrphans: false,
-			expectedFingerprint: input.expectedFingerprint,
-			scope: {
-				...packageTransferScope({
-					env: testEnv(db),
-					baseUrl: 'https://kody.test',
-					packageIds: input.packageIds,
-					credentialIds: input.credentialIds,
-					transferId: input.transferId ?? `transfer-${crypto.randomUUID()}`,
-					nowMs,
-					applyGate: input.applyGate,
-				}),
-				freezeStorage: undefined,
-			},
-		})) as never
-}
-
-async function startWorkflow(input: {
-	db: D1Database
-	credentialId: string
-	packageIds?: Array<string>
-	expectedFingerprint: string
-	step: ReturnType<typeof fakeStep>['step']
-	nowMs?: () => number
-	transfer?: never
-	instanceId?: string
-	env?: Env
-}) {
-	return await runOrgTransferApply({
-		env: input.env ?? testEnv(input.db),
-		instanceId: input.instanceId ?? 'org-transfer-test',
-		payload: {
-			actor: { userId: 'person-brad', username: 'bradhave' },
-			baseUrl: 'https://kody.test',
-			fromOrgId: src,
-			toOrgId: dst,
-			packageIds: input.packageIds ?? [],
-			credentialIds: [input.credentialId],
-			expectedFingerprint: input.expectedFingerprint,
-		},
-		step: input.step,
-		nowMs: input.nowMs,
-		transfer: input.transfer ?? workflowTransfer(input.db, input.nowMs),
-	})
-}
-
 test('the apply workflow scans a cold kentcdodds-sized org in durable pages past the old 40s cap, then moves', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()
 	const staying = seedLargeOrg(sqlite, 240)
@@ -1569,182 +1473,6 @@ test('dry run pages move past a package too large for a page, and one past any r
 	expect(unknown?.reason).toMatch(/too large to scan: read \d+ of 313 bundles/)
 	const finding = credentialUseUnknownFinding(capped.unknown, 'bradhave')
 	expect(finding.message).toContain('@bradhave/factory: too large to scan')
-})
-
-/** A need no credential resolves, so the scan has to read caller scopes. */
-function declareUnmatchedNeed(sqlite: DatabaseSync, kodyId: string) {
-	insertArtifact(sqlite, {
-		kodyId,
-		needs: [
-			{
-				key: 'unmatched',
-				provider: 'unmatched-provider',
-				description: 'API.',
-				multiple: false,
-			},
-		],
-	})
-}
-
-function callerScopeCacheKeys() {
-	return [...cacheValues.keys()].filter((key) =>
-		key.startsWith('credential-caller-scopes:'),
-	)
-}
-
-/** Fails D1 reads of api tokens while `failing()`; the caller scopes read them. */
-function flakyScopeEnv(db: D1Database, failing: () => boolean) {
-	const flaky = new Proxy(db, {
-		get(target, property) {
-			const value = Reflect.get(target, property)
-			if (property !== 'prepare') {
-				return typeof value === 'function' ? value.bind(target) : value
-			}
-			return (sql: string) => {
-				if (failing() && sql.includes('FROM api_tokens'))
-					throw new Error('D1 unavailable')
-				return target.prepare(sql)
-			}
-		},
-	})
-	return testEnv(flaky)
-}
-
-test('a caller scope timeout defers the package to the next page instead of recording it unknown', async () => {
-	const { sqlite, db, credentialId } = await seedCredential()
-	declareUnmatchedNeed(sqlite, 'beta')
-	const timedOut = await scanUsage({
-		db,
-		credentialIds: [credentialId],
-		budget: { ...packageTransferCredentialUseBudget, callerScopesBudgetMs: 0 },
-	})
-	expect(timedOut.unknown).toEqual([])
-	expect(timedOut.next_cursor).toBe(pkgB)
-	expect(timedOut.stopped_at?.reason).toContain(
-		'credential caller scopes not enumerated',
-	)
-	expect(callerScopeCacheKeys()).toEqual([])
-	// Stalled at the same cursor, a dry run says to retry, not to report it.
-	const stalled = await scanUsage({
-		db,
-		credentialIds: [credentialId],
-		cursor: pkgB,
-		budget: { ...packageTransferCredentialUseBudget, callerScopesBudgetMs: 0 },
-	})
-	expect(stalled.next_cursor).toBe(pkgB)
-	expect(
-		credentialSourceUsageDryRunRefusals(stalled, 'bradhave', pkgB).find(
-			(finding) => finding.code === 'credential_use_unscanned',
-		)?.message,
-	).toContain('This is transient')
-	const retried = await scanUsage({
-		db,
-		credentialIds: [credentialId],
-		cursor: timedOut.next_cursor,
-	})
-	expect(retried.unknown).toEqual([])
-	expect(retried.next_cursor).toBeNull()
-	expect(retried.digests.map(([id]) => id)).toEqual([pkgB, pkgC])
-})
-
-test('pages of one scan compute caller scopes once and share them', async () => {
-	const { sqlite, db, credentialId } = await seedCredential()
-	declareUnmatchedNeed(sqlite, 'alpha')
-	declareUnmatchedNeed(sqlite, 'gamma')
-	const first = await scanUsage({
-		db,
-		credentialIds: [credentialId],
-		budget: { ...packageTransferCredentialUseBudget },
-	})
-	expect(first.unknown).toEqual([])
-	expect(callerScopeCacheKeys()).toHaveLength(1)
-	// A later page reuses them: it would defer if it had to compute them.
-	const later = await scanUsage({
-		db,
-		credentialIds: [credentialId],
-		cursor: pkgC,
-		budget: { ...packageTransferCredentialUseBudget, callerScopesBudgetMs: 0 },
-	})
-	expect(later.unknown).toEqual([])
-	expect(later.next_cursor).toBeNull()
-	expect(later.digests).toEqual(first.digests.filter(([id]) => id === pkgC))
-	expect(callerScopeCacheKeys()).toHaveLength(1)
-	// A change to who can run packages computes them again.
-	sqlite
-		.prepare(`UPDATE orgs SET access_epoch = access_epoch + 1 WHERE id = ?`)
-		.run(src)
-	const changed = await scanUsage({
-		db,
-		credentialIds: [credentialId],
-		cursor: pkgC,
-		budget: { ...packageTransferCredentialUseBudget, callerScopesBudgetMs: 0 },
-	})
-	expect(changed.next_cursor).toBe(pkgC)
-	expect(changed.unknown).toEqual([])
-})
-
-test('the apply workflow retries a scan page whose caller scopes failed, then moves', async () => {
-	const { sqlite, db, credentialId } = await seedCredential()
-	declareUnmatchedNeed(sqlite, 'beta')
-	const planned = await transfer({
-		db,
-		from: src,
-		to: dst,
-		credentialIds: [credentialId],
-		mode: 'dry-run',
-	})
-	let failing = false
-	const { names, step } = fakeStep({
-		before: (name, attempt) => {
-			failing =
-				name === 'scan page 1' || (name === 'scan page 2' && attempt === 1)
-		},
-	})
-	const result = await startWorkflow({
-		db,
-		credentialId,
-		expectedFingerprint: planned.fingerprint,
-		step,
-		env: flakyScopeEnv(db, () => failing),
-	})
-	expect(result.refusals).toEqual([])
-	expect(result.applied).toBe(true)
-	// Page 1 moved the cursor to the deferred package; page 2 retried it.
-	expect(names.filter((name) => name === 'scan page 2')).toHaveLength(2)
-})
-
-test('the apply workflow refuses as transient when caller scopes fail on every retry', async () => {
-	const { sqlite, db, credentialId } = await seedCredential()
-	declareUnmatchedNeed(sqlite, 'beta')
-	const planned = await transfer({
-		db,
-		from: src,
-		to: dst,
-		credentialIds: [credentialId],
-		mode: 'dry-run',
-	})
-	let scanning = false
-	const { names, step } = fakeStep({
-		before: (name) => {
-			scanning = name.startsWith('scan page ')
-		},
-	})
-	const result = await startWorkflow({
-		db,
-		credentialId,
-		expectedFingerprint: planned.fingerprint,
-		step,
-		env: flakyScopeEnv(db, () => scanning),
-	})
-	expect(result.applied).toBe(false)
-	expect(result.refusals).toEqual([
-		expect.objectContaining({
-			code: 'credential_use_unscanned',
-			message: expect.stringContaining('This is transient: apply again.'),
-		}),
-	])
-	expect(names.filter((name) => name === 'scan page 2')).toHaveLength(4)
-	expect(names).not.toContain('apply')
 })
 
 test('a scan page that makes no progress names the package and cursor and says not to retry', async () => {
