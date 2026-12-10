@@ -3,20 +3,12 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { runRegionalHealthCheck } from './regional-health-check.ts'
 
 type HealthTarget = { url: string; expectedCommit: string }
+type HealthTargets = Record<'origin' | 'platform' | 'runtime', HealthTarget>
 
-export async function checkWorkerReleaseHealth(
-	targets: Record<'origin' | 'platform' | 'runtime', HealthTarget>,
-	{
-		fetchImpl = fetch,
-		pause = wait,
-		checkRegions = runRegionalHealthCheck,
-		summaryPath = process.env.GITHUB_STEP_SUMMARY,
-	}: {
-		fetchImpl?: typeof fetch
-		pause?: (ms: number) => Promise<void>
-		checkRegions?: typeof runRegionalHealthCheck
-		summaryPath?: string
-	} = {},
+async function checkWorkerEndpoints(
+	targets: HealthTargets,
+	fetchImpl: typeof fetch,
+	pause: (ms: number) => Promise<void>,
 ) {
 	const endpoints = [
 		['origin', '/health'],
@@ -75,21 +67,44 @@ export async function checkWorkerReleaseHealth(
 			failures,
 			'Production Worker health checks failed.',
 		)
+}
 
-	const outcome = await checkRegions({
-		url: new URL('/health', targets.origin.url).href,
-		expectedCommitSha: targets.origin.expectedCommit,
-		windowMs: 150_000,
-		log: (line) => console.log(line),
-	})
-	if (summaryPath) {
-		const rows = outcome.lines
-			.filter((line) => !line.startsWith('::'))
-			.join('\n')
-		await appendFile(
-			summaryPath,
-			`### Regional health check\n\n\`\`\`\n${rows}\n\`\`\`\n`,
-		)
+export function createWorkerReleaseHealthCheck({
+	fetchImpl = fetch,
+	pause = wait,
+	checkRegions = runRegionalHealthCheck,
+	summaryPath = process.env.GITHUB_STEP_SUMMARY,
+}: {
+	fetchImpl?: typeof fetch
+	pause?: (ms: number) => Promise<void>
+	checkRegions?: typeof runRegionalHealthCheck
+	summaryPath?: string
+} = {}) {
+	let regionalFailure = false
+	return async (targets: HealthTargets) => {
+		await checkWorkerEndpoints(targets, fetchImpl, pause)
+		const outcome = await checkRegions({
+			url: new URL('/health', targets.origin.url).href,
+			expectedCommitSha: targets.origin.expectedCommit,
+			windowMs: 150_000,
+			log: (line) => console.log(line),
+		})
+		if (outcome.status !== 'inconclusive')
+			regionalFailure = outcome.status === 'failed'
+		if (summaryPath) {
+			const rows = outcome.lines
+				.filter((line) => !line.startsWith('::'))
+				.join('\n')
+			await appendFile(
+				summaryPath,
+				`### Regional health check\n\n\`\`\`\n${rows}\n\`\`\`\n`,
+			)
+		}
+		if (regionalFailure)
+			throw new Error(
+				outcome.status === 'inconclusive'
+					? 'Regional health check did not confirm recovery.'
+					: 'Regional health check failed.',
+			)
 	}
-	if (outcome.exitCode !== 0) throw new Error('Regional health check failed.')
 }

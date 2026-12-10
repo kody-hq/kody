@@ -246,7 +246,7 @@ async function runGlobalpingMeasurement(input: {
 }
 
 export type RegionalCheckOutcome = {
-	exitCode: 0 | 1
+	status: 'healthy' | 'failed' | 'inconclusive'
 	lines: Array<string>
 }
 
@@ -294,7 +294,7 @@ export async function runRegionalHealthCheck(input: {
 				log(
 					`Regional health ok from ${verdict.probes.length} probes at ${input.expectedCommitSha}.`,
 				)
-				return { exitCode: 0, lines }
+				return { status: 'healthy', lines }
 			}
 			if (verdict.kind === 'inconclusive') lastProblem = verdict.reason
 			else lastConclusive = verdict
@@ -313,10 +313,10 @@ export async function runRegionalHealthCheck(input: {
 		log(
 			'::error title=Remediation::Follow the production freeze and rollback procedure in docs/contributing/rollback.md.',
 		)
-		return { exitCode: 1, lines }
+		return { status: 'failed', lines }
 	}
 	log(
-		`::warning title=Regional health check skipped::Globalping gave no conclusive result (${lastProblem || 'unknown'}); not failing the deploy.`,
+		`::warning title=Regional health check inconclusive::Globalping gave no conclusive result (${lastProblem || 'unknown'}).`,
 	)
-	return { exitCode: 0, lines }
+	return { status: 'inconclusive', lines }
 }

@@ -21,7 +21,7 @@ import {
 	uploadWorkerVersion,
 } from './split-worker-deploy.ts'
 import { runWorkerPromotion } from './worker-promotion.ts'
-import { checkWorkerReleaseHealth } from './worker-release-health.ts'
+import { createWorkerReleaseHealthCheck } from './worker-release-health.ts'
 
 export const releaseWorkers = ['platform', 'runtime', 'origin'] as const
 export type ReleaseWorker = (typeof releaseWorkers)[number]
@@ -315,6 +315,7 @@ async function deployReleaseBundles(root: string) {
 		throw new Error('Missing Worker healthcheck subdomain.')
 	const origin = APP_BASE_URL || 'https://kody.codes'
 	const outputs = [`url=${origin}`]
+	const checkWorkerReleaseHealth = createWorkerReleaseHealthCheck()
 	const versions = await runWorkerPromotion({
 		async readLive() {
 			return {

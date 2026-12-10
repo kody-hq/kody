@@ -133,7 +133,7 @@ test('retries through propagation and passes once every region serves the deploy
 		fetchImpl,
 		...clock(),
 	})
-	expect(outcome.exitCode).toBe(0)
+	expect(outcome.status).toBe('healthy')
 	expect(calls.filter((call) => call.startsWith('POST'))).toHaveLength(2)
 })
 
@@ -148,7 +148,7 @@ test('a persistent regional outage fails loudly with colo, CF-RAY, status, and b
 		fetchImpl,
 		...clock(),
 	})
-	expect(outcome.exitCode).toBe(1)
+	expect(outcome.status).toBe('failed')
 	const errors = outcome.lines.filter((line) => line.startsWith('::error'))
 	expect(errors[0]).toContain(
 		'3 probes got a Cloudflare 503 or error code 1105',
@@ -172,9 +172,9 @@ test('an unavailable or rate-limited Globalping API warns without failing', asyn
 		fetchImpl,
 		...clock(),
 	})
-	expect(outcome.exitCode).toBe(0)
+	expect(outcome.status).toBe('inconclusive')
 	expect(outcome.lines.at(-1)).toMatch(
-		/^::warning title=Regional health check skipped::.*HTTP 429/,
+		/^::warning title=Regional health check inconclusive::.*HTTP 429/,
 	)
 
 	const offline = await runRegionalHealthCheck({
@@ -186,7 +186,7 @@ test('an unavailable or rate-limited Globalping API warns without failing', asyn
 		}) as typeof fetch,
 		...clock(),
 	})
-	expect(offline.exitCode).toBe(0)
+	expect(offline.status).toBe('inconclusive')
 
 	const malformed = await runRegionalHealthCheck({
 		url: 'https://kody.codes/health',
@@ -195,6 +195,6 @@ test('an unavailable or rate-limited Globalping API warns without failing', asyn
 		fetchImpl: (async () => new Response('not json')) as typeof fetch,
 		...clock(),
 	})
-	expect(malformed.exitCode).toBe(0)
+	expect(malformed.status).toBe('inconclusive')
 	expect(malformed.lines.at(-1)).toContain('malformed JSON')
 })
