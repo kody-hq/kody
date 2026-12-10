@@ -101,7 +101,8 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/files')({
 			if (!search || typeof search !== 'object' || !('active' in search))
 				return undefined
 			const { active } = search
-			if (typeof active !== 'string' || active === 'root') return undefined
+			if (typeof active !== 'string') return undefined
+			if (active === 'root') return fileDocumentHead(undefined, 'Files')
 			const data =
 				queryClient.getQueryData<Awaited<ReturnType<typeof loadFilesPage>>>(
 					queryKey,

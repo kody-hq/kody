@@ -109,3 +109,40 @@ test('switching workspace files keeps the previous file readable while the next 
 	expect(filesPageRequests).toBeGreaterThan(0)
 	expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentStart)
 })
+
+test('clearing Columns selection in an opened folder restores the Files title', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	const username = `folder-title-${randomUUID().slice(0, 8)}`
+	const owner = await seedE2eUser({
+		username,
+		email: `${username}@example.com`,
+	})
+	await login({ ...owner, mode: 'login' })
+	await page.goto(`/@${username}/-/files?new=folder`)
+	await waitForClientHydration(page)
+	await page
+		.getByRole('textbox', { name: 'Folder name' })
+		.fill('Project folder')
+	await page.getByRole('button', { name: 'Save', exact: true }).click()
+	await expect(page).toHaveURL(/\?file=/)
+	await expect(page).toHaveTitle('Project folder | Kody')
+	await page
+		.getByRole('group', { name: 'View mode' })
+		.getByRole('button', { name: 'Columns', exact: true })
+		.click()
+
+	const columns = page.getByLabel('Browse workspace columns')
+	const root = columns.getByRole('navigation', { name: 'Workspace root' })
+	await expect(
+		root.getByRole('link', { name: 'Project folder', exact: true }),
+	).toHaveAttribute('aria-current', 'true')
+	await root.click({ position: { x: 20, y: 250 } })
+	await expect(page).toHaveURL(/active=root/)
+	await expect(
+		columns.getByRole('region', { name: 'No file selected' }),
+	).toBeVisible()
+	await expect(page).toHaveTitle('Files')
+})
