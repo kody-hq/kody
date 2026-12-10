@@ -832,6 +832,33 @@ test('a rotating grant uses only the original until explicit finalize and does n
 	)
 })
 
+test('finalize accepts an explicit exchange style that matches the provider default', async () => {
+	const t = await setup()
+	const oauth = await seedOAuthCopy(t, 'byo')
+	const updateStyle = t.sqlite.prepare(
+		'UPDATE user_oauth_apps SET token_exchange_style = ? WHERE user_id = ? AND slug = ?',
+	)
+	t.sqlite
+		.prepare(
+			'UPDATE user_oauth_apps SET token_url = ? WHERE user_id = ? AND slug = ?',
+		)
+		.run('https://api.notion.com/v1/oauth/token', t.source, oauth.slug)
+	updateStyle.run(null, t.source, oauth.slug)
+	expect((await oauth.apply((await oauth.dryRun()).fingerprint)).outcome).toBe(
+		'applied',
+	)
+	updateStyle.run('basic-form', t.target, oauth.slug)
+	expect((await oauth.dryRun('finalize-dry-run')).findings).toContainEqual(
+		expect.objectContaining({ code: 'oauth_grant_changed' }),
+	)
+	updateStyle.run('basic-json', t.target, oauth.slug)
+	const plan = await oauth.dryRun('finalize-dry-run')
+	expect(plan.findings).toEqual([])
+	expect((await oauth.apply(plan.fingerprint, 'finalize-apply')).outcome).toBe(
+		'applied',
+	)
+})
+
 test('finalize refuses a cloned app with an obsolete client secret', async () => {
 	const t = await setup()
 	const oauth = await seedOAuthCopy(t, 'byo')

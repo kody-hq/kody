@@ -1,6 +1,7 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { parseJsonStringArray } from '@kody-internal/shared/json-parsing.ts'
 import { userOauthAppCredentialContext } from '#mcp/secrets/crypto.ts'
+import { resolveTokenExchangeStyle } from '#worker/integrations/oauth-token-exchange.ts'
 import {
 	type OAuthTransferTokens,
 	resealOAuthTransferTokens,
@@ -56,9 +57,17 @@ export async function matchingOAuthCopyApp(input: {
 	const { env, source, target, sourceOwner, targetOwner } = input
 	return (
 		source.provider === target.provider &&
-		source.client_id === target.client_id &&
+		source.flow === target.flow &&
+		source.client_id.trim() === target.client_id.trim() &&
 		source.token_url === target.token_url &&
-		source.token_exchange_style === target.token_exchange_style &&
+		resolveTokenExchangeStyle({
+			tokenUrl: source.token_url,
+			tokenExchangeStyle: source.token_exchange_style,
+		}) ===
+			resolveTokenExchangeStyle({
+				tokenUrl: target.token_url,
+				tokenExchangeStyle: target.token_exchange_style,
+			}) &&
 		(
 			await matchingOAuthClientSecrets({
 				env,
