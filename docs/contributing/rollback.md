@@ -476,9 +476,14 @@ are an incident-only exception for a human operator.
 **Multi-region check:** after origin health, `tools/ci/regional-health-check.ts`
 GETs `/health` from Globalping probes in Paris, London, Amsterdam, Frankfurt,
 Madrid, Chicago and Ashburn for ~150 s, failing when two or more probes get a
-Cloudflare 503 or `error code: 1105`, or any serves another commit (Globalping
-outages only warn). A persistent failure follows the production freeze and
-rollback procedure above.
+Cloudflare 503 or `error code: 1105`, or any serves another commit. An
+inconclusive Globalping result only warns if no regional failure was detected.
+After a failure, every affected probe location must report the expected commit.
+If a retry cannot confirm recovery, Deploy attempts to freeze production merges
+and restore the starting Worker versions. Verify that those versions are live
+and healthy before following the manual rollback procedure. Roll back manually
+only if automatic recovery did not restore service or a further rollback is
+needed.
 
 **Split deploy** (`tools/ci/split-worker-deploy.ts`,
 `tools/ci/worker-orphan-check.ts`) exists because an uploaded but undeployed

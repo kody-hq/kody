@@ -80,17 +80,17 @@ export function createWorkerReleaseHealthCheck({
 	checkRegions?: typeof runRegionalHealthCheck
 	summaryPath?: string
 } = {}) {
-	let regionalFailure = false
+	let pendingRecovery: Array<string> = []
 	return async (targets: HealthTargets) => {
 		await checkWorkerEndpoints(targets, fetchImpl, pause)
 		const outcome = await checkRegions({
 			url: new URL('/health', targets.origin.url).href,
 			expectedCommitSha: targets.origin.expectedCommit,
 			windowMs: 150_000,
+			pendingRecovery,
 			log: (line) => console.log(line),
 		})
-		if (outcome.status !== 'inconclusive')
-			regionalFailure = outcome.status === 'failed'
+		pendingRecovery = outcome.pendingRecovery
 		if (summaryPath) {
 			const rows = outcome.lines
 				.filter((line) => !line.startsWith('::'))
@@ -100,7 +100,7 @@ export function createWorkerReleaseHealthCheck({
 				`### Regional health check\n\n\`\`\`\n${rows}\n\`\`\`\n`,
 			)
 		}
-		if (regionalFailure)
+		if (outcome.status === 'failed' || pendingRecovery.length > 0)
 			throw new Error(
 				outcome.status === 'inconclusive'
 					? 'Regional health check did not confirm recovery.'

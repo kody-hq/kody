@@ -136,14 +136,23 @@ test.each([
 		checkRegions.mockResolvedValue({
 			status: outcome === 'regional failure' ? 'failed' : 'healthy',
 			lines: [],
+			pendingRecovery: outcome === 'regional failure' ? ['Paris, FR'] : [],
 		})
 		if (outcome.startsWith('regional failure then '))
-			checkRegions.mockResolvedValueOnce({ status: 'failed', lines: [] })
+			checkRegions.mockResolvedValueOnce({
+				status: 'failed',
+				lines: [],
+				pendingRecovery: ['Paris, FR'],
+			})
 		if (
 			outcome === 'initially inconclusive' ||
 			outcome === 'regional failure then inconclusive'
 		)
-			checkRegions.mockResolvedValue({ status: 'inconclusive', lines: [] })
+			checkRegions.mockImplementation(async ({ pendingRecovery = [] }) => ({
+				status: 'inconclusive',
+				lines: [],
+				pendingRecovery: [...pendingRecovery],
+			}))
 		const checkWorkerReleaseHealth = createWorkerReleaseHealthCheck({
 			fetchImpl: async (url) => {
 				const endpoint = new URL(String(url)).pathname
@@ -203,6 +212,11 @@ test.each([
 					? 1
 					: 0,
 		)
+		if (outcome.startsWith('regional failure'))
+			expect(checkRegions).toHaveBeenNthCalledWith(
+				2,
+				expect.objectContaining({ pendingRecovery: ['Paris, FR'] }),
+			)
 	},
 )
 

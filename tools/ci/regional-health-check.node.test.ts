@@ -124,7 +124,12 @@ function clock() {
 test('retries through propagation and passes once every region serves the deploy', async () => {
 	const { calls, fetchImpl } = fakeGlobalping([
 		europeDown,
-		[healthy('Paris', 'CDG'), healthy('Chicago', 'ORD')],
+		[
+			healthy('Paris', 'CDG'),
+			healthy('London', 'LHR'),
+			healthy('Amsterdam', 'AMS'),
+			healthy('Chicago', 'ORD'),
+		],
 	])
 	const outcome = await runRegionalHealthCheck({
 		url: 'https://kody.codes/health',
@@ -136,6 +141,54 @@ test('retries through propagation and passes once every region serves the deploy
 	expect(outcome.status).toBe('healthy')
 	expect(calls.filter((call) => call.startsWith('POST'))).toHaveLength(2)
 })
+
+test.each([
+	['missing previously failing cities', [healthy('Chicago', 'ORD')]],
+	[
+		'one remaining outage',
+		[
+			error1105('Paris', 'CDG'),
+			healthy('London', 'LHR'),
+			healthy('Chicago', 'ORD'),
+		],
+	],
+	[
+		'recovered cities',
+		[
+			healthy('Paris', 'CDG'),
+			healthy('London', 'LHR'),
+			healthy('Chicago', 'ORD'),
+		],
+	],
+] as const)(
+	'checks previously observed failures across windows: %s',
+	async (scenario, retry) => {
+		const { fetchImpl } = fakeGlobalping([
+			[error1105('Paris', 'CDG'), error1105('London', 'LHR')],
+			[...retry],
+		])
+		const input = {
+			url: 'https://kody.codes/health',
+			expectedCommitSha: sha,
+			windowMs: 0,
+			fetchImpl,
+		}
+		const first = await runRegionalHealthCheck({ ...input, ...clock() })
+		expect(first.status).toBe('failed')
+		expect(first.pendingRecovery).toEqual(['Paris, XX', 'London, XX'])
+		const second = await runRegionalHealthCheck({
+			...input,
+			...clock(),
+			pendingRecovery: first.pendingRecovery,
+		})
+		expect(second.status).toBe(
+			scenario === 'recovered cities' ? 'healthy' : 'inconclusive',
+		)
+		expect(second.pendingRecovery).toEqual(
+			scenario === 'recovered cities' ? [] : first.pendingRecovery,
+		)
+	},
+)
 
 test('a persistent regional outage fails loudly with colo, CF-RAY, status, and body', async () => {
 	const { fetchImpl } = fakeGlobalping(

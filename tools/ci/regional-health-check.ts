@@ -7,7 +7,8 @@
  * several European and US cities to GET `/health`, retries for a propagation
  * window, and fails when two or more probes get a Cloudflare error page or
  * any probe still serves a different commit after the window. When the
- * Globalping API itself is unavailable or rate-limited it warns and passes.
+ * Globalping API is unavailable or rate-limited, an inconclusive window does
+ * not clear an earlier failure.
  */
 
 export const globalpingApi = 'https://api.globalping.io/v1/measurements'
@@ -248,12 +249,14 @@ async function runGlobalpingMeasurement(input: {
 export type RegionalCheckOutcome = {
 	status: 'healthy' | 'failed' | 'inconclusive'
 	lines: Array<string>
+	pendingRecovery: Array<string>
 }
 
 export async function runRegionalHealthCheck(input: {
 	url: string
 	expectedCommitSha: string
 	windowMs: number
+	pendingRecovery?: ReadonlyArray<string>
 	retryDelayMs?: number
 	fetchImpl?: typeof fetch
 	sleep?: (ms: number) => Promise<void>
@@ -274,6 +277,7 @@ export async function runRegionalHealthCheck(input: {
 	const deadline = now() + input.windowMs
 	let lastConclusive: MeasurementVerdict | null = null
 	let lastProblem = ''
+	const pendingRecovery = new Set(input.pendingRecovery)
 	for (let attempt = 1; ; attempt++) {
 		const measured = await runGlobalpingMeasurement({
 			target,
@@ -290,14 +294,33 @@ export async function runRegionalHealthCheck(input: {
 			)
 			log(`Attempt ${attempt}: ${verdict.kind}`)
 			for (const probe of verdict.probes) log(`  ${formatProbe(probe)}`)
-			if (verdict.kind === 'pass') {
-				log(
-					`Regional health ok from ${verdict.probes.length} probes at ${input.expectedCommitSha}.`,
-				)
-				return { status: 'healthy', lines }
+			if (verdict.kind === 'fail') {
+				lastConclusive = verdict
+				for (const probe of verdict.probes) {
+					if (probe.kind !== 'ok' && probe.kind !== 'probe-failed')
+						pendingRecovery.add(probe.location)
+				}
+			} else if (verdict.kind === 'inconclusive') {
+				lastProblem = verdict.reason
+			} else {
+				const waiting = [...pendingRecovery].filter((location) => {
+					const probes = verdict.probes.filter(
+						(probe) =>
+							probe.location === location && probe.kind !== 'probe-failed',
+					)
+					return (
+						probes.length === 0 || probes.some((probe) => probe.kind !== 'ok')
+					)
+				})
+				if (waiting.length === 0) {
+					log(
+						`Regional health ok from ${verdict.probes.length} probes at ${input.expectedCommitSha}.`,
+					)
+					return { status: 'healthy', lines, pendingRecovery: [] }
+				}
+				lastProblem = `recovery not confirmed in ${waiting.join('; ')}`
+				log(lastProblem)
 			}
-			if (verdict.kind === 'inconclusive') lastProblem = verdict.reason
-			else lastConclusive = verdict
 		}
 		if (now() + (input.retryDelayMs ?? 20_000) > deadline) break
 		await sleep(input.retryDelayMs ?? 20_000)
@@ -313,10 +336,14 @@ export async function runRegionalHealthCheck(input: {
 		log(
 			'::error title=Remediation::Follow the production freeze and rollback procedure in docs/contributing/rollback.md.',
 		)
-		return { status: 'failed', lines }
+		return { status: 'failed', lines, pendingRecovery: [...pendingRecovery] }
 	}
 	log(
 		`::warning title=Regional health check inconclusive::Globalping gave no conclusive result (${lastProblem || 'unknown'}).`,
 	)
-	return { status: 'inconclusive', lines }
+	return {
+		status: 'inconclusive',
+		lines,
+		pendingRecovery: [...pendingRecovery],
+	}
 }
