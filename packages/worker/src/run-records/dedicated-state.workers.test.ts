@@ -232,17 +232,18 @@ async function upgradeFromLegacySchema(
 
 test('same-key projection lookups return the latest run for the key', async () => {
 	const userId = uniqueUserId('wf-latest-key')
+	const now = Date.now()
 	await upsertWorkflow(userId, 'wf-errored', {
 		idempotencyKey: 'publish-same-commit',
 		status: 'errored',
-		createdAt: '2026-07-30T00:00:00.000Z',
-		completedAt: '2026-07-30T00:01:00.000Z',
+		createdAt: new Date(now - 120_000).toISOString(),
+		completedAt: new Date(now - 60_000).toISOString(),
 		lastError: 'Durable Object reset because its code was updated.',
 	})
 	await upsertWorkflow(userId, 'wf-rerun', {
 		idempotencyKey: 'publish-same-commit',
 		status: 'running',
-		createdAt: '2026-07-30T00:02:00.000Z',
+		createdAt: new Date(now).toISOString(),
 	})
 	expect(
 		await findWorkflowProjectionByIdempotencyKey({
@@ -269,6 +270,7 @@ test('same-key projection lookups return the latest run for the key', async () =
 
 test('workflow projections track binding name, idempotency, and active counts', async () => {
 	const userId = uniqueUserId('workflows')
+	const now = Date.now()
 	const nightly = {
 		sourceType: 'package',
 		packageId: 'pkg-1',
@@ -289,9 +291,9 @@ test('workflow projections track binding name, idempotency, and active counts', 
 	})
 	await upsertWorkflow(userId, 'wf-done', {
 		...nightly,
-		runAt: '2026-07-30T00:00:00.000Z',
+		runAt: new Date(now - 60_000).toISOString(),
 		status: 'complete',
-		completedAt: '2026-07-30T00:01:00.000Z',
+		completedAt: new Date(now).toISOString(),
 	})
 
 	expect(
@@ -499,11 +501,13 @@ test('reconcile skips an active publish reservation only for the same package so
 	).toMatchObject([{ id: 'manual', status: 'running' }])
 
 	const publishedCommit = 'commit-2'
-	for (const [id, status, commit, at] of [
-		['current', 'running', scope.commit, '2026-07-31T01:00:00.000Z'],
-		['older-publish', 'complete', publishedCommit, '2026-07-31T00:00:00.000Z'],
-		['later-publish', 'complete', publishedCommit, '2026-07-31T02:00:00.000Z'],
+	const now = Date.now()
+	for (const [id, status, commit, ageMs] of [
+		['current', 'running', scope.commit, 60_000],
+		['older-publish', 'complete', publishedCommit, 120_000],
+		['later-publish', 'complete', publishedCommit, 0],
 	] as const) {
+		const at = new Date(now - ageMs).toISOString()
 		await upsertWorkflow(userId, id, {
 			packageId: scope.packageId,
 			sourceId: scope.sourceId,
@@ -629,7 +633,7 @@ test('reserveWorkflowProjectionSlot serializes concurrent creating, prunes stale
 	const staleAt = new Date(
 		Date.now() - workflowProjectionCreatingTtlMs - 60_000,
 	).toISOString()
-	const terminalAt = '2026-07-31T00:00:00.000Z'
+	const terminalAt = new Date().toISOString()
 	await upsertWorkflow(ttlUserId, 'wf-stale-creating', {
 		workflowName: 'stale',
 		runAt: staleAt,
@@ -710,8 +714,9 @@ test('MCP tasks and package workflows share reservation capacity', async () => {
 
 test('workflow projection upsert keeps terminal status sticky against newer active/creating', async () => {
 	const userId = uniqueUserId('wf-terminal-sticky')
-	const terminalAt = '2026-07-31T20:00:00.000Z'
-	const newerAt = '2026-07-31T20:00:01.000Z'
+	const now = Date.now()
+	const terminalAt = new Date(now - 1_000).toISOString()
+	const newerAt = new Date(now).toISOString()
 	const write = (
 		id: string,
 		status: string,
@@ -754,17 +759,20 @@ test('workflow projection upsert keeps terminal status sticky against newer acti
 test('a dead run keeps its first recorded failure against a later terminal write', async () => {
 	const userId = uniqueUserId('wf-first-failure')
 	const id = 'wf-first-failure'
+	const now = Date.now()
+	const terminalAt = new Date(now - 1_000).toISOString()
+	const newerAt = new Date(now).toISOString()
 	await upsertWorkflow(userId, id, {
 		status: 'errored',
-		updatedAt: '2026-07-31T20:00:00.000Z',
-		completedAt: '2026-07-31T20:00:00.000Z',
+		updatedAt: terminalAt,
+		completedAt: terminalAt,
 		lastError: 'Publish refused: checks failed.',
 		retryHint: null,
 	})
 	await upsertWorkflow(userId, id, {
 		status: 'errored',
-		updatedAt: '2026-07-31T20:00:01.000Z',
-		completedAt: '2026-07-31T20:00:01.000Z',
+		updatedAt: newerAt,
+		completedAt: newerAt,
 		lastError: "Kody's workflow engine stopped the run: Publish refused.",
 		retryHint: 'Safe to retry: start the workflow run again.',
 	})
@@ -1769,7 +1777,7 @@ test('warm schema v18 publish workflow projections backfill package and commit f
 
 test('getAdminInsightsSnapshot returns content-free workflow, job, and activation aggregates', async () => {
 	const userId = uniqueUserId('admin-insights')
-	const reachedAt = '2026-08-01T12:00:00.000Z'
+	const reachedAt = new Date().toISOString()
 	const at = { runAt: reachedAt, createdAt: reachedAt, updatedAt: reachedAt }
 
 	await upsertWorkflow(userId, 'wf-running-1', {
