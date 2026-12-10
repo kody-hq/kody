@@ -3,6 +3,7 @@ export type DesktopAuthRequest = {
 	challenge: string
 	state: string
 	mode: 'login' | 'signup'
+	adding?: '1'
 }
 export function parseDesktopAuthRequest(input: unknown): DesktopAuthRequest {
 	if (!input || typeof input !== 'object')
@@ -33,6 +34,7 @@ export function parseDesktopAuthRequest(input: unknown): DesktopAuthRequest {
 		challenge: value.challenge,
 		state: value.state,
 		mode: value.mode === 'signup' ? 'signup' : 'login',
+		...(value.adding === '1' ? { adding: '1' as const } : {}),
 	}
 }
 export async function desktopAuthHash(value: string) {

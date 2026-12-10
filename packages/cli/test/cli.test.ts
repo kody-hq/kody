@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -28,10 +28,13 @@ import type { StoredApiToken } from '../src/api-token-store.js'
 import { formatToolResult } from '../src/tool-result.js'
 import { redact } from '../src/redact.js'
 import { localExecuteRunBeginPath } from '../src/local-execute-run-record.js'
+import { readStoredContext } from '../src/execution-context/keystore.js'
 import {
 	createFileBackend,
 	fileStorePath,
+	loadCredentials,
 	saveCredentials,
+	saveInteractiveLogin,
 	type StoredCredentials,
 } from '../src/store.js'
 
@@ -86,6 +89,228 @@ function sampleLoginCredentials(
 		...overrides,
 	}
 }
+
+test('account use changes the default while --account only selects one command', async () => {
+	await withTempKodyHome(async () => {
+		const apiUrl = 'https://api.kody.codes'
+		const first = { id: 'a'.repeat(64), username: 'first' }
+		const second = { id: 'b'.repeat(64), username: 'second' }
+		for (const identity of [first, second]) {
+			saveInteractiveLogin(sampleLoginCredentials({ org: identity.username }), {
+				apiUrl,
+				identity,
+			})
+		}
+		const run = async (...args: Array<string>) => {
+			let output = ''
+			assert.equal(
+				await runCli(args, { stdout: (value) => (output += value) }),
+				0,
+			)
+			return output
+		}
+		assert.match(await run('account', 'list'), /\* second/)
+		await run('account', 'use', 'first')
+		assert.match(await run('org', 'list', '--account', 'second'), /second/)
+		assert.match(await run('org', 'list'), /first/)
+		assert.match(await run('account', 'list'), /\* first/)
+	})
+})
+
+test('a missing --account selector does not dispatch logout', async () => {
+	await withTempKodyHome(async () => {
+		const saved = sampleLoginCredentials({ org: 'work' })
+		saveCredentials(saved)
+		let errors = ''
+		assert.equal(
+			await runCli(['logout', '--account'], {
+				stderr: (value) => (errors += value),
+			}),
+			1,
+		)
+		assert.match(errors, /Expected an account selector/)
+		assert.equal(loadCredentials()?.accessToken, saved.accessToken)
+	})
+})
+
+test('a registered runner resolves its original account after switching logins', async (t) => {
+	await withTempKodyHome(async () => {
+		const apiUrl = 'http://localhost:8787'
+		const mcpUrl = `${apiUrl}/mcp`
+		let ecid = 'ec_pinned'
+		const firstToken = 'kody_at_first_fixture'
+		const secondToken = 'kody_at_second_fixture'
+		const keySet = JSON.parse(
+			readFileSync(
+				new URL(
+					'../../shared/src/execution-context-protocol/vectors/signing.json',
+					import.meta.url,
+				),
+				'utf8',
+			),
+		).keySet.document
+		const previousTrust = process.env.KODY_ECP_TRUST_TEST_ROOT
+		process.env.KODY_ECP_TRUST_TEST_ROOT = '1'
+		t.after(() => {
+			if (previousTrust === undefined)
+				delete process.env.KODY_ECP_TRUST_TEST_ROOT
+			else process.env.KODY_ECP_TRUST_TEST_ROOT = previousTrust
+		})
+		const registration: Array<string | null> = []
+		const loginChecks: Array<string | null> = []
+		let operator: string | undefined
+		let legacyOwner = 'a'.repeat(64)
+		t.mock.method(globalThis, 'fetch', (url: URL, init?: RequestInit) => {
+			const authorization = new Headers(init?.headers).get('authorization')
+			switch (url.pathname) {
+				case '/v1/me':
+					if (legacyOwner !== 'a'.repeat(64))
+						setTimeout(() => process.emit('SIGTERM'), 0)
+					return Response.json({
+						user_id: legacyOwner,
+						org: { slug: 'shared' },
+					})
+				case '/v1/execution-contexts/registration-challenge':
+					registration.push(authorization)
+					return Response.json({ challenge: 'fixture' })
+				case '/v1/execution-contexts':
+					if (init?.method !== 'POST') return Response.json({ contexts: [] })
+					registration.push(authorization)
+					return Response.json({
+						ecid,
+						name: 'runner',
+						owner: { orgSlug: 'shared' },
+					})
+				case '/v1/execution-contexts/server-keys':
+					return Response.json(keySet)
+				case '/v1/execution-contexts/login':
+					if (init?.method === 'GET') {
+						assert.equal(authorization, null)
+						assert.ok(new Headers(init?.headers).has('Kody-ECP-Signature'))
+						return operator
+							? Response.json({ operatorUserId: operator })
+							: new Response(null, { status: 405 })
+					}
+					loginChecks.push(authorization)
+					process.emit('SIGTERM')
+					return Response.json({ changed: false })
+				default:
+					return new Response(null, { status: 404 })
+			}
+		})
+		const save = (id: string, username: string, accessToken: string) =>
+			saveInteractiveLogin(
+				sampleLoginCredentials({ mcpUrl, org: 'shared', accessToken }),
+				{ apiUrl, identity: { id: id.repeat(64), username } },
+			)
+		let stop: ReturnType<typeof setTimeout> | undefined
+		const run = async (...args: Array<string>) => {
+			let output = ''
+			let errors = ''
+			const code = await runCli(
+				[...args, '--api-url', apiUrl, '--mcp-url', mcpUrl],
+				{
+					stdout: (value) => {
+						output += value
+						if (value.includes(`Starting runner (${ecid})`)) {
+							clearTimeout(stop)
+							stop = setTimeout(() => process.emit('SIGTERM'), 10_000)
+						}
+					},
+					stderr: (value) => (errors += value),
+				},
+			)
+			assert.equal(code, 0, errors)
+			return output
+		}
+		save('b', 'second', secondToken)
+		save('a', 'first', firstToken)
+		await run(
+			'context',
+			'register',
+			'--name',
+			'runner',
+			'--key-storage',
+			'file',
+			'--json',
+		)
+		assert.deepEqual(registration, [
+			`Bearer ${firstToken}`,
+			`Bearer ${firstToken}`,
+		])
+		await run('account', 'use', 'second')
+		assert.match(await run('account', 'list'), /\* second/)
+		try {
+			await run('daemon', '--context', ecid)
+		} finally {
+			clearTimeout(stop)
+		}
+		assert.deepEqual(loginChecks, [`Bearer ${firstToken}`])
+		const legacy = createFileBackend(
+			fileStorePath(mcpUrl, process.env.HOME!, apiUrl),
+		)
+		const saved = JSON.parse(legacy.get()!)
+		legacy.set(JSON.stringify(saved.accounts['a'.repeat(64)].store))
+		try {
+			await run('daemon', '--context', ecid)
+			assert.deepEqual(loginChecks, [
+				`Bearer ${firstToken}`,
+				`Bearer ${firstToken}`,
+			])
+			legacyOwner = 'b'.repeat(64)
+			legacy.set(JSON.stringify(saved.accounts[legacyOwner].store))
+			assert.match(
+				await run('daemon', '--context', ecid),
+				/does not belong to this runner/,
+			)
+		} finally {
+			clearTimeout(stop)
+		}
+		assert.equal(loginChecks.length, 2)
+		ecid = 'ec_token_backed'
+		process.env.KODY_API_TOKEN = 'kody_at_env_fixture'
+		await run(
+			'context',
+			'register',
+			'--name',
+			'token-runner',
+			'--key-storage',
+			'file',
+			'--json',
+		)
+		assert.deepEqual(registration.slice(-2), [
+			'Bearer kody_at_env_fixture',
+			'Bearer kody_at_env_fixture',
+		])
+		assert.equal(readStoredContext(apiUrl, ecid)?.credentialAccount, undefined)
+		try {
+			await run('daemon', '--context', ecid)
+		} finally {
+			clearTimeout(stop)
+		}
+		assert.equal(loginChecks.at(-1), 'Bearer kody_at_env_fixture')
+		delete process.env.KODY_API_TOKEN
+		try {
+			await run('daemon', '--context', ecid, '--token', 'kody_at_flag_fixture')
+			assert.equal(loginChecks.at(-1), 'Bearer kody_at_flag_fixture')
+			await run('daemon', '--context', ecid)
+			assert.equal(loginChecks.at(-1), `Bearer ${secondToken}`)
+			legacy.set(JSON.stringify(saved))
+			save('a', 'first', firstToken)
+			await run('account', 'use', 'second')
+			operator = 'a'.repeat(64)
+			await run('daemon', '--context', ecid)
+			assert.equal(loginChecks.at(-1), `Bearer ${firstToken}`)
+			await run('daemon', '--context', ecid, '--token', 'kody_at_flag_fixture')
+			assert.equal(loginChecks.at(-1), 'Bearer kody_at_flag_fixture')
+			operator = 'c'.repeat(64)
+			await run('daemon', '--context', ecid)
+			assert.equal(loginChecks.at(-1), `Bearer ${secondToken}`)
+		} finally {
+			clearTimeout(stop)
+		}
+	})
+})
 
 test('resolveCommand maps subcommands and flags', () => {
 	assert.equal(resolveCommand(['search', 'what can you do']).command, 'search')

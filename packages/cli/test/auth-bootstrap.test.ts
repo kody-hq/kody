@@ -25,6 +25,9 @@ import {
 	createFileBackend,
 	deleteCredentials,
 	loadCredentials,
+	listStoredAccounts,
+	saveInteractiveLogin,
+	withCredentialAccount,
 } from '../src/store.js'
 import { redact } from '../src/redact.js'
 
@@ -239,6 +242,89 @@ test('authBootstrap saves the login org the redeem response names', async () => 
 	)
 })
 
+test('redeeming another account’s code keeps both credentials for the same org', async () => {
+	const backend = tempBackend()
+	const first = 'a'.repeat(64)
+	const second = 'b'.repeat(64)
+	for (const userId of [first, second]) {
+		reset()
+		redeemBody = {
+			...(redeemBody as Record<string, unknown>),
+			login_org: { slug: 'acme' },
+			user_id: userId,
+			token: `kody_at_${userId}`,
+		}
+		await authBootstrap({ code: goodCode, apiUrl, backend, fetchFn: fetch })
+	}
+	const load = () => loadCredentials(undefined, backend)
+	assert.equal(load()?.accessToken, `kody_at_${second}`)
+	assert.equal(
+		withCredentialAccount(first, load)?.accessToken,
+		`kody_at_${first}`,
+	)
+})
+
+test('bootstrapping a known owner preserves the saved username', async () => {
+	reset()
+	const backend = tempBackend()
+	const id = 'a'.repeat(64)
+	redeemBody = {
+		...(redeemBody as Record<string, unknown>),
+		user_id: id,
+		login_org: { slug: 'acme' },
+	}
+	await authBootstrap({ code: goodCode, apiUrl, backend, fetchFn: fetch })
+	const saved = loadCredentials(undefined, backend)!
+	saveInteractiveLogin(saved, {
+		apiUrl,
+		backend,
+		identity: { id, username: 'first' },
+	})
+	await authBootstrap({ code: goodCode, apiUrl, backend, fetchFn: fetch })
+	assert.deepEqual(listStoredAccounts(saved.mcpUrl, backend), [
+		{ key: id, username: 'first', active: true },
+	])
+})
+
+test('bootstrap reuses the legacy slot only when its discovered owner matches', async () => {
+	const legacyOwner = 'a'.repeat(64)
+	for (const owner of [legacyOwner, 'b'.repeat(64)]) {
+		reset()
+		const backend = tempBackend()
+		const options = { code: goodCode, apiUrl, backend }
+		redeemBody = {
+			...(redeemBody as Record<string, unknown>),
+			login_org: { slug: 'acme' },
+		}
+		await authBootstrap({ ...options, fetchFn: fetch })
+		const replacement = 'kody_at_replacement_fixture'
+		redeemBody = {
+			...(redeemBody as Record<string, unknown>),
+			user_id: owner,
+			token: replacement,
+		}
+		const fetchFn: typeof fetch = (url, init) =>
+			new URL(String(url)).pathname === '/v1/me'
+				? Promise.resolve(
+						Response.json({ user_id: legacyOwner, org: { slug: 'acme' } }),
+					)
+				: fetch(url, init)
+		const redeem = () => authBootstrap({ ...options, fetchFn })
+		if (owner === legacyOwner) await withCredentialAccount('legacy', redeem)
+		else await redeem()
+		const load = () => loadCredentials(undefined, backend)
+		assert.equal(load()?.accessToken, replacement)
+		assert.equal(
+			withCredentialAccount('legacy', load)?.accessToken,
+			owner === legacyOwner ? replacement : goodToken,
+		)
+		assert.equal(
+			listStoredAccounts(load()!.mcpUrl, backend).length,
+			owner === legacyOwner ? 1 : 2,
+		)
+	}
+})
+
 test('authBootstrap refuses to park an org-less token behind the active org login', async () => {
 	reset()
 	redeemBody = {
@@ -260,6 +346,35 @@ test('authBootstrap refuses to park an org-less token behind the active org logi
 			!error.message.includes('kody_at_'),
 	)
 	assert.equal(loadCredentials(undefined, backend)?.accessToken, goodToken)
+})
+
+test('org-less bootstrap checks the redeemed owner’s saved org, not the active account', async () => {
+	const backend = tempBackend()
+	const input = { code: goodCode, apiUrl, backend, fetchFn: fetch }
+	const first = 'a'.repeat(64)
+	const second = 'b'.repeat(64)
+	reset()
+	redeemBody = {
+		...(redeemBody as Record<string, unknown>),
+		user_id: first,
+		login_org: { slug: 'acme' },
+	}
+	await authBootstrap(input)
+	reset()
+	redeemBody = {
+		...(redeemBody as Record<string, unknown>),
+		user_id: second,
+		token: 'kody_at_new_account_fixture',
+	}
+	await authBootstrap(input)
+	assert.equal(loadCredentials(undefined, backend)?.org, undefined)
+	redeemBody = { ...(redeemBody as Record<string, unknown>), user_id: first }
+	await assert.rejects(() => authBootstrap(input), /named no org.*--org acme/)
+	assert.equal(
+		withCredentialAccount(first, () => loadCredentials(undefined, backend))
+			?.accessToken,
+		goodToken,
+	)
 })
 
 test('runCli auth bootstrap redeems and never prints the kody_at_ token', async () => {

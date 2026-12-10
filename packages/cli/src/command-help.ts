@@ -58,7 +58,7 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 		name: 'login',
 		summary: 'Sign in to Kody in the browser (or with a device code)',
 		usage: [
-			'kody login [--mcp-url <url>] [--api-url <url>] [--org <slug>] [--no-browser | --device]',
+			'kody login [--mcp-url <url>] [--api-url <url>] [--org <slug>] [--no-browser | --device | --desktop]',
 		],
 		flags: [
 			[
@@ -67,8 +67,46 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 			],
 			['--no-browser', 'Print the sign-in URL instead of opening a browser'],
 			['--device', 'Sign in with a device code (headless machines)'],
+			['--desktop', 'Approve sign-in using the Kody desktop app'],
+			[
+				'--account <account>',
+				'Require the browser login to match this saved account',
+			],
 			mcpUrlFlag,
 			apiUrlFlag,
+		],
+	},
+	{
+		name: 'account',
+		summary: 'List, switch or add saved Kody accounts',
+		usage: ['kody account <command> [flags]'],
+		subcommands: [
+			{
+				name: 'list',
+				summary: 'Show saved accounts and mark the active one',
+				usage: ['kody account list [--json]'],
+				flags: [jsonFlag, mcpUrlFlag, apiUrlFlag],
+			},
+			{
+				name: 'use',
+				summary: 'Switch the default saved account',
+				usage: ['kody account use <account>'],
+				flags: [mcpUrlFlag, apiUrlFlag],
+			},
+			{
+				name: 'add',
+				summary: 'Sign in to another account without removing saved accounts',
+				usage: ['kody account add [--org <slug>] [--no-browser]'],
+				flags: [
+					['--org <slug>', 'Bind the login to this org'],
+					[
+						'--no-browser',
+						'Print the sign-in URL instead of opening a browser',
+					],
+					mcpUrlFlag,
+					apiUrlFlag,
+				],
+			},
 		],
 	},
 	{

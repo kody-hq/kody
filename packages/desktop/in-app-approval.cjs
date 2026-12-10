@@ -36,6 +36,30 @@ function approvalTarget(value, appOrigin) {
 	return { url, callback: `${callback.origin}${callback.pathname}` }
 }
 
+function cliApprovalLink(value, origin) {
+	const match = /^kody:\/\/cli-login\/([A-Za-z0-9_-]{1,4096})$/.exec(value)
+	if (!match) return null
+	const target = approvalTarget(
+		Buffer.from(match[1], 'base64url').toString(),
+		origin,
+	)
+	if (
+		!target ||
+		target.callback !== 'http://127.0.0.1:43742/callback' ||
+		target.url.hash ||
+		target.url.searchParams.get('client_id') !==
+			`${origin}/oauth/cli-client-metadata.json` ||
+		target.url.searchParams.get('response_type') !== 'code' ||
+		target.url.searchParams.get('code_challenge_method') !== 'S256' ||
+		!target.url.searchParams.get('state') ||
+		!/^[A-Za-z0-9_-]{43}$/.test(
+			target.url.searchParams.get('code_challenge') ?? '',
+		)
+	)
+		return null
+	return target.url.href
+}
+
 // Only the consent page and its loopback callback load in the approval window.
 // Any other page (sign-in, signup, a social provider) leaves it.
 function approvalNavigation(target, value) {
@@ -77,5 +101,6 @@ module.exports = {
 	approvalNavigation,
 	approvalTarget,
 	canApproveInApp,
+	cliApprovalLink,
 	loginAuthorizationUrl,
 }

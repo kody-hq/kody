@@ -11,6 +11,11 @@ const actor = z
 	.nullable()
 const index = z.number().int().nonnegative()
 
+function desktopLoginReturn(value: string | null | undefined) {
+	const location = normalizeRedirectTo(value)
+	return location?.startsWith('/desktop/login?') ? location : null
+}
+
 async function accountSwitchContext(mutation: boolean) {
 	const [
 		{ getRequest, setResponseHeader },
@@ -55,7 +60,9 @@ export const switchAccount = createServerFn({ method: 'POST' })
 		const { request, env, operations, publish } =
 			await accountSwitchContext(true)
 		const location =
-			data.expectedActor === null ? normalizeRedirectTo(data.redirectTo) : null
+			data.expectedActor === null
+				? normalizeRedirectTo(data.redirectTo)
+				: desktopLoginReturn(data.redirectTo)
 		if (oauthAuthorizeRequiresFreshAuth(location))
 			throw new Error('Sign in to continue authorization.')
 		publish(
@@ -72,7 +79,11 @@ export const switchAccount = createServerFn({ method: 'POST' })
 
 export const startAddAccount = createServerFn({ method: 'POST' })
 	.validator(
-		z.object({ expectedActor: actor.unwrap(), index: index.optional() }),
+		z.object({
+			expectedActor: actor.unwrap(),
+			index: index.optional(),
+			redirectTo: z.string().nullish(),
+		}),
 	)
 	.handler(async ({ data }) => {
 		const { request, env, operations, publish } =
@@ -85,12 +96,11 @@ export const startAddAccount = createServerFn({ method: 'POST' })
 				data.index,
 			),
 		])
-		return {
-			location:
-				data.index === undefined
-					? '/login?intent=add-account'
-					: `/login?intent=add-account&index=${data.index}`,
-		}
+		const params = new URLSearchParams({ intent: 'add-account' })
+		if (data.index !== undefined) params.set('index', String(data.index))
+		const returnTo = desktopLoginReturn(data.redirectTo)
+		if (returnTo) params.set('redirectTo', returnTo)
+		return { location: `/login?${params}` }
 	})
 
 export const cancelAddAccount = createServerFn({ method: 'POST' }).handler(

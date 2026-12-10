@@ -30,10 +30,18 @@ import { isRemoteDaemonCommand } from './execution-context/daemon-remote.js'
 import { orgSlugFromFlag, resolveOrgSlug } from './org-resolve.js'
 import { refreshGitCredentialHelperPinIfNeeded } from './setup-git.js'
 import {
+	credentialAccountForPerson,
+	credentialAccountKey,
 	deleteCredentials,
+	hasCredentialAccountSelection,
+	legacyCredentialAccount,
+	listStoredAccounts,
 	listStoredOrgs,
 	loadCredentialStore,
 	loadCredentials,
+	setActiveCredentialAccount,
+	withCredentialAccount,
+	withOwningCredentialAccount,
 } from './store.js'
 import { formatToolResult, type ToolCallResult } from './tool-result.js'
 import {
@@ -85,6 +93,7 @@ export {
 } from './api-token.js'
 export { publishCliExitCode, publishRefusalMessage } from './publish-exit.js'
 export { resolveLocalExecuteBearer } from './local-execute-auth.js'
+export { requestDesktopGrant } from './desktop-auth.js'
 export {
 	authBootstrap,
 	authBootstrapWithScopes,
@@ -102,6 +111,7 @@ export type CommandName =
 	| 'login'
 	| 'logout'
 	| 'org'
+	| 'account'
 	| 'status'
 	| 'auth'
 	| 'git-credential'
@@ -130,6 +140,7 @@ const orgScopedCommands = new Set<CommandName>([
 	'connect',
 	'chain',
 	'login',
+	'account',
 	'logout',
 	'whoami',
 	'search',
@@ -165,6 +176,7 @@ function commandUsesStoredActiveOrg(input: {
 		case 'help':
 		case 'status':
 		case 'org':
+		case 'account':
 		case 'login':
 		case 'logout':
 		case 'update':
@@ -222,6 +234,8 @@ export function apiUrlFrom(
 }
 
 const cliFlagOptions = {
+	account: { type: 'string' },
+	desktop: { type: 'boolean' },
 	help: { type: 'boolean', short: 'h' },
 	version: { type: 'boolean', short: 'v' },
 	json: { type: 'boolean' },
@@ -348,6 +362,7 @@ export function resolveCommand(argv: Array<string>): {
 		case 'login':
 		case 'logout':
 		case 'org':
+		case 'account':
 		case 'status':
 		case 'auth':
 		case 'git-credential':
@@ -486,6 +501,23 @@ export async function runCli(
 			)
 			return 0
 		}
+		if (typeof parsed.values.account === 'string') {
+			if (parsed.values.token || parsed.command === 'account') {
+				throw new Error(
+					'Use `--account` to select a saved login without `--token`.',
+				)
+			}
+			const key = credentialAccountKey(
+				helpMcpUrl,
+				helpApiUrl,
+				parsed.values.account,
+			)
+			return await withCredentialAccount(key, () =>
+				dispatch(parsed, write, writeErr, io.isTTY),
+			)
+		}
+		if (parsed.values.account !== undefined)
+			throw new Error('Expected an account selector after `--account`.')
 		return await dispatch(parsed, write, writeErr, io.isTTY)
 	} catch (error) {
 		const redacted = redactError(error)
@@ -608,6 +640,8 @@ async function dispatch(
 			'`--dry-run` is only used with `kody dev job|webhook|emit` (shows the plan without invoking).',
 		)
 	}
+	if (parsed.values.desktop && parsed.command !== 'login')
+		throw new Error('`--desktop` is only used with `kody login`.')
 	if (
 		parsed.values['no-wait'] === true &&
 		(parsed.command !== 'dev' || parsed.positionals[0] !== 'job')
@@ -652,6 +686,29 @@ async function dispatch(
 		process.env,
 		mcpUrl,
 	)
+	if (parsed.command === 'account' && parsed.positionals[0] !== 'add') {
+		const [action, selector, ...rest] = parsed.positionals
+		if (action === 'list' && selector === undefined) {
+			const accounts = listStoredAccounts(mcpUrl, undefined, undefined, {
+				apiUrl: earlyApiUrl,
+			})
+			write(
+				json
+					? `${JSON.stringify(accounts)}\n`
+					: accounts.length
+						? `${accounts.map(({ key, username, active }) => `${active ? '* ' : '  '}${username ?? key}`).join('\n')}\n`
+						: 'No saved accounts. Run `kody login`.\n',
+			)
+			return 0
+		}
+		if (action === 'use' && selector && rest.length === 0) {
+			const key = credentialAccountKey(mcpUrl, earlyApiUrl, selector)
+			setActiveCredentialAccount(mcpUrl, earlyApiUrl, key)
+			write('Switched active Kody account.\n')
+			return 0
+		}
+		throw new Error('Usage: kody account list | use <account> | add')
+	}
 	const org =
 		orgFromFlagOrEnv ??
 		(commandUsesStoredActiveOrg({
@@ -739,6 +796,48 @@ async function dispatch(
 				},
 				apiUrl,
 				...(org ? { org } : {}),
+				registrationToken: async () => {
+					const target = { apiUrl, mcpUrl, ...(org ? { org } : {}) }
+					const tokenValues = tokenFlagValues(parsed.values)
+					const credential = resolveCliCredential({ ...target, tokenValues })
+					if (credential?.token) return { token: credential.token }
+					const account = () => credentialAccountKey(mcpUrl, apiUrl)
+					const credentialAccount = credential?.login
+						? withOwningCredentialAccount(credential.login, account)
+						: account()
+					const token = await withCredentialAccount(credentialAccount, () =>
+						accessTokenForOpenApi({ ...target, tokenValues: {} }),
+					)
+					return { token, credentialAccount }
+				},
+				runnerLoginToken: async (context, readOperator) => {
+					const target = {
+						apiUrl,
+						mcpUrl,
+						...(context.orgSlug ? { org: context.orgSlug } : {}),
+					}
+					if (context.credentialAccount)
+						return runnerLoginToken({
+							...target,
+							account: context.credentialAccount,
+						})
+					if (tokenFlagValues(parsed.values).token?.trim()) return undefined
+					const operator = await readOperator()
+					if (!operator) return undefined
+					const account = credentialAccountForPerson(mcpUrl, apiUrl, operator)
+					if (account) return runnerLoginToken({ ...target, account })
+					if (
+						listStoredAccounts(mcpUrl, undefined, undefined, target).some(
+							(row) => row.key === legacyCredentialAccount,
+						)
+					) {
+						try {
+							return await verifiedLegacyRunnerLogin(target, operator)
+						} catch {
+							return undefined
+						}
+					}
+				},
 				token: () =>
 					accessTokenForOpenApi({
 						tokenValues: tokenFlagValues(parsed.values),
@@ -750,8 +849,25 @@ async function dispatch(
 				write,
 			})
 		}
+		case 'account':
 		case 'login': {
 			const { login, loginWithDevice } = await import('./auth.js')
+			const addAccount = parsed.command === 'account'
+			if (
+				addAccount &&
+				(parsed.positionals.length !== 1 ||
+					parsed.values.device ||
+					parsed.values.desktop)
+			) {
+				throw new Error('Usage: kody account add [--org <slug>] [--no-browser]')
+			}
+			if (
+				parsed.values.desktop &&
+				(parsed.values['no-browser'] || parsed.values.device)
+			)
+				throw new Error(
+					'`--desktop` cannot be combined with `--no-browser` or `--device`.',
+				)
 			const openBrowser = parsed.values['no-browser'] !== true
 			const lifetimeOption =
 				typeof parsed.values.lifetime === 'string'
@@ -792,6 +908,15 @@ async function dispatch(
 				...lifetimeOption,
 				...(orgFlagOnly ? { org: orgFlagOnly } : {}),
 				openBrowser,
+				addAccount,
+				...(parsed.values.desktop
+					? {
+							openUrlFn: (url: string) =>
+								import('./desktop-auth.js').then(({ openDesktopApproval }) =>
+									openDesktopApproval(url),
+								),
+						}
+					: {}),
 				onAuthorizationUrl: (url) => {
 					write(formatLoginUrlNotice({ url, openBrowser }))
 				},
@@ -820,7 +945,9 @@ async function dispatch(
 			})
 			// Clear the bootstrap/API token only when removing the last org login
 			// or when not targeting a specific remaining multi-org set.
-			const clearApiToken = !orgFlagOnly || oauth.remaining === 0
+			const clearApiToken =
+				!hasCredentialAccountSelection() &&
+				(!orgFlagOnly || oauth.remaining === 0)
 			const apiToken = clearApiToken
 				? deleteStoredApiToken(apiUrl)
 				: { deleted: false }
@@ -2975,6 +3102,46 @@ async function accessTokenForOpenApi(input: {
 	})
 	noteActiveLoginCredential({ login: session })
 	return session.accessToken
+}
+
+async function runnerLoginToken(input: {
+	account: string
+	apiUrl: string
+	mcpUrl: string
+	org?: string
+}): Promise<string> {
+	const { account, ...target } = input
+	const accounts = listStoredAccounts(
+		target.mcpUrl,
+		undefined,
+		undefined,
+		target,
+	)
+	const downgraded =
+		/^[a-f0-9]{64}$/.test(account) &&
+		!accounts.some((row) => row.key === account) &&
+		accounts.some((row) => row.key === legacyCredentialAccount)
+	if (!downgraded)
+		return withCredentialAccount(account, () =>
+			accessTokenForOpenApi({ ...target, tokenValues: {} }),
+		)
+	return verifiedLegacyRunnerLogin(target, account)
+}
+
+function verifiedLegacyRunnerLogin(
+	target: { apiUrl: string; mcpUrl: string; org?: string },
+	operator: string,
+) {
+	return withCredentialAccount(legacyCredentialAccount, async () => {
+		const { ensureOpenApiCredentials } = await import('./auth.js')
+		const { discoverLoginIdentity } =
+			await import('./discover-login-identity.js')
+		const { accessToken } = await ensureOpenApiCredentials(target)
+		const { personId } = await discoverLoginIdentity({ ...target, accessToken })
+		if (personId !== operator)
+			throw new Error('The saved legacy login does not belong to this runner.')
+		return accessToken
+	})
 }
 
 const packageIdUuidPattern =

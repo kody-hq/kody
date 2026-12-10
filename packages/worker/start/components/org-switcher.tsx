@@ -298,8 +298,7 @@ function useAccountPicker(menu = false) {
 	const { accountSwitching } = useShellData()
 	const { actorKey } = useRouteContext({ from: '__root__' })
 	const hydrated = useHydrated()
-	const enabled =
-		Boolean(preview) || (accountSwitching && hydrated && !window.kodyDesktop)
+	const enabled = Boolean(preview) || (accountSwitching && hydrated)
 	const trigger = useRef<HTMLButtonElement>(null)
 	return {
 		open: enabled && open,

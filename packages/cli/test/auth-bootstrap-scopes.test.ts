@@ -26,6 +26,7 @@ import {
 	createFileBackend,
 	deleteCredentials,
 	fileStorePath,
+	listStoredAccounts,
 	saveCredentials,
 } from '../src/store.js'
 
@@ -397,6 +398,47 @@ test('auth bootstrap --scopes with a kody login session mints through the Open A
 				redeemedToken,
 			)
 			assert.doesNotMatch(result.stdout, /kody_at_|kody_bc_/)
+		},
+	)
+})
+
+test('auth bootstrap --account legacy adopts the scoped redeem owner', async () => {
+	const mcpUrl = loginScopesMcpUrl
+	await withCliEnv(
+		(url) => {
+			if (requestPath(url).endsWith('/openapi.json'))
+				return json(openApiDocument)
+			if (requestPath(url).endsWith('/v1/tokens/bootstrap'))
+				return json(mintResponse(requestedScopes))
+			if (requestPath(url).endsWith('/v1/tokens/bootstrap/redeem'))
+				return json({ ...redeemResponse, user_id: 'a'.repeat(64) })
+			return json({}, 404)
+		},
+		async () => {
+			saveLogin(mcpUrl)
+			const result = await capture([
+				'auth',
+				'bootstrap',
+				'--account',
+				'legacy',
+				'--scopes',
+				requestedScopes.join(','),
+				'--lifetime',
+				'short',
+				'--mcp-url',
+				mcpUrl,
+				'--api-url',
+				apiUrl,
+			])
+			assert.equal(result.code, 0, result.stderr)
+			assert.equal(
+				loadCredentials(mcpUrl, undefined, undefined, { apiUrl })?.accessToken,
+				redeemedToken,
+			)
+			assert.deepEqual(
+				listStoredAccounts(mcpUrl, undefined, undefined, { apiUrl }),
+				[{ key: 'legacy', active: true }],
+			)
 		},
 	)
 })

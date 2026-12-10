@@ -727,6 +727,7 @@ export const cliCredentialBootstrapRedeemDefinition: NativeApiOperationDefinitio
 		description: `Exchange a one-shot \`kody_bc_…\` bootstrap code for the same \`kody_at_…\` token \`kody login\` mints (scopes and lifetime chosen when the code was minted; default the full \`kody login\` set and 14d idle / 3mo max). For \`@kodycodes/cli auth bootstrap\` only — not the MCP \`api\` tool. No Authorization header; the code is the credential. The code burns on first successful redeem. Lifetime is optional on redeem and cannot exceed what the code authorized. ${ttlDescription}`,
 		inputSchema: bootstrapRedeemInputSchema,
 		outputSchema: tokenSecretViewSchema.extend({
+			user_id: z.string().describe('Stable ID of the redeemed token owner.'),
 			login_org: z
 				.object({ slug: z.string() })
 				.nullable()
@@ -751,6 +752,10 @@ export const cliCredentialBootstrapRedeemDefinition: NativeApiOperationDefinitio
 				idleTtlSeconds: input.idle_ttl_seconds,
 				maxLifetimeSeconds: input.max_lifetime_seconds,
 			})
-			return { ...redeemed.token, login_org: redeemed.loginOrg }
+			return {
+				...redeemed.token,
+				login_org: redeemed.loginOrg,
+				user_id: redeemed.userId,
+			}
 		},
 	}

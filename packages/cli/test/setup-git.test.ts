@@ -37,7 +37,7 @@ import {
 	handleGitCredential,
 } from '../src/git-credential.js'
 import { resolveCommand } from '../src/cli.js'
-import { createFileBackend } from '../src/store.js'
+import { createFileBackend, withCredentialAccount } from '../src/store.js'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -452,6 +452,13 @@ test('git-credential sends the saved CLI credential and never mints', async () =
 		loadLogin: () => login,
 	})
 	assert.equal(env?.token, 'kody_at_env')
+	const selected = await withCredentialAccount('saved-account', () =>
+		ensureGitApiToken({
+			env: { KODY_API_TOKEN: 'kody_at_env' },
+			loadLogin: () => login,
+		}),
+	)
+	assert.equal(selected?.token, savedToken)
 })
 
 test('git-credential refreshes an expiring saved credential like other commands', async () => {

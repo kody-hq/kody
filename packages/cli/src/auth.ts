@@ -47,11 +47,15 @@ import { OpenApiError, openApiGet, openApiRequest } from './open-api-client.js'
 import { openUrl } from './open-url.js'
 import { redactError } from './redact.js'
 import {
+	legacyCredentialAccount,
 	loadCredentialStore,
 	loadCredentials,
 	loadPendingCredentials,
 	promotePendingOrg,
 	saveCredentials,
+	saveInteractiveLogin,
+	withCredentialAccount,
+	withOwningCredentialAccount,
 	type SecretBackend,
 	type StoreResolution,
 	type StoredCredentials,
@@ -90,6 +94,7 @@ export type LoginOptions = {
 	apiUrl?: string
 	/** Device token lifetime. Defaults to long (interactive login). */
 	lifetime?: 'short' | 'long'
+	addAccount?: boolean
 	discoverIdentity?: (input: {
 		mcpUrl: string
 		accessToken: string
@@ -242,7 +247,15 @@ async function mintDeviceToken(input: {
 	}
 }
 
-export async function refreshStoredCredentials(input: {
+export function refreshStoredCredentials(
+	input: Parameters<typeof refreshCredentialsForAccount>[0],
+): Promise<StoredCredentials> {
+	return withOwningCredentialAccount(input.credentials, () =>
+		refreshCredentialsForAccount(input),
+	)
+}
+
+async function refreshCredentialsForAccount(input: {
 	credentials: StoredCredentials
 	org?: string
 	backend?: SecretBackend
@@ -341,6 +354,7 @@ export async function resolvePendingOrgSlug(input: {
 		storeOptions,
 	)
 	if (!pending) return snapshot.activeOrg ?? null
+	const original = pending
 	if (isAccessTokenExpired(pending, input.now)) {
 		if (!pending.refreshToken) return null
 		try {
@@ -363,12 +377,14 @@ export async function resolvePendingOrgSlug(input: {
 			accessToken: pending.accessToken,
 			fetchFn: input.fetchFn,
 		})
-		promotePendingOrg(
-			mcpUrl,
-			slug,
-			input.backend,
-			input.resolution,
-			storeOptions,
+		withOwningCredentialAccount(original, () =>
+			promotePendingOrg(
+				mcpUrl,
+				slug,
+				input.backend,
+				input.resolution,
+				storeOptions,
+			),
 		)
 		return slug
 	} catch {
@@ -666,6 +682,7 @@ async function finishLoginWithOAuthTokens(input: FinishLoginInput) {
 
 	let org = device.loginOrg ?? orgHint
 	let account: LoginCallbackAccount | undefined
+	let personId: string | undefined
 	const discover = options.discoverIdentity ?? discoverLoginIdentity
 	try {
 		const boundOrg = org
@@ -684,6 +701,7 @@ async function finishLoginWithOAuthTokens(input: FinishLoginInput) {
 		}
 		org = identity.org
 		account = identity.account
+		personId = identity.personId
 	} catch (error) {
 		// Org mismatch always fails. Soft-fail other discovery errors only
 		// when we can still name the login (--org) or park a sole pending
@@ -723,8 +741,38 @@ async function finishLoginWithOAuthTokens(input: FinishLoginInput) {
 	})
 	let saved: ReturnType<typeof saveCredentials>
 	try {
-		saved = saveCredentials(credentials, options.backend, options.resolution, {
+		const legacy =
+			personId &&
+			withCredentialAccount(legacyCredentialAccount, () =>
+				loadCredentials(mcpUrl, options.backend, options.resolution, {
+					apiUrl,
+				}),
+			)
+		const legacyIdentity = legacy
+			? await discover({
+					mcpUrl,
+					apiUrl,
+					accessToken: legacy.accessToken,
+					...(legacy.org ? { org: legacy.org } : {}),
+					fetchFn: options.fetchFn,
+				}).catch(() => undefined)
+			: undefined
+		saved = saveInteractiveLogin(credentials, {
 			apiUrl,
+			backend: options.backend,
+			resolution: options.resolution,
+			requireNewAccount: options.addAccount,
+			...(personId
+				? { identity: { id: personId, username: account?.username } }
+				: {}),
+			...(legacyIdentity?.personId
+				? {
+						legacyIdentity: {
+							id: legacyIdentity.personId,
+							username: legacyIdentity.account.username,
+						},
+					}
+				: {}),
 		})
 	} catch (error) {
 		input.fail('save_failed')
@@ -787,6 +835,7 @@ export async function login(options: LoginOptions = {}): Promise<{
 		redirectUri,
 		state: expectedState,
 		codeChallenge: pkce.challenge,
+		forceLogin: options.addAccount,
 		...(orgHint ? { org: orgHint } : {}),
 	})
 	const server = await startCallbackServer(redirectUri)

@@ -1,8 +1,9 @@
 /** @jsxImportSource @emotion/react */
 import { Button } from '../components/button.tsx'
 import { AuthLayout } from '../components/auth-layout.tsx'
+import { AccountsPicker } from '../components/account-picker.tsx'
 import { parseDesktopAuthRequest } from '#app/desktop-auth-request.ts'
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, useLocation } from '@tanstack/react-router'
 import { useHydrated } from '../components/use-hydrated.ts'
 import { useState } from 'react'
 import {
@@ -25,14 +26,22 @@ export const Route = createFileRoute('/desktop/login')({
 	component: DesktopLogin,
 })
 function DesktopLogin() {
-	const { email, personId } = Route.useLoaderData()
+	const { email, personId, canChooseAccount } = Route.useLoaderData()
+	const { searchStr } = useLocation()
 	const hydrated = useHydrated()
 	const [error, setError] = useState('')
 	const [busy, setBusy] = useState(false)
 	const [done, setDone] = useState(false)
+	const [choosing, setChoosing] = useState(false)
 	return (
 		<AuthLayout title="Sign in to Kody desktop">
-			{done ? (
+			{choosing ? (
+				<AccountsPicker
+					expectedActor={personId}
+					onBack={() => setChoosing(false)}
+					redirectTo={`/desktop/login${searchStr}`}
+				/>
+			) : done ? (
 				<p>You can return to Kody.</p>
 			) : (
 				<>
@@ -68,6 +77,16 @@ function DesktopLogin() {
 					>
 						{busy ? 'Connecting…' : 'Continue to Kody desktop'}
 					</Button>
+					{canChooseAccount && (
+						<Button
+							variant="secondary"
+							size="md"
+							disabled={busy || !hydrated}
+							onClick={() => setChoosing(true)}
+						>
+							Use another account
+						</Button>
+					)}
 					{error && <p role="alert">{error}</p>}
 				</>
 			)}

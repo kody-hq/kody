@@ -109,6 +109,18 @@ async function probe(signIn: ReturnType<typeof desktopSignInClient>) {
 		),
 	)
 	db.exec(
+		readFileSync(
+			new URL(
+				'../migrations/0398-desktop-grant-source-token.sql',
+				import.meta.url,
+			),
+			'utf8',
+		),
+	)
+	db.exec(
+		'CREATE TABLE api_tokens (id TEXT, user_id TEXT, created_via TEXT, revoked_at TEXT, rotated_at TEXT, deleted_at TEXT, expires_at TEXT)',
+	)
+	db.exec(
 		'CREATE TABLE users (stable_user_id TEXT, email TEXT, password_changed_at TEXT, deleted_at TEXT, deleting_at TEXT, suspended_at TEXT)',
 	)
 	db.prepare('INSERT INTO users (stable_user_id,email) VALUES (?,?)').run(

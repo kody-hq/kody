@@ -15,8 +15,13 @@ import {
 	fileCredentialStoreForced,
 	fileStorePath,
 	parseCredentials,
+	parseCredentialStore,
 	saveCredentials,
 	loadCredentials,
+	listStoredAccounts,
+	legacyCredentialAccount,
+	saveInteractiveLogin,
+	withCredentialAccount,
 	deleteCredentials,
 	resolveBackend,
 	secretServiceKeyringOptions,
@@ -36,6 +41,93 @@ const sample: StoredCredentials = {
 	expiresAt: Date.now() + 60_000,
 	scope: 'profile email',
 }
+
+test('migrates v1 and v2 logins without overwriting colliding orgs or the old runner slot', () => {
+	const alice = { id: 'a'.repeat(64), username: 'first' }
+	const bob = { id: 'b'.repeat(64), username: 'second' }
+	const input = { apiUrl: 'https://api.kody.codes' }
+	for (const version of [1, 2]) {
+		const old = { ...sample, org: 'shared' }
+		const backend = memoryKeyring(version === 1 ? JSON.stringify(old) : null)
+		if (version === 2) saveCredentials(old, backend)
+		saveInteractiveLogin(
+			{ ...old, accessToken: 'access-2' },
+			{
+				...input,
+				backend,
+				identity: bob,
+				legacyIdentity: alice,
+				requireNewAccount: true,
+			},
+		)
+		const rows = listStoredAccounts(sample.mcpUrl, backend)
+		assert.equal(rows.length, 2)
+		assert.deepEqual(
+			rows.find(({ key }) => key === legacyCredentialAccount),
+			{
+				key: legacyCredentialAccount,
+				username: alice.username,
+				active: false,
+			},
+		)
+		assert.equal(rows.find(({ active }) => active)?.key, bob.id)
+		const local = () =>
+			loadCredentials(sample.mcpUrl, backend, undefined, { org: 'shared' })
+		assert.equal(local()?.accessToken, 'access-2')
+		assert.equal(
+			withCredentialAccount(legacyCredentialAccount, local)?.accessToken,
+			'access-1',
+		)
+		assert.throws(
+			() =>
+				withCredentialAccount(bob.id, () =>
+					saveInteractiveLogin(old, {
+						...input,
+						backend,
+						identity: alice,
+						legacyIdentity: alice,
+					}),
+				),
+			/different account/,
+		)
+		assert.equal(deleteCredentials(sample.mcpUrl, backend).deleted, true)
+		assert.equal(
+			parseCredentialStore(backend.value!).orgs.shared?.accessToken,
+			'access-1',
+		)
+		assert.equal(local()?.accessToken, 'access-1')
+		withCredentialAccount(legacyCredentialAccount, () =>
+			saveInteractiveLogin(
+				{ ...old, accessToken: 'renewed' },
+				{ ...input, backend, identity: alice },
+			),
+		)
+		assert.equal(local()?.accessToken, 'renewed')
+	}
+})
+
+test('an identified single account is readable by the version 2 parser and keeps its key', () => {
+	const identity = { id: 'a'.repeat(64), username: 'first' }
+	const backend = memoryKeyring()
+	const apiUrl = 'https://api.kody.codes'
+	saveInteractiveLogin(
+		{ ...sample, org: 'shared' },
+		{ apiUrl, backend, identity },
+	)
+	assert.equal(
+		parseCredentialStore(backend.value!).orgs.shared?.accessToken,
+		'access-1',
+	)
+	assert.deepEqual(listStoredAccounts(sample.mcpUrl, backend), [
+		{ key: identity.id, username: identity.username, active: true },
+	])
+	assert.equal(
+		withCredentialAccount(identity.id, () =>
+			loadCredentials(sample.mcpUrl, backend),
+		)?.accessToken,
+		'access-1',
+	)
+})
 
 function memoryKeyring(initial: string | null = null): SecretBackend & {
 	value: string | null
@@ -189,6 +281,80 @@ test('loadCredentials falls back to the file when keyring credentials are invali
 		fileStorePath: () => path,
 	})
 	assert.deepEqual(loaded, sample)
+})
+
+test('logging out of the last org preserves other accounts when keyring writes fail', () => {
+	const keyring = memoryKeyring()
+	const path = tempFilePath()
+	const resolution = { createKeyring: () => keyring, fileStorePath: () => path }
+	const apiUrl = 'https://api.kody.codes'
+	const first = { id: 'a'.repeat(64) }
+	const second = { id: 'b'.repeat(64) }
+	for (const identity of [first, second]) {
+		saveInteractiveLogin(
+			{ ...sample, org: 'shared', accessToken: identity.id },
+			{ apiUrl, identity, resolution },
+		)
+	}
+	keyring.set = () => {
+		throw new Error('setPassword failed')
+	}
+	const result = deleteCredentials(sample.mcpUrl, undefined, resolution, {
+		apiUrl,
+		org: 'shared',
+	})
+	assert.equal(result.deleted, true)
+	assert.equal(result.backend.kind, 'file')
+	assert.equal(keyring.value, null)
+	assert.deepEqual(
+		listStoredAccounts(sample.mcpUrl, undefined, resolution, { apiUrl }),
+		[{ key: first.id, active: true }],
+	)
+	assert.equal(
+		loadCredentials(sample.mcpUrl, undefined, resolution, { apiUrl })
+			?.accessToken,
+		first.id,
+	)
+})
+
+test('last-org logout fails if the keyring still serves the removed login', () => {
+	for (const multipleAccounts of [true, false]) {
+		const keyring = memoryKeyring()
+		const path = tempFilePath()
+		const resolution = {
+			createKeyring: () => keyring,
+			fileStorePath: () => path,
+		}
+		const apiUrl = 'https://api.kody.codes'
+		const owner = { id: 'a'.repeat(64) }
+		if (multipleAccounts)
+			saveInteractiveLogin(
+				{ ...sample, org: 'shared' },
+				{ apiUrl, identity: { id: 'b'.repeat(64) }, resolution },
+			)
+		saveInteractiveLogin(
+			{ ...sample, org: 'shared' },
+			{ apiUrl, identity: owner, resolution },
+		)
+		keyring.set = () => {
+			throw new Error('setPassword failed')
+		}
+		keyring.delete = () => false
+		assert.throws(
+			() =>
+				deleteCredentials(sample.mcpUrl, undefined, resolution, {
+					apiUrl,
+					org: 'shared',
+				}),
+			/Could not remove the stored login from the OS keyring/,
+		)
+		assert.equal(
+			listStoredAccounts(sample.mcpUrl, undefined, resolution, { apiUrl }).find(
+				(row) => row.active,
+			)?.key,
+			owner.id,
+		)
+	}
 })
 
 test('loadCredentials surfaces invalid file credentials after a keyring miss', () => {

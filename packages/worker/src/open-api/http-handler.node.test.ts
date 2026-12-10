@@ -246,6 +246,7 @@ test('bootstrap redeem returns the minting session org as login_org', async () =
 	expect(redeemed.status).toBe(200)
 	expect(redeemed.body).toMatchObject({
 		org_binding: 'user',
+		user_id: api.userId,
 		login_org: { slug: 'bootstrap-team' },
 	})
 })

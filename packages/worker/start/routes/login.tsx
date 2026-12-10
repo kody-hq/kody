@@ -30,7 +30,7 @@ function AuthPage() {
 	const data = Route.useLoaderData()
 	const { pageLocation: location } = Route.useRouteContext()
 	return (
-		<NativeAuth mode="login">
+		<NativeAuth mode="login" adding={data.adding}>
 			<LoginPage
 				key={location.href}
 				mode="login"

@@ -7,6 +7,7 @@ import {
 	gitCredentialHostFromMcpUrl,
 } from './setup-git.js'
 import {
+	hasCredentialAccountSelection,
 	loadCredentials,
 	type SecretBackend,
 	type StoreResolution,
@@ -88,7 +89,12 @@ export async function ensureGitApiToken(input: {
 	refresh?: typeof ensureOpenApiCredentials
 }): Promise<EnsureGitApiTokenResult | null> {
 	const envToken = (input.env ?? process.env)[apiTokenEnvVar]?.trim()
-	if (envToken) return { token: envToken, refreshed: false }
+	if (
+		envToken &&
+		!hasCredentialAccountSelection() &&
+		(input.env ?? process.env).KODY_CREDENTIAL_SOURCE !== 'login'
+	)
+		return { token: envToken, refreshed: false }
 	const mcpUrl = input.mcpUrl || defaultMcpUrl
 	const apiUrl = input.apiUrl || defaultApiUrl
 	const saved = (input.loadLogin ?? loadCredentials)(

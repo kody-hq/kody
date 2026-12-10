@@ -5,6 +5,10 @@ import {
 	readAuthSessionResult,
 } from '#app/auth-session.ts'
 import { loadSessionInfo } from '#app/session-info.ts'
+import {
+	browserAccountSwitchingEnabled,
+	loadBrowserAccountPicker,
+} from '#app/browser-account-switch.ts'
 
 export function createSessionHandler(env: Env) {
 	return async ({ request }: { request: Request }) => {
@@ -32,18 +36,24 @@ export function createSessionHandler(env: Env) {
 			)
 		}
 
+		const includeAccounts = new URL(request.url).searchParams.has('accounts')
+		const backgroundAccounts =
+			includeAccounts && (await browserAccountSwitchingEnabled(env))
+				? (await loadBrowserAccountPicker(request, env)).rows
+						.filter((row) => row.status === 'ready')
+						.map((row) => row.username)
+				: []
+		const headers = new Headers()
+		if (includeAccounts) headers.set('Cache-Control', 'private, no-store')
+		const cookie = setCookie ?? loaded.setCookie
+		if (cookie) headers.set('Set-Cookie', cookie)
 		return jsonResponse(
 			{
 				ok: true,
 				session: loaded.session,
+				...(includeAccounts ? { backgroundAccounts } : {}),
 			},
-			setCookie || loaded.setCookie
-				? {
-						headers: {
-							'Set-Cookie': (setCookie ?? loaded.setCookie) as string,
-						},
-					}
-				: undefined,
+			{ headers },
 		)
 	}
 }
