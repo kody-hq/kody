@@ -321,13 +321,18 @@ async function processDedicatedSystemInboundDeliveryEffects(
 		if (!completed) return { outcome: 'stale' as const }
 		return { outcome: 'complete' as const }
 	} catch (error) {
+		const latestDelivery =
+			(await getSystemInboundDelivery({
+				db: input.env.APP_DB,
+				deliveryId: delivery.deliveryId,
+			})) ?? delivery
 		const preExecutionFailure =
 			readPreExecutionPackageInvocationInfrastructureErrorCode(error) !== null
 		const failure = resolveSubscriptionEffectFailure(
-			delivery.subscriptionEffectAttemptCount ?? 0,
+			latestDelivery.subscriptionEffectAttemptCount ?? 0,
 			{
 				preExecutionFailure,
-				fastRetryUsed: delivery.subscriptionEffectFastRetryUsedAt != null,
+				fastRetryUsed: latestDelivery.subscriptionEffectFastRetryUsedAt != null,
 			},
 		)
 		const failed = await failSystemInboundSubscriptionEffect({
