@@ -24,9 +24,8 @@ export function mountPageCaretLabels(
 	doc.body.append(layer)
 
 	const tracked = new Map<HTMLElement, boolean>()
+	const visibleRects = new Map<HTMLElement, DOMRect>()
 	let frame: number | undefined
-	let watch: number | undefined
-	let anchor: { top: number; left: number } | undefined
 	let idleTimer: number | undefined
 	const intersection = new win.IntersectionObserver(
 		(entries) => {
@@ -44,14 +43,8 @@ export function mountPageCaretLabels(
 		},
 		{ threshold: [0, 0.001] },
 	)
-	// Labels move when the document, presence, scroll or layout changes; the
-	// editor reports the first two through update(). Content above the editor
-	// (an opened outline) moves it without resizing it, so while labels show,
-	// one editor rect read per frame catches that shift instead of measuring
-	// every caret every frame.
 	const resize = new win.ResizeObserver(update)
 	resize.observe(editor)
-	resize.observe(doc.body)
 	for (const event of ['pointerover', 'pointerout', 'focusin', 'focusout'])
 		editor.addEventListener(event, interact)
 	reducedMotion.addEventListener('change', update)
@@ -71,20 +64,26 @@ export function mountPageCaretLabels(
 		frame = win.requestAnimationFrame(render)
 	}
 
-	function follow() {
-		watch = undefined
-		if (!anchor) return
-		const rect = editor.getBoundingClientRect()
-		if (rect.top !== anchor.top || rect.left !== anchor.left) update()
-		else watch = win.requestAnimationFrame(follow)
+	function followLayout() {
+		for (const [caret, previous] of visibleRects) {
+			const rect = caret.getBoundingClientRect()
+			if (
+				rect.left !== previous.left ||
+				rect.top !== previous.top ||
+				rect.bottom !== previous.bottom ||
+				rect.right !== previous.right
+			) {
+				render()
+				return
+			}
+		}
+		frame = win.requestAnimationFrame(followLayout)
 	}
 
 	function render() {
 		frame = undefined
 		win.clearTimeout(idleTimer)
-		if (watch !== undefined) win.cancelAnimationFrame(watch)
-		watch = undefined
-		anchor = undefined
+		visibleRects.clear()
 		const carets = Array.from(
 			editor.querySelectorAll<HTMLElement>('.collaboration-carets__caret'),
 		).filter((caret) => labels.has(caret))
@@ -156,6 +155,7 @@ export function mountPageCaretLabels(
 				rect.bottom > top &&
 				rect.top < top + height
 			) {
+				visibleRects.set(caret, rect)
 				const lineHeight = Number.parseFloat(
 					win.getComputedStyle(caret).lineHeight,
 				)
@@ -191,19 +191,13 @@ export function mountPageCaretLabels(
 		}
 		if (Number.isFinite(nextUpdate))
 			idleTimer = win.setTimeout(update, nextUpdate - now)
-		if (placed.length) {
-			const rect = editor.getBoundingClientRect()
-			anchor = { top: rect.top, left: rect.left }
-			watch = win.requestAnimationFrame(follow)
-		}
+		if (visibleRects.size) frame = win.requestAnimationFrame(followLayout)
 	}
 
 	return {
 		update,
 		destroy() {
 			if (frame !== undefined) win.cancelAnimationFrame(frame)
-			if (watch !== undefined) win.cancelAnimationFrame(watch)
-			anchor = undefined
 			win.clearTimeout(idleTimer)
 			for (const event of ['pointerover', 'pointerout', 'focusin', 'focusout'])
 				editor.removeEventListener(event, interact)
