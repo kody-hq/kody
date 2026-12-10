@@ -1,9 +1,9 @@
 {
-	"commit": "4679105fe58263d9e96df77ce0864574959b48d9",
+	"commit": "31613afc6d434ec85de657740732ca13b20e9d02",
 	"versions": {
 		"platform": "1324b7be-eb30-4103-8e23-4434c1da7e50",
 		"runtime": "60b36835-e412-4bc3-978f-531440f7c391",
-		"origin": "6d1faa96-40d6-4125-93bb-7fd2dcca45ba"
+		"origin": "8d0a6aca-8c80-4eea-86cf-6cc146d15594"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "7e43229f0e668e1833ea3a42c6dbaee853952789:0398-desktop-grant-source-token.sql",
