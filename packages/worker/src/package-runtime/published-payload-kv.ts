@@ -535,7 +535,7 @@ export async function pruneOrphanedPublishedPayloadChunks(input: {
 					prefix: seenMeta.chunkPrefix,
 					limit: 1,
 				})
-				if (remaining.keys.length === 0) {
+				if (remaining.list_complete && remaining.keys.length === 0) {
 					await input.kv.delete(entry.name)
 				}
 			} catch (error) {
