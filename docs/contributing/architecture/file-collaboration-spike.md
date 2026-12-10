@@ -211,6 +211,32 @@ membership and flag lookups by person and org, and the next pass starts fresh.
 [`fileCollaborationAccess`](../../../packages/worker/src/files/collaboration-access.ts)
 derives read, write, comment and manage-access from file-tree permissions.
 
+### Live edit path
+
+Socket edits take a fast path with no D1 query or RPC per keystroke:
+
+- The room keeps an in-memory Yjs document. An edit is applied to it, validated
+  with the exact path's checks (Page structure, 64 KiB content, state cap),
+  appended as one `room-log:` entry, relayed to the other sockets and
+  acknowledged. The log write is not awaited; the output gate holds the relay
+  and the ack until it is durable.
+- Socket presence and edits reuse a session's verified access for up to 10
+  seconds. The alarm runs a fresh pass every 5 seconds while sockets are open,
+  closes revoked sockets and refreshes the reused results, so revocation still
+  lands within one alarm interval. The account write lease is reused the same
+  way and renewed by the commit below.
+- A debounced commit (every 250 ms while people type) reserves quota, refreshes
+  comment anchors, records recent activity and notifies revision observers. A
+  refused reservation sends the next 30 seconds of edits through the exact path,
+  which reserves and validates per update.
+- Serial operations fold the log into the `room` record before reading it. They
+  are ordered by an in-memory queue, not `blockConcurrencyWhile`, so a slow D1
+  or FileStore call in a comment, checkpoint or alarm never stalls typing.
+
+The browser client sends each local update once, resends unacknowledged updates
+as one merged update after a reconnect, and writes its IndexedDB copy on a
+one-second debounce.
+
 ### Lazy file previews
 
 - Page loads carry metadata, never base64 bodies. `/file-assets/:org/:file`

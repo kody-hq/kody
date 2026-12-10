@@ -5,17 +5,16 @@ import {
 	ySyncPluginKey,
 } from '@tiptap/y-tiptap'
 import * as Y from 'yjs'
-import {
-	rankedPageBindingKey,
-	readRankedPage,
-} from './workspace-page-binding.ts'
+import { rankedPageOf } from './workspace-page-binding.ts'
 
 /** Convert between editor positions and durable text anchors. */
 export function pageEditorPositions(state: EditorState) {
-	const ranked = rankedPageBindingKey.getState(state)
-	if (ranked) {
-		const page = readRankedPage(ranked.document, state.schema)
+	const page = rankedPageOf(state)
+	if (page === null) return null
+	if (page) {
 		return {
+			/** Changes whenever the decoded positions could change. */
+			source: page as object | undefined,
 			encode(position: number) {
 				const anchor = page.encode(position)
 				return anchor ? JSON.stringify(anchor) : null
@@ -30,6 +29,7 @@ export function pageEditorPositions(state: EditorState) {
 	const binding = ySyncPluginKey.getState(state)?.binding
 	if (!binding) return null
 	return {
+		source: undefined,
 		encode(position: number) {
 			return JSON.stringify(
 				absolutePositionToRelativePosition(

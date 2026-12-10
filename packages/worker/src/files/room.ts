@@ -17,6 +17,7 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { allStorageRows } from './storage-pages.ts'
 import { isCredentialInvalidatedByStoredPasswordChange } from '#worker/password-change-lockout.ts'
 import { DurableObject } from 'cloudflare:workers'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { withAccountWriteLease } from '#worker/account/deletion-state.ts'
 import * as Y from 'yjs'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
@@ -76,6 +77,50 @@ type RoomState = {
 	presentationNotesVersion?: 1
 	pageBlockRanksVersion?: 1
 }
+type RoomHead = Pick<
+	RoomState,
+	'revisionId' | 'sequence' | 'updatedAt' | 'author' | 'actorId' | 'profileId'
+>
+/**
+ * Live keystrokes append one entry instead of rewriting the room record.
+ * {@link FileRoom.room} folds entries back into `room` under the serial lock.
+ */
+type RoomLogEntry = { updates: Array<Uint8Array>; head: RoomHead }
+const roomLogPrefix = 'room-log:'
+const roomLogKey = (sequence: number) =>
+	roomLogPrefix + String(sequence).padStart(16, '0')
+type UpdateReceipt = {
+	fingerprint: string
+	sequence: number
+	revisionId: string
+}
+/** The in-memory document the socket fast path edits. Storage stays authoritative. */
+type LiveRoom = {
+	doc: Y.Doc
+	state: RoomState
+	generation: number
+	logEntries: number
+	contentBytes: number
+	stateBytes: number
+	dirty: boolean
+	lastActor?: CollaborationActor
+	receipts: Map<string, UpdateReceipt>
+}
+/**
+ * Socket edits skip per-keystroke D1, lease and FileStore round trips. Access
+ * and the account write lease are reused for these windows; the alarm's full
+ * pass still rechecks every socket at least every five seconds.
+ */
+const liveRoomTiming = {
+	accessMs: 10_000,
+	leaseMs: 10_000,
+	commitMs: 250,
+	compactEntries: 100,
+	exactPathMs: 30_000,
+} as const
+const liveClientOrigin = Symbol('file-room-client')
+const liveServerOrigin = Symbol('file-room-server')
+const insideSerial = new AsyncLocalStorage<object>()
 export type FileSessionProof = { issuedAt: number; expiresAt: number }
 type PresentationAudienceAccess =
 	| { kind: 'member'; request: RequestContext; session: FileSessionProof }
@@ -115,12 +160,38 @@ type LiveUserRow = {
 	suspended_at: string | null
 	deleting_at: string | null
 }
-function createAccessPass() {
+/** `reuse` lets hot paths take a session's recently verified access. */
+function createAccessPass(reuse = false) {
 	const lookups: FileAccessLookups = { bindings: new Map(), enabled: new Map() }
 	return {
+		reuse,
 		sessions: new Map<string, Promise<SessionAccess>>(),
 		liveUsers: new Map<string, Promise<LiveUserRow | null>>(),
 		lookups,
+	}
+}
+/**
+ * Applies logged live edits to `doc` and returns the newest head. A serial
+ * write (an agent's `write`, an accepted suggestion) can land after earlier
+ * live entries; its higher sequence keeps its revision id as the head.
+ */
+function applyRoomLog(
+	doc: Y.Doc,
+	state: RoomState,
+	log: Map<string, RoomLogEntry>,
+): RoomHead {
+	let head: RoomHead = state
+	for (const entry of log.values()) {
+		for (const update of entry.updates) Y.applyUpdate(doc, update)
+		if (entry.head.sequence > head.sequence) head = entry.head
+	}
+	return {
+		revisionId: head.revisionId,
+		sequence: head.sequence,
+		updatedAt: head.updatedAt,
+		author: head.author,
+		actorId: head.actorId,
+		profileId: head.profileId,
 	}
 }
 function presenceActor(actor: CollaborationActor): CollaborationActor {
@@ -139,6 +210,27 @@ const unavailableCode = (error: unknown) =>
 export class FileRoom extends DurableObject<Env> {
 	private ledger: CommentLedger
 	private agentPresence = new Map<string, FilePresence>()
+	private queue: Promise<unknown> = Promise.resolve()
+	private live: LiveRoom | undefined
+	private liveLoad: Promise<LiveRoom | undefined> | undefined
+	private generation = 0
+	private lastSequence = 0
+	private textFile: boolean | undefined
+	private scope: Pick<RoomState, 'ownerId' | 'fileId' | 'mediaType'> | undefined
+	private accessCache = new Map<
+		string,
+		{
+			expiresAt: number
+			promise: Promise<SessionAccess>
+			value?: SessionAccess
+		}
+	>()
+	private writableUntil = 0
+	private leaseCheck: Promise<boolean> | undefined
+	private exactUntil = 0
+	private commitTimer: ReturnType<typeof setTimeout> | undefined
+	private alarmAt: number | undefined
+	private touched = new Map<string, number>()
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env)
 		this.ledger = new CommentLedger(ctx.storage)
@@ -273,20 +365,30 @@ export class FileRoom extends DurableObject<Env> {
 		)
 	}
 
+	/**
+	 * Serializes room operations with an in-memory queue. It does not hold the
+	 * input gate: `blockConcurrencyWhile` around D1/RPC work stalled every
+	 * socket and could starve until the runtime reset the object. Live socket
+	 * edits run beside this queue and only append log entries.
+	 */
 	private serial<T>(run: () => Promise<T>) {
-		const result = this.ctx.blockConcurrencyWhile(async () => {
-			try {
-				return { ok: true as const, value: await run() }
-			} catch (error) {
-				return {
-					ok: false as const,
-					message:
-						error instanceof Error ? error.message : 'File operation failed.',
-					caller: isMcpCallerError(error),
+		if (insideSerial.getStore() === this) return run()
+		const settled = this.queue.then(() =>
+			insideSerial.run(this, async () => {
+				try {
+					return { ok: true as const, value: await run() }
+				} catch (error) {
+					return {
+						ok: false as const,
+						message:
+							error instanceof Error ? error.message : 'File operation failed.',
+						caller: isMcpCallerError(error),
+					}
 				}
-			}
-		})
-		return result.then((result) => {
+			}),
+		)
+		this.queue = settled
+		return settled.then((result) => {
 			if (!result.ok) {
 				throw result.caller
 					? new McpCallerError(result.message)
@@ -305,7 +407,8 @@ export class FileRoom extends DurableObject<Env> {
 			)
 		if (!file?.revisionId || file.trashedAt)
 			throw new McpCallerError('File not found.')
-		let state = await this.ctx.storage.get<RoomState>('room')
+		this.textFile = file.encoding !== 'base64'
+		let state = await this.room()
 		if (state && (state.ownerId !== request.org.id || state.fileId !== fileId))
 			throw new Error('File room scope mismatch.')
 		if (!state) {
@@ -350,6 +453,7 @@ export class FileRoom extends DurableObject<Env> {
 				bytes: revision.bytes,
 			}
 			doc.destroy()
+			this.invalidateLive()
 			await withDeadline(
 				{
 					label: 'store.activate_collaboration',
@@ -370,6 +474,7 @@ export class FileRoom extends DurableObject<Env> {
 			document.destroy()
 			state.presentationNotesVersion = 1
 			await this.ctx.storage.put('room', state)
+			this.invalidateLive()
 		}
 		if (
 			state.mediaType === workspacePageMediaType &&
@@ -382,6 +487,7 @@ export class FileRoom extends DurableObject<Env> {
 			document.destroy()
 			state.pageBlockRanksVersion = 1
 			await this.ctx.storage.put('room', state)
+			this.invalidateLive()
 		}
 		state.sequence = Math.max(
 			state.sequence,
@@ -404,7 +510,10 @@ export class FileRoom extends DurableObject<Env> {
 					: undefined,
 			)
 			await this.ctx.storage.put({ room: state, sequence: state.sequence })
+			this.invalidateLive()
 		}
+		this.scope = state
+		this.noteSequence(state.sequence)
 		return { ...verified, state, file, store }
 	}
 	private metadata(file: FileMetadata, state: RoomState): FileMetadata {
@@ -424,6 +533,468 @@ export class FileRoom extends DurableObject<Env> {
 		} finally {
 			doc.destroy()
 		}
+	}
+	/**
+	 * Returns the room record with every live log entry folded in. Only call it
+	 * under {@link serial}: a fold racing another serial write could drop edits.
+	 */
+	private async room() {
+		const [state, log] = await Promise.all([
+			this.ctx.storage.get<RoomState>('room'),
+			this.ctx.storage.list<RoomLogEntry>({ prefix: roomLogPrefix }),
+		])
+		if (!state || !log.size) return state
+		const doc = new Y.Doc()
+		try {
+			Y.applyUpdate(doc, state.state)
+			const head = applyRoomLog(doc, state, log)
+			const bytes = new TextEncoder().encode(
+				collaborativeContent(doc, state.mediaType),
+			)
+			const next: RoomState = {
+				...state,
+				...head,
+				state: Y.encodeStateAsUpdate(doc),
+				hash: await sha256Hex(bytes),
+				bytes: bytes.byteLength,
+			}
+			const keys = [...log.keys()]
+			await this.ctx.storage.transaction(async (tx) => {
+				await tx.put('room', next)
+				for (let i = 0; i < keys.length; i += 128)
+					await tx.delete(keys.slice(i, i + 128))
+			})
+			if (this.live) this.live.logEntries = 0
+			return next
+		} finally {
+			doc.destroy()
+		}
+	}
+	/**
+	 * Current document bytes and head. Live edits may have landed after the
+	 * caller's fold, so prefer the live document when one is loaded.
+	 */
+	private currentState(state: RoomState) {
+		const live = this.live
+		return live
+			? {
+					state: Y.encodeStateAsUpdate(live.doc),
+					revisionId: live.state.revisionId,
+					sequence: live.state.sequence,
+				}
+			: state
+	}
+	/** Drops the live document after a serial write changed the room content. */
+	private invalidateLive() {
+		this.generation++
+		this.live?.doc.destroy()
+		this.live = undefined
+	}
+	private noteSequence(sequence: number) {
+		this.lastSequence = Math.max(this.lastSequence, sequence)
+	}
+	/** Owner, file and media type never change for a room. */
+	private async roomScope() {
+		if (this.scope) return this.scope
+		const state = await this.ctx.storage.get<RoomState>('room')
+		if (state)
+			this.scope = {
+				ownerId: state.ownerId,
+				fileId: state.fileId,
+				mediaType: state.mediaType,
+			}
+		return this.scope
+	}
+	/** Rebuilds the live document from the room record and its log. Read-only. */
+	private loadLive() {
+		if (this.live) return Promise.resolve(this.live)
+		if (this.liveLoad) return this.liveLoad
+		const generation = this.generation
+		const load = (async () => {
+			const { state, log, sequence } = await this.ctx.storage.transaction(
+				async (tx) => ({
+					state: await tx.get<RoomState>('room'),
+					log: await tx.list<RoomLogEntry>({ prefix: roomLogPrefix }),
+					sequence: (await tx.get<number>('sequence')) ?? 0,
+				}),
+			)
+			if (!state) return undefined
+			const doc = new Y.Doc()
+			Y.applyUpdate(doc, state.state)
+			const head = applyRoomLog(doc, state, log)
+			let contentBytes = Number.POSITIVE_INFINITY
+			try {
+				contentBytes = new TextEncoder().encode(
+					collaborativeContent(doc, state.mediaType),
+				).byteLength
+			} catch {
+				// An invalid document keeps every edit on the exact path.
+			}
+			if (generation !== this.generation || this.live) {
+				doc.destroy()
+				return this.live
+			}
+			const live: LiveRoom = {
+				doc,
+				state: {
+					...state,
+					...head,
+					sequence: Math.max(head.sequence, sequence),
+				},
+				generation,
+				logEntries: log.size,
+				contentBytes,
+				stateBytes: Y.encodeStateAsUpdate(doc).byteLength,
+				dirty: false,
+				receipts: new Map(),
+			}
+			this.scope = state
+			this.noteSequence(live.state.sequence)
+			this.live = live
+			return live
+		})()
+		const settled = load.finally(() => {
+			if (this.liveLoad === settled) this.liveLoad = undefined
+		})
+		this.liveLoad = settled
+		return settled
+	}
+	private rememberAccess(key: string, promise: Promise<SessionAccess>) {
+		const entry: {
+			expiresAt: number
+			promise: Promise<SessionAccess>
+			value?: SessionAccess
+		} = { expiresAt: Date.now() + liveRoomTiming.accessMs, promise }
+		this.accessCache.set(key, entry)
+		promise.then(
+			(value) => {
+				entry.value = value
+			},
+			(error: unknown) => {
+				// Callers awaiting `promise` answer the socket; forget it here.
+				console.info('File room access check failed', error)
+				if (this.accessCache.get(key) === entry) this.accessCache.delete(key)
+			},
+		)
+	}
+	/** Recently verified access for a session, or `undefined` when stale. */
+	private freshAccess(attachment: Attachment) {
+		const entry = this.accessCache.get(sessionKey(attachment))
+		return entry && entry.expiresAt > Date.now() ? entry : undefined
+	}
+	/**
+	 * Confirms the owner account accepted a write lease recently. Live edits
+	 * reuse it instead of taking a D1 check and UserMeter lease per keystroke;
+	 * {@link commit} renews it while people type.
+	 */
+	private leaseFresh(ownerId: OwnerId) {
+		if (this.writableUntil > Date.now()) return Promise.resolve(true)
+		this.leaseCheck ??= withAccountWriteLease({
+			db: this.env.APP_DB,
+			env: this.env,
+			stableUserId: ownerId,
+			holder: 'file-socket',
+			write: async () => {},
+		})
+			.then(
+				() => {
+					this.writableUntil = Date.now() + liveRoomTiming.leaseMs
+					return true
+				},
+				(error: unknown) => {
+					// The exact path takes the lease again and reports the refusal.
+					console.info('File room write lease unavailable', error)
+					return false
+				},
+			)
+			.finally(() => {
+				this.leaseCheck = undefined
+			})
+		return this.leaseCheck
+	}
+	/**
+	 * Applies a socket edit to the live document, appends it to the room log,
+	 * relays it and acknowledges it, without a D1 query or RPC in the common
+	 * case. Returns false when the exact path in {@link update} must decide:
+	 * binary files, stale access or lease, pending forced checkpoints, reused
+	 * operation ids, quota trouble, or an update the room would reject.
+	 */
+	private async fastUpdate(
+		ws: WebSocket,
+		attachment: Attachment,
+		message: { operationId: string; update: string },
+	) {
+		if (this.textFile !== true || this.exactUntil > Date.now()) return false
+		const bytes = decodeCollaborationBytes(message.update)
+		if (bytes.byteLength > collaborationLimits.updateBytes) return false
+		const live = await this.loadLive()
+		if (!live) return false
+		const { access, actor } = await this.sessionAccess(
+			attachment,
+			live.state.fileId,
+			createAccessPass(true),
+		)
+		if (!access.read || !access.write) return false
+		if (!(await this.leaseFresh(live.state.ownerId))) return false
+		if (await this.ctx.storage.get('must-checkpoint')) return false
+		const fingerprint = await sha256Hex(
+			new TextEncoder().encode(
+				JSON.stringify({ actor: actor.id, update: message.update }),
+			),
+		)
+		const stored =
+			live.receipts.get(message.operationId) ??
+			(await this.ctx.storage.get<UpdateReceipt>(
+				`update-receipt:${message.operationId}`,
+			))
+		// Everything below is synchronous, so no serial write can interleave.
+		if (live !== this.live || live.generation !== this.generation) return false
+		const receipt = live.receipts.get(message.operationId) ?? stored
+		if (receipt) {
+			if (receipt.fingerprint !== fingerprint) return false
+			this.send(
+				ws,
+				JSON.stringify({
+					type: 'ack',
+					operationId: message.operationId,
+					sequence: receipt.sequence,
+					revisionId: receipt.revisionId,
+				} satisfies RoomServerMessage),
+			)
+			return true
+		}
+		const { mediaType } = live.state
+		const applied: Array<Uint8Array> = [],
+			generated: Array<Uint8Array> = []
+		const collect = (update: Uint8Array, origin: unknown) =>
+			(origin === liveServerOrigin ? generated : applied).push(update)
+		let contentBytes: number, stateBytes: number
+		live.doc.on('update', collect)
+		try {
+			Y.applyUpdate(live.doc, bytes, liveClientOrigin)
+			if (mediaType === workspacePageMediaType)
+				live.doc.transact(
+					() => initializePageBlockRanks(live.doc),
+					liveServerOrigin,
+				)
+			contentBytes = applied.length
+				? new TextEncoder().encode(collaborativeContent(live.doc, mediaType))
+						.byteLength
+				: live.contentBytes
+			stateBytes = applied.length
+				? Y.encodeStateAsUpdate(live.doc).byteLength
+				: live.stateBytes
+		} catch {
+			// Partly applied: rebuild from storage and let the exact path reject it.
+			this.invalidateLive()
+			return false
+		} finally {
+			live.doc.off('update', collect)
+		}
+		if (contentBytes > 65536 || stateBytes > collaborationLimits.stateBytes) {
+			this.invalidateLive()
+			return false
+		}
+		const sequence = Math.max(live.state.sequence, this.lastSequence) + 1
+		const head: RoomHead = {
+			revisionId: crypto.randomUUID(),
+			sequence,
+			updatedAt: new Date().toISOString(),
+			author: actor.name,
+			actorId: actor.personId,
+			profileId: actor.profileId,
+		}
+		const accepted: UpdateReceipt = {
+			fingerprint,
+			sequence,
+			revisionId: head.revisionId,
+		}
+		// Not awaited: the output gate holds the relay and the ack until this
+		// write is durable, so nothing is acknowledged before it persists.
+		this.ctx.storage
+			.put({
+				[roomLogKey(sequence)]: {
+					updates: [bytes, ...generated],
+					head,
+				} satisfies RoomLogEntry,
+				sequence,
+				[`update-receipt:${message.operationId}`]: accepted,
+				'checkpoint-outbox': { revisionId: head.revisionId },
+			})
+			.catch((error: unknown) =>
+				reportHandledError('file-room-live-log-write', error),
+			)
+		live.state = { ...live.state, ...head }
+		live.logEntries++
+		live.contentBytes = contentBytes
+		live.stateBytes = stateBytes
+		live.dirty = true
+		live.lastActor = actor
+		live.receipts.set(message.operationId, accepted)
+		if (live.receipts.size > 512)
+			live.receipts.delete(live.receipts.keys().next().value!)
+		this.noteSequence(sequence)
+		const relay = (update: Uint8Array) =>
+			JSON.stringify({
+				type: 'update',
+				update: encodeCollaborationBytes(update),
+				...(actor.kind === 'agent' && {
+					agent: { id: presenceActor(actor).id, name: actor.name },
+				}),
+				sequence,
+				revisionId: head.revisionId,
+			} satisfies RoomServerMessage)
+		if (applied.length) {
+			const others = relay(
+				applied.length === 1 ? applied[0]! : Y.mergeUpdates(applied),
+			)
+			for (const socket of this.collaborationSockets())
+				if (socket !== ws) this.deliver(socket, others, live.state.fileId)
+		}
+		if (generated.length)
+			this.send(
+				ws,
+				relay(
+					generated.length === 1 ? generated[0]! : Y.mergeUpdates(generated),
+				),
+			)
+		this.send(
+			ws,
+			JSON.stringify({
+				type: 'ack',
+				operationId: message.operationId,
+				sequence,
+				revisionId: head.revisionId,
+			} satisfies RoomServerMessage),
+		)
+		this.scheduleCommit()
+		if (this.alarmAt === undefined || this.alarmAt > Date.now() + 5000)
+			void this.schedule().catch((error: unknown) =>
+				reportHandledError('file-room-live-schedule', error),
+			)
+		return true
+	}
+	/** Sends to a socket whose access is fresh, rechecking stale sessions first. */
+	private deliver(ws: WebSocket, payload: string, fileId: string) {
+		if (ws.readyState !== WebSocket.OPEN) return
+		const attachment = ws.deserializeAttachment() as Attachment | null
+		try {
+			if (!attachment) throw new Error('Missing file session.')
+			assertUnexpired(attachment.session)
+		} catch (error) {
+			ws.close(unavailableCode(error), 'Session unavailable')
+			return
+		}
+		const verified = this.freshAccess(attachment)?.value
+		if (verified) {
+			if (verified.access.read) this.send(ws, payload)
+			else ws.close(4003, 'Access revoked')
+			return
+		}
+		void this.sessionAccess(attachment, fileId, createAccessPass(true)).then(
+			({ access }) => {
+				if (ws.readyState !== WebSocket.OPEN) return
+				if (access.read) this.send(ws, payload)
+				else ws.close(4003, 'Access revoked')
+			},
+			(error: unknown) => {
+				console.info('File room session unavailable', error)
+				ws.close(unavailableCode(error), 'Session unavailable')
+			},
+		)
+	}
+	private scheduleCommit() {
+		if (this.commitTimer) return
+		this.commitTimer = setTimeout(() => {
+			this.commitTimer = undefined
+			void this.serial(() => this.commit()).catch((error: unknown) =>
+				reportHandledError('file-room-live-commit', error),
+			)
+		}, liveRoomTiming.commitMs)
+	}
+	/**
+	 * The per-edit work the fast path defers: quota reservation (which also
+	 * renews the write lease), comment anchor refresh, recent activity,
+	 * revision observers and log compaction. Runs at most every
+	 * {@link liveRoomTiming.commitMs} while people type.
+	 */
+	private async commit() {
+		const live = this.live
+		if (!live?.dirty) return
+		live.dirty = false
+		const { state } = live
+		try {
+			await withAccountWriteLease({
+				db: this.env.APP_DB,
+				env: this.env,
+				stableUserId: state.ownerId,
+				holder: 'file-socket',
+				write: () =>
+					withDeadline(
+						{
+							label: 'file_store.reserve_collaboration',
+							timeoutMs: outboundTimeoutMs.durableObject,
+						},
+						() =>
+							fileStoreRpc(this.env, state.ownerId).reserveCollaboration({
+								ownerId: state.ownerId,
+								fileId: state.fileId,
+								bytes: live.contentBytes + live.stateBytes,
+								maxBytes: Number(this.env.FILES_INCLUDED_BYTES ?? 0),
+							}),
+					),
+			})
+			this.writableUntil = Date.now() + liveRoomTiming.leaseMs
+		} catch (error) {
+			// Over quota or the account stopped accepting writes: send the next
+			// edits through the exact path so they are refused per update.
+			reportHandledError('file-room-live-reserve', error)
+			this.exactUntil = Date.now() + liveRoomTiming.exactPathMs
+			this.writableUntil = 0
+		}
+		const anchorsChanged = await this.ledger.refreshAnchors(
+			(anchor, thread) => {
+				if (thread.suggestion?.status === 'pending') {
+					const target = pageSuggestionAnchorSchema.safeParse(anchor)
+					if (!target.success) return false
+					const probe = new Y.Doc()
+					try {
+						Y.applyUpdate(probe, Y.encodeStateAsUpdate(live.doc))
+						applyCollaborativePageSuggestion(
+							probe,
+							target.data,
+							target.data.quote,
+						)
+						return true
+					} catch {
+						return false
+					} finally {
+						probe.destroy()
+					}
+				}
+				return commentAnchorExists(
+					live.doc,
+					state.mediaType,
+					anchor,
+					live.state.revisionId,
+				)
+			},
+		)
+		if (anchorsChanged) {
+			const comments = await this.ledger.list()
+			await this.broadcast(
+				{
+					type: 'comments',
+					threads: comments.threads,
+					comments: comments.comments,
+					sequence: live.state.sequence,
+				},
+				createAccessPass(true),
+			)
+		}
+		if (live.lastActor) await this.touch(live.lastActor, 'edited')
+		await this.notifyObservers(live.state)
+		if (live.logEntries >= liveRoomTiming.compactEntries) await this.room()
 	}
 	async read(request: RequestContext, fileId: string) {
 		return this.serial(async () => {
@@ -552,12 +1123,13 @@ export class FileRoom extends DurableObject<Env> {
 		return this.serial(async () => {
 			const { state, actor, access } = await this.bound(request, fileId)
 			const comments = await this.ledger.list(cursor)
+			const current = this.currentState(state)
 			return {
 				...comments,
 				notifications: await this.ledger.notifications(actor.id),
-				state: encodeCollaborationBytes(state.state),
-				revisionId: state.revisionId,
-				sequence: state.sequence,
+				state: encodeCollaborationBytes(current.state),
+				revisionId: current.revisionId,
+				sequence: current.sequence,
 				actor,
 				access,
 				presence: this.presence(),
@@ -728,7 +1300,8 @@ export class FileRoom extends DurableObject<Env> {
 	) {
 		return this.serial(async () => {
 			await this.assertSession(request, session)
-			const { state, actor, access } = await this.bound(request, fileId)
+			const verified = await this.bound(request, fileId)
+			const { state, actor, access } = verified
 			if (
 				this.collaborationSockets().length >= collaborationLimits.participants
 			)
@@ -743,22 +1316,35 @@ export class FileRoom extends DurableObject<Env> {
 				state: 'viewing',
 			}
 			this.ctx.acceptWebSocket(server)
-			server.serializeAttachment({
+			const attachment = {
 				request,
 				presence,
 				session: {
 					...session,
 					expiresAt: Math.min(session.expiresAt, Date.now() + 15 * 60_000),
 				},
-			} satisfies Attachment)
+			} satisfies Attachment
+			server.serializeAttachment(attachment)
+			// Live edits relay to this socket from here on, so the snapshot must
+			// include everything accepted up to this point.
+			const current = this.currentState(state)
+			this.rememberAccess(
+				sessionKey(attachment),
+				Promise.resolve({
+					request: verified.request,
+					access,
+					actor,
+					enabled: verified.enabled,
+				}),
+			)
 			await this.touch(actor, 'viewed')
 			const comments = await this.ledger.list()
 			const snapshot: RoomSnapshot = {
 				...comments,
 				notifications: await this.ledger.notifications(actor.id),
-				state: encodeCollaborationBytes(state.state),
-				revisionId: state.revisionId,
-				sequence: state.sequence,
+				state: encodeCollaborationBytes(current.state),
+				revisionId: current.revisionId,
+				sequence: current.sequence,
 				actor,
 				access,
 				presence: this.presence(),
@@ -777,8 +1363,10 @@ export class FileRoom extends DurableObject<Env> {
 	}
 	private async schedule() {
 		const current = await this.ctx.storage.getAlarm()
-		if (current === null || current > Date.now() + 5000)
-			await this.ctx.storage.setAlarm(Date.now() + 5000)
+		if (current === null || current > Date.now() + 5000) {
+			this.alarmAt = Date.now() + 5000
+			await this.ctx.storage.setAlarm(this.alarmAt)
+		} else this.alarmAt = current
 	}
 	private async assertSession(
 		request: RequestContext,
@@ -849,7 +1437,12 @@ export class FileRoom extends DurableObject<Env> {
 		const key = sessionKey(attachment)
 		let access = pass.sessions.get(key)
 		if (!access) {
-			access = this.resolveAccess(attachment, fileId, pass)
+			const recent = pass.reuse ? this.freshAccess(attachment) : undefined
+			if (recent) access = recent.promise
+			else {
+				access = this.resolveAccess(attachment, fileId, pass)
+				this.rememberAccess(key, access)
+			}
 			pass.sessions.set(key, access)
 		}
 		return access
@@ -884,10 +1477,9 @@ export class FileRoom extends DurableObject<Env> {
 		)
 		this.prefetchLiveUsers(
 			attachments.flatMap((result) => {
-				const userId =
-					result.status === 'fulfilled'
-						? result.value.request?.actor?.userId
-						: undefined
+				if (result.status !== 'fulfilled') return []
+				if (pass.reuse && this.freshAccess(result.value)) return []
+				const userId = result.value.request?.actor?.userId
 				return userId ? [userId] : []
 			}),
 			pass,
@@ -920,14 +1512,14 @@ export class FileRoom extends DurableObject<Env> {
 		message: RoomServerMessage,
 		pass = createAccessPass(),
 	) {
-		const state = await this.ctx.storage.get<RoomState>('room')
+		const state = await this.roomScope()
 		if (!state) return
 		const payload = JSON.stringify(message)
 		for (const { ws } of await this.readableSockets(state.fileId, pass))
 			this.send(ws, payload)
 	}
 	private async broadcastNotifications(pass = createAccessPass()) {
-		const state = await this.ctx.storage.get<RoomState>('room')
+		const state = await this.roomScope()
 		if (!state) return
 		await Promise.all(
 			(await this.readableSockets(state.fileId, pass)).map(
@@ -979,7 +1571,7 @@ export class FileRoom extends DurableObject<Env> {
 			...state,
 			state: update,
 			revisionId,
-			sequence: state.sequence + 1,
+			sequence: Math.max(state.sequence, this.lastSequence) + 1,
 			updatedAt: new Date().toISOString(),
 			author: actor.name,
 			actorId: actor.personId,
@@ -1089,6 +1681,8 @@ export class FileRoom extends DurableObject<Env> {
 				...(requireCheckpoint ? { 'must-checkpoint': next.revisionId } : {}),
 			})
 		})
+		this.invalidateLive()
+		this.noteSequence(next.sequence)
 		await this.broadcastAcceptedUpdate(state, next, candidate, actor)
 		return next
 	}
@@ -1251,7 +1845,7 @@ export class FileRoom extends DurableObject<Env> {
 			}
 			if (command.kind === 'create' || command.kind === 'suggest') {
 				await this.checkpoint()
-				state = (await this.ctx.storage.get<RoomState>('room'))!
+				state = (await this.room())!
 			}
 			const resolveSuggestionAnchor = () => {
 				if (
@@ -1324,7 +1918,7 @@ export class FileRoom extends DurableObject<Env> {
 						access,
 						fileId,
 						revisionId: state.revisionId,
-						sequence: state.sequence,
+						sequence: Math.max(state.sequence, this.lastSequence),
 						validateAnchor,
 						resolveSuggestionAnchor,
 						commitSuggestion: next
@@ -1337,7 +1931,9 @@ export class FileRoom extends DurableObject<Env> {
 							: undefined,
 					})
 					if (!result.replayed) {
+						this.noteSequence(result.sequence)
 						if (next && candidate) {
+							this.invalidateLive()
 							await this.broadcastAcceptedUpdate(
 								state,
 								{ ...next, sequence: result.sequence },
@@ -1397,7 +1993,7 @@ export class FileRoom extends DurableObject<Env> {
 	/** Called only after a server-side public grant check. No comments or people escape this boundary. */
 	async readPublished(ownerId: OwnerId, fileId: string) {
 		return this.serial(async () => {
-			const state = await this.ctx.storage.get<RoomState>('room')
+			const state = await this.room()
 			if (!state)
 				return withDeadline(
 					{
@@ -1455,7 +2051,7 @@ export class FileRoom extends DurableObject<Env> {
 		fileId: string,
 		revisionId: string,
 	) {
-		const state = await this.ctx.storage.get<RoomState>('room')
+		const state = await this.roomScope()
 		if (state?.ownerId !== ownerId || state.fileId !== fileId) return undefined
 		const approved = await this.ctx.storage.get<{
 			revisionId: string
@@ -1643,7 +2239,7 @@ export class FileRoom extends DurableObject<Env> {
 		knownRevision?: string,
 		invitationHash?: string,
 	) {
-		const state = await this.ctx.storage.get<RoomState>('room')
+		const state = await this.roomScope()
 		if (state?.ownerId !== ownerId || state.fileId !== fileId) return null
 		const session = await this.ctx.storage.get<PresentationSession>(
 			`presentation-session:${id}`,
@@ -1684,7 +2280,7 @@ export class FileRoom extends DurableObject<Env> {
 	}
 	async exportMetadata(ownerId: OwnerId, fileId: string) {
 		return this.serial(async () => {
-			const state = await this.ctx.storage.get<RoomState>('room')
+			const state = await this.room()
 			if (!state) return null
 			if (state.ownerId !== ownerId || state.fileId !== fileId)
 				throw new Error('File room scope mismatch.')
@@ -1704,13 +2300,24 @@ export class FileRoom extends DurableObject<Env> {
 			if (state && (state.ownerId !== ownerId || state.fileId !== fileId))
 				throw new Error('File room scope mismatch.')
 			for (const ws of this.ctx.getWebSockets()) ws.close(4003, 'File removed')
+			this.invalidateLive()
+			this.scope = undefined
+			this.textFile = undefined
+			this.accessCache.clear()
+			this.writableUntil = 0
+			if (this.commitTimer) clearTimeout(this.commitTimer)
+			this.commitTimer = undefined
 			await this.ctx.storage.deleteAll()
 			await this.ctx.storage.deleteAlarm()
+			this.alarmAt = undefined
 		})
 	}
 
 	async checkpoint() {
-		const state = await this.ctx.storage.get<RoomState>('room')
+		return this.serial(() => this.checkpointNow())
+	}
+	private async checkpointNow() {
+		const state = await this.room()
 		if (!state || state.checkpointId === state.revisionId) return
 		return withAccountWriteLease({
 			db: this.env.APP_DB,
@@ -1721,7 +2328,7 @@ export class FileRoom extends DurableObject<Env> {
 		})
 	}
 	private async persistCheckpoint() {
-		const state = await this.ctx.storage.get<RoomState>('room')
+		const state = await this.room()
 		if (!state || state.checkpointId === state.revisionId) return
 		const store = fileStoreRpc(this.env, state.ownerId)
 		const result = await withDeadline(
@@ -1767,16 +2374,33 @@ export class FileRoom extends DurableObject<Env> {
 		try {
 			if (typeof raw !== 'string' || raw.length > 700_000)
 				throw new Error('Invalid collaboration message.')
-			const message = roomClientMessageSchema.parse(JSON.parse(raw)),
-				state = await this.ctx.storage.get<RoomState>('room')
+			const message = roomClientMessageSchema.parse(JSON.parse(raw))
 			operationId =
 				message.type === 'update'
 					? message.operationId
 					: message.type === 'comment'
 						? message.command.operationId
 						: undefined
+			if (
+				message.type === 'update' &&
+				(await this.fastUpdate(ws, attachment, message).catch((error) => {
+					// The exact path below reports and answers every failure,
+					// including expired sessions and revoked access.
+					if (
+						!(error instanceof Error && /expired|revoked/i.test(error.message))
+					)
+						reportHandledError('file-room-live-update', error)
+					return false
+				}))
+			)
+				return
+			const state = await this.roomScope()
 			if (!state) throw new McpCallerError('File not found.')
-			const pass = createAccessPass()
+			// Presence and sync reuse recently verified access; edits and
+			// comments on this path keep a fresh check.
+			const pass = createAccessPass(
+				message.type === 'presence' || message.type === 'sync',
+			)
 			const { access } = await this.sessionAccess(
 				attachment,
 				state.fileId,
@@ -1816,39 +2440,40 @@ export class FileRoom extends DurableObject<Env> {
 					write: () =>
 						this.comment(attachment.request, state.fileId, message.command),
 				})
-				const current = await this.ctx.storage.get<RoomState>('room')
+				const revisionId =
+					this.live?.state.revisionId ??
+					(await this.ctx.storage.get<RoomState>('room'))!.revisionId
 				ws.send(
 					JSON.stringify({
 						type: 'ack',
 						operationId: message.command.operationId,
 						sequence: receipt.sequence,
-						revisionId: current!.revisionId,
+						revisionId,
 					} satisfies RoomServerMessage),
 				)
 			} else if (message.type === 'sync') {
-				const doc = new Y.Doc()
-				Y.applyUpdate(doc, state.state)
+				const live = await this.loadLive()
+				if (!live) throw new McpCallerError('File not found.')
 				ws.send(
 					JSON.stringify({
 						type: 'update',
 						update: encodeCollaborationBytes(
 							Y.encodeStateAsUpdate(
-								doc,
+								live.doc,
 								decodeCollaborationBytes(message.stateVector),
 							),
 						),
-						sequence: state.sequence,
-						revisionId: state.revisionId,
+						sequence: live.state.sequence,
+						revisionId: live.state.revisionId,
 					} satisfies RoomServerMessage),
 				)
-				doc.destroy()
 				const comments = await this.ledger.list()
 				ws.send(
 					JSON.stringify({
 						type: 'comments',
 						threads: comments.threads,
 						comments: comments.comments,
-						sequence: state.sequence,
+						sequence: live.state.sequence,
 					} satisfies RoomServerMessage),
 				)
 			} else {
@@ -1873,10 +2498,12 @@ export class FileRoom extends DurableObject<Env> {
 							: undefined,
 				}
 				ws.serializeAttachment(attachment)
-				await this.touch(
-					attachment.presence.actor,
-					message.state === 'editing' ? 'edited' : 'viewed',
-				)
+				const action = message.state === 'editing' ? 'edited' : 'viewed'
+				const touchKey = `${attachment.presence.actor.id}:${action}`
+				if ((this.touched.get(touchKey) ?? 0) < Date.now() - 5000) {
+					this.touched.set(touchKey, Date.now())
+					await this.touch(attachment.presence.actor, action)
+				}
 				await this.broadcastPresence(pass)
 			}
 		} catch (error) {
@@ -1908,6 +2535,11 @@ export class FileRoom extends DurableObject<Env> {
 		if (!this.ctx.getTags(ws).length) await this.broadcastPresence()
 	}
 	async alarm() {
+		this.alarmAt = undefined
+		for (const [key, entry] of this.accessCache)
+			if (entry.expiresAt <= Date.now()) this.accessCache.delete(key)
+		for (const [key, at] of this.touched)
+			if (at < Date.now() - 60_000) this.touched.delete(key)
 		await this.serial(async () => {
 			await this.ledger.deliverNotifications(async (name) => {
 				const user = await this.env.APP_DB.prepare(
@@ -1949,7 +2581,7 @@ export class FileRoom extends DurableObject<Env> {
 					await this.ctx.storage.delete(key)
 			await this.broadcastAudience()
 			if (this.ctx.getWebSockets(observerTag).length) {
-				const state = await this.ctx.storage.get<RoomState>('room')
+				const state = this.live?.state ?? (await this.room())
 				if (state) await this.notifyObservers(state)
 			}
 			if (
