@@ -13,6 +13,9 @@ import { cliApiHeaders } from './client-telemetry.js'
 import type { StoredApiToken } from './api-token-store.js'
 import { storedCredentialsFromApiToken } from './cli-credential.js'
 import {
+	hasCredentialAccountSelection,
+	credentialAccountKey,
+	legacyCredentialAccount,
 	loadCredentials,
 	saveCredentials,
 	saveInteractiveLogin,
@@ -369,9 +372,17 @@ function saveRedeemedCredential(input: {
 		...(input.orgBinding ? { orgBinding: input.orgBinding } : {}),
 	})
 	if (input.userId || !input.mintedByCaller) {
+		const legacyIdentity =
+			input.userId &&
+			input.mintedByCaller &&
+			hasCredentialAccountSelection() &&
+			credentialAccountKey(mcpUrl, apiUrl) === legacyCredentialAccount
+				? { id: input.userId }
+				: undefined
 		return saveInteractiveLogin(credentials, {
 			apiUrl,
 			identity: input.userId ? { id: input.userId } : undefined,
+			legacyIdentity,
 			backend: input.backend,
 			resolution: input.resolution,
 		})
