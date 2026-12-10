@@ -20,10 +20,13 @@ import {
 	orgTransferResultOutput,
 } from './admin-org-resource-transfer.ts'
 import {
+	dependencyRewritesInput,
+	enablementTransferModeSchema,
 	ownsOrg,
 	packageTransferDetailsSchema,
 	packageTransferTimingsSchema,
 	subscriptionRepointsInput,
+	verifyCompletedDryRunJob,
 } from './admin-package-transfer.ts'
 
 export const adminCredentialTransferCapability = defineDomainCapability(
@@ -33,7 +36,7 @@ export const adminCredentialTransferCapability = defineDomainCapability(
 		name: 'adminCredentialTransfer',
 		contextRuns: 'deny',
 		description:
-			"Admin-only: move selected credentials (org-level Keys, URLs, logins, signing keys and platform OAuth connections) from one org to another without re-entering the value; the acting admin must own both orgs (a personal org's owner owns its personal credentials). A personal credential becomes org-owned in the target; org to org works too, and moving back into the personal org is the reverse. Secrets and OAuth grants never leave Kody. Apply re-seals them in the worker and retains the connection's provider account and scopes, without reconnecting. Only the personal credential's actual owner can transfer it. The credential keeps its id, kind, provider, host approvals, capabilities, allowed packages and fill placement exactly (dry-run lists them); local reads and raw signing reset to off. Optional packageIds move packages in the same atomic batch (as adminPackageTransfer), and their credential_mappings to a moved credential move with them. dry-run lists everything left in the source that still uses each credential (mappings, member grants, personal org grants, app grants, webhooks, secret providers, and packages whose code or needs reach it, including through imported packages) and refuses while any remain, plus target name clashes; packages whose use cannot be read are listed as unknown. Not moved: BYO OAuth connections, personal connections pinned to an external OAuth app, MCP servers, package-scoped Keys, or vault-backed secrets. Use full org transfer for the OAuth app or reconnect in the target. apply needs the dry-run fingerprint: it checks the plan, then starts a workflow and returns outcome started with workflow.instance_id right away; poll adminOrgTransferApplyStatus. The workflow scans the source in durable pages (no time limit), rechecks packages that changed since their page, and only then holds both orgs' write leases, writes an R2 backup, switches ownership in one D1 batch, and writes org audit events on both orgs. Audited.",
+			"Admin-only: move selected credentials (org-level Keys, URLs, logins, signing keys and platform OAuth connections) from one org to another without re-entering the value; the acting admin must own both orgs (a personal org's owner owns its personal credentials). A personal credential becomes org-owned in the target; org to org works too, and moving back into the personal org is the reverse. Secrets and OAuth grants never leave Kody. Apply re-seals them in the worker and retains the connection's provider account and scopes, without reconnecting. Only the personal credential's actual owner can transfer it. The credential keeps its id, kind, provider, host approvals, capabilities, allowed packages and fill placement exactly (dry-run lists them); local reads and raw signing reset to off. Optional packageIds move packages in the same atomic batch (as adminPackageTransfer, with its subscriptionRepoints, dependencyRewrites and enablements), and their credential_mappings to a moved credential move with them. dry-run lists everything left in the source that still uses each credential (mappings, member grants, personal org grants, app grants, webhooks, secret providers, and packages whose code or needs reach it, including through imported packages) and refuses while any remain, plus target name clashes; packages whose use cannot be read are listed as unknown. Not moved: BYO OAuth connections, personal connections pinned to an external OAuth app, MCP servers, package-scoped Keys, or vault-backed secrets. Use full org transfer for the OAuth app or reconnect in the target. A batch too large to stage within the synchronous dry-run budget runs as adminPackageTransferDryRunJob with credentialIds; apply it here with dryRunJobId. apply needs the dry-run fingerprint: it checks the plan, then starts a workflow and returns outcome started with workflow.instance_id right away; poll adminOrgTransferApplyStatus. The workflow scans the source in durable pages (no time limit), rechecks packages that changed since their page, and only then holds both orgs' write leases, writes an R2 backup, switches ownership in one D1 batch, and writes org audit events on both orgs. Audited.",
 		keywords: [
 			'admin',
 			'credential',
@@ -45,6 +48,19 @@ export const adminCredentialTransferCapability = defineDomainCapability(
 		destructive: true,
 		inputSchema: z.object({
 			subscriptionRepoints: subscriptionRepointsInput,
+			dependencyRewrites: dependencyRewritesInput,
+			enablements: enablementTransferModeSchema
+				.optional()
+				.describe(
+					"As adminPackageTransfer: defaults to move; leave keeps the moved packages' non-webhook enablements off in the source. Use the same option for dry-run and apply.",
+				),
+			dryRunJobId: z
+				.string()
+				.min(1)
+				.optional()
+				.describe(
+					'apply only: a completed adminPackageTransferDryRunJob instance run with these credentialIds. Apply reuses its staged releases; pass the job fingerprint and the same selection and options.',
+				),
 			fromOrgId: z.string().min(1).describe('Source org id (orgs.id).'),
 			toOrgId: z.string().min(1).describe('Target org id (orgs.id).'),
 			credentialIds: z
@@ -139,12 +155,23 @@ export const adminCredentialTransferCapability = defineDomainCapability(
 					}
 					const packageIds = [...new Set(args.packageIds)]
 					const credentialIds = [...new Set(args.credentialIds)]
+					const options = {
+						subscriptionRepoints: args.subscriptionRepoints,
+						dependencyRewrites: args.dependencyRewrites,
+						enablements: args.enablements,
+					}
 					if (args.mode === 'apply') {
 						if (!args.expectedFingerprint) {
 							throw new McpCallerError(
 								'apply needs expectedFingerprint from a reviewed dry-run.',
 							)
 						}
+						if (args.dryRunJobId)
+							await verifyCompletedDryRunJob(ctx.env, admin.stableUserId, {
+								dryRunJobId: args.dryRunJobId,
+								expectedFingerprint: args.expectedFingerprint,
+								enablements: args.enablements,
+							})
 						// The whole-source credential-use scan has no time limit in a
 						// workflow; this request only checks the plan and starts it.
 						const planned = await runPackageTransfer({
@@ -154,10 +181,11 @@ export const adminCredentialTransferCapability = defineDomainCapability(
 							fromOrgId: args.fromOrgId,
 							toOrgId: args.toOrgId,
 							packageIds,
-							subscriptionRepoints: args.subscriptionRepoints,
+							...options,
 							credentialIds,
 							mode: 'dry-run',
 							expectedFingerprint: args.expectedFingerprint,
+							dryRunJobId: args.dryRunJobId,
 							skipScans: true,
 						})
 						const plannedOutput = orgTransferResultOutput(planned)
@@ -177,9 +205,10 @@ export const adminCredentialTransferCapability = defineDomainCapability(
 							fromOrgId: args.fromOrgId,
 							toOrgId: args.toOrgId,
 							packageIds,
-							subscriptionRepoints: args.subscriptionRepoints,
+							...options,
 							credentialIds,
 							expectedFingerprint: args.expectedFingerprint,
+							...(args.dryRunJobId ? { dryRunJobId: args.dryRunJobId } : {}),
 						}
 						const instanceId = orgTransferApplyInstanceId()
 						await orgTransferWorkflows(ctx.env).create({
@@ -195,6 +224,8 @@ export const adminCredentialTransferCapability = defineDomainCapability(
 							},
 						}
 					}
+					if (args.dryRunJobId)
+						throw new McpCallerError('dryRunJobId is only valid for apply.')
 					const result = await runPackageTransfer({
 						env: ctx.env,
 						baseUrl,
@@ -202,7 +233,7 @@ export const adminCredentialTransferCapability = defineDomainCapability(
 						fromOrgId: args.fromOrgId,
 						toOrgId: args.toOrgId,
 						packageIds,
-						subscriptionRepoints: args.subscriptionRepoints,
+						...options,
 						credentialIds,
 						mode: args.mode,
 						expectedFingerprint: args.expectedFingerprint,
