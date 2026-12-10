@@ -1678,7 +1678,7 @@ export async function runBundledModuleWithRegistry(
 				callerContext,
 				routing,
 				runRecord: contextRunRecord,
-				params: params ?? {},
+				params,
 				// Wait out the run's cloud budget plus its deadline cancel, so a
 				// run that hits its deadline reports that here instead of being
 				// handed off at the deadline; routing stops just past it.

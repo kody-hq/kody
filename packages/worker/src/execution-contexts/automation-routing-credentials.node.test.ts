@@ -50,11 +50,16 @@ function setup() {
 			       ('${orgId}', '${operator}', 1, NULL);
 	`)
 	const leases: Array<ExecutionContextLease> = []
+	const requests: Array<Record<string, unknown>> = []
 	const sessions = {
 		idFromName: (ecid: string) => ecid,
 		get: () => ({
-			dispatch: async (input: { lease: ExecutionContextLease }) => {
+			dispatch: async (input: {
+				lease: ExecutionContextLease
+				request: Record<string, unknown>
+			}) => {
 				leases.push(input.lease)
+				requests.push(input.request)
 				return { outcome: 'offline' }
 			},
 		}),
@@ -63,7 +68,7 @@ function setup() {
 		APP_DB: createD1FromSqlite(sqlite),
 		EXECUTION_CONTEXT_SESSION: sessions,
 	} as unknown as Env
-	return { env, leases }
+	return { env, leases, requests }
 }
 
 const orgBinding = {
@@ -175,4 +180,29 @@ test('a context run gets the budget its surface gets on Kody cloud', async () =>
 		await route(env, request, null, surface)
 		expect(leases[0]?.timeoutMs, JSON.stringify(surface)).toBe(timeoutMs)
 	}
+})
+
+test('an automation routed with undefined params omits params instead of sending {}', async () => {
+	const { env, requests } = setup()
+	const request = deriveRequestContext({
+		user: { userId: operatorId },
+		source: triggerSources[1],
+		orgBinding,
+	})
+	await routeAutomationRun({
+		env,
+		callerContext: {
+			baseUrl: 'https://kody.test',
+			request,
+		} as unknown as McpCallerContext,
+		routing: {
+			setting: null,
+			contextCode: 'export default async (params) => params === undefined',
+		},
+		runRecord: { id: 'run_1', context: { metadata: {} } } as never,
+		params: undefined,
+		waitMs: 0,
+	})
+	expect(requests).toHaveLength(1)
+	expect('params' in requests[0]!).toBe(false)
 })

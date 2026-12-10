@@ -277,7 +277,7 @@ export type EcpRunRequestBody = {
 		orgSlug: string | null
 	}
 	source: EcpRunSource
-	params: unknown
+	params?: unknown
 	conversationId?: string
 	/** Soft cap on the serialized result value, matching cloud `execute`. */
 	responseLimit?: number

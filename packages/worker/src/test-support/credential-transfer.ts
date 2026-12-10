@@ -198,6 +198,7 @@ export async function transfer(input: {
 	mode: 'dry-run' | 'apply'
 	expectedFingerprint?: string
 	nowMs?: () => number
+	applyGate?: Parameters<typeof packageTransferScope>[0]['applyGate']
 }) {
 	return await runOrgResourceTransfer({
 		db: input.db,
@@ -221,6 +222,7 @@ export async function transfer(input: {
 				credentialIds: input.credentialIds,
 				transferId: `transfer-${crypto.randomUUID()}`,
 				nowMs: input.nowMs,
+				applyGate: input.applyGate,
 			}),
 			freezeStorage: undefined,
 		},

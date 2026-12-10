@@ -788,7 +788,11 @@ export async function routeExecute(input: {
 				code: input.code!,
 				sha256: await sha256Base64Url(new TextEncoder().encode(input.code!)),
 			},
-			params: input.publishBuild ? {} : (input.params ?? {}),
+			...(input.publishBuild
+				? { params: {} }
+				: input.params !== undefined
+					? { params: input.params }
+					: {}),
 			...(input.conversationId ? { conversationId: input.conversationId } : {}),
 			...(input.responseLimit !== undefined
 				? { responseLimit: input.responseLimit }

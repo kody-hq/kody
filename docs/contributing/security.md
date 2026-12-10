@@ -124,6 +124,12 @@ cross-cutting review:
     the table test
     ([`resource-lock.node.test.ts`](../../packages/worker/src/mcp/capabilities/secrets/resource-lock.node.test.ts))
     fails when a kind widens or lacks a row.
+17. **Revocable public media never uses long `immutable` caching.** Public
+    community icons, package and repo identity icons, package README assets, and
+    user and organization avatars can become private or be deleted after they
+    are served. Serve them with a short cache lifetime (`public, max-age=60`,
+    never `immutable`), and bump any Worker `caches.default` key when visibility
+    checks tighten.
 
 ## Variant check
 
@@ -725,3 +731,11 @@ relitigate them.
   timestamp or delivery id, so captured payloads replay until the secret
   rotates; opt in with `replay.timestampHeader` and/or
   `replay.deliveryIdHeader`.
+- **Previously cached copies of public media in third-party caches cannot be
+  revoked server-side.** Before revocable icons and avatars switched to
+  `public, max-age=60`, public responses carried a one-year `immutable` header.
+  Worker-side `caches.default` keys were bumped so Kody's edge stops serving old
+  entries, and new responses expire within 60 seconds, but copies already stored
+  by visitor browsers or third-party caches while a listing or profile was
+  public remain readable by those clients until their original cache lifetime
+  expires.

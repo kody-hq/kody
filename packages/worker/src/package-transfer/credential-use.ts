@@ -425,58 +425,106 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 	// publishes or serves, while importers still pin them. Static imports are
 	// bundled into the importer, so its own bundle covers that code; dynamic
 	// imports load the dependency's serving commit, which stands in here.
-	const dependencyServing = new Map<string, string>()
-	const dependencySourceIds = new Set(
-		[...dependencyKeys.values()].map((dependency) => dependency.sourceId),
+	const leadSourceId = input.packages[0]?.sourceId
+	const leadDependencySourceIds = new Set(
+		(leadSourceId ? (dependenciesBySource.get(leadSourceId) ?? []) : []).map(
+			(dependency) => dependency.sourceId,
+		),
 	)
-	for (const sourceIds of chunkArray(
-		[...dependencySourceIds],
-		metadataPageSize,
-	)) {
-		const dependencySources = await rows<{
-			id: string
-			published_commit: string | null
-			serving_commit: string | null
-		}>(
-			`SELECT id, published_commit, serving_commit FROM entity_sources
-			 WHERE id IN (SELECT value FROM json_each(?1))`,
-			[JSON.stringify(sourceIds)],
-			['id'],
-			(row) => [row.id],
-		)
-		for (const row of dependencySources) {
-			const commit = row.serving_commit ?? row.published_commit
-			if (commit !== null) dependencyServing.set(row.id, commit)
+	const laterDependencySourceIds = new Set<string>()
+	for (const dependency of dependencyKeys.values()) {
+		if (!leadDependencySourceIds.has(dependency.sourceId)) {
+			laterDependencySourceIds.add(dependency.sourceId)
 		}
 	}
-	const commitsBySource = new Map<string, Set<string>>()
+	const laterRows = metadataReader(
+		input.env.APP_DB,
+		() => input.digestsOnly || nowMs() - startedAt < budget.budgetMs,
+	)
+	const dependencyServing = new Map<string, string>()
+	const loadedDependencySourceIds = new Set<string>()
+	const loadDependencySources = async (
+		ids: ReadonlyArray<string>,
+		reader: typeof rows,
+	) => {
+		for (const sourceIds of chunkArray(ids, metadataPageSize)) {
+			const dependencySources = await reader<{
+				id: string
+				published_commit: string | null
+				serving_commit: string | null
+			}>(
+				`SELECT id, published_commit, serving_commit FROM entity_sources
+				 WHERE id IN (SELECT value FROM json_each(?1))`,
+				[JSON.stringify(sourceIds)],
+				['id'],
+				(row) => [row.id],
+			)
+			for (const row of dependencySources) {
+				const commit = row.serving_commit ?? row.published_commit
+				if (commit !== null) dependencyServing.set(row.id, commit)
+			}
+			for (const id of sourceIds) loadedDependencySourceIds.add(id)
+		}
+	}
+	let dependencyMetadataExhausted = false
+	await loadDependencySources([...leadDependencySourceIds], rows)
+	if (laterDependencySourceIds.size > 0) {
+		try {
+			await loadDependencySources([...laterDependencySourceIds], laterRows)
+		} catch (error) {
+			if (!(error instanceof CredentialScanMetadataDeadline)) throw error
+			dependencyMetadataExhausted = true
+		}
+	}
+	const leadCommitsBySource = new Map<string, Set<string>>()
+	const laterCommitsBySource = new Map<string, Set<string>>()
 	for (const { sourceId, publishedCommit } of dependencyKeys.values()) {
-		const commits = commitsBySource.get(sourceId) ?? new Set<string>()
+		if (!loadedDependencySourceIds.has(sourceId)) continue
+		const target = leadDependencySourceIds.has(sourceId)
+			? leadCommitsBySource
+			: laterCommitsBySource
+		const commits = target.get(sourceId) ?? new Set<string>()
 		commits.add(publishedCommit)
 		const serving = dependencyServing.get(sourceId)
 		if (serving !== undefined) commits.add(serving)
-		commitsBySource.set(sourceId, commits)
+		target.set(sourceId, commits)
 	}
 	type DependencyArtifact = Omit<ArtifactRow, 'dependencies_json'> & {
 		artifact_kind: string
 		artifact_rowid: number
 	}
 	const dependencyArtifacts: Array<DependencyArtifact> = []
-	for (const sources of chunkArray([...commitsBySource], metadataPageSize)) {
-		dependencyArtifacts.push(
-			...(await rows<DependencyArtifact>(
-				`SELECT a.source_id, a.published_commit, a.kv_key,
-				   a.artifact_kind, a.bundle_sha256, a.updated_at, a.rowid AS artifact_rowid
-				 FROM json_each(?1) wanted
-				 CROSS JOIN published_bundle_artifacts a
-				 WHERE a.source_id = json_extract(wanted.value, '$[0]')
-				   AND a.published_commit IN (SELECT value FROM json_each(wanted.value, '$[1]'))
-				   AND a.artifact_kind IN ('importable-module', 'module')`,
-				[JSON.stringify(sources.map(([id, commits]) => [id, [...commits]]))],
-				['a.source_id', 'a.kv_key', 'a.rowid'],
-				artifactMetadataKey,
-			)),
-		)
+	const loadedDependencyArtifactSourceIds = new Set<string>()
+	const loadDependencyArtifacts = async (
+		entries: ReadonlyArray<[string, Set<string>]>,
+		reader: typeof rows,
+	) => {
+		for (const sources of chunkArray(entries, metadataPageSize)) {
+			dependencyArtifacts.push(
+				...(await reader<DependencyArtifact>(
+					`SELECT a.source_id, a.published_commit, a.kv_key,
+					   a.artifact_kind, a.bundle_sha256, a.updated_at, a.rowid AS artifact_rowid
+					 FROM json_each(?1) wanted
+					 CROSS JOIN published_bundle_artifacts a
+					 WHERE a.source_id = json_extract(wanted.value, '$[0]')
+					   AND a.published_commit IN (SELECT value FROM json_each(wanted.value, '$[1]'))
+					   AND a.artifact_kind IN ('importable-module', 'module')`,
+					[JSON.stringify(sources.map(([id, commits]) => [id, [...commits]]))],
+					['a.source_id', 'a.kv_key', 'a.rowid'],
+					artifactMetadataKey,
+				)),
+			)
+			for (const [id] of sources) loadedDependencyArtifactSourceIds.add(id)
+		}
+	}
+	await loadDependencyArtifacts([...leadCommitsBySource], rows)
+	if (!dependencyMetadataExhausted && laterCommitsBySource.size > 0) {
+		try {
+			await loadDependencyArtifacts([...laterCommitsBySource], laterRows)
+		} catch (error) {
+			if (!(error instanceof CredentialScanMetadataDeadline)) throw error
+			dependencyMetadataExhausted = true
+		}
 	}
 	// Exports publish an importable-module artifact next to their module one;
 	// older publishes only have the module artifact, so it stands in there.
@@ -713,6 +761,23 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 		input.packages,
 		budget.concurrency,
 		async (pkg): Promise<PackageCredentialUse> => {
+			if (dependencyMetadataExhausted) {
+				const deps = dependenciesBySource.get(pkg.sourceId) ?? []
+				if (
+					deps.some(
+						(dep) => !loadedDependencyArtifactSourceIds.has(dep.sourceId),
+					)
+				) {
+					return {
+						package_id: pkg.id,
+						package: pkg.name,
+						status: 'unknown',
+						unknown_reason: 'credential metadata not read (scan budget)',
+						deferred: true,
+						uses: [],
+					}
+				}
+			}
 			const lead = pkg.id === leadId
 			const digest = await cacheKeyFor(pkg)
 			const cacheKey = cache ? digest : null

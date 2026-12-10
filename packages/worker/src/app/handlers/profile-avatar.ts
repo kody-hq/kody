@@ -6,7 +6,7 @@ import {
 import { getUserSocialRowByUsername } from '#worker/community/profile-repo.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 
-const publicUserAvatarCacheControl = 'public, max-age=31536000, immutable'
+const publicUserAvatarCacheControl = 'public, max-age=60'
 const privateUserAvatarCacheControl = 'private, no-store'
 
 export function createProfileAvatarHandler(env: Env) {

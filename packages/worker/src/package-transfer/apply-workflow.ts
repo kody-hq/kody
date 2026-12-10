@@ -613,17 +613,18 @@ export async function runOrgTransferApply(input: {
 				const startedAt = nowMs()
 				const budget = packageTransferCredentialUseBudget
 				const remainingMs = () => budget.leadBudgetMs - (nowMs() - startedAt)
+				const expired = (): OrgTransferFinding | null =>
+					remainingMs() <= 0
+						? {
+								code: 'credential_use_unscanned',
+								message: `${changed.size} package(s) in @${planned.from.slug} changed during the scan and could not all be rechecked under the write lease; nothing moved. Apply again.`,
+								table: 'saved_packages',
+								subject: `${changed.size} package(s) changed`,
+							}
+						: null
 				const recheck = await driveCredentialSourceUsageScan({
 					from: planned.from,
-					stop: async () =>
-						remainingMs() <= 0
-							? {
-									code: 'credential_use_unscanned',
-									message: `${changed.size} package(s) in @${planned.from.slug} changed during the scan and could not all be rechecked under the write lease; nothing moved. Apply again.`,
-									table: 'saved_packages',
-									subject: `${changed.size} package(s) changed`,
-								}
-							: null,
+					stop: async () => expired(),
 					runPage: async (cursor) => {
 						const left = Math.max(1, remainingMs())
 						return credentialSourceUsagePage(
@@ -644,7 +645,9 @@ export async function runOrgTransferApply(input: {
 						)
 					},
 				})
-				return recheck.refusals
+				if (recheck.refusals.length > 0) return recheck.refusals
+				const pastDeadline = expired()
+				return pastDeadline ? [pastDeadline] : []
 			},
 		})
 		const completion: TransferCompletion = {

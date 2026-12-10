@@ -268,6 +268,65 @@ export function buildPackageTransferStatements(input: {
 	return statements
 }
 
+type StayingPackageSourceFence = {
+	sources: Array<{
+		r: number
+		id: string
+		p: string | null
+		s: string | null
+	}>
+	stayingPackageCount: number
+}
+
+const stayingSourceFenceChunkSize = 500
+
+function buildStayingPackageSourceFenceStatements(input: {
+	db: D1Database
+	fromOrgId: string
+	fence: StayingPackageSourceFence
+}): Array<D1PreparedStatement> {
+	const statements: Array<D1PreparedStatement> = []
+	for (
+		let offset = 0;
+		offset < input.fence.sources.length;
+		offset += stayingSourceFenceChunkSize
+	) {
+		const chunk = input.fence.sources.slice(
+			offset,
+			offset + stayingSourceFenceChunkSize,
+		)
+		statements.push(
+			input.db
+				.prepare(
+					`SELECT CASE WHEN EXISTS (
+						SELECT 1 FROM json_each(?1) AS expected
+						WHERE NOT EXISTS (
+							SELECT 1 FROM entity_sources es
+							WHERE es.rowid = json_extract(expected.value, '$.r')
+								AND es.user_id = ?2
+								AND es.id = json_extract(expected.value, '$.id')
+								AND es.deleted_at IS NULL
+								AND es.published_commit IS json_extract(expected.value, '$.p')
+								AND es.serving_commit IS json_extract(expected.value, '$.s')
+						)
+					) THEN json('staying package source changed during credential transfer') END`,
+				)
+				.bind(JSON.stringify(chunk), input.fromOrgId),
+		)
+	}
+	statements.push(
+		input.db
+			.prepare(
+				`SELECT CASE WHEN (
+					SELECT COUNT(*) FROM saved_packages
+					WHERE user_id = ?1 AND deleted_at IS NULL
+				) != ?2 THEN json('staying package set changed during credential transfer') END`,
+			)
+			.bind(input.fromOrgId, input.fence.stayingPackageCount),
+	)
+	return statements
+}
+
 export function packageTransferScope(input: {
 	env: Env
 	baseUrl: string
@@ -285,6 +344,7 @@ export function packageTransferScope(input: {
 	const { env } = input
 	const packageIds = new Set(input.packageIds)
 	const credentialIds = new Set(input.credentialIds ?? [])
+	let stayingSourceFence: StayingPackageSourceFence | null = null
 	return {
 		enablementMode: input.enablements,
 		loadSnapshot: ({ from, to, actorUserId }) =>
@@ -479,6 +539,49 @@ export function packageTransferScope(input: {
 								subject: String(row['name']),
 							}))
 						}
+						const excludedSourceIds = [
+							...new Set([
+								...plan.moves.entity_sources.map((row) => String(row['id'])),
+								...plan.orphans
+									.filter((orphan) => orphan.table === 'entity_sources')
+									.map((orphan) => String(orphan.row['id'])),
+							]),
+						]
+						const excludedPackageIds = [
+							...new Set([
+								...packageIds,
+								...plan.orphans
+									.filter((orphan) => orphan.table === 'saved_packages')
+									.map((orphan) => String(orphan.row['id'])),
+							]),
+						]
+						const [stayingSources, stayingPackages] = await Promise.all([
+							env.APP_DB.prepare(
+								`SELECT rowid AS r, id, published_commit AS p, serving_commit AS s
+								 FROM entity_sources
+								 WHERE user_id = ?1 AND deleted_at IS NULL AND entity_kind = 'package'
+								   AND id NOT IN (SELECT value FROM json_each(?2))
+								 ORDER BY id`,
+							)
+								.bind(plan.from.id, JSON.stringify(excludedSourceIds))
+								.all<{
+									r: number
+									id: string
+									p: string | null
+									s: string | null
+								}>(),
+							env.APP_DB.prepare(
+								`SELECT COUNT(*) AS count FROM saved_packages
+								 WHERE user_id = ?1 AND deleted_at IS NULL
+								   AND id NOT IN (SELECT value FROM json_each(?2))`,
+							)
+								.bind(plan.from.id, JSON.stringify(excludedPackageIds))
+								.first<{ count: number }>(),
+						])
+						stayingSourceFence = {
+							sources: stayingSources.results,
+							stayingPackageCount: Number(stayingPackages?.count ?? 0),
+						}
 						return (
 							input.applyGate?.() ??
 							credentialSourceUsageGate({
@@ -533,6 +636,13 @@ export function packageTransferScope(input: {
 							plan,
 							details: credentialDetails,
 							now,
+						})
+					: []),
+				...(stayingSourceFence
+					? buildStayingPackageSourceFenceStatements({
+							db,
+							fromOrgId: plan.from.id,
+							fence: stayingSourceFence,
 						})
 					: []),
 			]
