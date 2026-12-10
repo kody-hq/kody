@@ -19,6 +19,7 @@ import {
 	type RequestOrgBinding,
 	type RequestSource,
 } from '#worker/request-context/request-context.ts'
+import { isFilePresenceClient } from '#universal/file-presence-client.ts'
 
 /**
  * Legacy agent props persist in Durable Object storage, so they stay wire-shaped.
@@ -35,6 +36,7 @@ type McpCallerContextWireInput = {
 	profileId?: string | null
 	profileChain?: ReadonlyArray<string> | null
 	oauthClientId?: string | null
+	clientKind?: string
 	/**
 	 * DB-backed org membership when available. Persisted on the wire so
 	 * background re-derivation keeps the org. Omitted derives the personal org
@@ -82,6 +84,9 @@ export function createMcpCallerContextWire(
 		...(input.oauthClientId?.trim()
 			? { oauthClientId: input.oauthClientId.trim() }
 			: {}),
+		...(isFilePresenceClient(input.clientKind)
+			? { clientKind: input.clientKind }
+			: {}),
 		orgBinding: normalizeWireOrgBinding(input.orgBinding),
 		...(input.resourceEventDepth && input.resourceEventDepth > 0
 			? { resourceEventDepth: input.resourceEventDepth }
@@ -105,17 +110,20 @@ export function createMcpCallerContext(
 	return {
 		...wire,
 		request: wire.user
-			? deriveRequestContext({
-					user: wire.user,
-					source: input.source,
-					profileId: wire.profileId ?? null,
-					profileChain: wire.profileChain ?? null,
-					oauthClientId: wire.oauthClientId ?? null,
-					orgBinding: wire.orgBinding ?? undefined,
-					scopes: input.scopes ?? null,
-					profileOrgId: input.profileOrgId ?? null,
-					contextRunByOperator: input.contextRunByOperator === true,
-				})
+			? {
+					...deriveRequestContext({
+						user: wire.user,
+						source: input.source,
+						profileId: wire.profileId ?? null,
+						profileChain: wire.profileChain ?? null,
+						oauthClientId: wire.oauthClientId ?? null,
+						orgBinding: wire.orgBinding ?? undefined,
+						scopes: input.scopes ?? null,
+						profileOrgId: input.profileOrgId ?? null,
+						contextRunByOperator: input.contextRunByOperator === true,
+					}),
+					...(wire.clientKind ? { clientKind: wire.clientKind } : {}),
+				}
 			: null,
 	}
 }

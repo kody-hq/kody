@@ -14,6 +14,36 @@ import {
 	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
+import { resolveOAuthHelpers } from '#worker/oauth-helpers.ts'
+import type { OAuthGrantListHelpers } from '#worker/oauth-grants.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { labelInboundMcpClient } from '#universal/connected-mcp-agents.ts'
+import {
+	filePresenceClientForMcpKind,
+	isFilePresenceClient,
+} from '#universal/file-presence-client.ts'
+
+async function collaborationClientKind(env: Env, request: RequestContext) {
+	if (isFilePresenceClient(request.clientKind)) return request.clientKind
+	const { id: clientId, kind } = request.credential
+	if (kind === 'cli') return 'kody-cli'
+	if (kind !== 'mcp-oauth' || !clientId) return undefined
+	const client = await withDeadline(
+		{ label: 'files.presence_oauth_client', timeoutMs: 1000 },
+		async () =>
+			(
+				await resolveOAuthHelpers<Pick<OAuthGrantListHelpers, 'lookupClient'>>(
+					env,
+				)
+			)?.lookupClient?.(clientId),
+	).catch((error: unknown) => {
+		reportHandledError('files.presence_oauth_client', error)
+		return undefined
+	})
+	return filePresenceClientForMcpKind(
+		labelInboundMcpClient({ ...client, clientId }).kind,
+	)
+}
 
 /**
  * Share binding and flag lookups by person and org within one access pass.
@@ -91,6 +121,8 @@ export async function fileCollaborationAccess(
 		write = read && enabled && holds('file:write')
 	const profileId = request.credential.profileId ?? null
 	const agent = request.credential.kind !== 'session'
+	const clientKind =
+		agent && read ? await collaborationClientKind(env, request) : undefined
 	return {
 		request: fresh,
 		enabled,
@@ -109,6 +141,7 @@ export async function fileCollaborationAccess(
 				? `${actor.username ?? 'Member'}’s agent`
 				: (actor.username ?? 'Member'),
 			kind: agent ? 'agent' : 'person',
+			...(clientKind ? { clientKind } : {}),
 			profileId,
 			runId:
 				request.credential.kind === 'execution-context-run'

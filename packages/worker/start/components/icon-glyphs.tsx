@@ -9,7 +9,34 @@ import type { ReactNode } from 'react'
 import type { IconName } from '#universal/icon-names.ts'
 export type { IconName } from '#universal/icon-names.ts'
 
+export const iconBrandAssets = {
+	'agent-grok-bot': 'grokbot',
+	'agent-grok': 'grok',
+	'agent-claude': 'claude',
+	'agent-cursor': 'cursor',
+	'agent-devin': 'devin',
+	'agent-chatgpt': 'chatgpt',
+} as const satisfies Partial<Record<IconName, string>>
+
 export const iconGlyphs = {
+	robot: () => (
+		<path
+			stroke="currentColor"
+			strokeWidth="1.5"
+			strokeLinecap="round"
+			strokeLinejoin="round"
+			d="M12 5v3M6 11H4.75M19.25 11H18M8 8h8a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2ZM9.5 12h.01M14.5 12h.01M10 15h4"
+		/>
+	),
+	terminal: () => (
+		<path
+			stroke="currentColor"
+			strokeWidth="1.5"
+			strokeLinecap="round"
+			strokeLinejoin="round"
+			d="M7 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM8.5 9.5l2.5 2.5-2.5 2.5M13 14.5h2.5"
+		/>
+	),
 	print: () => (
 		<path
 			fill="none"
@@ -1526,4 +1553,7 @@ export const iconGlyphs = {
 			/>
 		</>
 	),
-} as const satisfies Record<IconName, () => ReactNode>
+} as const satisfies Record<
+	Exclude<IconName, keyof typeof iconBrandAssets>,
+	() => ReactNode
+>

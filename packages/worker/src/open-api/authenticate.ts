@@ -46,7 +46,10 @@ import {
 	type ApiInvocationContext,
 } from './context.ts'
 import { ApiError } from './errors.ts'
-import { recordClientVersion } from '#worker/usage/client-version-telemetry.ts'
+import {
+	parseClientVersion,
+	recordClientVersion,
+} from '#worker/usage/client-version-telemetry.ts'
 import { grantHasRetiredConnectionProfile } from '#worker/orgs/oauth-grant.ts'
 import {
 	ecpRunHeader,
@@ -197,6 +200,7 @@ async function resolveOrgBindingForApiTokenRecord(input: {
 
 async function authenticateWithApiToken(input: {
 	token: string
+	request: Request
 	env: Env
 	appOrigin: string
 	waitUntil: (promise: Promise<unknown>) => void
@@ -318,6 +322,10 @@ async function authenticateWithApiToken(input: {
 			...createMcpCallerContext({
 				baseUrl: input.appOrigin,
 				source: { kind: 'api-token', tokenId: record.id },
+				...(parseClientVersion(input.request.headers, 'api', now)?.client ===
+				'cli'
+					? { clientKind: 'kody-cli' }
+					: {}),
 				executionOrigin: 'interactive',
 				user: authContext.user,
 				profileId: record.profile_id ?? null,
@@ -865,6 +873,7 @@ async function authenticateApiRequestInternal(input: {
 		const orgHint = new URL(input.request.url).searchParams.get('org')
 		return authenticateWithApiToken({
 			token,
+			request: input.request,
 			env: input.env,
 			appOrigin: input.appOrigin,
 			waitUntil: input.waitUntil,

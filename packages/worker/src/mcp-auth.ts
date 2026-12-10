@@ -51,6 +51,7 @@ import { mcpOauthScopes } from '#worker/mcp-oauth-scopes.ts'
 import { mcpOAuthResourceUri } from '#worker/oauth-provider-options.ts'
 import { stampFirstMcpConnected } from '#worker/identity/activation-stamps.ts'
 import { recordInboundMcpConnectionLastUsed } from '#worker/inbound-mcp-connection-last-used.ts'
+import { filePresenceClientForMcpName } from '#universal/file-presence-client.ts'
 import { scheduleKitSubscriberSync } from '#worker/kit/subscriber-sync.ts'
 import { isCredentialInvalidatedByStoredPasswordChange } from '#worker/password-change-lockout.ts'
 import { grantHasRetiredConnectionProfile } from '#worker/orgs/oauth-grant.ts'
@@ -591,23 +592,23 @@ export async function handleMcpRequest({
 		await recordRejection('denied', mcpUser.email)
 		return createUnauthorizedResponse(origin, 'invalid_token')
 	}
+	// Lane classification: 2025-era ("legacy") requests keep the sessionful
+	// Durable Object McpAgent lane; 2026-07-28 envelope requests are served
+	// by the stateless SDK v2 lane. Every authenticated request records a
+	// lane data point so legacy-lane retirement is a metrics decision. See
+	// ./mcp/protocol-metrics.ts for the readout query.
+	// Remove when: MCP protocol metrics show no 2025-era lane traffic.
+	const classification = await classifyMcpProtocolRequest(request)
 	const callerContext = createMcpCallerContext({
 		baseUrl: origin,
 		source: { kind: 'mcp-oauth' },
 		executionOrigin: 'interactive',
 		user: mcpUser,
 		oauthClientId: tokenSummary.grant.clientId,
+		clientKind: filePresenceClientForMcpName(classification.clientName),
 		orgBinding,
 	})
 	context.props = toMcpCallerContextWire(callerContext)
-
-	// Lane classification: 2025-era ("legacy") requests keep the sessionful
-	// Durable Object McpAgent lane; 2026-07-28 envelope requests are served
-	// by the stateless SDK v2 lane. Every authenticated request records a
-	// lane data point so legacy-lane retirement is a metrics decision — see
-	// ./mcp/protocol-metrics.ts for the readout query.
-	// Remove when: MCP protocol metrics show no 2025-era lane traffic.
-	const classification = await classifyMcpProtocolRequest(request)
 	recordMcpProtocolEvent(env, {
 		lane: classification.lane,
 		method: classification.method,
