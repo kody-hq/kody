@@ -62,6 +62,14 @@ test('migrates v1 and v2 logins without overwriting colliding orgs or the old ru
 		)
 		const rows = listStoredAccounts(sample.mcpUrl, backend)
 		assert.equal(rows.length, 2)
+		assert.deepEqual(
+			rows.find(({ key }) => key === legacyCredentialAccount),
+			{
+				key: legacyCredentialAccount,
+				username: alice.username,
+				active: false,
+			},
+		)
 		assert.equal(rows.find(({ active }) => active)?.key, bob.id)
 		const local = () =>
 			loadCredentials(sample.mcpUrl, backend, undefined, { org: 'shared' })
@@ -88,6 +96,13 @@ test('migrates v1 and v2 logins without overwriting colliding orgs or the old ru
 			'access-1',
 		)
 		assert.equal(local()?.accessToken, 'access-1')
+		withCredentialAccount(legacyCredentialAccount, () =>
+			saveInteractiveLogin(
+				{ ...old, accessToken: 'renewed' },
+				{ ...input, backend, identity: alice },
+			),
+		)
+		assert.equal(local()?.accessToken, 'renewed')
 	}
 })
 

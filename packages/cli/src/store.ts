@@ -646,6 +646,7 @@ function writeStore(
 	options?: {
 		existing?: AccountStore | null
 		identity?: AccountIdentity
+		legacyIdentity?: AccountIdentity
 		activateAccount?: boolean
 	},
 ): void {
@@ -667,6 +668,12 @@ function writeStore(
 		...existing?.accounts,
 		[account]: { store: snapshot, ...(identity ? { identity } : {}) },
 	}
+	const legacy = accounts[legacyCredentialAccount]
+	if (legacy && !legacy.identity && options?.legacyIdentity)
+		accounts[legacyCredentialAccount] = {
+			...legacy,
+			identity: options.legacyIdentity,
+		}
 	const activeAccount = options?.activateAccount
 		? account
 		: (existing?.activeAccount ?? account)
@@ -808,7 +815,11 @@ function saveCredentialStore(
 	backend?: SecretBackend,
 	resolution?: StoreResolution,
 	apiUrl?: string,
-	accountOptions?: { identity?: AccountIdentity; activateAccount?: boolean },
+	accountOptions?: {
+		identity?: AccountIdentity
+		legacyIdentity?: AccountIdentity
+		activateAccount?: boolean
+	},
 ): { backend: SecretBackend } {
 	const target = credentialStoreTarget(
 		snapshot.mcpUrl,
@@ -969,6 +980,7 @@ export function saveCredentials(
 		activate?: boolean
 		apiUrl?: string
 		identity?: AccountIdentity
+		legacyIdentity?: AccountIdentity
 		activateAccount?: boolean
 	},
 ): { backend: SecretBackend } {
@@ -1096,6 +1108,7 @@ export function saveInteractiveLogin(
 		saveCredentials(credentials, backend, resolution, {
 			apiUrl,
 			identity,
+			legacyIdentity,
 			activateAccount: selected === undefined,
 		}),
 	)
