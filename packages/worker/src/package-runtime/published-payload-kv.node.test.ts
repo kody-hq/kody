@@ -2,6 +2,7 @@ import { expect, test } from 'vitest'
 import { kvValueMaxBytes } from '#worker/chunked-kv.ts'
 import {
 	pruneOrphanedPublishedPayloadChunks,
+	publishedPayloadOrphanChunkCursorKey,
 	publishedPayloadOrphanChunkGraceMs,
 	putPublishedPayload,
 	readPublishedPayloadText,
@@ -100,7 +101,7 @@ function oversizedPayload(fillChar: string) {
 	return fillChar.repeat(kvValueMaxBytes + 1024)
 }
 
-test('pruneOrphanedPublishedPayloadChunks reclaims unpointed chunks after a failed manifest write once past the grace window', async () => {
+test('pruneOrphanedPublishedPayloadChunks reclaims unpointed chunks after a failed manifest write once past the retirement grace window', async () => {
 	const logicalKey = 'published-bundle:v1:src-1:commit-1:app'
 	const { kv, store } = createMemoryKv({
 		failPut: (key) => key === logicalKey,
@@ -113,7 +114,7 @@ test('pruneOrphanedPublishedPayloadChunks reclaims unpointed chunks after a fail
 	const chunkKeysBefore = [...store.keys()].filter((k) => k.includes(':chunk:'))
 	expect(chunkKeysBefore.length).toBeGreaterThan(0)
 
-	// Within the grace window, nothing is reclaimed.
+	// Within the write grace window, nothing is marked or reclaimed.
 	const withinGrace = await pruneOrphanedPublishedPayloadChunks({
 		kv,
 		now: new Date(Date.now() + publishedPayloadOrphanChunkGraceMs - 60_000),
@@ -121,17 +122,30 @@ test('pruneOrphanedPublishedPayloadChunks reclaims unpointed chunks after a fail
 	expect(withinGrace.deletedChunkKeys).toBe(0)
 	expect(store.size).toBe(chunkKeysBefore.length)
 
-	// Past the grace window, all unpointed chunks are reclaimed.
+	// First sweep past write grace marks retirement time without deleting yet.
+	const markTime = Date.now() + publishedPayloadOrphanChunkGraceMs + 60_000
+	const marked = await pruneOrphanedPublishedPayloadChunks({
+		kv,
+		now: new Date(markTime),
+	})
+	expect(marked.deletedChunkKeys).toBe(0)
+	for (const chunkKey of chunkKeysBefore) {
+		expect(store.has(chunkKey)).toBe(true)
+	}
+
+	// Second sweep past retirement grace reclaims all unpointed chunks.
 	const pastGrace = await pruneOrphanedPublishedPayloadChunks({
 		kv,
-		now: new Date(Date.now() + publishedPayloadOrphanChunkGraceMs + 60_000),
+		now: new Date(markTime + publishedPayloadOrphanChunkGraceMs + 60_000),
 	})
 	expect(pastGrace.deletedChunkKeys).toBe(chunkKeysBefore.length)
 	expect(pastGrace.kvDeleteErrors).toBe(0)
-	expect(store.size).toBe(0)
+	for (const chunkKey of chunkKeysBefore) {
+		expect(store.has(chunkKey)).toBe(false)
+	}
 })
 
-test('pruneOrphanedPublishedPayloadChunks reclaims superseded chunk generations on overwrite while preserving the live generation', async () => {
+test('pruneOrphanedPublishedPayloadChunks preserves recently superseded old chunks for one retirement grace window before reclaiming them', async () => {
 	const logicalKey = 'published-bundle:v1:src-2:commit-2:app'
 	const { kv, store } = createMemoryKv()
 
@@ -146,9 +160,32 @@ test('pruneOrphanedPublishedPayloadChunks reclaims superseded chunk generations 
 	)
 	expect(allChunksAfterOverwrite.length).toBe(firstGenChunks.length * 2)
 
+	// Even when snapshot A's writtenAt is already > 1h old, the first sweep
+	// after overwrite only records its retirement timestamp so in-flight lazy
+	// readers still holding A's manifest are not broken.
+	const firstSweepAt =
+		Date.now() + publishedPayloadOrphanChunkGraceMs * 2 + 60_000
+	const marked = await pruneOrphanedPublishedPayloadChunks({
+		kv,
+		now: new Date(firstSweepAt),
+	})
+	expect(marked.deletedChunkKeys).toBe(0)
+	for (const staleKey of firstGenChunks) {
+		expect(store.has(staleKey)).toBe(true)
+	}
+
+	// Still within retirement grace window: nothing deleted yet.
+	const midGrace = await pruneOrphanedPublishedPayloadChunks({
+		kv,
+		now: new Date(firstSweepAt + publishedPayloadOrphanChunkGraceMs - 60_000),
+	})
+	expect(midGrace.deletedChunkKeys).toBe(0)
+
+	// Past retirement grace window: superseded generation is deleted while live
+	// generation remains readable.
 	const pruned = await pruneOrphanedPublishedPayloadChunks({
 		kv,
-		now: new Date(Date.now() + publishedPayloadOrphanChunkGraceMs + 60_000),
+		now: new Date(firstSweepAt + publishedPayloadOrphanChunkGraceMs + 60_000),
 	})
 	expect(pruned.deletedChunkKeys).toBe(firstGenChunks.length)
 	for (const staleKey of firstGenChunks) {
@@ -169,12 +206,78 @@ test('pruneOrphanedPublishedPayloadChunks reclaims old chunk generation when ove
 
 	await putPublishedPayload(kv, logicalKey, 'small-inline-value')
 
+	const markTime = Date.now() + publishedPayloadOrphanChunkGraceMs + 60_000
+	const marked = await pruneOrphanedPublishedPayloadChunks({
+		kv,
+		now: new Date(markTime),
+	})
+	expect(marked.deletedChunkKeys).toBe(0)
+
 	const pruned = await pruneOrphanedPublishedPayloadChunks({
 		kv,
-		now: new Date(Date.now() + publishedPayloadOrphanChunkGraceMs + 60_000),
+		now: new Date(markTime + publishedPayloadOrphanChunkGraceMs + 60_000),
 	})
 	expect(pruned.deletedChunkKeys).toBe(chunkCount)
 	expect(await readPublishedPayloadText(kv, logicalKey)).toBe(
 		'small-inline-value',
 	)
+})
+
+test('pruneOrphanedPublishedPayloadChunks persists and clears the KV list cursor across invocations when persistCursor is enabled', async () => {
+	const { kv, store } = createMemoryKv()
+
+	// Seed non-chunk keys that sort before our orphan chunks so page 1 cannot
+	// reach the orphan chunks.
+	await kv.put('000-retained-1', 'v1')
+	await kv.put('000-retained-2', 'v2')
+	await kv.put('000-retained-3', 'v3')
+
+	const logicalKey = 'published-bundle:v1:src-4:commit-4:app'
+	await putPublishedPayload(kv, logicalKey, oversizedPayload('c'))
+	const chunkKeys = [...store.keys()].filter((k) => k.includes(':chunk:'))
+	expect(chunkKeys.length).toBeGreaterThan(0)
+	await kv.put(logicalKey, 'inline-replacement')
+
+	const markTime = Date.now() + publishedPayloadOrphanChunkGraceMs + 60_000
+
+	// Sweep with limit=2 and persistCursor=true across separate invocations:
+	// the cursor must persist until list_complete is reached, then be cleared.
+	let steps = 0
+	while (steps < 20) {
+		steps += 1
+		const batch = await pruneOrphanedPublishedPayloadChunks({
+			kv,
+			now: new Date(markTime),
+			limit: 2,
+			persistCursor: true,
+		})
+		if (batch.hasMore) {
+			expect(store.has(publishedPayloadOrphanChunkCursorKey)).toBe(true)
+		} else {
+			expect(store.has(publishedPayloadOrphanChunkCursorKey)).toBe(false)
+			break
+		}
+	}
+	expect(steps).toBeGreaterThan(1)
+
+	// Run a second persisted sweep past the retirement grace window and confirm
+	// the orphan chunks past the first page are actually deleted.
+	let deleted = 0
+	let deleteSteps = 0
+	while (deleteSteps < 20) {
+		deleteSteps += 1
+		const batch = await pruneOrphanedPublishedPayloadChunks({
+			kv,
+			now: new Date(markTime + publishedPayloadOrphanChunkGraceMs + 60_000),
+			limit: 2,
+			persistCursor: true,
+		})
+		deleted += batch.deletedChunkKeys
+		if (!batch.hasMore) break
+	}
+	expect(deleted).toBe(chunkKeys.length)
+	expect(store.has(publishedPayloadOrphanChunkCursorKey)).toBe(false)
+	for (const chunkKey of chunkKeys) {
+		expect(store.has(chunkKey)).toBe(false)
+	}
 })

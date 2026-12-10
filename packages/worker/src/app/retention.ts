@@ -845,7 +845,6 @@ export async function pruneRetention(input: {
 	let publishedBundleArtifactCursor:
 		| { createdAt: string; id: string }
 		| undefined
-	let orphanChunkCursor: string | undefined
 	const tasks: Array<{
 		table: string
 		done: boolean
@@ -935,9 +934,8 @@ export async function pruneRetention(input: {
 				const batch = await pruneOrphanedPublishedPayloadChunks({
 					kv: input.env.BUNDLE_ARTIFACTS_KV,
 					now,
-					cursor: orphanChunkCursor,
+					persistCursor: true,
 				})
-				orphanChunkCursor = batch.cursor
 				result.publishedBundleArtifacts.deletedKvKeys += batch.deletedChunkKeys
 				result.publishedBundleArtifacts.kvDeleteErrors += batch.kvDeleteErrors
 				return batch.hasMore
