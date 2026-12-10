@@ -693,6 +693,7 @@ export async function saveSecret(
 	bumpUsableCredentialsGeneration(input.env.APP_DB)
 	return toSecretMetadata({
 		name,
+		kind: credential?.kind ?? existingEntry?.kind ?? 'secret',
 		scope: input.scope,
 		description,
 		packageId: input.scope === 'package' ? bucket.binding_key : null,
@@ -1099,6 +1100,7 @@ export async function updateUserSecretsForPackageAtomically(input: {
 	return prepared.map((entry) =>
 		toSecretMetadata({
 			name: entry.name,
+			kind: entry.existingEntry.kind,
 			scope: 'user',
 			description: entry.description,
 			packageId: null,
@@ -1471,6 +1473,7 @@ export async function listSecrets(
 			credentialId: row.id,
 			...toSecretMetadata({
 				name: row.name,
+				kind: row.kind,
 				scope: row.scope,
 				description: row.description,
 				packageId: row.scope === 'package' ? row.binding_key : null,
@@ -1971,6 +1974,7 @@ export async function readSecretMetadata(
 		name,
 		scope: input.scope,
 		description: entry.description,
+		kind: entry.kind,
 		packageId: input.scope === 'package' ? bucket.binding_key : null,
 		allowedHosts: parseAllowedHosts(entry.allowed_hosts),
 		allowedPackages: parseAllowedPackages(entry.allowed_packages),
@@ -2107,6 +2111,7 @@ export async function updateSecret(
 		name,
 		scope: input.scope,
 		description: nextDescription,
+		kind: existingEntry.kind,
 		packageId: input.scope === 'package' ? bucket.binding_key : null,
 		allowedHosts: parseAllowedHosts(existingEntry.allowed_hosts),
 		allowedPackages: parseAllowedPackages(existingEntry.allowed_packages),
@@ -2297,6 +2302,7 @@ async function getOrCreateSecretBucket(input: {
 
 function toSecretMetadata(input: {
 	name: string
+	kind?: StoredCredentialKind
 	scope: SecretScope
 	description: string
 	packageId: string | null
@@ -2311,6 +2317,7 @@ function toSecretMetadata(input: {
 }): SecretMetadata {
 	return {
 		name: input.name,
+		...(input.kind && input.kind !== 'secret' && { kind: input.kind }),
 		scope: input.scope,
 		description: input.description,
 		packageId: input.packageId,

@@ -47,6 +47,12 @@ export function secretHostApprovalOutput(input: {
 	requestedHosts: Array<string> | undefined
 }) {
 	const { secret, caller } = input
+	if (secret.kind === 'url') {
+		return {
+			host_approval_hint:
+				'URL credentials can only send requests to their stored URL. To use another destination, save a separate URL credential.',
+		}
+	}
 	const { valid: hosts } = classifyBulkApprovalHosts(
 		input.requestedHosts ?? secret.allowedHosts,
 	)

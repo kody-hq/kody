@@ -896,10 +896,10 @@ export async function listSecretBucketsByScope(input: {
 export async function listSecretMetadataForBucket(input: {
 	db: D1Database
 	bucket: SecretBucketRow
-}): Promise<Array<SecretMetadataRow>> {
+}): Promise<Array<SecretMetadataRow & { kind: StoredCredentialKind }>> {
 	const { results } = await input.db
 		.prepare(
-			`SELECT id, ? AS scope, ? AS binding_key, name, description, allowed_hosts, allowed_packages, created_at, updated_at, expires_at AS entry_expires_at, ? AS bucket_expires_at, placement_json, placement_origin, encrypted_value
+			`SELECT id, kind, ? AS scope, ? AS binding_key, name, description, allowed_hosts, allowed_packages, created_at, updated_at, expires_at AS entry_expires_at, ? AS bucket_expires_at, placement_json, placement_origin, encrypted_value
 			FROM secret_entries
 			WHERE bucket_id = ?${andLiveDeletedAtSql()}
 			ORDER BY name ASC`,
@@ -911,7 +911,10 @@ export async function listSecretMetadataForBucket(input: {
 			input.bucket.id,
 		)
 		.all<Record<string, unknown>>()
-	return (results ?? []).map(mapSecretMetadataRow)
+	return (results ?? []).map((row) => ({
+		...mapSecretMetadataRow(row),
+		kind: readStoredCredentialKind(row['kind']),
+	}))
 }
 
 export async function listUserScopeSecretMetadata(input: {
