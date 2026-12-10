@@ -11,6 +11,7 @@ import {
 import { colors } from '#universal/styles/tokens.ts'
 import { Chart } from './chart.tsx'
 
+/** One radial gauge per value. See Workbook charts in docs/contributing/ui-components.md. */
 export function GaugeChart({
 	values,
 	range = [0, 100],

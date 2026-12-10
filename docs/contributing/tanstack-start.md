@@ -97,13 +97,17 @@ The main read also returns up to twelve apps through
 [`loadOrgOpenableAppsData`](../../packages/worker/src/app/org-apps-data.ts),
 which shares the Apps page loader. Apps the viewer opened in this workspace come
 first, most recently opened first, then the rest by newest `updatedAt`.
-`servePackageAppRequest` records each signed-in page visit that passes run
-consent in `package_app_last_opened` with
+`servePackageAppRequest` records browser page visits by signed-in people after
+the run-consent check, excluding profile visits and dispatch requests. It writes
+to `package_app_last_opened` with
 [`recordPackageAppLastOpened`](../../packages/worker/src/app/package-app-last-opened.ts),
-a deferred write that never fails the page. It applies the Apps page visibility
-rules (package visibility or an `app:execute` grant) and keeps only apps the
-viewer may open, so each Apps rail tile launches the app and its cog links the
-package page only when the viewer may open it.
+a deferred write that never fails the page. The shared Apps loader applies
+package visibility or the viewer's `app:execute` grant and returns launchable
+apps; a tile's cog links to the package page when the loader supplies that URL.
+
+Workers suites that set up a partial schema for package app visits use
+[`ensurePackageAppVisitTestSchema`](../../packages/worker/src/test-support/package-app-visit-test-schema.ts),
+which applies the last-opened, visit nonce, and pending-work migrations.
 
 ### Files feature page
 

@@ -20,6 +20,7 @@ type TreemapInput = {
 	color?: number
 }
 
+/** Validate workbook rows and derive sizes and branch IDs for the treemap. */
 export function workbookTreemapHierarchy(rows: Array<TreemapInput>) {
 	const byId = new Map<string, TreemapInput>()
 	const parents = new Set<string>()
@@ -63,6 +64,7 @@ export function workbookTreemapHierarchy(rows: Array<TreemapInput>) {
 	return nodes
 }
 
+/** Drill into a workbook hierarchy. See Workbook charts in docs/contributing/ui-components.md. */
 export function TreemapChart({
 	nodes,
 	height,

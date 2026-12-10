@@ -226,13 +226,14 @@ instead of advancing the default branch.
 Packages that import other packages in the same batch stage in dependency order
 ([co-moving order](../../packages/worker/src/package-transfer/co-moving-order.ts)).
 Their builds resolve those imports from the staged, not yet saved releases under
-the target names, so a batch does not need its dependencies to exist in the
-target first. Do not add `dependencyRewrites` for a package that moves in the
-batch: the batch rename already points its importers at the target name. If a
-co-moving dependency fails to stage, its importers are refused with
-`renamed_build_failed` naming it. Packages that import each other in a cycle are
-refused with `transfer_dependency_cycle`; break the cycle or move them in
-separate transfers.
+the target names through a scoped
+[staging overlay](../../packages/worker/src/package-runtime/staged-transfer-overlay.ts).
+The co-moving releases do not have to be saved in the target first. Do not add
+`dependencyRewrites` for a package that moves in the batch: the batch rename
+already points its importers at the target name. If a co-moving dependency fails
+to stage, its importers are refused with `renamed_build_failed` naming it.
+Packages that import each other in a cycle are refused with
+`transfer_dependency_cycle`; break the cycle or move them in separate transfers.
 
 ### Source branch reconciliation
 
@@ -295,6 +296,10 @@ each need across those pools, including package-scoped Keys and imported need
 aliases. A mapping that applies to one caller does not rule out auto-resolution
 for another.
 
+Scan pages can reuse caller pools from KV while their input digest matches. If
+reading inputs or computing pools fails, the scan defers packages that need
+those pools so another page can retry.
+
 ## Moving credentials
 
 `adminCredentialTransfer` moves chosen secrets and platform OAuth connections,
@@ -338,9 +343,8 @@ as `expectedFingerprint`.
 - A secret lands in the target's org-level (user-scope) bucket. The batch
   creates that bucket if the target has none. A same-named secret there is a
   `target_entry_exists` clash.
-- The `credential_mappings` rows move with their packages when every credential
-  in the row moves, so those packages and their jobs keep resolving the
-  credentials without reconnecting. The
+- For a mapping reviewed by the transfer, the `credential_mappings` row moves
+  when its package and every credential in the row move. The
   [mapping planner](../../packages/worker/src/package-transfer/credentials.ts)
   refuses a partial mapping with `credential_mapping_partial`. The
   [transfer mapping filter](../../packages/worker/src/package-transfer/credential-needs-for-scan.ts)
@@ -430,6 +434,22 @@ the sender retries, and job runs back off and retry the same occurrence. Then
 ownership switches in one D1 batch with the redirect rows, a `package_transfers`
 record, and `org.packages_transferred_out` / `org.packages_transferred_in` audit
 events on both orgs.
+
+## Copying credentials without moving them
+
+Use `adminCredentialCopy` to create independent target copies of selected
+org-level credentials. For authorization and batch behavior, see the
+[credential copy implementation](../../packages/worker/src/org-copy/credential-copy.ts).
+
+- Run with `mode: 'dry-run'` and review the planned copies, findings, connection
+  types to reconnect, and allowed-package IDs omitted from the target.
+- Use `mode: 'apply'` with the reviewed `expectedFingerprint`. Apply
+  [assigns new IDs, preserves supported settings, and leaves the source records in place](../../packages/worker/src/org-copy/credential-copy.node.test.ts).
+- Grant and audit planning are separate from writing:
+  [`planGrantUpsert`](../../packages/worker/src/orgs/access-writes.ts) supplies
+  prepared grant and access-epoch statements and an audit event. Copy commits
+  the credential, any creator grant, and the outbox events together.
+  `upsertGrant` runs the plan itself for standalone grant writes.
 
 ## First-party orgs
 

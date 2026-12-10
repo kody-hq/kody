@@ -16,6 +16,11 @@ repos plus D1 `entity_sources` rows and a per-user `RepoSessionIndex` catalog.
 - Published source snapshots and bundle artifacts are stored in
   `BUNDLE_ARTIFACTS_KV` and keyed by `source_id` plus `published_commit`.
 
+The [source loaders](../../../../packages/worker/src/package-registry/source.ts)
+prefer staged rows and files inside a transfer overlay. Outside that overlay,
+runtime readers follow the serving commit; the skills catalog's unheld loader
+checks that the unheld view still matches the commit selected by the caller.
+
 Canonical source contract:
 
 - Published repo source is the only canonical source for saved packages, package
@@ -76,6 +81,12 @@ advertised refs; neither read substitutes the saved publish pointer. The
 RepoSession Durable Object clones that commit, checks that it is a fast-forward
 unless `allow_force` is set, runs `runRepoChecks(...)`, and then calls
 `publishFromExternalRef(...)`.
+
+The package Files view also uses the
+[`resolveArtifactSourceNamedRef` helper](../../../../packages/worker/src/repo/artifacts.ts)
+for exact branch or tag names. A short name prefers an eligible branch over a
+same-named tag. The resolver uses a tag's peeled object ID when available and
+[skips session, Kody-owned, and source-repair branches](../../../../packages/worker/src/repo/artifacts.ts).
 
 `publishFromExternalRef(...)` owns the post-receive publish transaction:
 

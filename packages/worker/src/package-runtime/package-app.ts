@@ -4158,6 +4158,8 @@ type PackageAppWorkerOptions = Parameters<Env['APP_LOADER']['load']>[0]
  * The loopback bindings themselves (`KODY_RUNTIME` and the `KodyFetchGateway`
  * globalOutbound) are request-bound I/O objects, so they are minted per
  * request by `materializePackageAppWorkerOptions` instead of being cached.
+ * The billing worker ID, when available, comes from the user modules before
+ * the generated waitUntil shim is added.
  * Permanent: a platform compatibility setting, not a legacy path.
  */
 type PackageAppWorkerTemplate = {
@@ -5135,6 +5137,7 @@ async function buildPackageAppWorkerOptionsUncached(
 	}
 }
 
+/** Route literal cloudflare:workers imports through the visit-aware waitUntil shim. */
 async function withPackageAppWaitUntilModule(
 	modules: WorkerLoaderModules,
 	mainModule: string,

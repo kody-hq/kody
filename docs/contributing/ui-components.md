@@ -169,6 +169,14 @@ is inert and does not scroll.
 - `flush`: drop the padding when the content draws its own sections.
 - `DialogActions`: right-aligned, wrapping row for the buttons.
 
+[`ModalDialog`](../../packages/worker/start/components/modal-dialog.tsx) is the
+mount-controlled wrapper used by workbook and presentation editors. Mount it
+when open, give it a `label` and numeric `width`, and unmount it from `onClose`.
+It supplies an exclusive hotkey scope and accepts a `finalFocus` ref. Use
+`sidePanel` for the right-edge layout, `flush` for custom padding, or `alert`
+for an alert dialog. `dismissOnOutside` opts normal dialogs into pointer
+dismissal.
+
 ## Menu
 
 `start/components/menu.tsx`
@@ -200,8 +208,27 @@ trigger. It is non-modal, so the page keeps scrolling.
   it; `anchor` and `container` open it at a point (context menus).
 - `MenuItem` runs an action; `tone="danger"` for destructive ones.
 - `MenuLinkItem` navigates through `SiteLink`; pass `render` for a custom row.
-- `MenuCheckboxItem`, `MenuGroup` (with `label`), `MenuSeparator`.
+- `MenuCheckboxItem` toggles a setting. Use `MenuRadioGroup`, `MenuRadioItem`,
+  and `MenuRadioItemIndicator` for a single choice. `MenuGroup` takes an
+  optional `label`; `MenuSeparator` divides items.
+- On Escape, the closing menu marks the event handled before forwarding
+  `onOpenChange`. Set `scopeHotkeys` on `MenuContent` for an exclusive hotkey
+  scope while open; this uses the built-in popup renderer.
 - `MenuActions` is the type for `actionsRef` (close from code).
+
+## Workbook charts
+
+Use a gauge for each scalar value against a shared range, or a treemap to
+compare leaf sizes across a hierarchy.
+
+- [`GaugeChart`](../../packages/worker/start/charts/gauge-chart.tsx) takes
+  labeled values and an optional range (default `[0, 100]`). The pointer clamps
+  to the range; optional thresholds color the arc, and an empty display string
+  falls back to compact number formatting.
+- [`TreemapChart`](../../packages/worker/start/charts/treemap-chart.tsx) takes
+  nodes from `workbookTreemapHierarchy`. The helper checks unique IDs, one root,
+  existing parents, no cycles, and finite nonnegative leaf sizes with a positive
+  total. The chart supports branch drill-down and breadcrumb navigation.
 
 ## Tooltip
 
