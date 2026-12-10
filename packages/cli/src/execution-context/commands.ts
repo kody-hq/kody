@@ -169,7 +169,11 @@ export type ExecutionContextCommandInput = {
 	apiUrl: string
 	org?: string
 	token: () => Promise<string>
-	registrationAccount?: () => string
+	registrationToken?: () => Promise<{
+		token: string
+		credentialAccount?: string
+		credentialSource?: 'token'
+	}>
 	runnerToken?: (context: StoredContext) => Promise<string>
 	clientVersion: string
 	write: (text: string) => void
@@ -385,10 +389,13 @@ async function runCommand(
 		const { publicKeyJwk, privateKeyJwk } = await generateContextKey()
 		const privateKey = await importContextKey(privateKeyJwk)
 		const thumbprint = await ed25519JwkThumbprint(publicKeyJwk)
-		const credentialAccount = input.registrationAccount?.()
+		const { token, credentialAccount, credentialSource } =
+			input.registrationToken
+				? await input.registrationToken()
+				: { token: await input.token() }
 		const registered = await registerContext({
 			...base,
-			token: await input.token(),
+			token,
 			name,
 			publicKeyJwk,
 			privateKey,
@@ -405,6 +412,7 @@ async function runCommand(
 					apiUrl: input.apiUrl,
 					orgSlug: registered.owner.orgSlug,
 					...(credentialAccount ? { credentialAccount } : {}),
+					...(credentialSource ? { credentialSource } : {}),
 					publicKeyJwk,
 				},
 				privateJwk: privateKeyJwk,
@@ -413,7 +421,6 @@ async function runCommand(
 		} catch (error) {
 			// Best effort: never leave a server-side context with no local key.
 			const path = `/v1/execution-contexts/${encodeURIComponent(registered.ecid)}`
-			const token = await input.token()
 			await apiJson({ ...base, token, method: 'DELETE', path })
 				.then(() =>
 					apiJson({ ...base, token, method: 'POST', path: `${path}/delete` }),
@@ -423,7 +430,7 @@ async function runCommand(
 		}
 		const live = await listAllExecutionContexts({
 			...base,
-			token: await input.token(),
+			token,
 		})
 			.then(
 				(body) =>
@@ -444,6 +451,7 @@ async function runCommand(
 			name: registered.name,
 			orgSlug: registered.owner.orgSlug,
 			credentialAccount,
+			credentialSource,
 			keep: registered.ecid,
 			live,
 		})) {

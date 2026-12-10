@@ -28,6 +28,7 @@ import type { StoredApiToken } from '../src/api-token-store.js'
 import { formatToolResult } from '../src/tool-result.js'
 import { redact } from '../src/redact.js'
 import { localExecuteRunBeginPath } from '../src/local-execute-run-record.js'
+import { readStoredContext } from '../src/execution-context/keystore.js'
 import {
 	createFileBackend,
 	fileStorePath,
@@ -136,7 +137,7 @@ test('a registered runner resolves its original account after switching logins',
 	await withTempKodyHome(async () => {
 		const apiUrl = 'http://localhost:8787'
 		const mcpUrl = `${apiUrl}/mcp`
-		const ecid = 'ec_pinned'
+		let ecid = 'ec_pinned'
 		const firstToken = 'kody_at_first_fixture'
 		const secondToken = 'kody_at_second_fixture'
 		const keySet = JSON.parse(
@@ -204,6 +205,7 @@ test('a registered runner resolves its original account after switching logins',
 					stdout: (value) => {
 						output += value
 						if (value.includes(`Starting runner (${ecid})`)) {
+							clearTimeout(stop)
 							stop = setTimeout(() => process.emit('SIGTERM'), 10_000)
 						}
 					},
@@ -257,6 +259,29 @@ test('a registered runner resolves its original account after switching logins',
 			clearTimeout(stop)
 		}
 		assert.equal(loginChecks.length, 2)
+		ecid = 'ec_token_backed'
+		process.env.KODY_API_TOKEN = 'kody_at_env_fixture'
+		await run(
+			'context',
+			'register',
+			'--name',
+			'token-runner',
+			'--key-storage',
+			'file',
+			'--json',
+		)
+		assert.deepEqual(registration.slice(-2), [
+			'Bearer kody_at_env_fixture',
+			'Bearer kody_at_env_fixture',
+		])
+		assert.equal(readStoredContext(apiUrl, ecid)?.credentialSource, 'token')
+		assert.equal(readStoredContext(apiUrl, ecid)?.credentialAccount, undefined)
+		try {
+			await run('daemon', '--context', ecid)
+		} finally {
+			clearTimeout(stop)
+		}
+		assert.equal(loginChecks.at(-1), 'Bearer kody_at_env_fixture')
 	})
 })
 

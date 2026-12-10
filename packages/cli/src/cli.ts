@@ -23,7 +23,7 @@ import {
 	parseCredentialFlags,
 	type CredentialCallMapInput,
 } from './credential-call-map.js'
-import { defaultApiUrl, defaultMcpUrl } from './defaults.js'
+import { apiTokenEnvVar, defaultApiUrl, defaultMcpUrl } from './defaults.js'
 import { buildCommandHelp } from './command-help.js'
 import { buildUsage } from './help.js'
 import { isRemoteDaemonCommand } from './execution-context/daemon-remote.js'
@@ -40,6 +40,7 @@ import {
 	loadCredentials,
 	setActiveCredentialAccount,
 	withCredentialAccount,
+	withOwningCredentialAccount,
 } from './store.js'
 import { formatToolResult, type ToolCallResult } from './tool-result.js'
 import {
@@ -794,14 +795,39 @@ async function dispatch(
 				},
 				apiUrl,
 				...(org ? { org } : {}),
-				registrationAccount: () => credentialAccountKey(mcpUrl, apiUrl),
-				runnerToken: (context) =>
-					runnerLoginToken({
+				registrationToken: async () => {
+					const target = { apiUrl, mcpUrl, ...(org ? { org } : {}) }
+					const tokenValues = tokenFlagValues(parsed.values)
+					const credential = resolveCliCredential({ ...target, tokenValues })
+					if (credential?.token)
+						return { token: credential.token, credentialSource: 'token' }
+					const account = () => credentialAccountKey(mcpUrl, apiUrl)
+					const credentialAccount = credential?.login
+						? withOwningCredentialAccount(credential.login, account)
+						: account()
+					const token = await withCredentialAccount(credentialAccount, () =>
+						accessTokenForOpenApi({ ...target, tokenValues: {} }),
+					)
+					return { token, credentialAccount }
+				},
+				runnerToken: async (context) => {
+					if (context.credentialSource === 'token') {
+						const token =
+							tokenFlagValues(parsed.values).token?.trim() ||
+							process.env[apiTokenEnvVar]?.trim()
+						if (!token)
+							throw new Error(
+								'This runner requires `--token` or `KODY_API_TOKEN`.',
+							)
+						return token
+					}
+					return runnerLoginToken({
 						account: context.credentialAccount ?? legacyCredentialAccount,
 						apiUrl,
 						mcpUrl,
 						...(context.orgSlug ? { org: context.orgSlug } : {}),
-					}),
+					})
+				},
 				token: () =>
 					accessTokenForOpenApi({
 						tokenValues: tokenFlagValues(parsed.values),

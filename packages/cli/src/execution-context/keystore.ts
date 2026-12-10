@@ -29,6 +29,7 @@ export type StoredContext = {
 	apiUrl: string
 	orgSlug: string | null
 	credentialAccount?: string
+	credentialSource?: 'token'
 	publicKeyJwk: { kty: 'OKP'; crv: 'Ed25519'; x: string }
 }
 
