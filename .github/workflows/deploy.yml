@@ -318,6 +318,10 @@ jobs:
           github-token: ${{ github.token }}
           wait-for-release: 'true'
 
+      - name: 🧊 Recheck production freeze after the desktop gate
+        if: steps.sha_guard.outputs.deploy_main == 'true'
+        run: node tools/ci/production-merge-freeze.ts check
+
       - name: Resolve tested Worker bundle
         id: tested_bundle
         if: steps.sha_guard.outputs.should_deploy == 'true'
