@@ -149,15 +149,13 @@ export function ConnectSecretsRoute({
 	const oauthTargets = data.oauthHostApprovalTargets ?? []
 	const unmatchedNames = data.oauthHostApprovalUnmatchedNames ?? []
 	const scopedLinks = data.scopedHostApprovalLinks ?? []
-	const approvalError = scopedLinks.length
-		? null
-		: oauthTargets.length
-			? unmatchedNames.length
-				? `No Key or OAuth connection was found in this org for: ${unmatchedNames.join(', ')}.`
-				: null
-			: !data.approvalOtherOrgs?.length
-				? data.approvalError
-				: null
+	const approvalError = oauthTargets.length
+		? unmatchedNames.length
+			? `No Key or OAuth connection was found in this org for: ${unmatchedNames.join(', ')}.`
+			: null
+		: !scopedLinks.length && !data.approvalOtherOrgs?.length
+			? data.approvalError
+			: null
 
 	if (data.placementApproval || data.placementApprovalError) {
 		return <ConnectSecretsPlacementApproval data={data} href={href} />
