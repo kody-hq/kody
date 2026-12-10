@@ -55,6 +55,7 @@ import {
 	saveCredentials,
 	saveInteractiveLogin,
 	withCredentialAccount,
+	withOwningCredentialAccount,
 	type SecretBackend,
 	type StoreResolution,
 	type StoredCredentials,
@@ -246,7 +247,15 @@ async function mintDeviceToken(input: {
 	}
 }
 
-export async function refreshStoredCredentials(input: {
+export function refreshStoredCredentials(
+	input: Parameters<typeof refreshCredentialsForAccount>[0],
+): Promise<StoredCredentials> {
+	return withOwningCredentialAccount(input.credentials, () =>
+		refreshCredentialsForAccount(input),
+	)
+}
+
+async function refreshCredentialsForAccount(input: {
 	credentials: StoredCredentials
 	org?: string
 	backend?: SecretBackend
@@ -345,6 +354,7 @@ export async function resolvePendingOrgSlug(input: {
 		storeOptions,
 	)
 	if (!pending) return snapshot.activeOrg ?? null
+	const original = pending
 	if (isAccessTokenExpired(pending, input.now)) {
 		if (!pending.refreshToken) return null
 		try {
@@ -367,12 +377,14 @@ export async function resolvePendingOrgSlug(input: {
 			accessToken: pending.accessToken,
 			fetchFn: input.fetchFn,
 		})
-		promotePendingOrg(
-			mcpUrl,
-			slug,
-			input.backend,
-			input.resolution,
-			storeOptions,
+		withOwningCredentialAccount(original, () =>
+			promotePendingOrg(
+				mcpUrl,
+				slug,
+				input.backend,
+				input.resolution,
+				storeOptions,
+			),
 		)
 		return slug
 	} catch {

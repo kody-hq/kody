@@ -103,6 +103,15 @@ type AccountStore = {
 }
 
 const accountSelection = new AsyncLocalStorage<string>()
+const credentialAccounts = new WeakMap<StoredCredentials, string>()
+
+export function withOwningCredentialAccount<T>(
+	credentials: StoredCredentials,
+	work: () => T,
+): T {
+	const account = credentialAccounts.get(credentials)
+	return account === undefined ? work() : withCredentialAccount(account, work)
+}
 
 export function withCredentialAccount<T>(account: string, work: () => T): T {
 	return accountSelection.run(account, work)
@@ -806,16 +815,22 @@ export function loadCredentials(
 	resolution?: StoreResolution,
 	options?: { org?: string; allowUserOwnedFallback?: boolean; apiUrl?: string },
 ): StoredCredentials | null {
-	const snapshot = loadCredentialStore(
+	const accounts = loadAccountStore(
 		mcpUrl,
 		backend,
 		resolution,
 		options?.apiUrl ? { apiUrl: options.apiUrl } : undefined,
 	)
+	const account = selectedAccount(accounts)
+	const snapshot = accounts?.accounts[account]?.store
 	if (!snapshot) return null
+	const own = (credentials: StoredCredentials | null) => {
+		if (credentials) credentialAccounts.set(credentials, account)
+		return credentials
+	}
 	const direct = pickCredentialsFromStore(snapshot, options?.org)
 	if (direct || !options?.org || !options?.allowUserOwnedFallback) {
-		return direct
+		return own(direct)
 	}
 	const fallback = pickCredentialsFromStore(snapshot)
 	if (
@@ -823,7 +838,7 @@ export function loadCredentials(
 		fallback.orgBinding === 'user' &&
 		fallback.accessToken.startsWith('kody_at_')
 	) {
-		return fallback
+		return own(fallback)
 	}
 	return null
 }
@@ -838,14 +853,18 @@ export function loadPendingCredentials(
 	resolution?: StoreResolution,
 	options?: { apiUrl?: string },
 ): StoredCredentials | null {
-	const snapshot = loadCredentialStore(mcpUrl, backend, resolution, options)
+	const accounts = loadAccountStore(mcpUrl, backend, resolution, options)
+	const account = selectedAccount(accounts)
+	const snapshot = accounts?.accounts[account]?.store
 	if (!snapshot?.pending) return null
-	return recordToCredentials(
+	const credentials = recordToCredentials(
 		snapshot.mcpUrl,
 		snapshot.pending,
 		undefined,
 		snapshot.apiUrl,
 	)
+	credentialAccounts.set(credentials, account)
+	return credentials
 }
 
 function pickCredentialsFromStore(
