@@ -3,11 +3,17 @@ import { createFileRoute } from '@tanstack/react-router'
 import { workbookRangeLinkSchema } from '#universal/workspace-workbook.ts'
 import { fileIdSchema } from '#universal/files.ts'
 import { fileDocumentHead } from '#universal/document-head.ts'
+import { workspaceDirectoryMediaType } from '#universal/workspace-page.ts'
 import type { loadFilesPage } from '#start/server/files'
 import { loadPageQuery, usePageQuery } from '../page-query.ts'
 import { filesPageQuery } from '../files-query.ts'
 import { FilesPage } from '../pages/files.tsx'
 import { documentHead } from '../components/document-head.ts'
+import type { PageHeadSelectionProps } from '../components/page-head.tsx'
+import {
+	useFileBrowserPreferences,
+	workspaceBrowserSelection,
+} from '../components/use-file-browser-preferences.ts'
 export const Route = createFileRoute('/_app/@{$orgSlug}_/-/files')({
 	validateSearch: (
 		search: Record<string, unknown>,
@@ -97,21 +103,7 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/files')({
 		navigation: { rail: 'workspace', item: 'files' },
 		orgScope: { section: 'files' },
 		presentationSearchKeys: ['active'],
-		selectPageHead: ({ queryClient, queryKey, search }) => {
-			if (!search || typeof search !== 'object' || !('active' in search))
-				return undefined
-			const { active } = search
-			if (typeof active !== 'string') return undefined
-			if (active === 'root') return fileDocumentHead(undefined, 'Files')
-			const data =
-				queryClient.getQueryData<Awaited<ReturnType<typeof loadFilesPage>>>(
-					queryKey,
-				)
-			return fileDocumentHead(
-				data?.files.find((file) => file.id === active)?.name,
-				'Files',
-			)
-		},
+		pageHeadSelection: FilesPageHead,
 	},
 	shouldReload: ({ context }) => !context.inPlaceNavigation,
 	loader: async ({ context, preload, deps }) => {
@@ -133,6 +125,31 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/files')({
 	head: ({ loaderData }) => documentHead(loaderData?.head),
 	component: Page,
 })
+function FilesPageHead({
+	queryClient,
+	queryKey,
+	children,
+}: PageHeadSelectionProps) {
+	const { active } = Route.useSearch()
+	const { sidebarPreferences } = Route.useRouteContext()
+	const { view } = useFileBrowserPreferences(sidebarPreferences)
+	const data =
+		queryClient.getQueryData<Awaited<ReturnType<typeof loadFilesPage>>>(
+			queryKey,
+		)
+	const opened = data?.selected?.file
+	if (opened && opened.mediaType !== workspaceDirectoryMediaType)
+		return children()
+	const { selectedId } = workspaceBrowserSelection(view, opened?.id, active)
+	return children(
+		fileDocumentHead(
+			selectedId === opened?.id
+				? opened?.name
+				: data?.files.find((file) => file.id === selectedId)?.name,
+			'Files',
+		),
+	)
+}
 function Page() {
 	const { orgSlug } = Route.useParams()
 	const { newPageDraft } = Route.useLoaderData()

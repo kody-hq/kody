@@ -6,7 +6,12 @@ import {
 	type QueryClient,
 	type QueryKey,
 } from '@tanstack/react-query'
-import { useCallback, useMemo, useSyncExternalStore } from 'react'
+import {
+	useCallback,
+	useSyncExternalStore,
+	type ComponentType,
+	type ReactNode,
+} from 'react'
 import {
 	Asset,
 	useTags,
@@ -21,16 +26,16 @@ import {
 } from '#universal/document-head.ts'
 import { documentHead } from './document-head.ts'
 
-type SelectPageHead = (input: {
+export type PageHeadSelectionProps = {
 	queryClient: QueryClient
 	queryKey: QueryKey
-	search: unknown
-}) => ResolvedDocumentHead | undefined
+	children: (head?: ResolvedDocumentHead) => ReactNode
+}
 
 declare module '@tanstack/router-core' {
 	// oxlint-disable-next-line typescript/consistent-type-definitions -- declaration merging
 	interface StaticDataRouteOption {
-		selectPageHead?: SelectPageHead
+		pageHeadSelection?: ComponentType<PageHeadSelectionProps>
 	}
 }
 
@@ -136,11 +141,10 @@ export function PageHead({
 				? match.context
 				: loaderReference
 			if (!queryReference) return undefined
-			const select = match.staticData.selectPageHead
 			return {
 				pageHeadQueryKey: queryReference.pageHeadQueryKey,
 				head: loaderReference?.head,
-				selection: select ? { select, search: match.search } : undefined,
+				selection: match.staticData.pageHeadSelection,
 			}
 		},
 	})
@@ -158,13 +162,13 @@ function QueryPageHead({
 	tags,
 }: {
 	reference: PageHeadReference & {
-		selection?: { select: SelectPageHead; search: unknown }
+		selection?: ComponentType<PageHeadSelectionProps>
 	}
 	tags: Array<RouterManagedTag>
 }) {
 	const client = useQueryClient()
 	const queryKey = reference.pageHeadQueryKey
-	const selection = reference.selection
+	const Selection = reference.selection
 	// createPageQuery uses Query's default key hashing.
 	const queryHash = hashKey(queryKey)
 	const subscribe = useCallback(
@@ -190,21 +194,25 @@ function QueryPageHead({
 	// An absent state fails closed: GC after a denied read must not restore the
 	// old loader head after the body observer has unmounted.
 	const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
-	const head =
-		!snapshot || isNotFound(snapshot.error)
-			? unavailableHead
-			: (selection?.select({
-					queryClient: client,
-					queryKey,
-					search: selection.search,
-				}) ??
-				snapshot.data?.head ??
-				snapshot.data?.pages?.[0]?.head)
-	const currentTags = useMemo(
-		() => (head ? mergePageHeadTags(tags, head, reference.head) : tags),
-		[tags, head, reference.head],
+	if (!snapshot || isNotFound(snapshot.error))
+		return (
+			<HeadTags
+				tags={mergePageHeadTags(tags, unavailableHead, reference.head)}
+			/>
+		)
+	const fallback = snapshot.data?.head ?? snapshot.data?.pages?.[0]?.head
+	const renderHead = (head = fallback) => (
+		<HeadTags
+			tags={head ? mergePageHeadTags(tags, head, reference.head) : tags}
+		/>
 	)
-	return <HeadTags tags={currentTags} />
+	return Selection ? (
+		<Selection queryClient={client} queryKey={queryKey}>
+			{renderHead}
+		</Selection>
+	) : (
+		renderHead()
+	)
 }
 
 function HeadTags({ tags }: { tags: Array<RouterManagedTag> }) {
