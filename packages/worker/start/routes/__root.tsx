@@ -32,7 +32,10 @@ import {
 	useRouterState,
 } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
-import { useResourceLifetime } from '../lib/primitives.ts'
+import {
+	useExternalInstanceSync,
+	useResourceLifetime,
+} from '../lib/primitives.ts'
 import { useSuspenseQuery, type QueryClient } from '@tanstack/react-query'
 import { readDocumentActor } from '../document-actor.ts'
 import {
@@ -260,7 +263,7 @@ function LoadedAppLayout() {
 	const { shellLocation, appShell } = Route.useLoaderData()
 	const pathname = shellLocation.pathname
 	const { session, youtubeWatch, accountSwitchEvent } = useShellData()
-	useResourceLifetime(
+	useExternalInstanceSync(
 		() => announceAccountSwitch(accountSwitchEvent),
 		[accountSwitchEvent],
 	)
