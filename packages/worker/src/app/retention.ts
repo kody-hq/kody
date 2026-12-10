@@ -931,9 +931,10 @@ export async function pruneRetention(input: {
 			table: 'published_payload_orphan_chunks',
 			done: false,
 			run: async () => {
+				// Use real execution time (default clock) rather than cron scheduled
+				// `now` so delayed messages cannot shorten the orphan grace window.
 				const batch = await pruneOrphanedPublishedPayloadChunks({
 					kv: input.env.BUNDLE_ARTIFACTS_KV,
-					now,
 					persistCursor: true,
 				})
 				result.publishedBundleArtifacts.deletedKvKeys += batch.deletedChunkKeys

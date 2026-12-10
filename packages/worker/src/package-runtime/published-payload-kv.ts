@@ -20,12 +20,17 @@ type ChunkMetadata = {
 	writtenAt: number
 }
 
+type OrphanSeenMetadata = {
+	publishedPayloadOrphanSeen: 1
+	chunkPrefix: string
+	firstSeenAt: number
+}
+
 export const publishedPayloadOrphanChunkGraceMs = 60 * 60 * 1000
 export const publishedPayloadOrphanChunkCursorKey =
 	'published-payload-orphan-chunk-sweep:cursor'
 const publishedPayloadOrphanSeenPrefix = 'published-payload-orphan-seen:v1:'
 const publishedPayloadOrphanCursorTtlSeconds = 7 * 24 * 60 * 60
-const publishedPayloadOrphanSeenMinTtlSeconds = 24 * 60 * 60
 
 export class PublishedPayloadLimitError extends Error {}
 
@@ -401,6 +406,21 @@ async function readLiveChunkGenerationHash(
 	return chunkManifest(stored)?.hash ?? null
 }
 
+function orphanSeenMetadata(value: unknown): OrphanSeenMetadata | null {
+	if (typeof value !== 'object' || value === null) return null
+	const record = value as Record<string, unknown>
+	if (
+		record.publishedPayloadOrphanSeen !== 1 ||
+		typeof record.chunkPrefix !== 'string' ||
+		record.chunkPrefix.length === 0 ||
+		typeof record.firstSeenAt !== 'number' ||
+		!Number.isFinite(record.firstSeenAt)
+	) {
+		return null
+	}
+	return record as OrphanSeenMetadata
+}
+
 function orphanSeenRecord(value: unknown): { firstSeenAt: number } | null {
 	if (typeof value !== 'object' || value === null) return null
 	const record = value as Record<string, unknown>
@@ -504,13 +524,33 @@ export async function pruneOrphanedPublishedPayloadChunks(input: {
 	const liveHashByKey = new Map<string, string | null>()
 	const keyHashByKey = new Map<string, string>()
 	const orphanEligibleByGen = new Map<string, boolean>()
-	const seenTtlSeconds = Math.max(
-		publishedPayloadOrphanSeenMinTtlSeconds,
-		Math.ceil((graceMs * 4) / 1000),
-	)
 	let deletedChunkKeys = 0
 
 	for (const entry of listed.keys) {
+		const seenMeta = orphanSeenMetadata(entry.metadata)
+		if (seenMeta) {
+			if (nowMs - seenMeta.firstSeenAt < graceMs) continue
+			try {
+				const remaining = await input.kv.list({
+					prefix: seenMeta.chunkPrefix,
+					limit: 1,
+				})
+				if (remaining.keys.length === 0) {
+					await input.kv.delete(entry.name)
+				}
+			} catch (error) {
+				kvDeleteErrors += 1
+				console.warn('published-payload-orphan-seen-cleanup-failed', {
+					seenKey: entry.name,
+					chunkPrefix: seenMeta.chunkPrefix,
+					impact:
+						'Orphan retirement marker remains stored until a later retention sweep cleans it up.',
+					error,
+				})
+			}
+			continue
+		}
+
 		const meta = chunkMetadata(entry.metadata)
 		if (!meta) continue
 		if (nowMs - meta.writtenAt < graceMs) continue
@@ -545,8 +585,13 @@ export async function pruneOrphanedPublishedPayloadChunks(input: {
 			try {
 				const existing = orphanSeenRecord(await input.kv.get(seenKey, 'json'))
 				if (!existing) {
+					const chunkPrefix = `${await publishedPayloadChunkPrefix(meta.key)}${meta.hash}:`
 					await input.kv.put(seenKey, JSON.stringify({ firstSeenAt: nowMs }), {
-						expirationTtl: seenTtlSeconds,
+						metadata: {
+							publishedPayloadOrphanSeen: 1,
+							chunkPrefix,
+							firstSeenAt: nowMs,
+						} satisfies OrphanSeenMetadata,
 					})
 					eligible = false
 				} else {

@@ -143,6 +143,13 @@ test('pruneOrphanedPublishedPayloadChunks reclaims unpointed chunks after a fail
 	for (const chunkKey of chunkKeysBefore) {
 		expect(store.has(chunkKey)).toBe(false)
 	}
+
+	// Subsequent sweep cleans up the now-empty retirement marker itself.
+	await pruneOrphanedPublishedPayloadChunks({
+		kv,
+		now: new Date(markTime + publishedPayloadOrphanChunkGraceMs + 120_000),
+	})
+	expect(store.size).toBe(0)
 })
 
 test('pruneOrphanedPublishedPayloadChunks preserves recently superseded old chunks for one retirement grace window before reclaiming them', async () => {
