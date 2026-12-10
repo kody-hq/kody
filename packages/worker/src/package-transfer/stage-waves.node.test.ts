@@ -9,6 +9,7 @@ import { dst, seed, src } from '#worker/test-support/org-transfer.ts'
 import { backgroundTransferStagingTtlSeconds } from './planning-windows.ts'
 import {
 	stageRenamedTransferRelease,
+	TransferCheckpointRefused,
 	type TransferStage,
 } from './stage-release.ts'
 
@@ -135,6 +136,28 @@ test('starts at most three checkpoint waves and launches no new waves after a fa
 	})
 	expect(started).toEqual([0, 1, 2])
 	expect(peak).toBe(3)
+})
+
+test('preserves a later checkpoint refusal over an earlier ordinary build failure', async () => {
+	const { input } = await setup()
+	const checkpointFailed = Promise.withResolvers<void>()
+	const run = stageRenamedTransferRelease({
+		...input,
+		checkpoint: async (name, work) => {
+			if (name.endsWith('-build-wave-1')) {
+				checkpointFailed.resolve()
+				throw new Error('Wave checkpoint failed')
+			}
+			if (name.endsWith('-build-wave-0')) {
+				await checkpointFailed.promise
+				const result = await work()
+				return { ...result, completed: [] }
+			}
+			return await work()
+		},
+	})
+	await expect(run).rejects.toThrow(TransferCheckpointRefused)
+	await expect(run).rejects.toThrow('No fingerprint was issued.')
 })
 
 test('folds staged bundles in wave index order even when later waves finish first', async () => {

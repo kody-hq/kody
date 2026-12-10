@@ -627,6 +627,14 @@ async function stageRelease(
 				},
 			)
 			input.signal?.throwIfAborted()
+			for (const built of builtWaves) {
+				if (
+					built &&
+					'error' in built &&
+					built.error instanceof TransferCheckpointRefused
+				)
+					throw built.error
+			}
 			const pinned = new Map<string, string>()
 			for (const built of builtWaves) {
 				if (!built) continue
