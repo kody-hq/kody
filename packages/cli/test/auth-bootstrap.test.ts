@@ -348,6 +348,35 @@ test('authBootstrap refuses to park an org-less token behind the active org logi
 	assert.equal(loadCredentials(undefined, backend)?.accessToken, goodToken)
 })
 
+test('org-less bootstrap checks the redeemed owner’s saved org, not the active account', async () => {
+	const backend = tempBackend()
+	const input = { code: goodCode, apiUrl, backend, fetchFn: fetch }
+	const first = 'a'.repeat(64)
+	const second = 'b'.repeat(64)
+	reset()
+	redeemBody = {
+		...(redeemBody as Record<string, unknown>),
+		user_id: first,
+		login_org: { slug: 'acme' },
+	}
+	await authBootstrap(input)
+	reset()
+	redeemBody = {
+		...(redeemBody as Record<string, unknown>),
+		user_id: second,
+		token: 'kody_at_new_account_fixture',
+	}
+	await authBootstrap(input)
+	assert.equal(loadCredentials(undefined, backend)?.org, undefined)
+	redeemBody = { ...(redeemBody as Record<string, unknown>), user_id: first }
+	await assert.rejects(() => authBootstrap(input), /named no org.*--org acme/)
+	assert.equal(
+		withCredentialAccount(first, () => loadCredentials(undefined, backend))
+			?.accessToken,
+		goodToken,
+	)
+})
+
 test('runCli auth bootstrap redeems and never prints the kody_at_ token', async () => {
 	reset()
 	const home = mkdtempSync(join(tmpdir(), 'kody-cli-home-'))

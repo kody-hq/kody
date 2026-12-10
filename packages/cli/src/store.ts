@@ -1066,6 +1066,7 @@ export function saveInteractiveLogin(
 		identity?: AccountIdentity
 		legacyIdentity?: AccountIdentity
 		requireNewAccount?: boolean
+		validateDestination?: (store: MultiOrgCredentialStore | undefined) => void
 		backend?: SecretBackend
 		resolution?: StoreResolution
 	},
@@ -1104,6 +1105,7 @@ export function saveInteractiveLogin(
 		throw new Error(
 			'Could not identify the account for this login. Please try again.',
 		)
+	input.validateDestination?.(existing?.accounts[account]?.store)
 	return withCredentialAccount(account, () =>
 		saveCredentials(credentials, backend, resolution, {
 			apiUrl,

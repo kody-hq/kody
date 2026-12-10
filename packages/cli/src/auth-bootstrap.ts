@@ -333,6 +333,13 @@ function storedApiTokenFromRedeem(input: {
 	}
 }
 
+function rejectOrglessReplacement(org?: string | null) {
+	if (org)
+		throw new Error(
+			`Bootstrap redeem named no org, so the new credential would not replace the saved login for org "${org}". Run \`kody logout --org ${org}\`, then mint a new code and run \`kody auth bootstrap\` again.`,
+		)
+}
+
 /**
  * Save a redeemed token as the one CLI credential, in the slot and shape
  * `kody login` uses for its device token. Replaces that org's saved login.
@@ -356,11 +363,7 @@ async function saveRedeemedCredential(input: {
 		const active = loadCredentials(mcpUrl, input.backend, input.resolution, {
 			apiUrl,
 		})
-		if (active?.org) {
-			throw new Error(
-				`Bootstrap redeem named no org, so the new credential would not replace the saved login for org "${active.org}". Run \`kody logout --org ${active.org}\`, then mint a new code and run \`kody auth bootstrap\` again.`,
-			)
-		}
+		rejectOrglessReplacement(active?.org)
 	}
 	const expiresAt = input.stored.expiresAt
 		? Date.parse(input.stored.expiresAt)
@@ -407,6 +410,14 @@ async function saveRedeemedCredential(input: {
 			apiUrl,
 			identity: input.userId ? { id: input.userId } : undefined,
 			legacyIdentity,
+			...(!input.org && input.userId
+				? {
+						validateDestination: (store) =>
+							rejectOrglessReplacement(
+								store?.activeOrg ?? Object.keys(store?.orgs ?? {})[0],
+							),
+					}
+				: {}),
 			backend: input.backend,
 			resolution: input.resolution,
 		})
