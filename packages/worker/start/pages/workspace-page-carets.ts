@@ -67,13 +67,16 @@ export function rankedPageCarets(awareness: Awareness) {
 			const win = view.dom.ownerDocument.defaultView!
 			const overlay = mountPageCaretLabels(view.dom, labels, cursors)
 			let editVersion = 0
-			const fragment = awareness.doc.getXmlFragment('default')
-			const ranks = awareness.doc.getMap<number>('page-block-ranks')
+			const pageTypes = new Set<unknown>([
+				awareness.doc.getXmlFragment('default'),
+				awareness.doc.getMap<number>('page-block-ranks'),
+			])
 			function edited(transaction: Y.Transaction) {
 				if (
 					transaction.local &&
-					(transaction.changedParentTypes.has(fragment) ||
-						transaction.changedParentTypes.has(ranks))
+					[...transaction.changedParentTypes.keys()].some((type) =>
+						pageTypes.has(type),
+					)
 				) {
 					editVersion++
 					queueMicrotask(publish)
