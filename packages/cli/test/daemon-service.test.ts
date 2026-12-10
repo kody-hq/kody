@@ -1128,6 +1128,94 @@ test('registering with a token cannot clean up a runner outside its visible cont
 	assert.ok(existsSync(unitPath))
 })
 
+test('daemon start by name selects the replacement without removing differently owned or unpinned runners', async () => {
+	const { runExecutionContextCommand } =
+		await import('../src/execution-context/commands.js')
+	for (const [suffix, olderAccount, replacementAccount] of [
+		['account', 'first-account', 'second-account'],
+		['token', '', undefined],
+	] as const) {
+		const old = `ec_a_old_${suffix}`
+		const replacement = `ec_z_new_${suffix}`
+		const name = `runner-${suffix}`
+		const orgSlug = 'acme'
+		await storeContext(
+			old,
+			keystore.fileWrappingKey({ apiUrl, ecid: old, create: true }),
+			name,
+			orgSlug,
+			olderAccount,
+		)
+		const systemd = fakeSystemd({
+			active: false,
+			enabled: false,
+			linger: 'yes',
+		})
+		const env = {
+			apiUrl,
+			clientVersion: '1.2.3',
+			write: () => {},
+			platform: 'linux' as const,
+			isRoot: false,
+			entryPath: entry,
+			tmpDir: null,
+			run: systemd.run,
+			startupWaitMs: 0,
+		}
+		const input = {
+			apiUrl,
+			clientVersion: env.clientVersion,
+			write: env.write,
+			token: async () => 'kody_at_fixture',
+			service: env,
+		}
+		await serviceCommands.installDaemonService(env, { ecid: old })
+		assert.equal(
+			await runExecutionContextCommand({
+				...input,
+				command: 'context',
+				positionals: ['register'],
+				values: { name, keyStorage: 'file', json: true },
+				registrationToken: async () => ({
+					token: 'kody_at_fixture',
+					credentialAccount: replacementAccount,
+				}),
+				fetchFn: async (url, init) => {
+					if (new URL(String(url)).pathname.endsWith('/registration-challenge'))
+						return Response.json({ challenge: 'fixture' })
+					return init?.method === 'POST'
+						? Response.json({ ecid: replacement, name, owner: { orgSlug } })
+						: Response.json({ contexts: [{ id: replacement, name }] })
+				},
+			}),
+			0,
+		)
+		await serviceCommands.installDaemonService(env, { ecid: replacement })
+		systemd.calls.length = 0
+		assert.equal(
+			await runExecutionContextCommand({
+				...input,
+				command: 'daemon',
+				positionals: ['start'],
+				values: { context: name },
+			}),
+			0,
+		)
+		assert.deepEqual(
+			systemd.calls.find((call) => call[2] === 'start'),
+			['systemctl', '--user', 'start', `kody-daemon-${replacement}.service`],
+		)
+		assert.equal(serviceCommands.localContextId(apiUrl, old), old)
+		assert.equal(keystore.readStoredContext(apiUrl, old)?.name, name)
+		assert.ok(
+			existsSync(
+				service.servicePaths({ apiUrl, ecid: old, manager: 'systemd' })
+					.unitPath,
+			),
+		)
+	}
+})
+
 test('uninstalling a revoked context removes its local key instead of offering to revoke it', async () => {
 	const ecid = 'ec_uninstall_revoked'
 	await storeContext(

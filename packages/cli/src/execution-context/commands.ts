@@ -412,6 +412,7 @@ async function runCommand(
 					name: registered.name,
 					apiUrl: input.apiUrl,
 					orgSlug: registered.owner.orgSlug,
+					registeredAt: Date.now(),
 					...(credentialAccount ? { credentialAccount } : {}),
 					publicKeyJwk,
 				},

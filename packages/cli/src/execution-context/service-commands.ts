@@ -132,16 +132,25 @@ export function liveStoredContextIds(apiUrl: string) {
 
 /**
  * `--context` (id or local name), else the context on this machine. A name or
- * the default picks a live context over one Kody revoked or deleted, so
- * registering again under the same name takes over that name.
+ * the default picks a live context over one Kody revoked or deleted. For
+ * duplicate names, prefer the latest registration among those candidates.
  */
 export function localContextId(apiUrl: string, ref?: string) {
 	const ids = storedContextIds(apiUrl)
 	const live = liveStoredContextIds(apiUrl)
 	if (!ref) return live[0] ?? ids[0] ?? null
 	if (ids.includes(ref)) return ref
-	const named = (list: Array<string>) =>
-		list.find((id) => readStoredContext(apiUrl, id)?.name === ref)
+	const named = (list: Array<string>) => {
+		let match: { id: string; registeredAt: number } | undefined
+		for (const id of list) {
+			const context = readStoredContext(apiUrl, id)
+			if (context?.name !== ref) continue
+			const registeredAt = context.registeredAt ?? 0
+			if (!match || registeredAt > match.registeredAt)
+				match = { id, registeredAt }
+		}
+		return match?.id
+	}
 	return named(live) ?? named(ids) ?? null
 }
 
