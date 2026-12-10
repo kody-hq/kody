@@ -1,9 +1,9 @@
 {
-	"commit": "33b71315a8bee669d227d9d8d091d8b134474c77",
+	"commit": "22699b4303d8fb4abc7b927b47d612f8a27f4c45",
 	"versions": {
-		"platform": "1bf80010-d859-4e04-b2b6-fc613f629c64",
-		"runtime": "c337132a-4e9e-44e2-bc49-92a4bf9493a8",
-		"origin": "8adcf4cc-3b74-47e4-b60e-cc395d407b52"
+		"platform": "1f9af58f-031d-4b0b-b7c5-deaba2adecaa",
+		"runtime": "e7852dae-4d49-4a18-bbdf-8065c2ce6bac",
+		"origin": "952303a1-4818-4f29-80a5-5a9abe0160ba"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "8070c23b3d62a2e16ab8ab65274e2bbe44688596:0397-package-app-visit-work.sql",
