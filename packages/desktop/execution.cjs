@@ -269,7 +269,12 @@ class DesktopExecution {
 		const owns = viewer && this.owns(state, viewer)
 		const machine = viewer ? await this.readMachine() : null
 		if (!this.busy) {
-			if (!owns && this.runner.daemon) await this.runner.stop()
+			if (
+				!owns &&
+				this.runner.daemon &&
+				!viewer?.backgroundAccounts?.includes(state.owner?.username)
+			)
+				await this.runner.stop()
 			if (
 				owns &&
 				state.ecid &&

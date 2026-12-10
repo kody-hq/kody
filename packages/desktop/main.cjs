@@ -612,7 +612,7 @@ const execution = new DesktopExecution({
 	viewer: async () => {
 		const response = await session
 			.fromPartition('persist:kody')
-			.fetch(`${appOrigin}/session`, {
+			.fetch(`${appOrigin}/session?accounts`, {
 				credentials: 'include',
 				redirect: 'error',
 				cache: 'no-store',
@@ -635,6 +635,9 @@ const execution = new DesktopExecution({
 			username: person.username,
 			email: person.email,
 			orgSlug: personal.slug,
+			backgroundAccounts: Array.isArray(result.backgroundAccounts)
+				? result.backgroundAccounts
+				: [],
 		}
 	},
 })
