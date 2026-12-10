@@ -274,7 +274,6 @@ test('a registered runner resolves its original account after switching logins',
 			'Bearer kody_at_env_fixture',
 			'Bearer kody_at_env_fixture',
 		])
-		assert.equal(readStoredContext(apiUrl, ecid)?.credentialSource, 'token')
 		assert.equal(readStoredContext(apiUrl, ecid)?.credentialAccount, undefined)
 		try {
 			await run('daemon', '--context', ecid)
@@ -282,6 +281,15 @@ test('a registered runner resolves its original account after switching logins',
 			clearTimeout(stop)
 		}
 		assert.equal(loginChecks.at(-1), 'Bearer kody_at_env_fixture')
+		delete process.env.KODY_API_TOKEN
+		try {
+			await run('daemon', '--context', ecid, '--token', 'kody_at_flag_fixture')
+			assert.equal(loginChecks.at(-1), 'Bearer kody_at_flag_fixture')
+			await run('daemon', '--context', ecid)
+			assert.equal(loginChecks.at(-1), `Bearer ${secondToken}`)
+		} finally {
+			clearTimeout(stop)
+		}
 	})
 })
 
