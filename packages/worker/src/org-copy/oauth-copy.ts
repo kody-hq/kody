@@ -6,7 +6,10 @@ import {
 	resealOAuthTransferTokens,
 } from '#worker/integrations/pending-oauth-transfer.ts'
 import { integrationConnectionDeleteStatements } from '#worker/integrations/repo.ts'
-import { resealOAuthCredential } from '#worker/org-transfer/reencrypt.ts'
+import {
+	matchingOAuthClientSecrets,
+	resealOAuthCredential,
+} from '#worker/org-transfer/reencrypt.ts'
 import type { OrgTransferRow } from '#worker/org-transfer/snapshot.ts'
 import {
 	reviewCredentialRemoval,
@@ -38,8 +41,44 @@ type OAuthAppRow = {
 	enabled?: number
 	client_id: string
 	token_url: string
+	token_exchange_style?: string | null
 	client_secret_encrypted: string | null
 	updated_at: string
+}
+
+export async function matchingOAuthCopyApp(input: {
+	env: Env
+	source: OAuthAppRow
+	target: OAuthAppRow
+	sourceOwner: string
+	targetOwner: string
+}) {
+	const { env, source, target, sourceOwner, targetOwner } = input
+	return (
+		source.provider === target.provider &&
+		source.client_id === target.client_id &&
+		source.token_url === target.token_url &&
+		source.token_exchange_style === target.token_exchange_style &&
+		(
+			await matchingOAuthClientSecrets({
+				env,
+				source: {
+					ciphertext: source.client_secret_encrypted,
+					context: userOauthAppCredentialContext(
+						ownerIdFromStored(sourceOwner),
+						source.slug,
+					),
+				},
+				target: {
+					ciphertext: target.client_secret_encrypted,
+					context: userOauthAppCredentialContext(
+						ownerIdFromStored(targetOwner),
+						target.slug,
+					),
+				},
+			})
+		).ok
+	)
 }
 
 export type OAuthCopyItem = {

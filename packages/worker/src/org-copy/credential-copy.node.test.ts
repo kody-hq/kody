@@ -799,6 +799,33 @@ test('a rotating grant uses only the original until explicit finalize and does n
 	)
 })
 
+test('finalize refuses a cloned app with an obsolete client secret', async () => {
+	const t = await setup()
+	const oauth = await seedOAuthCopy(t, 'byo')
+	expect((await oauth.apply((await oauth.dryRun()).fingerprint)).outcome).toBe(
+		'applied',
+	)
+	expect((await oauth.dryRun('finalize-dry-run')).findings).toEqual([])
+	const replacement = await encryptUserOauthClientSecret(
+		t.env,
+		'replacement-client-secret',
+		userOauthAppCredentialContext(t.source, oauth.slug),
+	)
+	t.sqlite
+		.prepare(
+			'UPDATE user_oauth_apps SET client_secret_encrypted = ? WHERE user_id = ? AND slug = ?',
+		)
+		.run(replacement, t.source, oauth.slug)
+	const plan = await oauth.dryRun('finalize-dry-run')
+	expect(plan.findings).toContainEqual(
+		expect.objectContaining({ code: 'oauth_grant_changed' }),
+	)
+	expect((await oauth.apply(plan.fingerprint, 'finalize-apply')).outcome).toBe(
+		'refused',
+	)
+	expect(oauth.row()).toBeDefined()
+})
+
 test('a pending copy cannot refresh a replacement grant or a deleted original', async () => {
 	const t = await setup()
 	const oauth = await seedOAuthCopy(t, 'platform')

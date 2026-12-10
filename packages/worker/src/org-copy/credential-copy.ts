@@ -46,6 +46,7 @@ import type { StoredCredentialKind } from '#mcp/secrets/types.ts'
 import { readVaultItemConfig } from '#mcp/secrets/vault-item-config.ts'
 import {
 	describeOAuthCopy,
+	matchingOAuthCopyApp,
 	prepareOAuthCopy,
 	prepareOAuthFinalize,
 	readOAuthCopyApp,
@@ -429,8 +430,13 @@ async function planCredentialCopy(
 						(source.app_slug &&
 							(!targetApp ||
 								pending.app_owner_id !== toOrgId ||
-								targetApp.client_id !== app.client_id ||
-								targetApp.token_url !== app.token_url)))
+								!(await matchingOAuthCopyApp({
+									env,
+									source: app,
+									target: targetApp,
+									sourceOwner: fromOrgId,
+									targetOwner: toOrgId,
+								})))))
 				) {
 					findings.push(
 						asFinding(
