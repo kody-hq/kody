@@ -5,9 +5,12 @@ you need deployed behavior, and exercise the changed flow as a signed-in user
 with the data it needs. A health or login smoke test does not replace that proof
 or `npm run validate`.
 
-- **Need a PR preview?** [Request it first](#when-a-preview-exists), then run
+- **Need a PR preview?**
+  [Request it first](./setup/preview-deploys.md#request-a-pr-preview), then run
   [one command](#one-command) and
   [exercise the logged-in flow](#logged-in-data-and-ui-pass).
+- **Need a targeted assertion?** See
+  [authenticated HTTP checks](#authenticated-http-checks).
 - **Need a specific account state?** See [seed login](#seed-login),
   [feature flags](#feature-flags-on-the-preview-seed), or
   [authorization checks](#authorization-checks).
@@ -45,9 +48,14 @@ npm run control-kody -- search --origin <preview> --query "packageSave"
 ```
 
 Use the CLI for MCP `execute` / `search` (fixtures, `jobRunNow`, probing
-`kody:runtime`), not a throwaway OAuth script. Website reads and mutations go
-through the browser (Start server functions); retained HTTP protocols cover
-session and export checks:
+`kody:runtime`), not a throwaway OAuth script. For medium or high risk, add
+[targeted checks](#authenticated-http-checks) and a
+[signed-in UI pass](#logged-in-data-and-ui-pass).
+
+## Authenticated HTTP checks
+
+Website reads and mutations go through the browser (Start server functions);
+retained HTTP protocols cover session and export checks:
 
 ```bash
 npm run preview:manual-test -- \
@@ -84,21 +92,12 @@ npm run control-kody -- execute --origin <preview> --code-file .tmp/export-secre
 - `--no-wait` fails if the preview is down. `--url` skips GitHub discovery (even
   with `--pr`) and accepts any healthy `/health` unless `--sha` gives the
   expected `commitSha`. `--help` lists the rest.
-- Medium or high risk: the default smoke is not enough. Add `--request` /
-  `--check` (or `control-kody request`) for the changed flows, then a UI pass.
 
 ## When a preview exists
 
-Previews are optional. Add the `preview` label to a ready-for-review PR on this
-repo (not a fork), or run the Preview workflow with `action=deploy`, `target=pr`
-and the PR number. A draft can carry the label but does not deploy until it is
-ready for review. The PR invitation recommends a preview based on the changed
-files but does not require one.
-
-A requested preview gets `kody-pr-<n>` plus `kody-pr-<n>-platform`, `-runtime`,
-`-jobs`, isolated app/audit/jobs D1, Vectorize, KV, mock workers and a seeded
-login; the workflow comments the URL. Resource names and cleanup:
-[preview deploys](./setup/preview-deploys.md).
+The workflow posts the URL in a PR comment. See
+[preview deployments](./setup/preview-deploys.md) for request and resource
+details.
 
 `/health` `commitSha` is the deployed commit. For a `pull_request` run, it is
 the PR merge commit (`github.sha`). For a manual dispatch targeting a PR, it is
@@ -265,11 +264,8 @@ needs `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_OBSERVABILITY_READ_TOKEN`
 
 ## If the script cannot find a preview
 
-- **Draft PR:** mark ready and request a preview.
-- **Fork PR:** forks can receive labels from someone with labeling permission,
-  but the workflow will not deploy them.
-- **Not requested:** add the `preview` label, or dispatch the Preview workflow
-  with the PR number.
+- **Not requested or not eligible:** see
+  [how to request a PR preview](./setup/preview-deploys.md#request-a-pr-preview).
 - **Still running:** default mode waits 15 minutes; watch the printed run URL.
 - **Failed:** open the run, fix, push, re-run.
 - **Stale URL after a push:** the script waits for this head's run to be
