@@ -1603,6 +1603,14 @@ test('execute does not run or reach the registry when flag evaluation fails clos
 	expect(denied.structuredContent.error).toBe(
 		transientDatabaseUnavailableMessage,
 	)
+	expect(denied.structuredContent).toMatchObject({
+		executionFailure: {
+			started: false,
+			safe_to_retry: true,
+			kind: 'd1_transient',
+		},
+	})
+	expect(denied.structuredContent).not.toHaveProperty('runId')
 	expect(observabilityMock.logMcpEvent).toHaveBeenCalledWith(
 		expect.objectContaining({
 			errorMessage: transientDatabaseUnavailableMessage,

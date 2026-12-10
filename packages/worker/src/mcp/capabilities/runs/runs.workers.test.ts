@@ -5,7 +5,15 @@ import {
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { buildCapabilityRegistry } from '#mcp/capabilities/build-capability-registry.ts'
+import { runModuleWithRegistry } from '#mcp/run-kody-registry.ts'
+import type { ExecuteStartEvidence } from '#mcp/execute-failure.ts'
+import {
+	d1DbOverloadedResourceWindowMessage,
+	transientDatabaseUnavailableMessage,
+} from '#worker/d1-retry.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
+import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
 import { beginRunRecord, finishRunRecord } from '#worker/run-records/service.ts'
 import type {
 	RunRecordContext,
@@ -79,6 +87,78 @@ function createTenant(label: string) {
 		},
 	}
 }
+
+test.each([false, true])(
+	'run history preserves D1 overload and reports module started: %s',
+	{ timeout: runLogSuiteTimeoutMs },
+	async (started) => {
+		silenceIncidentalRuntimeWarnings()
+		const tenant = createTenant('module-start')
+		const rawError = `D1_ERROR: ${d1DbOverloadedResourceWindowMessage}.`
+		const fail = async () => {
+			throw new Error(rawError)
+		}
+		let capabilityCalls = 0
+		const handle = beginRunRecord({
+			env,
+			userId: ownerIdFromStored(tenant.userId),
+			context: { surface: 'execute' },
+		})!
+		const startEvidence: ExecuteStartEvidence = { started: false }
+		const execution = runModuleWithRegistry(
+			env,
+			tenant.ctx.callerContext,
+			`
+			import { kody } from 'kody:runtime'
+			export default async function main() {
+				return await kody.test_capability({})
+			}
+		`,
+			undefined,
+			{
+				runRecordHandle: handle,
+				capabilityRegistry: buildCapabilityRegistry([]),
+				startEvidence,
+				claimWorkerDay: started ? async () => ({ created: false }) : fail,
+				additionalTools: {
+					test_capability: async () => {
+						capabilityCalls++
+						return await fail()
+					},
+				},
+			},
+		)
+		if (started) {
+			await expect(execution).resolves.toMatchObject({
+				error: rawError,
+				logs: [],
+			})
+		} else {
+			await expect(execution).rejects.toThrow(rawError)
+		}
+		expect(capabilityCalls).toBe(started ? 1 : 0)
+		const run = await tenant.get(handle.id)
+		expect(run).toMatchObject({
+			run: {
+				error_message: rawError,
+				execution_failure: {
+					kind: 'd1_transient',
+					started,
+					safe_to_retry: !started,
+					message: expect.stringContaining(
+						started
+							? 'The module started. Side effects may have happened.'
+							: transientDatabaseUnavailableMessage,
+					),
+				},
+			},
+			logs: [],
+		})
+		expect(run).not.toHaveProperty('result')
+		const listed = await tenant.list({ surface: 'execute', status: 'error' })
+		expect(listed.runs).toEqual([run.run])
+	},
+)
 
 test(
 	'run capabilities smoke: authentication, list, get, summary, and tenant isolation',

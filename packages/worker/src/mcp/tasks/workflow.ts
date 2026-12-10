@@ -76,6 +76,7 @@ export type StartMcpExecuteTaskInput = {
 	attribution: Parameters<ClaimWorkerDay>[1]
 	claimWorkerDay: ClaimWorkerDay
 	signal: AbortSignal
+	onWorkflowDispatch?: () => void
 }
 
 function workflowId(taskId: string) {
@@ -165,6 +166,7 @@ export async function startMcpExecuteTask(
 			permissionHash,
 		} satisfies StoredInvocation)
 		input.signal.throwIfAborted()
+		input.onWorkflowDispatch?.()
 		await env.DYNAMIC_CALLABLE_WORKFLOWS.create({
 			id,
 			params: {
