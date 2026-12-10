@@ -445,7 +445,13 @@ async function loadPackagePageUncached(
 			: input.viewer,
 	])
 	const page = await resolvePackagePageForViewer(input, target, viewer)
-	if (page.kind !== 'page' || !viewer || input.view) return page
+	if (
+		page.kind !== 'page' ||
+		!viewer ||
+		input.view ||
+		page.viewerFollowing !== undefined
+	)
+		return page
 	const followTarget = page.followTarget
 	if (!followTarget) return page
 	return {
@@ -597,57 +603,70 @@ async function resolvePackagePageForViewer(
 		void ownerProfilePublicPromise?.catch((error) => {
 			reportHandledError('package-page-owner-profile', error)
 		})
-		const [listing, ownerPackage, openMergeRequestCount] = await Promise.all([
-			target.listingId
-				? loadCommunityDetailData(
-						input.env,
-						input.request,
-						target.listingId,
-						input.installOrg ?? null,
-					)
-				: Promise.resolve(null),
-			input.view
-				? recordServerTiming(
-						'owner-package',
-						async () => {
-							const source = await getEntitySourceByIdForUser(
-								input.env.APP_DB,
-								{
-									id: pkg.sourceId,
-									userId: target.userId,
-								},
-							)
-							return {
-								id: pkg.id,
-								name: pkg.name,
-								description: pkg.description,
-								isPrivate: pkg.isPrivate,
-								hasApp: pkg.hasApp,
-								lockedAt: pkg.lockedAt,
-								sourceId: pkg.sourceId,
-								hasCommunityListing: target.listingId !== null,
-								publishedCommit: source?.published_commit ?? null,
-								repoId: source?.repo_id ?? null,
-							} satisfies PackageTabOwner
-						},
-						input.request,
-					)
-				: loadAccountPackageDetail({
-						env: input.env,
-						requestUrl: input.request.url,
-						userId: target.userId,
-						...(viewerCanManage && input.includeManagementDetails !== false
-							? { ownerUsername: target.username }
-							: {}),
-						packageId,
-					}),
-			input.includeOpenMergeRequestCount
-				? countOpenPackageMergeRequests(input.env.APP_DB, {
-						ownerUserId: ownerId,
-						packageId,
-					})
-				: undefined,
-		])
+		const [listing, ownerPackage, openMergeRequestCount, viewerFollowing] =
+			await Promise.all([
+				target.listingId
+					? loadCommunityDetailData(
+							input.env,
+							input.request,
+							target.listingId,
+							input.installOrg ?? null,
+						)
+					: Promise.resolve(null),
+				input.view
+					? recordServerTiming(
+							'owner-package',
+							async () => {
+								const source = await getEntitySourceByIdForUser(
+									input.env.APP_DB,
+									{
+										id: pkg.sourceId,
+										userId: target.userId,
+									},
+								)
+								return {
+									id: pkg.id,
+									name: pkg.name,
+									description: pkg.description,
+									isPrivate: pkg.isPrivate,
+									hasApp: pkg.hasApp,
+									lockedAt: pkg.lockedAt,
+									sourceId: pkg.sourceId,
+									hasCommunityListing: target.listingId !== null,
+									publishedCommit: source?.published_commit ?? null,
+									repoId: source?.repo_id ?? null,
+								} satisfies PackageTabOwner
+							},
+							input.request,
+						)
+					: loadAccountPackageDetail({
+							env: input.env,
+							requestUrl: input.request.url,
+							userId: target.userId,
+							...(viewerCanManage && input.includeManagementDetails !== false
+								? { ownerUsername: target.username }
+								: {}),
+							packageId,
+						}),
+				input.includeOpenMergeRequestCount
+					? countOpenPackageMergeRequests(input.env.APP_DB, {
+							ownerUserId: ownerId,
+							packageId,
+						})
+					: undefined,
+				!input.view && viewer
+					? recordServerTiming(
+							'viewer-follow',
+							() =>
+								viewerOrgsFollowTarget(input.env.APP_DB, {
+									personId: viewer.userId,
+									targetKind: 'package',
+									targetId: packageId,
+								}),
+							input.request,
+						)
+					: undefined,
+			])
 		const ownerProfilePublic =
 			(await ownerProfilePublicPromise) ??
 			(await resolvePackagePageOwnerProfilePublic({
@@ -675,6 +694,7 @@ async function resolvePackagePageForViewer(
 			redirectsToApp: savedPackageRedirectsToApp(target.savedPackage),
 			loggedIn: true,
 			followTarget: { kind: 'package', id: packageId },
+			...(viewerFollowing !== undefined ? { viewerFollowing } : {}),
 			invocationUrlOrigin,
 			ownerUserId: target.userId,
 			ownerProfilePublic,

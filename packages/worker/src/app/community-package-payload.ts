@@ -1,3 +1,4 @@
+import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
 	buildPackageRepoActions,
@@ -212,6 +213,14 @@ export async function loadCommunityPackagePayload(input: {
 							env,
 							request,
 							listingId: page.listing?.listing?.id,
+							listingSnapshot:
+								page.ownerPackage?.sourceId &&
+								page.listing?.listing?.pinnedCommit
+									? {
+											sourceId: page.ownerPackage.sourceId,
+											pinnedCommit: page.listing.listing.pinnedCommit,
+										}
+									: null,
 							ownerSourceId: page.ownerPackage?.sourceId,
 							viewerIsOwner: page.viewerIsOwner,
 							ownerUserId: page.ownerUserId,
@@ -220,11 +229,20 @@ export async function loadCommunityPackagePayload(input: {
 				),
 		input.settings
 			? null
-			: loadPublicSecurityAudit(env, {
-					ownerUserId: page.ownerUserId,
-					packageId:
-						page.followTarget?.kind === 'package' ? page.followTarget.id : null,
-				}),
+			: page.ownerPackage && page.hasPackage
+				? loadPublicPackageSecurityAudit(env.APP_DB, {
+						id: page.ownerPackage.id,
+						userId: ownerIdFromStored(page.ownerUserId),
+						sourceId: page.ownerPackage.sourceId,
+						isInternetVisible: page.ownerPackage.isInternetVisible,
+					})
+				: loadPublicSecurityAudit(env, {
+						ownerUserId: page.ownerUserId,
+						packageId:
+							page.followTarget?.kind === 'package'
+								? page.followTarget.id
+								: null,
+					}),
 	])
 	const imageBaseHref = readme
 		? resolvePackagePageReadmeImageBaseHref({

@@ -22,7 +22,10 @@ import {
 } from '#worker/credentials/raw-signing-store.ts'
 import { attributionLogReportDaysMax } from '#worker/credentials/attribution-log-report.ts'
 import { agentPackagePopularityMaxAgeDays } from '#worker/usage/agent-package-conversation-uses.ts'
-import { deletePublishedPayload } from '#worker/package-runtime/published-payload-kv.ts'
+import {
+	deletePublishedPayload,
+	pruneOrphanedPublishedPayloadChunks,
+} from '#worker/package-runtime/published-payload-kv.ts'
 import {
 	buildPublishedSourceManifestSnapshotKvKey,
 	buildPublishedCredentialNeedsKvKey,
@@ -920,6 +923,21 @@ export async function pruneRetention(input: {
 				result.publishedBundleArtifacts.deletedKvKeys += batch.deletedKvKeys
 				result.publishedBundleArtifacts.deletedSnapshotKvKeys +=
 					batch.deletedSnapshotKvKeys
+				result.publishedBundleArtifacts.kvDeleteErrors += batch.kvDeleteErrors
+				return batch.hasMore
+			},
+		},
+		{
+			table: 'published_payload_orphan_chunks',
+			done: false,
+			run: async () => {
+				// Use real execution time (default clock) rather than cron scheduled
+				// `now` so delayed messages cannot shorten the orphan grace window.
+				const batch = await pruneOrphanedPublishedPayloadChunks({
+					kv: input.env.BUNDLE_ARTIFACTS_KV,
+					persistCursor: true,
+				})
+				result.publishedBundleArtifacts.deletedKvKeys += batch.deletedChunkKeys
 				result.publishedBundleArtifacts.kvDeleteErrors += batch.kvDeleteErrors
 				return batch.hasMore
 			},
