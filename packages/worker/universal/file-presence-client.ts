@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import type { IconName } from './icon-names.ts'
 import { classifyMcpClientName } from './connected-mcp-agents.ts'
 import type { McpClientKind } from './onboarding-mcp-clients.ts'
@@ -15,6 +16,10 @@ const filePresenceMarks = {
 } as const satisfies Record<string, PresenceMark>
 
 export type FilePresenceClient = keyof typeof filePresenceMarks
+
+export const filePresenceClientSchema = z.enum(
+	Object.keys(filePresenceMarks) as Array<FilePresenceClient>,
+)
 
 const filePresenceMcpClients: Partial<
 	Record<McpClientKind, FilePresenceClient>
@@ -42,7 +47,7 @@ export function filePresenceClientForMcpName(name: string | null | undefined) {
 export function isFilePresenceClient(
 	value: unknown,
 ): value is FilePresenceClient {
-	return typeof value === 'string' && Object.hasOwn(filePresenceMarks, value)
+	return filePresenceClientSchema.safeParse(value).success
 }
 
 export function filePresenceMark(clientKind: unknown): PresenceMark {

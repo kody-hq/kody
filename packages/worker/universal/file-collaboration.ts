@@ -1,9 +1,6 @@
 import { z } from 'zod'
 import { fileIdSchema } from './files.ts'
-import {
-	isFilePresenceClient,
-	type FilePresenceClient,
-} from './file-presence-client.ts'
+import { filePresenceClientSchema } from './file-presence-client.ts'
 
 export const collaborationLimits = {
 	updateBytes: 256 * 1024,
@@ -20,7 +17,7 @@ const collaborationActorSchema = z.object({
 	personId: z.string(),
 	name: z.string(),
 	kind: z.enum(['person', 'agent']),
-	clientKind: z.custom<FilePresenceClient>(isFilePresenceClient).optional(),
+	clientKind: filePresenceClientSchema.optional(),
 	profileId: z.string().nullable(),
 	runId: z.string().nullable(),
 })
