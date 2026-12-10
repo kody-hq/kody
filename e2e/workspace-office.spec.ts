@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import type { WebSocketRoute } from '@playwright/test'
+import { seedStableUserIdFromEmail } from '../tools/seed-sql.ts'
+import { executeE2eD1Command } from './d1-utils.ts'
 import { test, expect, waitForClientHydration } from './playwright-utils.ts'
 
 test('creates a workbook from Files and reopens it', async ({
@@ -18,6 +20,11 @@ test('creates a workbook from Files and reopens it', async ({
 		username,
 		email: `${username}@example.com`,
 	})
+	// This scenario retains many revisions; it is not a storage quota test.
+	executeE2eD1Command(`
+		INSERT INTO file_storage_quota_overrides (org_id, included_bytes)
+		VALUES ('${seedStableUserIdFromEmail(owner.email)}', ${16 * 1024 * 1024});
+	`)
 	await login({ ...owner, mode: 'login' })
 	const root = `/@${username}/-/files`
 	await page.goto(root)
@@ -1365,22 +1372,20 @@ test('creates a workbook from Files and reopens it', async ({
 	await expect(firstCell).toHaveCSS('font-weight', '700')
 	await expect(nextCell).toHaveCSS('font-style', 'italic')
 	await expect(appendedCell).toHaveValue('new edge')
-	await chartMenu.click()
-	await page
-		.getByRole('menuitem', { name: 'Column chart · A1:A2', exact: true })
-		.click()
+	const reopenChart = async (name: string) => {
+		await chartMenu.press('Enter')
+		await page
+			.getByRole('menu', { name: 'Charts', exact: true })
+			.getByRole('menuitem', { name, exact: true })
+			.press('Enter')
+	}
+	await reopenChart('Column chart · A1:A2')
 	await expect(chart.locator('svg').first()).toBeVisible()
 	await chart.getByRole('button', { name: 'Close', exact: true }).click()
-	await chartMenu.click()
-	await page
-		.getByRole('menuitem', { name: 'Line chart · A1:A2', exact: true })
-		.click()
+	await reopenChart('Line chart · A1:A2')
 	await expect(lineChart.locator('svg').first()).toBeVisible()
 	await lineChart.getByRole('button', { name: 'Close', exact: true }).click()
-	await chartMenu.click()
-	await page
-		.getByRole('menuitem', { name: 'Doughnut chart · A1:A2', exact: true })
-		.click()
+	await reopenChart('Doughnut chart · A1:A2')
 	await expect(doughnutChart.getByRole('listitem').first()).toBeVisible()
 	await doughnutChart
 		.getByRole('button', { name: 'Close', exact: true })
@@ -2356,6 +2361,7 @@ test('creates a workbook from Files and reopens it', async ({
 	await expect(coloredCell).toHaveCSS('background-color', 'rgb(29, 78, 216)')
 	await page.getByRole('button', { name: 'Text color', exact: true }).click()
 	await page
+		.getByRole('menu', { name: 'Text color', exact: true })
 		.getByRole('menuitemradio', { name: 'Pale amber', exact: true })
 		.click()
 	await expect(coloredCell).toHaveCSS('color', 'rgb(254, 243, 199)')
