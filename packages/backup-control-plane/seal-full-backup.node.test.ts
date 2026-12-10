@@ -84,7 +84,11 @@ async function putBody(bucket: MemoryBucket, objectKey: string, body: string) {
 async function seedCompleteDay(
 	bucket: MemoryBucket,
 	day = '2026-07-22',
-	options: { duplicateIndexEntry?: boolean; blobCount?: number } = {},
+	options: {
+		duplicateIndexEntry?: boolean
+		blobCount?: number
+		additionalStorageDumps?: number
+	} = {},
 ) {
 	const env = environment(bucket)
 	await putPacedSeal(
@@ -104,6 +108,20 @@ async function seedCompleteDay(
 			dumpBodies.storage,
 		)),
 	}
+	const storageEntries = [storageEntry]
+	for (let i = 0; i < (options.additionalStorageDumps ?? 0); i += 1) {
+		const storageId = `storage-${i}`
+		storageEntries.push({
+			storageId,
+			entryCount: 1,
+			...(await putBody(
+				bucket,
+				stagingStorageDumpKey(day, storageId),
+				dumpBodies.storage,
+			)),
+		})
+	}
+	if (options.duplicateIndexEntry) storageEntries.push(storageEntry)
 	const mailboxEntry = {
 		ownerId,
 		entryCount: 1,
@@ -147,11 +165,7 @@ async function seedCompleteDay(
 		storageIndex: await putBody(
 			bucket,
 			stagingStorageIndexKey(day),
-			index(
-				options.duplicateIndexEntry
-					? [storageEntry, storageEntry]
-					: [storageEntry],
-			),
+			index(storageEntries),
 		),
 		r2Indexes: {
 			'email-blobs': await putBody(
@@ -337,6 +351,45 @@ test('sealFullBackupDay resumes a locked partial day without re-getting dump bod
 			.filter((entry) => sealedDumpKeySet.has(entry.key)),
 		[],
 	)
+})
+
+test('a partial seal checks existing storage dumps in bounded waves', async () => {
+	const bucket = new MemoryBucket()
+	bucket.enableLockPolicy()
+	const seeded = await seedCompleteDay(bucket, '2026-07-22', {
+		additionalStorageDumps: 64,
+	})
+	const storagePrefix = `daily/full/${seeded.day}/storage/`
+	const alreadyCopied = Array.from(
+		{ length: 64 },
+		(_, i) => `${storagePrefix}storage-${i}.ndjson`,
+	)
+	for (const key of alreadyCopied) await bucket.put(key, dumpBodies.storage)
+	const putsBeforeSeal = bucket.puts.length
+	const originalHead = bucket.head.bind(bucket)
+	let active = 0
+	let peak = 0
+	bucket.head = async (key) => {
+		if (!key.startsWith(storagePrefix)) return originalHead(key)
+		active += 1
+		peak = Math.max(peak, active)
+		try {
+			return await originalHead(key)
+		} finally {
+			active -= 1
+		}
+	}
+
+	assert.equal((await seeded.seal()).kind, 'sealed')
+	assert.equal(peak, 32)
+	assert.deepEqual(
+		bucket.puts
+			.slice(putsBeforeSeal)
+			.map(({ key }) => key)
+			.filter((key) => key.startsWith(storagePrefix)),
+		[sealedDumpKeys(seeded.day).storage],
+	)
+	assert.equal((await seeded.sealedManifest())?.payload.day, seeded.day)
 })
 
 test('sealFullBackupDay fails closed on staging storage or mailbox sha mismatches', async () => {

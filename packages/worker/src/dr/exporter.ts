@@ -86,14 +86,10 @@ export {
 	shouldRunDrExportWatchdogCron,
 } from '#worker/dr/exporter-schedule.ts'
 
-/**
- * Wall budget for one cron tick. 45s is still a small slice of the 5-minute
- * cron, and the lease is 2 minutes, so a tick finishes before the next one
- * starts. Raised from 20s after 2026-10-16 spent ~15h in the mailbox phase:
- * at ~5s per owner a 20s tick finished about 4 owners, which cannot keep up
- * with one UTC day per day once the owner count is past ~700.
- */
-const drExportRunTimeBudgetMs = 45_000
+// The 69 nightly slots need to cover large multipage dumps as well as the
+// owner, R2, and artifact inventories. Keep daytime and operator slices short.
+const drExportNightlyBudgetMs = 150_000
+const drExportResumeBudgetMs = 45_000
 /**
  * Mailbox and RunLog owners are independent. Fetch this many first pages at
  * once so a wave waits on the slowest Durable Object instead of the sum.
@@ -135,7 +131,7 @@ const blobReuseConcurrency = 8
 export const drExportStorageSuspectAttempts = 3
 const indexChunkEntryLimit = 100
 const previousSealedDayLookbackDays = 35
-const progressLeaseDurationMs = 2 * 60_000
+const progressLeaseDurationMs = 3 * 60_000
 /** Watchdog / catch-up: older stranded work is "active" if it advanced within this window. */
 const strandedCatchUpActiveMs = 2 * 60 * 60_000
 /**
@@ -277,6 +273,7 @@ export type DrExportTickResult = {
 	mailboxDumpsCompleted: number
 	runLogDumpsCompleted: number
 	storageDumpsCompleted: number
+	storagePagesProcessed: number
 	r2ObjectsProcessed: number
 	artifactsProcessed: number
 	blobsWritten: number
@@ -1064,7 +1061,7 @@ async function exportStoragePhase(input: {
 	inventory: Array<StorageInventoryEntry>
 	startedAtMs: number
 	timeBudgetMs: number
-	counts: { storageDumpsCompleted: number }
+	counts: { storageDumpsCompleted: number; storagePagesProcessed: number }
 }): Promise<boolean> {
 	const { session, inventory, s3, env } = input
 	const { progress } = session
@@ -1257,6 +1254,7 @@ async function exportStoragePhase(input: {
 			}
 			if (!finalPage) {
 				progress.storagePageStartAfter = page.nextStartAfter
+				input.counts.storagePagesProcessed += 1
 				return
 			}
 			body = await readLinkedChunkBody({
@@ -1277,6 +1275,7 @@ async function exportStoragePhase(input: {
 		progress.storageIndex += 1
 		resetPartialStorageState(progress)
 		input.counts.storageDumpsCompleted += 1
+		input.counts.storagePagesProcessed += 1
 	}
 
 	for (;;) {
@@ -1822,6 +1821,7 @@ export async function runDrExportTick(input: {
 		mailboxDumpsCompleted: 0,
 		runLogDumpsCompleted: 0,
 		storageDumpsCompleted: 0,
+		storagePagesProcessed: 0,
 		r2ObjectsProcessed: 0,
 		artifactsProcessed: 0,
 		blobsWritten: 0,
@@ -1905,7 +1905,9 @@ export async function runDrExportTick(input: {
 		}
 	}
 
-	const timeBudgetMs = input.timeBudgetMs ?? drExportRunTimeBudgetMs
+	const timeBudgetMs =
+		input.timeBudgetMs ??
+		(mode === 'nightly' ? drExportNightlyBudgetMs : drExportResumeBudgetMs)
 	const startedAtMs = Date.now()
 	const session = await loadOrCreateProgress({ s3, day, now })
 	const { progress } = session
@@ -1914,6 +1916,7 @@ export async function runDrExportTick(input: {
 		mailboxDumpsCompleted: 0,
 		runLogDumpsCompleted: 0,
 		storageDumpsCompleted: 0,
+		storagePagesProcessed: 0,
 		r2ObjectsProcessed: 0,
 		artifactsProcessed: 0,
 	}
@@ -2020,6 +2023,7 @@ export async function runDrExportTick(input: {
 			mailboxDumpsCompleted: counts.mailboxDumpsCompleted,
 			runLogDumpsCompleted: counts.runLogDumpsCompleted,
 			storageDumpsCompleted: counts.storageDumpsCompleted,
+			storagePagesProcessed: counts.storagePagesProcessed,
 			r2ObjectsProcessed: counts.r2ObjectsProcessed,
 			artifactsProcessed: counts.artifactsProcessed,
 			blobsWritten: progress.blobsWritten,
@@ -2028,7 +2032,10 @@ export async function runDrExportTick(input: {
 			neverBundledSources: progress.neverBundledSources.length,
 			summaryWritten,
 		}
-		console.info('dr_export_tick', JSON.stringify(result))
+		console.info(
+			'dr_export_tick',
+			JSON.stringify({ ...result, elapsedMs: Date.now() - startedAtMs }),
+		)
 		return result
 	} catch (error) {
 		if (error instanceof DrBackupPreconditionFailedError) {
