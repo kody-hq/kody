@@ -46,7 +46,10 @@ export const loadAuthPage = createServerFn({ method: 'GET' })
 			const { browserAccountAddState, browserAccountSwitchingEnabled } =
 				await import('#app/browser-account-switch.ts')
 			adding = (await browserAccountAddState(request, appEnv)) === 'valid'
-			if (user && (adding || (await browserAccountSwitchingEnabled(appEnv))))
+			if (
+				user &&
+				(adding || (await browserAccountSwitchingEnabled(appEnv, request)))
+			)
 				addExpectedActor = user.mcpUser.userId
 			if (!adding) {
 				const { clearAddAccountIntent } =
@@ -80,7 +83,7 @@ export const loadAuthPage = createServerFn({ method: 'GET' })
 		) {
 			const { browserAccountSwitchingEnabled, loadBrowserAccountPicker } =
 				await import('#app/browser-account-switch.ts')
-			if (await browserAccountSwitchingEnabled(appEnv)) {
+			if (await browserAccountSwitchingEnabled(appEnv, request)) {
 				continueAccounts = await loadBrowserAccountPicker(request, appEnv)
 				continueAccounts.rows = continueAccounts.rows.filter(
 					(row) => row.status === 'ready',

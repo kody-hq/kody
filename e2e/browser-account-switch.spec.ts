@@ -99,6 +99,38 @@ test('adds a password account, scopes organizations to the active account, and s
 		new RegExp(first.username, 'i'),
 	)
 
+	const otherTab = await page.context().newPage()
+	try {
+		await otherTab.goto('/account')
+		await waitForClientHydration(otherTab)
+		const hinted = `/account?authuser=${second.username}&keep=1#details`
+		await page.goto(hinted)
+		await expect(page).toHaveURL(/\/account\?keep=1#details$/)
+		await expect(page.getByTestId('account-menu')).toHaveAccessibleName(
+			new RegExp(first.username, 'i'),
+		)
+		executeE2eD1Command(
+			"INSERT INTO feature_flags (key, enabled, updated_at) VALUES ('authuser-links', 1, datetime('now')) ON CONFLICT(key) DO UPDATE SET enabled = 1",
+		)
+		await page.goto(hinted)
+		await expect(page).toHaveURL(/\/account\?keep=1#details$/)
+		await expect(page.getByTestId('account-menu')).toHaveAccessibleName(
+			new RegExp(second.username, 'i'),
+		)
+		await expect(otherTab.getByTestId('account-menu')).toHaveAccessibleName(
+			new RegExp(second.username, 'i'),
+		)
+		await page.goto(`/account?authuser=${first.username}`)
+		await expect(page.getByTestId('account-menu')).toHaveAccessibleName(
+			new RegExp(first.username, 'i'),
+		)
+	} finally {
+		await otherTab.close()
+		executeE2eD1Command(
+			"DELETE FROM feature_flags WHERE key = 'authuser-links'",
+		)
+	}
+
 	const menu = await openAccountMenu(page)
 	const orgs = menu.getByLabel('Organizations')
 	await expect(

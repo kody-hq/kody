@@ -20,6 +20,30 @@ caller; [authorization](./authorization.md) covers what the caller may access.
 
 ## Browser app sessions
 
+### Account-targeted web links
+
+Main-origin document links can use `authuser` with a stable user ID or a current
+public username. Kody-generated machine notice emails and browser notifications
+use stable IDs. The resolver checks only the active session and signed browser
+roster. A missing or unusable match opens the clean destination normally,
+including the usual login redirect when required.
+
+With both `browser-account-switching` and `authuser-links` enabled, an eligible
+top-level GET can promote a ready roster account before opening the destination.
+The new active account applies to the whole browser, not just the linked tab.
+The resolver does not switch on frames, previews, or speculative requests.
+Non-same-origin navigation requires user activation, but a misleading link
+someone clicks can still switch between accounts already signed in on that
+browser. Fetch Metadata is not an authorization credential.
+
+Hinted requests bypass the anonymous document cache. The redirect removes the
+hint before rendering and sets `Referrer-Policy: no-referrer`. Kody omits the
+hint from application logging and redacts it in Sentry. Cloudflare's
+account-internal invocation logs retain the raw incoming URL by design. Anyone
+who sees a username link can see the username.
+
+### Session cookie
+
 Session cookie behavior is implemented in
 `packages/worker/src/app/auth-session.ts`.
 

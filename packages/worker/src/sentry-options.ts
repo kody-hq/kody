@@ -61,6 +61,7 @@ const sensitiveFieldNames = new Set([
 
 /** Query-param names only; do not merge into `sensitiveFieldNames` (would over-redact status/error `code`). */
 const sensitiveQueryParamNames = new Set([
+	'authuser',
 	'ticket',
 	'token',
 	'access_token',

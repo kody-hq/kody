@@ -121,10 +121,44 @@ export const loadShell = createServerFn({ method: 'GET' })
 					: undefined,
 			])
 		if (setCookie) setResponseHeader('Set-Cookie', setCookie)
+		let accountSwitchEvent: string | null = null
+		if (
+			session &&
+			resolvedAuth.user &&
+			/(?:^|;\s*)(?:__Host-)?kody_account_switch=/.test(
+				request.headers.get('Cookie') ?? '',
+			)
+		) {
+			const [
+				{ readParsedAuthSession },
+				{ readAccountSwitchMarker, clearAccountSwitchMarker },
+			] = await Promise.all([
+				import('#app/auth-session.ts'),
+				import('#app/account-switch-cookies.ts'),
+			])
+			const parsed = await readParsedAuthSession(request)
+			if (parsed?.sessionId) {
+				accountSwitchEvent = await readAccountSwitchMarker(
+					request,
+					appEnv.COOKIE_SECRET,
+					parsed.sessionId,
+				)
+				if (accountSwitchEvent) {
+					const clear = await clearAccountSwitchMarker(
+						request,
+						appEnv.COOKIE_SECRET,
+					)
+					setResponseHeader(
+						'Set-Cookie',
+						setCookie ? [setCookie, clear] : clear,
+					)
+				}
+			}
+		}
 		const accountSwitching = session
 			? await import('#app/browser-account-switch.ts').then(
 					({ browserAccountSwitchingEnabled }) =>
-						browserAccountSwitchingEnabled(appEnv),
+						browserAccountSwitchingEnabled(appEnv, request),
 				)
 			: false
 		return {
@@ -132,6 +166,7 @@ export const loadShell = createServerFn({ method: 'GET' })
 				session && resolvedAuth.user ? resolvedAuth.user.mcpUser.userId : null,
 			session,
 			accountSwitching,
+			accountSwitchEvent,
 			buildId: normalizeDeploySkewBuildId(
 				appEnv.APP_BUILD_SHA ?? appEnv.APP_COMMIT_SHA,
 			),

@@ -23,7 +23,8 @@ import {
 import { loadResolvedRequestAuth } from '#app/request-auth-cache.ts'
 import { sessionGuestClaimPath } from '#universal/guest-claim-link.ts'
 import { recordClientVersion } from '#worker/usage/client-version-telemetry.ts'
-import { getAppBaseUrl } from '#worker/app-base-url.ts'
+import { getAppBaseUrl, getCanonicalAppBaseUrl } from '#worker/app-base-url.ts'
+import { authuserParam, stripAccountHint } from '#universal/authuser-link.ts'
 import {
 	handleAuthorizeRouteException,
 	handleAuthorizeInfo,
@@ -1065,10 +1066,33 @@ async function fetchWithDynamicWorkerBudget(
 		if (gitResponse) return gitResponse
 	}
 
-	return deliverAnonymousDocument(
+	const hinted =
+		url.searchParams.has(authuserParam) &&
+		url.origin === getCanonicalAppBaseUrl({ env, requestUrl: url })
+	if (hinted) {
+		const { resolveAuthuserNavigation } =
+			await import('#app/authuser-navigation.ts')
+		const resolved = await resolveAuthuserNavigation(request, url, env)
+		if (resolved) return resolved
+		if (!request.headers.has('Upgrade')) {
+			url.search = stripAccountHint(url)
+			request = new Request(url, request)
+			request.headers.append('Cache-Control', 'no-cache')
+		}
+	}
+	const response = await deliverAnonymousDocument(
 		request,
 		await handleOriginAppFetch(request, env, ctx, url, resolveCustomHostname),
 	)
+	if (!hinted || response.status === 101) return response
+	const headers = new Headers(response.headers)
+	headers.set('Cache-Control', 'private, no-store')
+	headers.set('Referrer-Policy', 'no-referrer')
+	return new Response(response.body, {
+		status: response.status,
+		statusText: response.statusText,
+		headers,
+	})
 }
 
 async function handleOriginAppFetch(

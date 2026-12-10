@@ -126,7 +126,7 @@ async function beginWebsiteOAuth({
 							? { reauthIndex }
 							: {}),
 					}
-				: session || (await browserAccountSwitchingEnabled(env))
+				: session || (await browserAccountSwitchingEnabled(env, request))
 					? { linkPersonId: session?.stableUserId ?? null }
 					: {}),
 		},

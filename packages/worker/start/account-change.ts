@@ -1,7 +1,7 @@
 const channelName = 'kody-browser-account'
 let browserChannel: BroadcastChannel | undefined
 
-export function navigateAfterAccountChange(location: string) {
+function broadcastAccountChange() {
 	if (browserChannel) {
 		browserChannel.postMessage(null)
 	} else if (typeof BroadcastChannel !== 'undefined') {
@@ -9,7 +9,19 @@ export function navigateAfterAccountChange(location: string) {
 		channel.postMessage(null)
 		channel.close()
 	}
+}
+
+export function navigateAfterAccountChange(location: string) {
+	broadcastAccountChange()
 	window.location.assign(location)
+}
+
+let lastAnnouncedSwitch: string | null = null
+
+export function announceAccountSwitch(event: string | null) {
+	if (!event || event === lastAnnouncedSwitch) return
+	lastAnnouncedSwitch = event
+	broadcastAccountChange()
 }
 
 export function listenForAccountChanges() {
