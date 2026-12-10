@@ -397,6 +397,7 @@ export async function reviewCredentialTransfer(input: {
 		from,
 		to,
 		moves: plan.moves,
+		movedGrantIds: new Set(plan.moves.grants.map((row) => text(row, 'id'))),
 	})
 	return {
 		...review,
@@ -419,8 +420,8 @@ export async function reviewCredentialRemoval(input: {
 			user_integrations: input.connections,
 			secret_entries: [],
 			saved_packages: [],
-			grants: [],
 		},
+		movedGrantIds: new Set(),
 		removing: true,
 	})
 }
@@ -431,8 +432,9 @@ async function reviewCredentialTransferRows(input: {
 	to: OrgTransferPlan['to']
 	moves: Pick<
 		OrgTransferPlan['moves'],
-		'user_integrations' | 'secret_entries' | 'saved_packages' | 'grants'
+		'user_integrations' | 'secret_entries' | 'saved_packages'
 	>
+	movedGrantIds: ReadonlySet<string>
 	credentialIds: ReadonlySet<string>
 	packageIds: ReadonlySet<string>
 	removing?: boolean
@@ -655,9 +657,8 @@ async function reviewCredentialTransferRows(input: {
 		}
 	}
 
-	const movedGrantIds = new Set(moves.grants.map((row) => text(row, 'id')))
 	for (const row of grants) {
-		if (movedGrantIds.has(text(row, 'id'))) continue
+		if (input.movedGrantIds.has(text(row, 'id'))) continue
 		const id = text(row, 'resource_id')
 		used(
 			{
