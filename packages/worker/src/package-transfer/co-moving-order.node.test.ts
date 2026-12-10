@@ -19,6 +19,10 @@ const packages = [
 	{ id: 'beta', name: '@source/beta', sourceId: 'source-beta' },
 ]
 
+function snapshot(files: Record<string, string>) {
+	return { files } as Awaited<ReturnType<typeof readPublishedSourceSnapshot>>
+}
+
 function source(id: string): EntitySourceRow {
 	return {
 		id,
@@ -32,8 +36,8 @@ test('only imports inside the package root are co-moving dependencies', async ()
 	vi.mocked(getEntitySourceById).mockImplementation(async (_db, id) =>
 		source(id),
 	)
-	vi.mocked(readPublishedSourceSnapshot).mockImplementation(async (input) => ({
-		files:
+	vi.mocked(readPublishedSourceSnapshot).mockImplementation(async (input) =>
+		snapshot(
 			input.sourceId === 'source-alpha'
 				? {
 						'packages/pkg/package.json': '{"name":"@source/alpha"}',
@@ -45,7 +49,8 @@ test('only imports inside the package root are co-moving dependencies', async ()
 						'packages/pkg/index.ts':
 							"export { alpha } from 'kody:@source/alpha'",
 					},
-	}))
+		),
+	)
 	const { imports, unread } = await readCoMovingImports({
 		env: {} as Env,
 		packages,
@@ -73,12 +78,10 @@ test('a source read that keeps failing is unread, and one that recovers is read'
 			failures.set(input.sourceId, left - 1)
 			throw new Error('KV unavailable')
 		}
-		return {
-			files: {
-				'packages/pkg/package.json': '{}',
-				'packages/pkg/index.ts': "export { alpha } from 'kody:@source/alpha'",
-			},
-		}
+		return snapshot({
+			'packages/pkg/package.json': '{}',
+			'packages/pkg/index.ts': "export { alpha } from 'kody:@source/alpha'",
+		})
 	})
 	const { imports, unread } = await readCoMovingImports({
 		env: {} as Env,
