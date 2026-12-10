@@ -81,7 +81,8 @@ kody execute --local --file mod.ts --params -
 
 `execute`, `api`, and `package publish` take one JSON object via
 `--params '<json>'`, `--params-file <path>`, or `--params -` / `--params-file -`
-for stdin. With `--file -`, stdin carries the module.
+for stdin. With `--file -`, stdin carries the module. Omitting `--params` on
+`execute` passes `undefined` to the entry rather than `{}`.
 
 `--json` prints structured results or an error on stdout. On transport failure
 `outcome` can be `"unknown"`: the run may have started. `runId` and
