@@ -26,13 +26,13 @@ const redirectSchema = z.object({
 	package_id: z.string(),
 })
 
-const enablementTransferModeSchema = z.enum(['move', 'leave'])
+export const enablementTransferModeSchema = z.enum(['move', 'leave'])
 
 const dependencyRewriteSchema = z.object({
 	from: kodyPackageDependencySchema.max(256),
 	to: kodyPackageDependencySchema.max(256),
 })
-const dependencyRewritesInput = z
+export const dependencyRewritesInput = z
 	.array(dependencyRewriteSchema)
 	.max(50)
 	.optional()
@@ -353,28 +353,11 @@ export const adminPackageTransferCapability = defineDomainCapability(
 					if (args.dryRunJobId) {
 						if (!apply)
 							throw new McpCallerError('dryRunJobId is only valid for apply.')
-						const job = await readDryRunJob(
-							ctx.env,
-							admin.stableUserId,
-							args.dryRunJobId,
-						)
-						const plan = job.output as {
-							outcome?: string
-							enablements?: unknown
-							plan?: { fingerprint?: string }
-						} | null
-						if (
-							job.status !== 'complete' ||
-							plan?.outcome !== 'complete' ||
-							plan.plan?.fingerprint !== args.expectedFingerprint
-						)
-							throw new McpCallerError(
-								'Apply needs the fingerprint of the completed dry-run job.',
-							)
-						if (plan.enablements !== (args.enablements ?? 'move'))
-							throw new McpCallerError(
-								'Apply needs the same enablements mode as the completed dry-run job.',
-							)
+						await verifyCompletedDryRunJob(ctx.env, admin.stableUserId, {
+							dryRunJobId: args.dryRunJobId,
+							expectedFingerprint: args.expectedFingerprint,
+							enablements: args.enablements,
+						})
 					}
 					const result = await runPackageTransfer({
 						env: ctx.env,
@@ -464,6 +447,36 @@ export const adminPackageTransferCapability = defineDomainCapability(
 	},
 )
 
+/** Apply from an async dry run: the job completed with this plan. */
+export async function verifyCompletedDryRunJob(
+	env: Env,
+	actorId: string,
+	input: {
+		dryRunJobId: string
+		expectedFingerprint: string | undefined
+		enablements: z.infer<typeof enablementTransferModeSchema> | undefined
+	},
+) {
+	const job = await readDryRunJob(env, actorId, input.dryRunJobId)
+	const plan = job.output as {
+		outcome?: string
+		enablements?: unknown
+		plan?: { fingerprint?: string }
+	} | null
+	if (
+		job.status !== 'complete' ||
+		plan?.outcome !== 'complete' ||
+		plan.plan?.fingerprint !== input.expectedFingerprint
+	)
+		throw new McpCallerError(
+			'Apply needs the fingerprint of the completed dry-run job.',
+		)
+	if (plan.enablements !== (input.enablements ?? 'move'))
+		throw new McpCallerError(
+			'Apply needs the same enablements mode as the completed dry-run job.',
+		)
+}
+
 async function readDryRunJob(env: Env, actorId: string, instanceId: string) {
 	const prefix = await packageTransferDryRunIdPrefix(actorId)
 	if (
@@ -509,13 +522,21 @@ export const adminPackageTransferDryRunJobCapability = defineDomainCapability(
 		name: 'adminPackageTransferDryRunJob',
 		contextRuns: 'deny',
 		description:
-			'Start a checkpointed package transfer dry run or poll an existing job. Never applies a transfer. Start with both org IDs and package IDs; poll with instanceId.',
+			'Start a checkpointed package transfer dry run or poll an existing job. Never applies a transfer. Start with both org IDs and package IDs; poll with instanceId. Optional credentialIds plan the combined batch of adminCredentialTransfer: the job pages the credential-use scan of packages that stay in the source in durable steps and reports it as result.credential_use_scan. Apply the completed job with adminCredentialTransfer (or adminPackageTransfer without credentials) in apply mode, passing dryRunJobId, the job fingerprint and the same selection, subscriptionRepoints, dependencyRewrites and enablements.',
 		keywords: ['admin', 'package', 'transfer', 'dry-run', 'workflow'],
 		inputSchema: z.object({
 			instanceId: z.string().min(1).optional(),
 			fromOrgId: z.string().min(1).optional(),
 			toOrgId: z.string().min(1).optional(),
 			packageIds: z.array(z.string().min(1)).min(1).max(16).optional(),
+			credentialIds: z
+				.array(z.string().min(1))
+				.min(1)
+				.max(20)
+				.optional()
+				.describe(
+					'Credential ids to move in the same batch (as adminCredentialTransfer).',
+				),
 			subscriptionRepoints: subscriptionRepointsInput,
 			dependencyRewrites: dependencyRewritesInput,
 			enablements: enablementTransferModeSchema
@@ -524,6 +545,13 @@ export const adminPackageTransferDryRunJobCapability = defineDomainCapability(
 					'Defaults to move. Use the same enablements mode for dry run and apply.',
 				),
 			sourceReferenceCursor: z.string().min(1).optional(),
+			credentialUseCursor: z
+				.string()
+				.min(1)
+				.optional()
+				.describe(
+					'result.credential_use_scan.next_cursor from an earlier job, to scan on from there. The fingerprint does not depend on it.',
+				),
 		}),
 		outputSchema: z.object({
 			instance_id: z.string(),
@@ -546,7 +574,9 @@ export const adminPackageTransferDryRunJobCapability = defineDomainCapability(
 							args.subscriptionRepoints ||
 							args.dependencyRewrites ||
 							args.enablements ||
-							args.sourceReferenceCursor
+							args.sourceReferenceCursor ||
+							args.credentialIds ||
+							args.credentialUseCursor
 						)
 							throw new McpCallerError('Poll by instanceId alone.')
 						const status = await readDryRunJob(
@@ -571,6 +601,10 @@ export const adminPackageTransferDryRunJobCapability = defineDomainCapability(
 					])
 					if (!owned.every(Boolean))
 						throw new McpCallerError('The acting admin must own both orgs.')
+					if (args.credentialUseCursor && !args.credentialIds)
+						throw new McpCallerError(
+							'credentialUseCursor needs the credentialIds it scans for.',
+						)
 					const id = `${await packageTransferDryRunIdPrefix(actor.stableUserId)}${crypto.randomUUID()}`
 					await orgTransferWorkflows(ctx.env).create({
 						id,
@@ -584,10 +618,14 @@ export const adminPackageTransferDryRunJobCapability = defineDomainCapability(
 							fromOrgId,
 							toOrgId,
 							packageIds: [...new Set(packageIds)],
+							...(args.credentialIds
+								? { credentialIds: [...new Set(args.credentialIds)] }
+								: {}),
 							subscriptionRepoints: args.subscriptionRepoints,
 							dependencyRewrites: args.dependencyRewrites,
 							enablements: args.enablements ?? 'move',
 							sourceReferenceCursor: args.sourceReferenceCursor,
+							credentialUseCursor: args.credentialUseCursor,
 						},
 					})
 					return {

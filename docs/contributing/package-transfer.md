@@ -285,6 +285,18 @@ await kody.adminCredentialTransfer({
 })
 ```
 
+It takes the same `subscriptionRepoints`, `dependencyRewrites`, and
+`enablements` as `adminPackageTransfer`. Pass the same values to dry run and
+apply: they shape the plan, so a change is `plan_drifted`. A batch whose staging
+needs more than the synchronous budget runs as `adminPackageTransferDryRunJob`
+with `credentialIds` and the same options. The job pages the credential-use scan
+of packages that stay in the source in durable steps after planning and reports
+it as `result.credential_use_scan`; any use, unknown, or unfinished page leaves
+the job `refused`. Start another job with `credentialUseCursor` set to its
+`next_cursor` to scan on. Apply a complete job with `adminCredentialTransfer`,
+`mode: 'apply'`, the instance ID as `dryRunJobId`, and `result.plan.fingerprint`
+as `expectedFingerprint`.
+
 - The acting site admin must be Owner of both orgs. A personal credential can
   only be selected by its actual owner. Private connection and vault names are
   not reported to another admin.
