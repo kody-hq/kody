@@ -11127,15 +11127,24 @@ test('imports Markdown as an editable Page', async ({
 		'#block-' + (await heading.getAttribute('data-page-block-id')),
 	)
 	await expect(editor).toBeEditable()
-	await heading.locator('.block-text').click()
-	await page.keyboard.press('End')
+	await expect(
+		page.getByRole('status').filter({ hasText: /^Saved$/ }),
+	).toBeVisible()
+	const headingText = heading.locator('.block-text')
+	await headingText.click()
+	await headingText.evaluate((element) => {
+		const range = document.createRange()
+		range.selectNodeContents(element)
+		range.collapse(false)
+		const selection = window.getSelection()
+		selection?.removeAllRanges()
+		selection?.addRange(range)
+	})
 	await page.keyboard.insertText(' for the copy')
-	await expect(heading.locator('.block-text')).toHaveText(
-		'Review steps for the copy',
-	)
+	await expect(headingText).toHaveText('Review steps for the copy')
 	const copyUrl = page.url()
-	await heading.locator('.block-text').click()
-	await heading.locator('.block-text').evaluate((element) => {
+	await headingText.click()
+	await headingText.evaluate((element) => {
 		const range = document.createRange()
 		range.selectNodeContents(element)
 		const selection = window.getSelection()
