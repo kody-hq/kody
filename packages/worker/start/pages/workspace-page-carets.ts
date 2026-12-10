@@ -3,9 +3,11 @@ import { Plugin } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import type { Awareness } from 'y-protocols/awareness'
 import * as Y from 'yjs'
+import { mountPageCaretLabels } from './workspace-page-caret-labels.ts'
 import { pageEditorPositions } from './workspace-page-positions.ts'
 
 export function rankedPageCarets(awareness: Awareness) {
+	const labels = new WeakMap<HTMLElement, HTMLElement>()
 	return new Plugin({
 		props: {
 			decorations(state) {
@@ -28,6 +30,13 @@ export function rankedPageCarets(awareness: Awareness) {
 							head,
 							() => {
 								const caret = CollaborationCaret.options.render(user)
+								const label = caret.querySelector<HTMLElement>(
+									'.collaboration-carets__label',
+								)
+								if (label) {
+									label.remove()
+									labels.set(caret, label)
+								}
 								if (typeof user.sessionId === 'string')
 									caret.dataset.presenceSession = user.sessionId
 								return caret
@@ -48,6 +57,7 @@ export function rankedPageCarets(awareness: Awareness) {
 			},
 		},
 		view(view) {
+			const overlay = mountPageCaretLabels(view.dom, labels)
 			function publish() {
 				const positions = view.hasFocus() && pageEditorPositions(view.state)
 				const anchor = positions
@@ -95,8 +105,12 @@ export function rankedPageCarets(awareness: Awareness) {
 			view.dom.addEventListener('focusin', publish)
 			view.dom.addEventListener('focusout', publish)
 			return {
-				update: publish,
+				update() {
+					publish()
+					overlay.update()
+				},
 				destroy() {
+					overlay.destroy()
 					awareness.off('change', refresh)
 					view.dom.removeEventListener('focusin', publish)
 					view.dom.removeEventListener('focusout', publish)

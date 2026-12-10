@@ -2605,16 +2605,6 @@ const documentCss: import('@emotion/react').CSSObject = {
 		marginInline: '-1px',
 		pointerEvents: 'none',
 	},
-	'& .collaboration-carets__label': {
-		position: 'absolute',
-		bottom: '100%',
-		left: -2,
-		padding: `1px ${spacing.xs}`,
-		borderRadius: '3px 3px 3px 0',
-		fontSize: 11,
-		color: '#fff',
-		whiteSpace: 'nowrap',
-	},
 	'& .collaboration-carets__selection': { opacity: 0.25 },
 	'& .workspace-block[hidden]': { display: 'none' },
 	'& .workspace-block': {

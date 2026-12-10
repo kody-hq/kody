@@ -885,6 +885,91 @@ test('agent presence appears in the live room and clears on request', async () =
 	expect((await f.room.snapshot(f.request, f.fileId)).presence).toEqual([])
 })
 
+test('an OAuth client can clear live presence when its client metadata lookup fails', async () => {
+	const f = await fixture()
+	const agent = deriveRequestContext({
+		user: {
+			userId: f.personId,
+			username: f.request.org.slug!,
+			personalOrgId: f.ownerId,
+		},
+		source: { kind: 'mcp-oauth' },
+		oauthClientId: 'generic-client-registration',
+		orgBinding: { org: f.request.org, role: 'owner' },
+	})
+	await runInDurableObject(f.stub, async (instance: FileRoom) => {
+		const bindings = (
+			instance as unknown as {
+				env: {
+					OAUTH_PROVIDER?: { lookupClient(): Promise<{ clientName: string }> }
+				}
+			}
+		).env
+		const original = bindings.OAUTH_PROVIDER
+		bindings.OAUTH_PROVIDER = {
+			lookupClient: async () => ({ clientName: 'Claude Code' }),
+		}
+		try {
+			await instance.setAgentPresence(agent, f.fileId, { state: 'working' })
+			await instance.setAgentPresence(
+				{ ...agent, clientKind: 'grok-bot' },
+				f.fileId,
+				{ state: 'working' },
+			)
+			const before = await instance.snapshot(f.request, f.fileId)
+			expect(before.presence).toMatchObject([
+				{ actor: { clientKind: 'claude' } },
+				{ actor: { clientKind: 'grok-bot' } },
+			])
+			bindings.OAUTH_PROVIDER = {
+				lookupClient: async () => {
+					throw new Error('OAuth metadata unavailable')
+				},
+			}
+			await instance.setAgentPresence(agent, f.fileId, null)
+			const after = await instance.snapshot(f.request, f.fileId)
+			expect(after.presence).toMatchObject([
+				{ actor: { clientKind: 'grok-bot' } },
+			])
+		} finally {
+			bindings.OAUTH_PROVIDER = original
+		}
+	})
+})
+
+test('an edit from a Kody CLI connection retains its client kind in recent presence', async () => {
+	const f = await fixture()
+	const cli = deriveRequestContext({
+		user: {
+			userId: f.personId,
+			username: f.request.org.slug!,
+			personalOrgId: f.ownerId,
+		},
+		source: { kind: 'cli' },
+		orgBinding: { org: f.request.org, role: 'owner' },
+	})
+	const id = `${f.personId}:agent:cli`
+	await runInDurableObject(f.stub, async (_instance, ctx) => {
+		await ctx.storage.put(`recent:${id}`, {
+			id,
+			actor: {
+				id,
+				personId: f.personId,
+				name: 'Agent',
+				kind: 'agent',
+				profileId: null,
+				runId: null,
+			},
+			lastAction: 'edited',
+			lastSeen: Date.now() - 6000,
+		})
+	})
+	await f.room.noteActivity(cli, f.fileId, 'edited')
+	expect((await f.room.snapshot(f.request, f.fileId)).recent).toMatchObject([
+		{ actor: { clientKind: 'kody-cli' }, lastAction: 'edited' },
+	])
+})
+
 test('live links isolate sessions and keep the presenter and audience on the starting revision', async () => {
 	const slide = {
 		id: crypto.randomUUID(),

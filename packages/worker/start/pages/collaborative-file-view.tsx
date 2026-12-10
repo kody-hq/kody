@@ -23,6 +23,7 @@ import * as Y from 'yjs'
 import { ContextMenuSurface } from '../components/context-menu-surface.tsx'
 import { Popover } from '@base-ui/react/popover'
 import { renderIcon } from '../components/icon.tsx'
+import { filePresenceMark } from '#universal/file-presence-client.ts'
 import { Button } from '../components/button.tsx'
 import { getButtonCss } from '#universal/styles/style-primitives.ts'
 import {
@@ -95,7 +96,7 @@ import {
 	type CommentCommand,
 } from '#universal/file-collaboration.ts'
 import type { FileMetadata } from '#universal/files.ts'
-import { colors, typography, spacing } from '#universal/styles/tokens.ts'
+import { colors, mq, typography, spacing } from '#universal/styles/tokens.ts'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { fileAssetUrl } from '#universal/file-assets.ts'
 import { fileViewerKind } from '#universal/file-viewers.ts'
@@ -105,6 +106,13 @@ import { workspaceProse } from './workspace-prose.ts'
 const FileStorageSettings = lazy(() => import('./file-storage-settings.tsx'))
 const commentsSlideMs = 220
 const pageColumn = { maxWidth: workspaceProse.width, marginInline: 'auto' }
+const avatarSize = 26
+const desktopAvatarLimit = 4
+const mobileAvatarLimit = 1
+
+function presenceOverflowLabel(count: number, visible: number) {
+	return count > visible ? `+${count - visible}` : '⋯'
+}
 
 const avatarButtonCss = {
 	position: 'relative',
@@ -742,66 +750,95 @@ function CollaborationView({
 				position: 'relative',
 			}}
 		>
-			{actors.slice(0, 4).map((p) => {
-				const canJump = participantCanJump(p.id)
-				const label = `${p.actor.name}, ${isActive(p.id) ? (p.actor.kind === 'agent' ? 'working now' : 'here now') : time(p.lastSeen)}`
-				return (
-					// oxlint-disable-next-line kody-custom/prefer-shared-button -- presence avatar chip
-					<button
-						key={p.id}
-						aria-label={canJump ? `Jump to ${label}` : label}
-						title={canJump ? `Jump to ${p.actor.name}` : label}
-						css={avatarButtonCss}
-						onClick={() => {
-							if (canJump && jumpToParticipant(p.id)) setPeople(false)
-							else setPeople(!people)
-						}}
-					>
-						<span
-							css={{
-								width: 26,
-								height: 26,
-								borderRadius: '50%',
-								display: 'grid',
-								placeItems: 'center',
-								background: colors.borderSubtle,
-								border: `1px solid ${isActive(p.id) ? actorColor(p.id) : colors.border}`,
-								opacity: isActive(p.id) ? 1 : participantOpacity(p.lastSeen),
+			<div
+				css={{
+					display: 'flex',
+					justifyContent: 'flex-end',
+					alignItems: 'center',
+					gap: spacing.sm,
+					flexShrink: 0,
+					width: `calc(${(desktopAvatarLimit + 1) * avatarSize}px + ${desktopAvatarLimit} * ${spacing.sm})`,
+					[mq.mobile]: {
+						width: `calc(${(mobileAvatarLimit + 1) * avatarSize}px + ${mobileAvatarLimit} * ${spacing.sm})`,
+						[`& > [data-presence-avatar]:nth-of-type(n+${mobileAvatarLimit + 1})`]:
+							{ display: 'none' },
+					},
+				}}
+			>
+				{actors.slice(0, desktopAvatarLimit).map((p) => {
+					const canJump = participantCanJump(p.id)
+					const active = isActive(p.id)
+					const mark =
+						p.actor.kind === 'agent'
+							? filePresenceMark(p.actor.clientKind)
+							: null
+					const name = mark?.label ?? p.actor.name
+					const label = `${name}, ${active ? (mark && p.actor.clientKind !== 'kody-cli' ? 'working now' : 'here now') : time(p.lastSeen)}`
+					return (
+						// oxlint-disable-next-line kody-custom/prefer-shared-button -- presence avatar chip
+						<button
+							key={p.id}
+							data-presence-avatar=""
+							aria-label={canJump ? `Jump to ${label}` : label}
+							title={canJump ? `Jump to ${name}` : label}
+							css={avatarButtonCss}
+							onClick={() => {
+								if (canJump && jumpToParticipant(p.id)) setPeople(false)
+								else setPeople(!people)
 							}}
 						>
-							{p.actor.kind === 'agent'
-								? '◇'
-								: p.actor.name.slice(0, 1).toUpperCase()}
-						</span>
-						{isActive(p.id) && (
 							<span
 								css={{
-									position: 'absolute',
-									bottom: 0,
-									right: 0,
-									width: 6,
-									height: 6,
+									width: avatarSize,
+									height: avatarSize,
 									borderRadius: '50%',
-									background: colors.primary,
+									display: 'grid',
+									placeItems: 'center',
+									background: colors.borderSubtle,
+									border: `1px solid ${active ? actorColor(p.id) : colors.border}`,
+									opacity: active ? 1 : participantOpacity(p.lastSeen),
 								}}
-							/>
-						)}
-					</button>
-				)
-			})}
-			{actors.length > 0 && (
-				<Button
-					variant="ghost"
-					size="xs"
+							>
+								{mark
+									? renderIcon(mark.icon, { size: '1rem' })
+									: p.actor.name.slice(0, 1).toUpperCase()}
+							</span>
+							{active && (
+								<span
+									css={{
+										position: 'absolute',
+										bottom: 0,
+										right: 0,
+										width: 6,
+										height: 6,
+										borderRadius: '50%',
+										background: colors.primary,
+									}}
+								/>
+							)}
+						</button>
+					)
+				})}
+				{actors.length > 0 && (
+					<Button
+						variant="ghost"
+						size="xs"
 
-					aria-label="People and agents"
-					aria-expanded={people}
-					title="People and agents"
-					onClick={() => setPeople(!people)}
-				>
-					{actors.length > 4 ? `+${actors.length - 4}` : '⋯'}
-				</Button>
-			)}
+						aria-label="People and agents"
+						aria-expanded={people}
+						title="People and agents"
+						css={{ width: avatarSize, minWidth: avatarSize, paddingInline: 0 }}
+						onClick={() => setPeople(!people)}
+					>
+						<span css={{ [mq.mobile]: { display: 'none' } }}>
+							{presenceOverflowLabel(actors.length, desktopAvatarLimit)}
+						</span>
+						<span css={{ display: 'none', [mq.mobile]: { display: 'inline' } }}>
+							{presenceOverflowLabel(actors.length, mobileAvatarLimit)}
+						</span>
+					</Button>
+				)}
+			</div>
 			<span
 				role="status"
 				css={{ fontSize: typography.fontSize.xs, color: colors.textMuted }}
@@ -938,10 +975,12 @@ function CollaborationView({
 							}}
 						>
 							<span>
-								{p.actor.name}
+								{p.actor.kind === 'agent'
+									? filePresenceMark(p.actor.clientKind).label
+									: p.actor.name}
 								{p.actor.kind === 'agent' && (
 									<small css={{ display: 'block', color: colors.textMuted }}>
-										Agent · for{' '}
+										For{' '}
 										{p.actor.personId === state.snapshot?.actor.personId
 											? 'you'
 											: p.actor.name.replace('’s agent', '')}
@@ -962,7 +1001,7 @@ function CollaborationView({
 										size="xs"
 										iconOnly
 
-										aria-label={`Jump to ${p.actor.name}`}
+										aria-label={`Jump to ${p.actor.kind === 'agent' ? filePresenceMark(p.actor.clientKind).label : p.actor.name}`}
 										onClick={() => jumpToParticipant(p.id)}
 									>
 										↗

@@ -123,6 +123,11 @@ function createAccessPass() {
 		lookups,
 	}
 }
+function presenceActor(actor: CollaborationActor): CollaborationActor {
+	return actor.kind === 'agent' && !actor.profileId
+		? { ...actor, id: `${actor.id}:client:${actor.clientKind ?? 'unknown'}` }
+		: actor
+}
 const sessionKey = (attachment: Attachment) =>
 	JSON.stringify([attachment.request, attachment.session.issuedAt])
 function assertUnexpired(session: FileSessionProof | undefined) {
@@ -471,6 +476,7 @@ export class FileRoom extends DurableObject<Env> {
 					(p.actor.kind !== 'agent' ||
 						now - p.lastSeen < collaborationLimits.agentPresenceMs),
 			)
+			.map((p) => ({ ...p, actor: presenceActor(p.actor) }))
 		for (const [id, presence] of this.agentPresence)
 			if (now - presence.lastSeen >= collaborationLimits.agentPresenceMs)
 				this.agentPresence.delete(id)
@@ -487,12 +493,18 @@ export class FileRoom extends DurableObject<Env> {
 				throw new Error('Agent credentials are required.')
 			if (presence?.state === 'editing' && !access.write)
 				throw new Error('File edit access is required.')
-			const previous = this.agentPresence.get(actor.id)
+			const participant = presenceActor(actor)
+			const { kind, id } = request.credential
+			const key =
+				kind === 'mcp-oauth' && id && !actor.profileId
+					? JSON.stringify([actor.id, id, request.clientKind])
+					: participant.id
 			if (presence) {
-				this.agentPresence.set(actor.id, {
+				this.agentPresence.set(key, {
 					...presence,
-					sessionId: previous?.sessionId ?? crypto.randomUUID(),
-					actor,
+					sessionId:
+						this.agentPresence.get(key)?.sessionId ?? crypto.randomUUID(),
+					actor: participant,
 					lastSeen: Date.now(),
 				})
 				await this.touch(
@@ -500,16 +512,17 @@ export class FileRoom extends DurableObject<Env> {
 					presence.state === 'editing' ? 'edited' : 'viewed',
 				)
 				await this.schedule()
-			} else this.agentPresence.delete(actor.id)
+			} else this.agentPresence.delete(key)
 			await this.broadcastPresence()
 			return { ok: true as const }
 		})
 	}
 
 	private async touch(
-		actor: CollaborationActor,
+		participant: CollaborationActor,
 		lastAction: RecentParticipant['lastAction'],
 	) {
+		const actor = presenceActor(participant)
 		const previous = await this.ctx.storage.get<RecentParticipant>(
 			`recent:${actor.id}`,
 		)
@@ -517,15 +530,23 @@ export class FileRoom extends DurableObject<Env> {
 			!previous ||
 			Date.now() - previous.lastSeen >
 				(actor.kind === 'agent' ? 5000 : 30_000) ||
-			lastAction !== previous.lastAction
-		)
-			await this.ctx.storage.put(`recent:${actor.id}`, {
+			lastAction !== previous.lastAction ||
+			actor.clientKind !== previous.actor.clientKind
+		) {
+			const entry = {
 				id: actor.id,
 				actor,
 				lastSeen: Date.now(),
 				lastAction,
 				...(actor.kind === 'agent' ? { activeUntil: Date.now() + 15_000 } : {}),
-			} satisfies RecentParticipant)
+			} satisfies RecentParticipant
+			if (!previous && actor.id !== participant.id) {
+				await this.ctx.storage.transaction(async (tx) => {
+					await tx.put(`recent:${actor.id}`, entry)
+					await tx.delete(`recent:${participant.id}`)
+				})
+			} else await this.ctx.storage.put(`recent:${actor.id}`, entry)
+		}
 	}
 	async snapshot(request: RequestContext, fileId: string, cursor?: string) {
 		return this.serial(async () => {
@@ -1033,7 +1054,7 @@ export class FileRoom extends DurableObject<Env> {
 			type: 'update',
 			update: encodeCollaborationBytes(difference),
 			...(actor.kind === 'agent' && {
-				agent: { id: actor.id, name: actor.name },
+				agent: { id: presenceActor(actor).id, name: actor.name },
 			}),
 			sequence: next.sequence,
 			revisionId: next.revisionId,

@@ -51123,6 +51123,18 @@ export const capabilityManifest = {
 														"agent"
 													]
 												},
+												"clientKind": {
+													"type": "string",
+													"enum": [
+														"grok-bot",
+														"grok",
+														"claude",
+														"cursor",
+														"devin",
+														"chatgpt",
+														"kody-cli"
+													]
+												},
 												"profileId": {
 													"type": [
 														"string",
@@ -51194,7 +51206,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type FileThreadCommentsGetInput = {\n\tfile_id: string\n\tthread_id: string\n\tcursor?: string\n}",
-					"outputTypeDefinition": "type FileThreadCommentsGetOutput = {\n\tcomments: Array<{\n\tid: string\n\tthreadId: string\n\tbody: string\n\tauthor: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tcreatedAt: string\n\teditedAt: string | null\n\tdeletedAt: string | null\n\tversion: number\n}>\n\tnextCursor: string | null\n}"
+					"outputTypeDefinition": "type FileThreadCommentsGetOutput = {\n\tcomments: Array<{\n\tid: string\n\tthreadId: string\n\tbody: string\n\tauthor: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tclientKind?: \"grok-bot\" | \"grok\" | \"claude\" | \"cursor\" | \"devin\" | \"chatgpt\" | \"kody-cli\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tcreatedAt: string\n\teditedAt: string | null\n\tdeletedAt: string | null\n\tversion: number\n}>\n\tnextCursor: string | null\n}"
 				},
 				{
 					"name": "filePublicLinkSet",
@@ -51631,6 +51643,18 @@ export const capabilityManifest = {
 														"agent"
 													]
 												},
+												"clientKind": {
+													"type": "string",
+													"enum": [
+														"grok-bot",
+														"grok",
+														"claude",
+														"cursor",
+														"devin",
+														"chatgpt",
+														"kody-cli"
+													]
+												},
 												"profileId": {
 													"type": [
 														"string",
@@ -52015,6 +52039,18 @@ export const capabilityManifest = {
 														"agent"
 													]
 												},
+												"clientKind": {
+													"type": "string",
+													"enum": [
+														"grok-bot",
+														"grok",
+														"claude",
+														"cursor",
+														"devin",
+														"chatgpt",
+														"kody-cli"
+													]
+												},
 												"profileId": {
 													"type": [
 														"string",
@@ -52063,6 +52099,18 @@ export const capabilityManifest = {
 															"enum": [
 																"person",
 																"agent"
+															]
+														},
+														"clientKind": {
+															"type": "string",
+															"enum": [
+																"grok-bot",
+																"grok",
+																"claude",
+																"cursor",
+																"devin",
+																"chatgpt",
+																"kody-cli"
 															]
 														},
 														"profileId": {
@@ -52178,6 +52226,18 @@ export const capabilityManifest = {
 														"agent"
 													]
 												},
+												"clientKind": {
+													"type": "string",
+													"enum": [
+														"grok-bot",
+														"grok",
+														"claude",
+														"cursor",
+														"devin",
+														"chatgpt",
+														"kody-cli"
+													]
+												},
 												"profileId": {
 													"type": [
 														"string",
@@ -52262,6 +52322,18 @@ export const capabilityManifest = {
 														"agent"
 													]
 												},
+												"clientKind": {
+													"type": "string",
+													"enum": [
+														"grok-bot",
+														"grok",
+														"claude",
+														"cursor",
+														"devin",
+														"chatgpt",
+														"kody-cli"
+													]
+												},
 												"profileId": {
 													"type": [
 														"string",
@@ -52336,6 +52408,18 @@ export const capabilityManifest = {
 													"enum": [
 														"person",
 														"agent"
+													]
+												},
+												"clientKind": {
+													"type": "string",
+													"enum": [
+														"grok-bot",
+														"grok",
+														"claude",
+														"cursor",
+														"devin",
+														"chatgpt",
+														"kody-cli"
 													]
 												},
 												"profileId": {
@@ -52435,6 +52519,18 @@ export const capabilityManifest = {
 											"agent"
 										]
 									},
+									"clientKind": {
+										"type": "string",
+										"enum": [
+											"grok-bot",
+											"grok",
+											"claude",
+											"cursor",
+											"devin",
+											"chatgpt",
+											"kody-cli"
+										]
+									},
 									"profileId": {
 										"type": [
 											"string",
@@ -52505,7 +52601,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type FileCollaborationGetInput = {\n\tfile_id: string\n\tcursor?: string\n}",
-					"outputTypeDefinition": "type FileCollaborationGetOutput = {\n\tcommentCursors?: Record<string, string | null>\n\tnotifications: Array<{\n\tid: string\n\tthreadId: string\n\tactor: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tcreatedAt: string\n\tsequence: number\n\tread: boolean\n}>\n\tstate: string\n\trevisionId: string\n\tsequence: number\n\tthreads: Array<{\n\tid: string\n\tfileId: string\n\tanchor: {\n\tkind: \"file\"\n} | {\n\tkind: \"presentation\"\n\tslideId: string\n\trevealId?: string | string\n\ttitle?: string\n} | {\n\tkind: \"video\"\n\ttimeMs: number\n} | {\n\tkind: \"audio\"\n\ttimeMs: number\n\trevisionId: string\n} | {\n\tkind: \"image\"\n\tx: number\n\ty: number\n\trevisionId: string\n} | {\n\tkind: \"json\"\n\tpointer: string\n\trevisionId: string\n} | {\n\tkind: \"csv\"\n\trow: number\n\tcolumn: number\n\trevisionId: string\n} | {\n\tkind: \"workbook-cell\"\n\tsheetId: string\n\trowId: string\n\tcolumnId: string\n\taddress?: string\n} | {\n\tkind: \"block\"\n\tblockId: string\n\tquote?: string\n} | {\n\tkind: \"text\"\n\tblockId?: string\n\tstart: string\n\tend: string\n\tquote: string\n\trevisionId: string\n}\n\tanchorVersion: 1\n\trevisionId: string\n\tcreatedAt: string\n\tcreatedBy: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tresolvedAt: string | null\n\tresolvedBy: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tprofileId: string | null\n\trunId: string | null\n} | null\n\tversion: number\n\toutdated: boolean\n\tsuggestion?: {\n\treplacement: string\n\tstatus: \"pending\" | \"accepted\" | \"rejected\"\n}\n}>\n\tcomments: Array<{\n\tid: string\n\tthreadId: string\n\tbody: string\n\tauthor: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tcreatedAt: string\n\teditedAt: string | null\n\tdeletedAt: string | null\n\tversion: number\n}>\n\trecent: Array<{\n\tid: string\n\tactor: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tlastSeen: number\n\tactiveUntil?: number\n\tlastAction: \"viewed\" | \"edited\" | \"commented\"\n}>\n\tpresence: Array<{\n\tsessionId: string\n\tactor: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tlastSeen: number\n\tpresentingSlideId?: string\n\tpresentingFragment?: number\n\tstate: \"viewing\" | \"editing\" | \"idle\" | \"working\"\n\tblockId?: string\n\tselection?: {\n\tanchor: string\n\thead: string\n}\n}>\n\tactor: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\taccess: {\n\tread: boolean\n\twrite: boolean\n\tcomment: boolean\n\tmanage: boolean\n}\n\tnextCursor: string | null\n}"
+					"outputTypeDefinition": "type FileCollaborationGetOutput = {\n\tcommentCursors?: Record<string, string | null>\n\tnotifications: Array<{\n\tid: string\n\tthreadId: string\n\tactor: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tclientKind?: \"grok-bot\" | \"grok\" | \"claude\" | \"cursor\" | \"devin\" | \"chatgpt\" | \"kody-cli\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tcreatedAt: string\n\tsequence: number\n\tread: boolean\n}>\n\tstate: string\n\trevisionId: string\n\tsequence: number\n\tthreads: Array<{\n\tid: string\n\tfileId: string\n\tanchor: {\n\tkind: \"file\"\n} | {\n\tkind: \"presentation\"\n\tslideId: string\n\trevealId?: string | string\n\ttitle?: string\n} | {\n\tkind: \"video\"\n\ttimeMs: number\n} | {\n\tkind: \"audio\"\n\ttimeMs: number\n\trevisionId: string\n} | {\n\tkind: \"image\"\n\tx: number\n\ty: number\n\trevisionId: string\n} | {\n\tkind: \"json\"\n\tpointer: string\n\trevisionId: string\n} | {\n\tkind: \"csv\"\n\trow: number\n\tcolumn: number\n\trevisionId: string\n} | {\n\tkind: \"workbook-cell\"\n\tsheetId: string\n\trowId: string\n\tcolumnId: string\n\taddress?: string\n} | {\n\tkind: \"block\"\n\tblockId: string\n\tquote?: string\n} | {\n\tkind: \"text\"\n\tblockId?: string\n\tstart: string\n\tend: string\n\tquote: string\n\trevisionId: string\n}\n\tanchorVersion: 1\n\trevisionId: string\n\tcreatedAt: string\n\tcreatedBy: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tclientKind?: \"grok-bot\" | \"grok\" | \"claude\" | \"cursor\" | \"devin\" | \"chatgpt\" | \"kody-cli\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tresolvedAt: string | null\n\tresolvedBy: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tclientKind?: \"grok-bot\" | \"grok\" | \"claude\" | \"cursor\" | \"devin\" | \"chatgpt\" | \"kody-cli\"\n\tprofileId: string | null\n\trunId: string | null\n} | null\n\tversion: number\n\toutdated: boolean\n\tsuggestion?: {\n\treplacement: string\n\tstatus: \"pending\" | \"accepted\" | \"rejected\"\n}\n}>\n\tcomments: Array<{\n\tid: string\n\tthreadId: string\n\tbody: string\n\tauthor: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tclientKind?: \"grok-bot\" | \"grok\" | \"claude\" | \"cursor\" | \"devin\" | \"chatgpt\" | \"kody-cli\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tcreatedAt: string\n\teditedAt: string | null\n\tdeletedAt: string | null\n\tversion: number\n}>\n\trecent: Array<{\n\tid: string\n\tactor: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tclientKind?: \"grok-bot\" | \"grok\" | \"claude\" | \"cursor\" | \"devin\" | \"chatgpt\" | \"kody-cli\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tlastSeen: number\n\tactiveUntil?: number\n\tlastAction: \"viewed\" | \"edited\" | \"commented\"\n}>\n\tpresence: Array<{\n\tsessionId: string\n\tactor: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tclientKind?: \"grok-bot\" | \"grok\" | \"claude\" | \"cursor\" | \"devin\" | \"chatgpt\" | \"kody-cli\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tlastSeen: number\n\tpresentingSlideId?: string\n\tpresentingFragment?: number\n\tstate: \"viewing\" | \"editing\" | \"idle\" | \"working\"\n\tblockId?: string\n\tselection?: {\n\tanchor: string\n\thead: string\n}\n}>\n\tactor: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tclientKind?: \"grok-bot\" | \"grok\" | \"claude\" | \"cursor\" | \"devin\" | \"chatgpt\" | \"kody-cli\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\taccess: {\n\tread: boolean\n\twrite: boolean\n\tcomment: boolean\n\tmanage: boolean\n}\n\tnextCursor: string | null\n}"
 				},
 				{
 					"name": "fileComment",
@@ -53532,6 +53628,18 @@ export const capabilityManifest = {
 														"agent"
 													]
 												},
+												"clientKind": {
+													"type": "string",
+													"enum": [
+														"grok-bot",
+														"grok",
+														"claude",
+														"cursor",
+														"devin",
+														"chatgpt",
+														"kody-cli"
+													]
+												},
 												"profileId": {
 													"type": [
 														"string",
@@ -53580,6 +53688,18 @@ export const capabilityManifest = {
 															"enum": [
 																"person",
 																"agent"
+															]
+														},
+														"clientKind": {
+															"type": "string",
+															"enum": [
+																"grok-bot",
+																"grok",
+																"claude",
+																"cursor",
+																"devin",
+																"chatgpt",
+																"kody-cli"
 															]
 														},
 														"profileId": {
@@ -53695,6 +53815,18 @@ export const capabilityManifest = {
 														"agent"
 													]
 												},
+												"clientKind": {
+													"type": "string",
+													"enum": [
+														"grok-bot",
+														"grok",
+														"claude",
+														"cursor",
+														"devin",
+														"chatgpt",
+														"kody-cli"
+													]
+												},
 												"profileId": {
 													"type": [
 														"string",
@@ -53782,7 +53914,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type FileCommentInput = {\n\tfile_id: string\n\tcommand: {\n\tkind: \"create\"\n\toperationId: string\n\tthreadId: string\n\tcommentId: string\n\tanchor: {\n\tkind: \"file\"\n} | {\n\tkind: \"presentation\"\n\tslideId: string\n\trevealId?: string | string\n\ttitle?: string\n} | {\n\tkind: \"video\"\n\ttimeMs: number\n} | {\n\tkind: \"audio\"\n\ttimeMs: number\n\trevisionId: string\n} | {\n\tkind: \"image\"\n\tx: number\n\ty: number\n\trevisionId: string\n} | {\n\tkind: \"json\"\n\tpointer: string\n\trevisionId: string\n} | {\n\tkind: \"csv\"\n\trow: number\n\tcolumn: number\n\trevisionId: string\n} | {\n\tkind: \"workbook-cell\"\n\tsheetId: string\n\trowId: string\n\tcolumnId: string\n\taddress?: string\n} | {\n\tkind: \"block\"\n\tblockId: string\n\tquote?: string\n} | {\n\tkind: \"text\"\n\tblockId?: string\n\tstart: string\n\tend: string\n\tquote: string\n\trevisionId: string\n}\n\tbody: string\n} | {\n\tkind: \"suggest\"\n\toperationId: string\n\tthreadId: string\n\tcommentId: string\n\ttarget: {\n\tkind: \"text\"\n\tblockId: string\n\tstart: string\n\tend: string\n\tquote: string\n\trevisionId: string\n} | {\n\tblockId: string\n\tfrom: number\n\tto: number\n\trevisionId: string\n}\n\treplacement: string\n\tbody?: string\n} | {\n\tkind: \"decide-suggestion\"\n\toperationId: string\n\tthreadId: string\n\texpectedVersion: number\n\taccept: boolean\n} | {\n\tkind: \"reply\"\n\toperationId: string\n\tthreadId: string\n\tcommentId: string\n\tbody: string\n} | {\n\tkind: \"resolve\"\n\toperationId: string\n\tthreadId: string\n\texpectedVersion: number\n\tresolved: boolean\n} | {\n\tkind: \"edit\"\n\toperationId: string\n\tcommentId: string\n\texpectedVersion: number\n\tbody: string\n} | {\n\tkind: \"remove\"\n\toperationId: string\n\tcommentId: string\n\texpectedVersion: number\n} | {\n\tkind: \"read\"\n\toperationId: string\n\tthreadId: string\n\tsequence: number\n}\n}",
-					"outputTypeDefinition": "type FileCommentOutput = {\n\tsequence: number\n\treplayed: boolean\n\tthreads: Array<{\n\tid: string\n\tfileId: string\n\tanchor: {\n\tkind: \"file\"\n} | {\n\tkind: \"presentation\"\n\tslideId: string\n\trevealId?: string | string\n\ttitle?: string\n} | {\n\tkind: \"video\"\n\ttimeMs: number\n} | {\n\tkind: \"audio\"\n\ttimeMs: number\n\trevisionId: string\n} | {\n\tkind: \"image\"\n\tx: number\n\ty: number\n\trevisionId: string\n} | {\n\tkind: \"json\"\n\tpointer: string\n\trevisionId: string\n} | {\n\tkind: \"csv\"\n\trow: number\n\tcolumn: number\n\trevisionId: string\n} | {\n\tkind: \"workbook-cell\"\n\tsheetId: string\n\trowId: string\n\tcolumnId: string\n\taddress?: string\n} | {\n\tkind: \"block\"\n\tblockId: string\n\tquote?: string\n} | {\n\tkind: \"text\"\n\tblockId?: string\n\tstart: string\n\tend: string\n\tquote: string\n\trevisionId: string\n}\n\tanchorVersion: 1\n\trevisionId: string\n\tcreatedAt: string\n\tcreatedBy: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tresolvedAt: string | null\n\tresolvedBy: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tprofileId: string | null\n\trunId: string | null\n} | null\n\tversion: number\n\toutdated: boolean\n\tsuggestion?: {\n\treplacement: string\n\tstatus: \"pending\" | \"accepted\" | \"rejected\"\n}\n}>\n\tcomments: Array<{\n\tid: string\n\tthreadId: string\n\tbody: string\n\tauthor: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tcreatedAt: string\n\teditedAt: string | null\n\tdeletedAt: string | null\n\tversion: number\n}>\n\tnextCursor: string | null\n\tcommentCursors: Record<string, string | null>\n}"
+					"outputTypeDefinition": "type FileCommentOutput = {\n\tsequence: number\n\treplayed: boolean\n\tthreads: Array<{\n\tid: string\n\tfileId: string\n\tanchor: {\n\tkind: \"file\"\n} | {\n\tkind: \"presentation\"\n\tslideId: string\n\trevealId?: string | string\n\ttitle?: string\n} | {\n\tkind: \"video\"\n\ttimeMs: number\n} | {\n\tkind: \"audio\"\n\ttimeMs: number\n\trevisionId: string\n} | {\n\tkind: \"image\"\n\tx: number\n\ty: number\n\trevisionId: string\n} | {\n\tkind: \"json\"\n\tpointer: string\n\trevisionId: string\n} | {\n\tkind: \"csv\"\n\trow: number\n\tcolumn: number\n\trevisionId: string\n} | {\n\tkind: \"workbook-cell\"\n\tsheetId: string\n\trowId: string\n\tcolumnId: string\n\taddress?: string\n} | {\n\tkind: \"block\"\n\tblockId: string\n\tquote?: string\n} | {\n\tkind: \"text\"\n\tblockId?: string\n\tstart: string\n\tend: string\n\tquote: string\n\trevisionId: string\n}\n\tanchorVersion: 1\n\trevisionId: string\n\tcreatedAt: string\n\tcreatedBy: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tclientKind?: \"grok-bot\" | \"grok\" | \"claude\" | \"cursor\" | \"devin\" | \"chatgpt\" | \"kody-cli\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tresolvedAt: string | null\n\tresolvedBy: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tclientKind?: \"grok-bot\" | \"grok\" | \"claude\" | \"cursor\" | \"devin\" | \"chatgpt\" | \"kody-cli\"\n\tprofileId: string | null\n\trunId: string | null\n} | null\n\tversion: number\n\toutdated: boolean\n\tsuggestion?: {\n\treplacement: string\n\tstatus: \"pending\" | \"accepted\" | \"rejected\"\n}\n}>\n\tcomments: Array<{\n\tid: string\n\tthreadId: string\n\tbody: string\n\tauthor: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tclientKind?: \"grok-bot\" | \"grok\" | \"claude\" | \"cursor\" | \"devin\" | \"chatgpt\" | \"kody-cli\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tcreatedAt: string\n\teditedAt: string | null\n\tdeletedAt: string | null\n\tversion: number\n}>\n\tnextCursor: string | null\n\tcommentCursors: Record<string, string | null>\n}"
 				},
 				{
 					"name": "fileList",
