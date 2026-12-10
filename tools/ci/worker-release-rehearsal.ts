@@ -337,7 +337,7 @@ async function rehearse({
 		migrateRehearsal: isNormalDeploy,
 	})
 	const starting = await target.readLive()
-	const live = await seedCandidateProbe({ ...target, broken: false })
+	let live: Awaited<ReturnType<typeof seedCandidateProbe>> | undefined
 	let promoted = 0
 	let failedBefore = false
 	let failedAfter = 0
@@ -352,7 +352,14 @@ async function rehearse({
 					throw new Error('Injected rehearsal post-promotion failure.')
 				}
 				try {
-					await runPackageProbes(phase === 'before' ? gate : live)
+					const probe =
+						phase === 'before'
+							? gate
+							: (live ??= await seedCandidateProbe({
+									...target,
+									broken: false,
+								}))
+					await runPackageProbes(probe)
 				} catch (error) {
 					if (phase === 'before') failedBefore = true
 					throw error

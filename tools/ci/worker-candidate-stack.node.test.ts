@@ -1,7 +1,8 @@
-import { execFileSync } from 'node:child_process'
+import * as childProcess from 'node:child_process'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { parseEnv } from 'node:util'
 import { expect, test, vi } from 'vitest'
 import { planPreviewOriginQueues } from './preview-queue-plan.ts'
 import {
@@ -9,6 +10,8 @@ import {
 	buildPreviewResourceNames,
 	isPreviewProvisioningName,
 } from './preview-resources.ts'
+import * as cloudflare from './resource-utils.ts'
+import * as splitDeploy from './split-worker-deploy.ts'
 import {
 	assertCandidateBindings,
 	candidateAccount,
@@ -22,12 +25,21 @@ import {
 	resolvePrRehearsalStacks,
 	runCandidateCommand,
 } from './worker-candidate-stack.ts'
+import { runWorkerPromotion } from './worker-promotion.ts'
+import * as releaseBundles from './worker-release-bundles.ts'
 import { releaseWorkerNames, releaseWorkers } from './worker-release-bundles.ts'
 import {
 	createPrRehearsalStateCommit,
 	hasPrRehearsalMigrationChanges,
 	runPrRehearsal,
 } from './worker-release-rehearsal.ts'
+
+vi.mock('node:child_process', async (importOriginal) => {
+	const actual = await importOriginal<typeof childProcess>()
+	return { ...actual, execFileSync: vi.fn(actual.execFileSync) }
+})
+
+const { execFileSync } = childProcess
 
 test('PR rehearsal state records the tuple without copying PR workflows or history', async () => {
 	const cwd = await mkdtemp(path.join(os.tmpdir(), 'rehearsal-state-'))
@@ -271,12 +283,24 @@ test('candidate jobs bootstrap keeps the generated config suffix', async () => {
 	}
 })
 
-test('candidate Artifacts prefers its dedicated credential and otherwise matches PR previews', () => {
+test('candidate Artifacts requires its dedicated credential even with a deploy token', async () => {
 	try {
-		vi.stubEnv('CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN', '')
-		expect(candidateArtifactsToken('deploy')).toBe('deploy')
-		vi.stubEnv('CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN', 'artifacts')
-		expect(candidateArtifactsToken('deploy')).toBe('artifacts')
+		vi.stubEnv('CLOUDFLARE_API_TOKEN', 'deploy')
+		for (const missing of [undefined, '', '   ']) {
+			vi.stubEnv('CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN', missing)
+			await expect(
+				prepareCandidateStack({
+					stack: candidateStack,
+					root: '.',
+					tree: '',
+					commit: '',
+				}),
+			).rejects.toThrow(
+				'Set the repository Actions secret CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN',
+			)
+		}
+		vi.stubEnv('CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN', ' artifacts ')
+		expect(candidateArtifactsToken()).toBe('artifacts')
 	} finally {
 		vi.unstubAllEnvs()
 	}
@@ -286,6 +310,141 @@ test('release stacks can be provisioned but are outside automatic preview cleanu
 	for (const stack of [candidateStack, rehearsalProbeStack, rehearsalStack]) {
 		expect(isPreviewProvisioningName(`${stack}-jobs-db`, stack)).toBe(true)
 		expect(() => assertPreviewResourceName(stack, 'worker')).toThrow()
+	}
+})
+
+test('a rehearsal after a rejected upload carries the dedicated token on its new version', async () => {
+	const directory = await mkdtemp(path.join(os.tmpdir(), 'candidate-release-'))
+	const config = path.join(directory, 'wrangler.json')
+	try {
+		await writeFile(config, '{}')
+		vi.stubEnv('CLOUDFLARE_ENV', 'preview')
+		vi.stubEnv('CI_CLOUDFLARE_ACCOUNT_ID', 'ci-account')
+		vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', 'ci-account')
+		vi.stubEnv('CLOUDFLARE_API_TOKEN', 'deploy')
+		vi.stubEnv('CLOUDFLARE_ARTIFACTS_API_TOKEN', 'unexpected')
+		vi.stubEnv('CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN', 'artifacts')
+		using commands = vi
+			.spyOn(childProcess, 'execFileSync')
+			.mockImplementation(((_file: string, [script]: Array<string>) => {
+				if (script === 'tools/ci/sync-worker-secrets.ts')
+					throw new Error('Cloudflare 10215: latest version is not deployed')
+				if (script === 'tools/ci/preview-resources.ts')
+					return 'origin_deploy_mode=steady\norigin_entry=slim\njobs_d1_database_name=jobs\nrepo_session_blobs_bucket_name=repo'
+				if (script === 'tools/ci/jobs-worker-resources.ts')
+					return 'jobs_wrangler_config=jobs.json'
+				return ''
+			}) as typeof execFileSync)
+		using _bundles = vi
+			.spyOn(releaseBundles, 'readReleaseBundles')
+			.mockResolvedValue(
+				{} as Awaited<ReturnType<typeof releaseBundles.readReleaseBundles>>,
+			)
+		using _staged = vi
+			.spyOn(releaseBundles, 'stageReleaseConfig')
+			.mockResolvedValue(config)
+		using _api = vi
+			.spyOn(cloudflare, 'cloudflareApiRequest')
+			.mockImplementation(
+				async ({ pathname }) =>
+					({
+						success: true,
+						result:
+							pathname === '/workers/subdomain'
+								? { subdomain: 'ci' }
+								: {
+										bindings: [
+											{
+												type: 'service',
+												name: 'KODY_API',
+												service: rehearsalStack,
+												entrypoint: 'KodyApi',
+											},
+										],
+									},
+					}) as Awaited<ReturnType<typeof cloudflare.cloudflareApiRequest>>,
+			)
+		const workerName = (args: ReadonlyArray<string>) =>
+			args[args.indexOf('--name') + 1]!
+		const live = new Map(
+			releaseWorkers.map((worker) => [
+				candidateWorkerName(rehearsalStack, worker),
+				`baseline-${worker}`,
+			]),
+		)
+		const latest = new Map(live)
+		using _readLive = vi
+			.spyOn(splitDeploy, 'readLiveWorkerVersion')
+			.mockImplementation(async ({ args }) => {
+				const name = workerName(args)
+				const versionId = live.get(name)!
+				return {
+					versionId,
+					hasUndeployedVersion: latest.get(name) !== versionId,
+					message: undefined,
+					commit: undefined,
+				}
+			})
+		let run = 1
+		using _upload = vi
+			.spyOn(splitDeploy, 'uploadWorkerVersion')
+			.mockImplementation(async ({ args, env }) => {
+				const file = args[args.indexOf('--secrets-file') + 1]!
+				expect(parseEnv(await readFile(file, 'utf8'))).toEqual({
+					CLOUDFLARE_ARTIFACTS_API_TOKEN:
+						'${CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN}',
+				})
+				expect(env?.CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN).toBe('artifacts')
+				expect(env?.CLOUDFLARE_ARTIFACTS_API_TOKEN).toBeUndefined()
+				const name = workerName(args)
+				const versionId = `upload-${run}-${name}`
+				latest.set(name, versionId)
+				return { versionId, status: 0, output: '', errorMessage: '' }
+			})
+		using promote = vi
+			.spyOn(splitDeploy, 'promoteWorkerVersion')
+			.mockImplementation(async ({ args, versionId }) => {
+				live.set(workerName(args), versionId)
+				return { versionId, status: 0, output: '', errorMessage: '' }
+			})
+		const rehearse = async (broken: boolean) => {
+			const target = await prepareCandidateStack({
+				stack: rehearsalStack,
+				root: directory,
+				tree: 'tree',
+				commit: 'commit',
+				requireExisting: true,
+			})
+			return runWorkerPromotion({
+				...target,
+				async probe(phase) {
+					if (broken && phase === 'before') throw new Error('broken fixture')
+				},
+				async freeze() {},
+				async pause() {},
+			})
+		}
+
+		await expect(rehearse(true)).rejects.toThrow('broken fixture')
+		expect(promote).not.toHaveBeenCalled()
+		const rejected = new Map(latest)
+		expect(rejected).not.toEqual(live)
+		run++
+		await rehearse(false)
+		expect(promote.mock.calls.map(([input]) => input.versionId)).toEqual(
+			releaseWorkers.map(
+				(worker) => `upload-2-${candidateWorkerName(rehearsalStack, worker)}`,
+			),
+		)
+		expect(live).toEqual(latest)
+		expect(
+			commands.mock.calls.some(
+				([, args]) => args?.[0] === 'tools/ci/sync-worker-secrets.ts',
+			),
+		).toBe(false)
+	} finally {
+		vi.unstubAllEnvs()
+		await rm(directory, { recursive: true, force: true })
 	}
 })
 
