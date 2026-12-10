@@ -2671,7 +2671,11 @@ const documentCss: import('@emotion/react').CSSObject = {
 		borderLeft: '2px solid',
 		position: 'relative',
 		marginInline: '-1px',
-		pointerEvents: 'none',
+		'&::before': {
+			content: '""',
+			position: 'absolute',
+			inset: '0 -3px',
+		},
 	},
 	'& .collaboration-carets__selection': { opacity: 0.25 },
 	'& .workspace-block[hidden]': { display: 'none' },

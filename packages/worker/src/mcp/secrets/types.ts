@@ -48,6 +48,7 @@ export type SecretEntryRow = {
 
 export type SecretMetadata = {
 	name: string
+	kind?: StoredCredentialKind
 	scope: SecretScope
 	description: string
 	packageId: string | null

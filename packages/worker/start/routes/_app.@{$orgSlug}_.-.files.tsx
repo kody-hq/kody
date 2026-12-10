@@ -2,10 +2,18 @@ import { useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { workbookRangeLinkSchema } from '#universal/workspace-workbook.ts'
 import { fileIdSchema } from '#universal/files.ts'
+import { fileDocumentHead } from '#universal/document-head.ts'
+import { workspaceDirectoryMediaType } from '#universal/workspace-page.ts'
+import type { loadFilesPage } from '#start/server/files'
 import { loadPageQuery, usePageQuery } from '../page-query.ts'
 import { filesPageQuery } from '../files-query.ts'
 import { FilesPage } from '../pages/files.tsx'
 import { documentHead } from '../components/document-head.ts'
+import type { PageHeadSelectionProps } from '../components/page-head.tsx'
+import {
+	useFileBrowserPreferences,
+	workspaceBrowserSelection,
+} from '../components/use-file-browser-preferences.ts'
 export const Route = createFileRoute('/_app/@{$orgSlug}_/-/files')({
 	validateSearch: (
 		search: Record<string, unknown>,
@@ -76,19 +84,32 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/files')({
 		newPage: search.new === true && search.page === true,
 		includeTrash: search.trash ? (true as const) : undefined,
 	}),
+	beforeLoad: ({ context, params, search }) => {
+		const pageQueryInput = {
+			orgSlug: params.orgSlug,
+			fileId: search.file,
+			includeTrash: search.trash ? (true as const) : undefined,
+		}
+		return {
+			pageQueryInput,
+			pageHeadQueryKey: [
+				...filesPageQuery(context.actorKey, pageQueryInput).queryKey,
+			],
+		}
+	},
 	staticData: {
 		sessionVerification: 'page-data',
 		workspaceSwitch: { section: 'files' },
 		navigation: { rail: 'workspace', item: 'files' },
 		orgScope: { section: 'files' },
+		presentationSearchKeys: ['active'],
+		pageHeadSelection: FilesPageHead,
 	},
-	loader: async ({ context, preload, params, deps }) => {
+	shouldReload: ({ context }) => !context.inPlaceNavigation,
+	loader: async ({ context, preload, deps }) => {
 		const routeData = await loadPageQuery(
 			context.queryClient,
-			filesPageQuery(context.actorKey, {
-				orgSlug: params.orgSlug,
-				...deps,
-			}),
+			filesPageQuery(context.actorKey, context.pageQueryInput),
 			preload,
 		)
 		return {
@@ -104,6 +125,31 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/files')({
 	head: ({ loaderData }) => documentHead(loaderData?.head),
 	component: Page,
 })
+function FilesPageHead({
+	queryClient,
+	queryKey,
+	children,
+}: PageHeadSelectionProps) {
+	const { active } = Route.useSearch()
+	const { sidebarPreferences } = Route.useRouteContext()
+	const { view } = useFileBrowserPreferences(sidebarPreferences)
+	const data =
+		queryClient.getQueryData<Awaited<ReturnType<typeof loadFilesPage>>>(
+			queryKey,
+		)
+	const opened = data?.selected?.file
+	if (opened && opened.mediaType !== workspaceDirectoryMediaType)
+		return children()
+	const { selectedId } = workspaceBrowserSelection(view, opened?.id, active)
+	return children(
+		fileDocumentHead(
+			selectedId === opened?.id
+				? opened?.name
+				: data?.files.find((file) => file.id === selectedId)?.name,
+			'Files',
+		),
+	)
+}
 function Page() {
 	const { orgSlug } = Route.useParams()
 	const { newPageDraft } = Route.useLoaderData()
@@ -124,14 +170,8 @@ function Page() {
 		parent,
 		trash,
 	} = Route.useSearch()
-	const { actorKey } = Route.useRouteContext()
-	const data = usePageQuery(
-		filesPageQuery(actorKey, {
-			orgSlug,
-			fileId: file,
-			includeTrash: trash ? true : undefined,
-		}),
-	).data
+	const { actorKey, pageQueryInput } = Route.useRouteContext()
+	const data = usePageQuery(filesPageQuery(actorKey, pageQueryInput)).data
 	const byId = new Map(data.files.map((item) => [item.id, item]))
 	const ancestors: Array<string> = []
 	const seen = new Set<string>()

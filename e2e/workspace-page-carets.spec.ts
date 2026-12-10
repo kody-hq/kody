@@ -64,6 +64,8 @@ test('remote name labels escape a wide table and follow layout shifts and horizo
 	const label = page.locator('.collaboration-carets__label')
 	await expect(caret).toBeVisible()
 	await expect(label).toBeVisible()
+	await expect(label).toHaveCSS('opacity', '1')
+	await caret.hover()
 	await page.screenshot({ path: testInfo.outputPath('first-row-caret.png') })
 	await expect(table.locator('.collaboration-carets__label')).toHaveCount(0)
 	const initial = (await label.boundingBox())!
@@ -117,4 +119,95 @@ test('remote name labels escape a wide table and follow layout shifts and horizo
 
 	await remote.getByRole('textbox', { name: 'Page title' }).focus()
 	await expect(label).toHaveCount(0)
+})
+
+test('remote page names clear the text line, fade when idle, and reappear on interaction or edits', async ({
+	page,
+	seedE2eUser,
+	login,
+}, testInfo) => {
+	const user = await seedE2eUser({
+		username: `collaborator-${randomUUID().slice(0, 8)}`,
+	})
+	await login({ ...user, mode: 'login' })
+	await page.goto(`/@${user.username}/-/files`)
+	await waitForClientHydration(page)
+	await page.getByRole('button', { name: 'Create', exact: true }).last().click()
+	await page.getByRole('menuitem', { name: 'New page', exact: true }).click()
+	await page.getByRole('textbox', { name: 'Page title' }).fill('Project notes')
+	const editor = page.getByRole('textbox', { name: 'Page content' })
+	await expect(editor).toHaveAttribute('contenteditable', 'true')
+	for (const [kind, content] of [
+		['Heading', 'Project milestones'],
+		[
+			'Text',
+			'Review the draft before sharing the updated timeline with the team.',
+		],
+	] as const) {
+		await page.getByRole('button', { name: 'Add block', exact: true }).click()
+		await page.getByRole('option', { name: kind, exact: true }).click()
+		await page.keyboard.insertText(content)
+	}
+	await expect(
+		page.getByRole('status').filter({ hasText: /^Saved$/ }),
+	).toBeVisible()
+	const remote = await page.context().newPage()
+	await remote.goto(page.url())
+	await waitForClientHydration(remote)
+	const remoteEditor = remote.getByRole('textbox', { name: 'Page content' })
+	await expect(remoteEditor).toHaveAttribute('contenteditable', 'true')
+	const label = page.locator('.collaboration-carets__label')
+	const caret = editor.locator('.collaboration-carets__caret')
+	const heading = '[data-kind="heading"] .block-text'
+	const paragraph = '[data-kind="paragraph"] .block-text'
+	for (const lineSelector of [heading, paragraph]) {
+		await remoteEditor
+			.locator(lineSelector)
+			.filter({ hasText: /Project|Review/ })
+			.click()
+		await expect(
+			editor.locator(`${lineSelector} .collaboration-carets__caret`),
+		).toBeVisible()
+		await expect(label).toHaveCSS('opacity', '1')
+		await expect
+			.poll(async () => {
+				const { top, bottom } = await caret.evaluate((element) => {
+					const rect = element.getBoundingClientRect()
+					const leading =
+						Math.max(
+							0,
+							Number.parseFloat(getComputedStyle(element).lineHeight) -
+								rect.height,
+						) / 2
+					return { top: rect.top - leading, bottom: rect.bottom + leading }
+				})
+				const box = (await label.boundingBox())!
+				return box.y + box.height <= top + 0.5 || box.y >= bottom - 0.5
+			})
+			.toBe(true)
+	}
+	await page.bringToFront()
+	await page.screenshot({ path: testInfo.outputPath('presence-shown.png') })
+	await expect(label).toHaveCSS('opacity', '0')
+	await expect(label).toBeHidden()
+	await expect(caret).toBeVisible()
+	await page.screenshot({ path: testInfo.outputPath('presence-faded.png') })
+
+	await caret.hover()
+	await expect(label).toHaveCSS('opacity', '1')
+	await page.mouse.move(0, 0)
+	const blocks = editor.locator('[data-page-block-id]')
+	const beforeEnter = await blocks.allTextContents()
+	await caret.focus()
+	await expect(caret).toBeFocused()
+	await expect(label).toHaveCSS('opacity', '1')
+	await page.keyboard.press('Enter')
+	expect(await blocks.allTextContents()).toEqual(beforeEnter)
+	await page.keyboard.press('Tab')
+	await expect(caret).not.toBeFocused()
+	await page.getByRole('textbox', { name: 'Page title' }).focus()
+	await expect(label).toBeHidden()
+
+	await remote.keyboard.press('Delete')
+	await expect(label).toHaveCSS('opacity', '1')
 })

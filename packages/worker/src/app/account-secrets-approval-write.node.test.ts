@@ -36,7 +36,11 @@ import {
 	findApprovalSecretOwnerOrgs,
 	findApprovalSecretsInOtherOrgs,
 } from '#app/secret-approval-other-orgs.ts'
-import { readAccountSecretValue } from '#app/account-secrets-data.ts'
+import {
+	loadAccountSecretsSelection,
+	readAccountSecretValue,
+} from '#app/account-secrets-data.ts'
+import { connectSecretsHrefInput } from '../../start/connect-input.ts'
 
 const now = '2026-10-30T00:00:00.000Z'
 const packageId = 'pkg-approval'
@@ -215,6 +219,50 @@ async function setup() {
 			user: { request: as.request, mcpUser: as.user } as never,
 			secretId,
 		})
+	const setScoped = async (scope: 'package' | 'session') => {
+		const callerContext =
+			scope === 'session'
+				? {
+						...owner,
+						storageContext: {
+							sessionId: 'session-example',
+							appId: null,
+							packageId: null,
+							storageId: null,
+						},
+					}
+				: owner
+		await secretSetCapability.handler(
+			{
+				name: 'scopedKey',
+				scope,
+				value: 'test-key-value',
+				...(scope === 'package' && { package_id: packageId }),
+			},
+			{ env, callerContext },
+		)
+		const row = await db
+			.prepare(
+				`SELECT e.id FROM secret_entries e JOIN secret_buckets b ON b.id = e.bucket_id
+			 WHERE b.user_id = ? AND b.scope = ? AND e.name = 'scopedKey' AND e.deleted_at IS NULL`,
+			)
+			.bind(ownerId, scope)
+			.first<{ id: string }>()
+		return row!.id
+	}
+	const readApproval = (
+		as: typeof owner,
+		href = '/@owneruser/-/connect/secrets?name=scopedKey&hosts=api.example.com',
+	) => {
+		const { approval, selectedSecretId } = connectSecretsHrefInput(href)
+		return loadAccountSecretsSelection({
+			env,
+			user: { request: as.request, mcpUser: as.user } as never,
+			approval,
+			selectedSecretId,
+			hostApprovalSearch: new URL(href, 'https://example.com').search,
+		})
+	}
 	const dropMembership = async () =>
 		await db
 			.prepare(
@@ -235,6 +283,8 @@ async function setup() {
 		approve,
 		website,
 		reveal,
+		setScoped,
+		readApproval,
 	}
 }
 
@@ -242,6 +292,82 @@ const hostsOf = (row: { allowed_hosts: string } | null) =>
 	JSON.parse(row!.allowed_hosts) as Array<string>
 const packagesOf = (row: { allowed_packages: string } | null) =>
 	JSON.parse(row!.allowed_packages) as Array<string>
+
+test('a missing unscoped name offers the matching package approval without granting hosts', async () => {
+	const t = await setup()
+	await t.setScoped('package')
+	const data = await t.readApproval(t.owner)
+	expect(data.approval).toBeNull()
+	expect(data.scopedHostApprovalLinks).toEqual([
+		expect.objectContaining({
+			name: 'scopedKey',
+			scope: 'package',
+			id: packageId,
+		}),
+	])
+	const href = data.scopedHostApprovalLinks![0]!.href
+	expect(href).toBe(
+		'/@owneruser/-/connect/secrets?hosts=api.example.com&name=scopedKey&scope=package&packageId=pkg-approval',
+	)
+	expect((await t.readApproval(t.owner, href)).approval).toMatchObject({
+		scope: 'package',
+		requestedHosts: ['api.example.com'],
+		currentAllowedHosts: [],
+	})
+})
+
+test('a missing unscoped name offers each writable scoped match, not matches in other orgs', async () => {
+	const t = await setup()
+	const packageKey = await t.setScoped('package')
+	const sessionKey = await t.setScoped('session')
+	expect((await t.readApproval(t.owner)).scopedHostApprovalLinks).toEqual([
+		expect.objectContaining({ scope: 'package' }),
+		expect.objectContaining({
+			scope: 'session',
+			href: '/@owneruser/-/connect/secrets?hosts=api.example.com&name=scopedKey&scope=session&sessionId=session-example',
+		}),
+	])
+	await t.grantMember(packageKey, ['secret:write'])
+	await t.grantMember(sessionKey, ['secret:use'])
+	expect((await t.readApproval(t.member())).scopedHostApprovalLinks).toEqual([
+		expect.objectContaining({ scope: 'package' }),
+	])
+	expect(
+		(
+			await t.readApproval(
+				t.memberAtHome(),
+				'/@memberuser/-/connect/secrets?name=scopedKey&hosts=api.example.com',
+			)
+		).scopedHostApprovalLinks,
+	).toBeUndefined()
+})
+
+test('a missing unscoped name with no matches retains the existing error', async () => {
+	const t = await setup()
+	expect(await t.readApproval(t.owner)).toMatchObject({
+		approval: null,
+		approvalError: 'None of the listed secrets were found.',
+	})
+	expect(
+		(await t.readApproval(t.owner)).scopedHostApprovalLinks,
+	).toBeUndefined()
+})
+
+test('an existing user secret takes precedence, and explicit user scope never recovers', async () => {
+	const t = await setup()
+	await t.setScoped('package')
+	const scoped = await t.readApproval(
+		t.owner,
+		'/@owneruser/-/connect/secrets?name=scopedKey&hosts=api.example.com&scope=user',
+	)
+	expect(scoped.approvalError).toBe('None of the listed secrets were found.')
+	expect(scoped.scopedHostApprovalLinks).toBeUndefined()
+	await t.set('scopedKey')
+	const unscoped = await t.readApproval(t.owner)
+	expect(unscoped.approval).toMatchObject({ name: 'scopedKey', scope: 'user' })
+	expect(unscoped.approvalError).toBeNull()
+	expect(unscoped.scopedHostApprovalLinks).toBeUndefined()
+})
 
 test('a member with only Use cannot add a host to an org credential', async () => {
 	const t = await setup()

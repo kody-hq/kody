@@ -33,7 +33,10 @@ import {
 	WorkspaceViewControls,
 	ThumbnailSizeControl,
 } from './workspace-view-controls.tsx'
-import { useFileBrowserPreferences } from '../components/use-file-browser-preferences.ts'
+import {
+	useFileBrowserPreferences,
+	workspaceBrowserSelection,
+} from '../components/use-file-browser-preferences.ts'
 import {
 	WorkspaceEmptyFolder,
 	WorkspaceEmptyPreview,
@@ -3865,6 +3868,11 @@ function WorkspaceHome({
 	const creationParent = columnParent ?? directory?.id
 	const { ready, view, thumbnailSize, changeView, resizeThumbnails } =
 		useFileBrowserPreferences()
+	const { columnRootId, galleryActiveId } = workspaceBrowserSelection(
+		view,
+		directory?.id ?? (repoBrowser ? packagesFolder.id : undefined),
+		finderActive,
+	)
 	const browserRoot = useRef<HTMLDivElement>(null)
 	const [renamingId, setRenamingId] = useState<string | null>(null)
 	const router = useRouter()
@@ -3920,7 +3928,7 @@ function WorkspaceHome({
 		if (view !== 'columns' || flat) {
 			const active =
 				view === 'gallery'
-					? files.find((file) => file.id === finderActive)
+					? files.find((file) => file.id === galleryActiveId)
 					: undefined
 			const id = active
 				? isWorkspaceContainer(active.mediaType)
@@ -3930,7 +3938,7 @@ function WorkspaceHome({
 			setColumnParent(id)
 			onDestinationChange?.(id)
 		}
-	}, [view, flat, directory?.id, onDestinationChange, finderActive, files])
+	}, [view, flat, directory?.id, onDestinationChange, galleryActiveId, files])
 
 	const [sort, setSort] = useState<'updated' | 'name'>('name')
 	const byId = new Map(files.map((file) => [file.id, file]))
@@ -3953,7 +3961,7 @@ function WorkspaceHome({
 				: b.updatedAt.localeCompare(a.updatedAt) ||
 					a.name.localeCompare(b.name),
 		)
-	const galleryActive = files.find((file) => file.id === finderActive)
+	const galleryActive = files.find((file) => file.id === galleryActiveId)
 	const galleryFiles =
 		!flat &&
 		galleryActive &&
@@ -4147,13 +4155,7 @@ function WorkspaceHome({
 								: b.updatedAt.localeCompare(a.updatedAt) ||
 									a.name.localeCompare(b.name),
 						)}
-						rootId={
-							finderActive === 'root'
-								? undefined
-								: (finderActive ??
-									directory?.id ??
-									(repoBrowser ? packagesFolder.id : undefined))
-						}
+						rootId={columnRootId}
 						selectionKey={
 							finderActive ?? (repoBrowser ? packagesFolder.id : undefined)
 						}
@@ -4200,7 +4202,7 @@ function WorkspaceHome({
 						itemHref={repoBrowser?.href}
 						files={galleryFiles}
 						orgSlug={orgSlug}
-						activeId={finderActive}
+						activeId={galleryActiveId}
 						onSelect={onSelectionChange}
 						pointerHover={pointerHover}
 						renderIcon={(file) => (

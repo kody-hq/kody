@@ -76,6 +76,13 @@ export const readConnectSecrets = createServerOnlyFn(
 				user,
 				selectedSecretId: data.selectedSecretId,
 				approval: data.approval,
+				hostApprovalSearch:
+					path === '/connect/secrets' &&
+					data.orgSlug &&
+					data.placement.length === 0 &&
+					!data.placementCredentialId
+						? search
+						: undefined,
 			}),
 			path !== '/connect/secrets'
 				? null
@@ -92,9 +99,14 @@ export const readConnectSecrets = createServerOnlyFn(
 		const approvalNames = normalizeBulkPackageSecretApprovalNames(
 			data.approval.names.flatMap((value) => value.split(',')),
 		)
+		const scopedNames = new Set(
+			selection.scopedHostApprovalLinks?.map(({ name }) => name),
+		)
+		const fallbackNames = approvalNames.filter((name) => !scopedNames.has(name))
 		const missingUserSecrets =
 			path === '/connect/secrets' &&
 			data.approval.scope === 'user' &&
+			fallbackNames.length > 0 &&
 			selection.approvalError &&
 			approvalSecretsMissingErrors.has(selection.approvalError)
 		const [approvalOtherOrgs, oauthHostApproval] = missingUserSecrets
@@ -102,7 +114,7 @@ export const readConnectSecrets = createServerOnlyFn(
 					findApprovalSecretsInOtherOrgs({
 						env: bindings,
 						user,
-						names: approvalNames,
+						names: fallbackNames,
 					}),
 					data.approval.hosts.length > 0 &&
 					!placement &&
@@ -112,7 +124,7 @@ export const readConnectSecrets = createServerOnlyFn(
 									findOAuthHostApprovalTargets({
 										env: bindings,
 										request: user.request,
-										names: approvalNames,
+										names: fallbackNames,
 									}),
 							)
 						: null,

@@ -18,6 +18,7 @@ import { useRouteContext } from '@tanstack/react-router'
 import { connectSecretsQuery } from '../connect-approval-queries.ts'
 import type { AccountSecretsLoaderData } from '#universal/loader-data.ts'
 import { builtInOAuthHostsGuidance } from '#universal/credential-host-link.ts'
+import { normalizeBulkPackageSecretApprovalNames } from '#mcp/secrets/package-approval-url.ts'
 import { ConnectSecretsPlacementApproval } from './connect-secrets-placement.tsx'
 import {
 	ConnectSecretsOrg,
@@ -147,14 +148,28 @@ export function ConnectSecretsRoute({
 	})
 	const { onlyInvalid, fullyAllowed, leftoverInvalid, showBackToSecrets } = view
 	const oauthTargets = data.oauthHostApprovalTargets ?? []
-	const unmatchedNames = data.oauthHostApprovalUnmatchedNames ?? []
-	const approvalError = oauthTargets.length
-		? unmatchedNames.length
-			? `No Key or OAuth connection was found in this org for: ${unmatchedNames.join(', ')}.`
+	const scopedLinks = data.scopedHostApprovalLinks ?? []
+	const otherOrgs = data.approvalOtherOrgs ?? []
+	let approvalError = data.approvalError
+	if (scopedLinks.length || oauthTargets.length || otherOrgs.length) {
+		const recoveredNames = new Set([
+			...scopedLinks.map(({ name }) => name),
+			...otherOrgs.flatMap(({ names }) => names),
+		])
+		const unmatchedNames = (
+			data.oauthHostApprovalUnmatchedNames ??
+			normalizeBulkPackageSecretApprovalNames(
+				connectSecretsHrefInput(href).approval.names.flatMap((name) =>
+					name.split(','),
+				),
+			)
+		).filter((name) => !recoveredNames.has(name))
+		approvalError = unmatchedNames.length
+			? oauthTargets.length
+				? `No Key or OAuth connection was found in this org for: ${unmatchedNames.join(', ')}.`
+				: `No Key was found for: ${unmatchedNames.join(', ')}.`
 			: null
-		: !data.approvalOtherOrgs?.length
-			? data.approvalError
-			: null
+	}
 
 	if (data.placementApproval || data.placementApprovalError) {
 		return <ConnectSecretsPlacementApproval data={data} href={href} />
@@ -192,6 +207,24 @@ export function ConnectSecretsRoute({
 
 			{completed ? null : <ConnectSecretsOrg data={data} href={href} />}
 
+			{scopedLinks.length > 0 ? (
+				<section css={cardCss} data-testid="connect-secrets-scoped-matches">
+					<h2>Found in this organization</h2>
+					<p>
+						This link did not specify a storage scope. Open a scoped link to
+						review the requested access.
+					</p>
+					<ul>
+						{scopedLinks.map(({ name, scope, id, title, href }) => (
+							<li key={href}>
+								<SiteLink href={href}>
+									Review {name} ({scope}: {title ?? id})
+								</SiteLink>
+							</li>
+						))}
+					</ul>
+				</section>
+			) : null}
 			{oauthTargets.length > 0 ? (
 				<section css={cardCss} data-testid="connect-secrets-oauth">
 					<p>This link approves hosts for Keys, not OAuth connections.</p>

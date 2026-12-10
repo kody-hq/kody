@@ -2981,6 +2981,13 @@ export type AccountSecretsLoaderData = {
 		currentAllowedPackages: Array<string>
 	} | null
 	approvalError: string | null
+	scopedHostApprovalLinks?: Array<{
+		name: string
+		scope: 'package' | 'session'
+		id: string
+		title: string | null
+		href: string
+	}>
 	/**
 	 * `/connect/secrets`: the org this approval reads and writes. `fromLink`
 	 * means the link named it with `org`, so the page does not offer a switch.
