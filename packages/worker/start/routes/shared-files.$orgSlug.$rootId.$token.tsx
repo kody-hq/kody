@@ -34,6 +34,8 @@ import { PageSection } from '../components/page-section.tsx'
 import { createPageQuery } from '../page-query.ts'
 import { workspaceProse } from '../pages/workspace-prose.ts'
 import { spacing } from '#universal/styles/tokens.ts'
+import { fileDocumentHead } from '#universal/document-head.ts'
+import { documentHead } from '../components/document-head.ts'
 const PageEditor = lazy(() =>
 	import('../pages/workspace-page-editor.tsx').then((module) => ({
 		default: module.WorkspacePageEditor,
@@ -69,9 +71,14 @@ export const Route = createFileRoute('/shared-files/$orgSlug/$rootId/$token')({
 				invite: deps.invite,
 			},
 		}),
-	head: () => ({
+	head: ({ loaderData }) => ({
 		meta: [
-			{ title: 'Shared file' },
+			...documentHead(
+				fileDocumentHead(
+					loaderData?.ok ? loaderData.file.name : undefined,
+					'Shared file',
+				),
+			).meta,
 			{ name: 'referrer', content: 'no-referrer' },
 			{ name: 'robots', content: 'noindex,nofollow' },
 		],

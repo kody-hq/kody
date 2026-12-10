@@ -1,7 +1,18 @@
 import { expect, test } from 'vitest'
-import { resolveDocumentHead } from '#universal/document-head.ts'
+import {
+	fileDocumentHead,
+	resolveDocumentHead,
+} from '#universal/document-head.ts'
 
 test('sign in and sign up pages get their own document titles', () => {
 	expect(resolveDocumentHead('login', '/login').title).toBe('Sign in')
 	expect(resolveDocumentHead('signup', '/signup').title).toBe('Sign up')
+})
+
+test('file heads use the selected name and keep the view label as the fallback', () => {
+	expect(fileDocumentHead('Meeting notes', 'Files').title).toBe(
+		'Meeting notes | Kody',
+	)
+	expect(fileDocumentHead(' ', 'Files').title).toBe('Files')
+	expect(fileDocumentHead(undefined, 'Shared file').title).toBe('Shared file')
 })

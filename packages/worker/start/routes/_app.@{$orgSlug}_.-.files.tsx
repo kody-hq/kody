@@ -73,22 +73,34 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/files')({
 	},
 	loaderDeps: ({ search }) => ({
 		fileId: search.file,
+		activeFileId: search.active === 'root' ? undefined : search.active,
 		newPage: search.new === true && search.page === true,
 		includeTrash: search.trash ? (true as const) : undefined,
 	}),
+	beforeLoad: ({ context, params, search }) => {
+		const pageQueryInput = {
+			orgSlug: params.orgSlug,
+			fileId: search.file,
+			activeFileId: search.active === 'root' ? undefined : search.active,
+			includeTrash: search.trash ? (true as const) : undefined,
+		}
+		return {
+			pageQueryInput,
+			pageHeadQueryKey: [
+				...filesPageQuery(context.actorKey, pageQueryInput).queryKey,
+			],
+		}
+	},
 	staticData: {
 		sessionVerification: 'page-data',
 		workspaceSwitch: { section: 'files' },
 		navigation: { rail: 'workspace', item: 'files' },
 		orgScope: { section: 'files' },
 	},
-	loader: async ({ context, preload, params, deps }) => {
+	loader: async ({ context, preload, deps }) => {
 		const routeData = await loadPageQuery(
 			context.queryClient,
-			filesPageQuery(context.actorKey, {
-				orgSlug: params.orgSlug,
-				...deps,
-			}),
+			filesPageQuery(context.actorKey, context.pageQueryInput),
 			preload,
 		)
 		return {
@@ -124,14 +136,8 @@ function Page() {
 		parent,
 		trash,
 	} = Route.useSearch()
-	const { actorKey } = Route.useRouteContext()
-	const data = usePageQuery(
-		filesPageQuery(actorKey, {
-			orgSlug,
-			fileId: file,
-			includeTrash: trash ? true : undefined,
-		}),
-	).data
+	const { actorKey, pageQueryInput } = Route.useRouteContext()
+	const data = usePageQuery(filesPageQuery(actorKey, pageQueryInput)).data
 	const byId = new Map(data.files.map((item) => [item.id, item]))
 	const ancestors: Array<string> = []
 	const seen = new Set<string>()

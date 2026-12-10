@@ -1,6 +1,7 @@
 import { pagePatchSchema } from '#universal/workspace-page.ts'
 import { powerPointImportSchema } from '#universal/workspace-presentation.ts'
 import { fileStorageUsageSchema } from '#universal/file-storage.ts'
+import { fileDocumentHead } from '#universal/document-head.ts'
 import type { websiteCapabilityContext as WebsiteCapabilityContext } from '../../src/app/website-capability.ts'
 import { notFound } from '@tanstack/react-router'
 import { createServerFn } from '@tanstack/react-start'
@@ -86,14 +87,12 @@ export const loadFilesPage = createServerFn({ method: 'GET' })
 		z.object({
 			orgSlug,
 			fileId: fileIdSchema.optional(),
+			activeFileId: fileIdSchema.optional(),
 			includeTrash: z.literal(true).optional(),
 		}),
 	)
 	.handler(async ({ data }) => {
-		const [{ loadScopedCollection }, { loadDocumentHead }] = await Promise.all([
-			import('./collection-context.ts'),
-			import('./document-head.ts'),
-		])
+		const { loadScopedCollection } = await import('./collection-context.ts')
 		const path = `/@${data.orgSlug}/-/files`
 		const {
 			bindings: env,
@@ -119,6 +118,9 @@ export const loadFilesPage = createServerFn({ method: 'GET' })
 			data.fileId ? previewFile(input, data.fileId) : null,
 		])
 		const list = listSchema.parse(files)
+		const active = data.activeFileId
+			? list.files.find((file) => file.id === data.activeFileId)
+			: selected?.file
 
 		const embeds: Array<z.infer<typeof fileDocumentSchema>> = []
 		return {
@@ -131,7 +133,7 @@ export const loadFilesPage = createServerFn({ method: 'GET' })
 			embeds: embeds.filter((file) => file !== null),
 			selected,
 			orgSlug: data.orgSlug,
-			head: loadDocumentHead('orgFiles', path),
+			head: fileDocumentHead(active?.name, 'Files'),
 		}
 	})
 
