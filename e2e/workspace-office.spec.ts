@@ -4071,8 +4071,14 @@ test('pastes workbook values and paints cell formatting', async ({
 		name: '100% stacked column chart · G5:I6',
 		exact: true,
 	})
+	// The bar chart's 100% x-axis tick can still be fading out; check the
+	// column chart's value axis.
 	await expect(
-		stackedShareColumn.locator('svg').getByText('100%', { exact: true }),
+		stackedShareColumn
+			.locator(
+				'svg [data-ts-motion-role="tick-label"][data-ts-key^="y-tick-label"]',
+			)
+			.getByText('100%', { exact: true }),
 	).toBeVisible()
 	await stackedShareColumn
 		.getByRole('button', { name: 'Close', exact: true })

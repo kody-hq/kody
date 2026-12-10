@@ -6,7 +6,7 @@ import {
 	useLayoutMeasure,
 	useResourceLifetime,
 } from '../lib/primitives.ts'
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import * as Y from 'yjs'
 import {
 	agentEditLayerStyle,
@@ -107,41 +107,28 @@ export function CollaborativeTextEditor({
 		to: number
 	} | null>(null)
 	const [commentRect, setCommentRect] = useState<DOMRect | null>(null)
-	function resolveTextRange(anchor?: CommentAnchor) {
-		if (anchor?.kind !== 'text') return null
-		try {
-			const from = Y.createAbsolutePositionFromRelativePosition(
-					Y.createRelativePositionFromJSON(JSON.parse(anchor.start)),
-					client.doc,
-				),
-				to = Y.createAbsolutePositionFromRelativePosition(
-					Y.createRelativePositionFromJSON(JSON.parse(anchor.end)),
-					client.doc,
+	// Anchors resolve against the shared text, so they change only with content.
+	const activeRange = useMemo(
+		() => resolveTextRange(client.doc, activeAnchor),
+		// oxlint-disable-next-line react/exhaustive-deps -- positions resolve against the current text
+		[client, content, activeAnchor],
+	)
+	const threadAnchors = useMemo(
+		() =>
+			threads.flatMap((thread) => {
+				if (
+					thread.outdated ||
+					(thread.resolvedAt && thread.id !== activeThreadId)
 				)
-			if (
-				from &&
-				to &&
-				from.type === client.doc.getText('content') &&
-				to.type === from.type
-			)
-				return {
-					from: Math.min(from.index, to.index),
-					to: Math.max(from.index, to.index),
-				}
-		} catch {
-			// The discussion remains available in the rail if its anchor no longer resolves.
-		}
-		return null
-	}
-	const activeRange = resolveTextRange(activeAnchor)
-	const threadAnchors = threads.flatMap((thread) => {
-		if (thread.outdated || (thread.resolvedAt && thread.id !== activeThreadId))
-			return []
-		const range = resolveTextRange(thread.anchor)
-		return range && range.from < range.to
-			? [{ thread, offset: range.from }]
-			: []
-	})
+					return []
+				const range = resolveTextRange(client.doc, thread.anchor)
+				return range && range.from < range.to
+					? [{ thread, offset: range.from }]
+					: []
+			}),
+		// oxlint-disable-next-line react/exhaustive-deps -- positions resolve against the current text
+		[client, content, threads, activeThreadId],
+	)
 	const [markers, setMarkers] = useState<
 		Array<{ top: number; ids: Array<string> }>
 	>([])
@@ -149,10 +136,15 @@ export function CollaborativeTextEditor({
 	const anchorKey = JSON.stringify(
 		threadAnchors.map(({ thread, offset }) => [thread.id, offset]),
 	)
+	const measureMarkers = useRef<() => void>(undefined)
 	useLayoutMeasure(() => {
 		const surface = mirror.current
 		if (!surface) return
 		const anchors: Array<[string, number]> = JSON.parse(anchorKey)
+		if (!anchors.length) {
+			setMarkers((current) => (current.length ? [] : current))
+			return
+		}
 		const measure = () => {
 			const top = surface.getBoundingClientRect().top
 			const lines = new Map<number, Array<string>>()
@@ -165,13 +157,22 @@ export function CollaborativeTextEditor({
 				if (ids) ids.push(id)
 				else lines.set(line, [id])
 			}
-			setMarkers(Array.from(lines, ([top, ids]) => ({ top, ids })))
+			const next = Array.from(lines, ([top, ids]) => ({ top, ids }))
+			setMarkers((current) =>
+				JSON.stringify(current) === JSON.stringify(next) ? current : next,
+			)
 		}
+		measureMarkers.current = measure
 		measure()
 		const observer = new ResizeObserver(measure)
 		observer.observe(surface)
-		return () => observer.disconnect()
-	}, [anchorKey, content, width])
+		return () => {
+			observer.disconnect()
+			measureMarkers.current = undefined
+		}
+	}, [anchorKey, width])
+	// Edits can move anchored lines without resizing the text.
+	useLayoutMeasure(() => measureMarkers.current?.(), [content])
 
 	function commentSelection() {
 		if (selectedAnchor) {
@@ -216,42 +217,11 @@ export function CollaborativeTextEditor({
 			observer.disconnect()
 		}
 	}, [])
-	const ranges = participants
-		.filter(
-			(person) => person.sessionId !== client.sessionId && person.selection,
-		)
-		.flatMap((person) => {
-			try {
-				const start = Y.createAbsolutePositionFromRelativePosition(
-					Y.createRelativePositionFromJSON(
-						JSON.parse(person.selection!.anchor),
-					),
-					client.doc,
-				)
-				const end = Y.createAbsolutePositionFromRelativePosition(
-					Y.createRelativePositionFromJSON(JSON.parse(person.selection!.head)),
-					client.doc,
-				)
-				if (
-					!start ||
-					!end ||
-					start.type !== client.doc.getText('content') ||
-					end.type !== start.type
-				)
-					return []
-				return [
-					{
-						from: Math.min(start.index, end.index),
-						to: Math.max(start.index, end.index),
-						head: end.index,
-						person,
-					},
-				]
-			} catch {
-				return []
-			}
-		})
-		.slice(0, 12)
+	const ranges = useMemo(
+		() => participantRanges(client, participants),
+		// oxlint-disable-next-line react/exhaustive-deps -- positions resolve against the current text
+		[client, participants, content],
+	)
 	const boundaries = [
 		...new Set([
 			0,
@@ -483,4 +453,73 @@ export function CollaborativeTextEditor({
 			/>
 		</div>
 	)
+}
+
+function resolveTextRange(doc: Y.Doc, anchor?: CommentAnchor) {
+	if (anchor?.kind !== 'text') return null
+	try {
+		const from = Y.createAbsolutePositionFromRelativePosition(
+				Y.createRelativePositionFromJSON(JSON.parse(anchor.start)),
+				doc,
+			),
+			to = Y.createAbsolutePositionFromRelativePosition(
+				Y.createRelativePositionFromJSON(JSON.parse(anchor.end)),
+				doc,
+			)
+		if (
+			from &&
+			to &&
+			from.type === doc.getText('content') &&
+			to.type === from.type
+		)
+			return {
+				from: Math.min(from.index, to.index),
+				to: Math.max(from.index, to.index),
+			}
+	} catch {
+		// The discussion remains available in the rail if its anchor no longer resolves.
+	}
+	return null
+}
+
+function participantRanges(
+	client: FileRoomClient,
+	participants: Array<FilePresence>,
+) {
+	return participants
+		.filter(
+			(person) => person.sessionId !== client.sessionId && person.selection,
+		)
+		.flatMap((person) => {
+			try {
+				const start = Y.createAbsolutePositionFromRelativePosition(
+					Y.createRelativePositionFromJSON(
+						JSON.parse(person.selection!.anchor),
+					),
+					client.doc,
+				)
+				const end = Y.createAbsolutePositionFromRelativePosition(
+					Y.createRelativePositionFromJSON(JSON.parse(person.selection!.head)),
+					client.doc,
+				)
+				if (
+					!start ||
+					!end ||
+					start.type !== client.doc.getText('content') ||
+					end.type !== start.type
+				)
+					return []
+				return [
+					{
+						from: Math.min(start.index, end.index),
+						to: Math.max(start.index, end.index),
+						head: end.index,
+						person,
+					},
+				]
+			} catch {
+				return []
+			}
+		})
+		.slice(0, 12)
 }

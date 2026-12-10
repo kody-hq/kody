@@ -4,6 +4,7 @@ import { appHotkeys } from '../commands/hotkeys.ts'
 import {
 	useCallback,
 	useEffectEvent,
+	useMemo,
 	type RefObject,
 	useRef,
 	useState,
@@ -378,15 +379,25 @@ function CollaborationView({
 		},
 	)
 	useResourceLifetime(() => {
+		let timer: number | undefined
 		const update = () => {
+			timer = undefined
 			try {
 				setContent(collaborativeContent(client.doc, props.mediaType))
 			} catch {}
 		}
-		client.doc.on('update', update)
+		// A shared Page renders from Yjs; its serialized copy only feeds outlines
+		// and menus, so it is refreshed off the typing path.
+		const deferred = props.mediaType === workspacePageMediaType
+		const changed = () => {
+			if (!deferred) update()
+			else timer ??= window.setTimeout(update, pageContentRefreshMs)
+		}
+		client.doc.on('update', changed)
 		update()
 		return () => {
-			client.doc.off('update', update)
+			client.doc.off('update', changed)
+			window.clearTimeout(timer)
 		}
 	}, [client, props.mediaType])
 	const [workbookHistory, setWorkbookHistory] = useState<{
@@ -569,21 +580,31 @@ function CollaborationView({
 			!thread.outdated,
 	)
 	const revisionId = state.snapshot?.revisionId ?? props.revisionId
-	const commentThreads = threads.map((thread) => {
-		const location = thread.anchor
-		const anchorRevision =
-			location.kind === 'video'
-				? thread.revisionId
-				: location.kind === 'audio' ||
-					  location.kind === 'image' ||
-					  location.kind === 'json' ||
-					  location.kind === 'csv'
-					? location.revisionId
-					: undefined
-		return anchorRevision && anchorRevision !== revisionId
-			? { ...thread, outdated: true }
-			: thread
-	})
+	// Each save changes the revision; only revision-bound anchors depend on it.
+	const anchorRevisionId = threads.some(({ anchor }) =>
+		revisionBoundAnchorKinds.has(anchor.kind),
+	)
+		? revisionId
+		: null
+	const commentThreads = useMemo(
+		() =>
+			threads.map((thread) => {
+				const location = thread.anchor
+				const anchorRevision =
+					location.kind === 'video'
+						? thread.revisionId
+						: location.kind === 'audio' ||
+							  location.kind === 'image' ||
+							  location.kind === 'json' ||
+							  location.kind === 'csv'
+							? location.revisionId
+							: undefined
+				return anchorRevision && anchorRevision !== anchorRevisionId
+					? { ...thread, outdated: true }
+					: thread
+			}),
+		[threads, anchorRevisionId],
+	)
 	function contextCommentAnchor(target: Element): CommentAnchor {
 		const fileAnchor = { kind: 'file' } as const
 		const snapshot = client.getSnapshot().snapshot
@@ -714,6 +735,27 @@ function CollaborationView({
 					?.scrollIntoView({ block: 'center', behavior: 'smooth' })
 		}
 	}
+	const onSelectThread = useLatestCallback(selectThread)
+	const onStartComment = useLatestCallback(startComment)
+	const canComment = !!access?.comment
+	const activeAnchorId = open ? active : null
+	const anchorContext = useMemo(
+		() => ({
+			threads: commentThreads,
+			activeId: activeAnchorId,
+			revisionId,
+			onSelect: onSelectThread,
+			onComment: canComment ? onStartComment : undefined,
+		}),
+		[
+			commentThreads,
+			activeAnchorId,
+			revisionId,
+			onSelectThread,
+			canComment,
+			onStartComment,
+		],
+	)
 	const scrollToActiveAnchor = useEffectEvent(() => {
 		if (!open || !active) return
 		const thread = commentThreads.find((item) => item.id === active)
@@ -887,8 +929,15 @@ function CollaborationView({
 											size="xs"
 
 											onClick={() => {
+												let draft = content
+												try {
+													draft = collaborativeContent(
+														client.doc,
+														props.mediaType,
+													)
+												} catch {}
 												const url = URL.createObjectURL(
-													new Blob([content], { type: 'text/plain' }),
+													new Blob([draft], { type: 'text/plain' }),
 												)
 												const link = document.createElement('a')
 												link.href = url
@@ -1052,15 +1101,7 @@ function CollaborationView({
 					'@media(max-width:760px)': { gridTemplateColumns: 'minmax(0,1fr)' },
 				}}
 			>
-				<FileAnchorContext
-					value={{
-						threads: commentThreads,
-						activeId: open ? active : null,
-						revisionId,
-						onSelect: selectThread,
-						onComment: access?.comment ? startComment : undefined,
-					}}
-				>
+				<FileAnchorContext value={anchorContext}>
 					<ContextMenuSurface
 						allowTextEditing
 						resolve={(target) => {
@@ -1492,7 +1533,7 @@ function CollaborationView({
 									threads={threads}
 									activeThreadId={open ? active : null}
 									draftAnchor={composing ? anchor : undefined}
-									onSelectThread={selectThread}
+									onSelectThread={onSelectThread}
 									onChange={
 										state.ready &&
 										access?.write &&
@@ -1645,6 +1686,23 @@ function CollaborationView({
 }
 
 const fileRooms = new Map<string, { room: FileRoomClient; holders: number }>()
+const pageContentRefreshMs = 250
+const revisionBoundAnchorKinds = new Set<CommentAnchor['kind']>([
+	'video',
+	'audio',
+	'image',
+	'json',
+	'csv',
+])
+
+/** A callback with a stable identity that always runs the latest render's handler. */
+function useLatestCallback<Args extends Array<unknown>, Result>(
+	callback: (...args: Args) => Result,
+) {
+	const latest = useRef(callback)
+	latest.current = callback
+	return useCallback((...args: Args) => latest.current(...args), [])
+}
 
 /** One started room per file and person, disposed when its last view unmounts. */
 function useFileRoom(orgSlug: string, fileId: string, personId: string) {
