@@ -131,7 +131,7 @@ jobs:
           # Tip-of-main workflow ↔ checkout contract. Bump together with
           # DEPLOY_WORKFLOW_CONTRACT_VERSION in tools/ci/deploy-workflow-contract.ts
           # when this workflow gains a checkout-coupled requirement.
-          EXPECTED_DEPLOY_WORKFLOW_CONTRACT: '8'
+          EXPECTED_DEPLOY_WORKFLOW_CONTRACT: '9'
         run: |
           set -euo pipefail
           DEPLOY_SHA="$WORKFLOW_RUN_SHA"
@@ -303,6 +303,12 @@ jobs:
       - name: 📥 Install Dependencies
         if: steps.sha_guard.outputs.should_deploy == 'true'
         run: npm ci
+
+      - name: Desktop sign-in contract
+        if: steps.sha_guard.outputs.deploy_main == 'true'
+        uses: ./.github/actions/desktop-signin-contract
+        with:
+          github-token: ${{ github.token }}
 
       - name: Resolve tested Worker bundle
         id: tested_bundle

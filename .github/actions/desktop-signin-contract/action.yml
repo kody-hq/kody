@@ -1,0 +1,37 @@
+name: Desktop sign-in contract
+description:
+  Test the latest published desktop sign-in client against this server
+inputs:
+  github-token:
+    description: Read-only token for published release metadata
+    required: true
+  intent-base:
+    description: PR base SHA. If absent, the published client must pass.
+    required: false
+runs:
+  using: composite
+  steps:
+    - name: Resolve latest published desktop source
+      shell: bash
+      id: release
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: |
+        set -euo pipefail
+        source="$(gh api repos/kody-hq/kody-desktop/releases/latest --jq '
+          select(.draft == false and .prerelease == false) | .body |
+          capture("^Source: https://github[.]com/kody-hq/kody/commit/(?<sha>[a-f0-9]{40})\nPlatforms: (mac|mac-win|all)$").sha
+        ')"
+        if [[ ! "$source" =~ ^[a-f0-9]{40}$ ]]; then
+          echo "::error::Latest desktop release has no valid Source commit."
+          exit 1
+        fi
+        echo "source=$source" >> "$GITHUB_OUTPUT"
+    - name: Check desktop sign-in compatibility
+      shell: bash
+      env:
+        DESKTOP_SIGNIN_PUBLISHED_SOURCE: ${{ steps.release.outputs.source }}
+        DESKTOP_SIGNIN_INTENT_BASE: ${{ inputs.intent-base }}
+      run: |
+        npx --no-install vitest run --project node-unit-threads \
+          packages/worker/start/desktop-signin-contract.node.test.ts
