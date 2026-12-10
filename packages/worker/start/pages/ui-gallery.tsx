@@ -465,6 +465,17 @@ const uiGallerySections: ReadonlyArray<{
 		),
 	},
 	{
+		id: 'icon',
+		title: 'Icon',
+		render: () => (
+			<GalleryRow label="client presence">
+				{renderIcon('agent-grok-bot', { title: 'Grok Bot' })}
+				{renderIcon('robot', { title: 'Unknown agent' })}
+				{renderIcon('terminal', { title: 'Kody CLI' })}
+			</GalleryRow>
+		),
+	},
+	{
 		id: 'experiment-badge',
 		title: 'Experiment badge',
 		render: () => (
