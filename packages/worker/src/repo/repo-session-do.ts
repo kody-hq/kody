@@ -118,10 +118,12 @@ import {
 import type { StagedCredentialImport } from '#worker/package-runtime/module-graph-workspace.ts'
 import {
 	loadStagedTransferPackages,
-	runWithStagedTransferPackages,
 	StagedTransferPackageUnavailable,
-	type StagedTransferPackage,
 } from '#worker/package-runtime/staged-transfer-packages.ts'
+import {
+	runWithStagedTransferPackages,
+	type StagedTransferPackage,
+} from '#worker/package-runtime/staged-transfer-overlay.ts'
 import { planRepoSessionContentEdits } from './plan-repo-session-content-edits.ts'
 import { searchRepoWorkspace } from './repo-session-search.ts'
 // Keep serving reconciliation off the RepoSession startup graph.

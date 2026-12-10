@@ -9,7 +9,7 @@ import { resolveSavedPackageImport } from '#worker/package-runtime/package-impor
 import {
 	runWithStagedTransferPackages,
 	type StagedTransferPackage,
-} from '#worker/package-runtime/staged-transfer-packages.ts'
+} from '#worker/package-runtime/staged-transfer-overlay.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import {

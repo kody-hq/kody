@@ -17,7 +17,7 @@ import {
 	packageResource,
 } from '#worker/authorization/authorize.ts'
 
-import { stagedTransferPackageByName } from './staged-transfer-packages.ts'
+import { stagedTransferPackageByName } from './staged-transfer-overlay.ts'
 
 export const packageSpecifierPrefix = 'kody:@'
 

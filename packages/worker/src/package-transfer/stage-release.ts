@@ -21,11 +21,13 @@ import {
 import type { StagedCredentialImport } from '#worker/package-runtime/module-graph-workspace.ts'
 import {
 	loadStagedTransferPackages,
-	runWithStagedTransferPackages,
 	StagedTransferPackageUnavailable,
-	type StagedTransferPackage,
 	type StagedTransferPackageRef,
 } from '#worker/package-runtime/staged-transfer-packages.ts'
+import {
+	runWithStagedTransferPackages,
+	type StagedTransferPackage,
+} from '#worker/package-runtime/staged-transfer-overlay.ts'
 import { PublishedSourceUnavailableError } from '#worker/repo/published-source.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { summarizeInvocationError } from '#worker/package-invocations/invocation-error-summary.ts'

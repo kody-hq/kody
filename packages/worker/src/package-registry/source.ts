@@ -19,7 +19,7 @@ import {
 	packageArtifactCacheBudget,
 	PromiseLruCache,
 } from './published-package-cache.ts'
-import { stagedTransferPackageBySource } from '#worker/package-runtime/staged-transfer-packages.ts'
+import { stagedTransferPackageBySource } from '#worker/package-runtime/staged-transfer-overlay.ts'
 import { parseAuthoredPackageJson } from './manifest.ts'
 import type { AuthoredPackageJson } from './types.ts'
 
