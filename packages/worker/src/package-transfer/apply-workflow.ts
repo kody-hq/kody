@@ -14,11 +14,14 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OrgTransferMcpConnection } from '#worker/org-transfer/post-commit-result.ts'
 import { packageTransferCredentialUseBudget } from './credential-use.ts'
 import {
+	credentialSourceUsageDryRunRefusals,
 	credentialSourceUsagePage,
 	driveCredentialSourceUsageScan,
 	orgTransferApplyMaxScanPages,
 	scanCredentialSourceUsage,
+	type CredentialSourceUsageScan,
 } from './credentials.ts'
+import type { PackageTransferDetails } from './review.ts'
 import { runPackageTransfer } from './run.ts'
 import { reconcileTransferReleases } from './reconcile-releases.ts'
 import type { SubscriptionRepoint } from './subscription-repoints.ts'
@@ -64,7 +67,104 @@ export type PackageTransferDryRunPayload = Omit<
 	'credentialIds' | 'expectedFingerprint' | 'wholeOrg' | 'dryRunJobId'
 > & {
 	dryRun: true
+	/** Credentials to move in the same batch, as adminCredentialTransfer. */
+	credentialIds?: Array<string>
 	sourceReferenceCursor?: string
+	credentialUseCursor?: string
+}
+
+/** Room left for apply before the dry run's staged releases expire. */
+const dryRunCredentialScanHeadroomMs = 3 * 60_000
+
+export type DryRunCredentialUseScan = Pick<
+	CredentialSourceUsageScan,
+	'scanned' | 'next_cursor' | 'source_users' | 'unknown' | 'stopped_at'
+> & {
+	pages: number
+	blockers: Array<OrgTransferFinding>
+	warnings: Array<OrgTransferFinding>
+	refusals: Array<OrgTransferFinding>
+}
+
+/**
+ * Pages the credential-use scan on from the plan's first page, one durable
+ * step a page, until it ends, stalls, or reaches `scanUntil`. A replay
+ * resumes from the last completed page.
+ */
+async function pageDryRunCredentialUse(input: {
+	env: Env
+	step: Pick<WorkflowStep, 'do'>
+	from: { id: string; slug: string }
+	credentialIds: ReadonlySet<string>
+	packageIds: ReadonlySet<string>
+	cursor: string | null
+	first: CredentialSourceUsageScan
+	scanUntil: number
+}): Promise<DryRunCredentialUseScan> {
+	const blockers = [...input.first.blockers]
+	const unknown = [...input.first.unknown]
+	const sourceUsers = [...input.first.source_users]
+	const unknownWarning = (finding: OrgTransferFinding) =>
+		finding.code !== 'credential_use_unknown'
+	const warnings = input.first.warnings.filter(unknownWarning)
+	let scanned = input.first.scanned
+	let pages = 1
+	let from = input.cursor
+	let page = input.first
+	while (
+		page.next_cursor !== null &&
+		page.next_cursor !== from &&
+		pages < orgTransferApplyMaxScanPages &&
+		Date.now() < input.scanUntil
+	) {
+		const cursor: string = page.next_cursor
+		from = cursor
+		page = await input.step.do(
+			`credential use page ${pages + 1}`,
+			scanStepConfig,
+			async () => ({
+				...(await scanCredentialSourceUsage({
+					env: input.env,
+					from: input.from,
+					credentialIds: input.credentialIds,
+					packageIds: input.packageIds,
+					cursor,
+					budget: packageTransferCredentialUseBudget,
+				})),
+				digests: [],
+			}),
+		)
+		pages += 1
+		scanned += page.scanned
+		blockers.push(...page.blockers)
+		unknown.push(...page.unknown)
+		sourceUsers.push(...page.source_users)
+		warnings.push(...page.warnings.filter(unknownWarning))
+	}
+	const merged: CredentialSourceUsageScan = {
+		...page,
+		scanned,
+		source_users: sourceUsers,
+		unknown,
+		blockers,
+		warnings,
+		digests: [],
+	}
+	return {
+		pages,
+		scanned,
+		next_cursor: page.next_cursor,
+		source_users: sourceUsers,
+		unknown,
+		stopped_at: page.stopped_at,
+		blockers,
+		warnings,
+		refusals: credentialSourceUsageDryRunRefusals(
+			merged,
+			input.from.slug,
+			from,
+		),
+	}
 }
 
 export async function packageTransferDryRunIdPrefix(actorId: string) {
@@ -173,14 +273,35 @@ async function runPackageTransferDryRunJob(input: {
 				},
 			},
 		})
+		const scope = plan.summary.scope as PackageTransferDetails | undefined
+		const credentialUseScan = plan.credentialUseScan
+			? await pageDryRunCredentialUse({
+					env,
+					step,
+					from: plan.summary.from,
+					credentialIds: new Set(
+						scope?.credential_transfer?.credentials.map(({ id }) => id),
+					),
+					packageIds: new Set(payload.packageIds),
+					cursor: payload.credentialUseCursor ?? null,
+					first: plan.credentialUseScan,
+					scanUntil:
+						input.startedAt +
+						isolatedArtifactRebuildStagingTtlSeconds * 1_000 -
+						dryRunCredentialScanHeadroomMs,
+				})
+			: null
 		return {
 			...review,
 			outcome:
-				plan.refusals.length === 0
+				plan.refusals.length === 0 &&
+				(credentialUseScan?.refusals.length ?? 0) === 0
 					? ('complete' as const)
 					: ('refused' as const),
 			reason: null,
-			plan,
+			// Its pages are folded into credential_use_scan, without digests.
+			plan: { ...plan, credentialUseScan: null },
+			credential_use_scan: credentialUseScan,
 		}
 	} catch (error) {
 		const timedOut =
