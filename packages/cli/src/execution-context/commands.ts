@@ -451,7 +451,6 @@ async function runCommand(
 			name: registered.name,
 			orgSlug: registered.owner.orgSlug,
 			credentialAccount,
-			credentialSource,
 			keep: registered.ecid,
 			live,
 		})) {
