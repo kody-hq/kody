@@ -3093,10 +3093,18 @@ test('a live audience follows muted media and sees only the data it can read', a
 			expect(audienceDocument).not.toContain('Opening cue')
 			expect(audienceDocument).not.toContain('Next cue')
 			await expect(slide(guest).locator('#reveal')).toHaveText(nextReveal)
+			await expect(guest).toHaveTitle('Data review | Kody')
 			await page.getByRole('button', { name: 'Revoke session invite' }).click()
+			await expect(
+				page.getByRole('button', { name: 'Create session invite' }),
+			).toBeEnabled()
 			await expect(
 				guest.getByRole('region', { name: 'Presentation' }),
 			).toHaveCount(0)
+			await expect(
+				guest.getByRole('heading', { name: 'This link is unavailable' }),
+			).toBeVisible()
+			await expect(guest).toHaveTitle('Shared file')
 			await expect(reveal).toHaveText(nextReveal)
 		} finally {
 			await guest.close()
