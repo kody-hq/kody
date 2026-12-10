@@ -21,6 +21,8 @@ export function mountPageCaretLabels(
 
 	const tracked = new Map<HTMLElement, boolean>()
 	let frame: number | undefined
+	let watch: number | undefined
+	let anchor: { top: number; left: number } | undefined
 	const intersection = new win.IntersectionObserver(
 		(entries) => {
 			for (const { target, isIntersecting, intersectionRect } of entries) {
@@ -38,7 +40,9 @@ export function mountPageCaretLabels(
 		{ threshold: [0, 0.001] },
 	)
 	// Labels move only when the document, presence, scroll or layout changes;
-	// the editor reports the first two through update().
+	// the editor reports the first two through update(). Content above the
+	// editor (an opened outline, a banner) moves it without resizing it, so
+	// while labels show, one editor rect read per frame catches that shift.
 	const resize = new win.ResizeObserver(update)
 	resize.observe(editor)
 	resize.observe(doc.body)
@@ -53,8 +57,19 @@ export function mountPageCaretLabels(
 		frame = win.requestAnimationFrame(render)
 	}
 
+	function follow() {
+		watch = undefined
+		if (!anchor) return
+		const rect = editor.getBoundingClientRect()
+		if (rect.top !== anchor.top || rect.left !== anchor.left) update()
+		else watch = win.requestAnimationFrame(follow)
+	}
+
 	function render() {
 		frame = undefined
+		if (watch !== undefined) win.cancelAnimationFrame(watch)
+		watch = undefined
+		anchor = undefined
 		const carets = Array.from(
 			editor.querySelectorAll<HTMLElement>('.collaboration-carets__caret'),
 		).filter((caret) => labels.has(caret))
@@ -129,12 +144,19 @@ export function mountPageCaretLabels(
 			})
 			placed.push(rect)
 		}
+		if (visible.length) {
+			const rect = editor.getBoundingClientRect()
+			anchor = { top: rect.top, left: rect.left }
+			watch = win.requestAnimationFrame(follow)
+		}
 	}
 
 	return {
 		update,
 		destroy() {
 			if (frame !== undefined) win.cancelAnimationFrame(frame)
+			if (watch !== undefined) win.cancelAnimationFrame(watch)
+			anchor = undefined
 			intersection.disconnect()
 			resize.disconnect()
 			win.removeEventListener('scroll', update, true)
