@@ -2,10 +2,11 @@
 
 ## Needs your attention
 
-- **A hinted link can change the active account for the whole browser.** Kent
-  rejected extra UI. A qualifying document GET switches automatically; the
-  manual picker and its expected-actor POST stay as shipped. Navigation checks
-  reduce unintended switches but cannot prove intent.
+- **Open decision: should a link switch the whole browser without
+  confirmation?** The proposed qualifying GET switches automatically, but
+  navigation checks cannot prove intent. Unlike Google's URL-scoped selection,
+  this would change the active account in other Kody tabs. The manual picker and
+  its expected-actor POST stay as shipped.
 - **The shipped flag is global-only and effectively off.** A read-only
   production APP_DB check on December 10, 2026 found no global row and two
   enabled user override rows, with none disabled. The shipped null-user
@@ -18,32 +19,64 @@
   does not bind the login identity.
 - **Fragments do not reach the server.** Preserve them through the clean
   redirect and verify the ordinary login round trip carries them too.
-- **Open decision: may recipient links expose the stable user ID?** Recommend it
-  for v1, but it is correlatable if forwarded or logged. Use a dedicated
-  HMAC-derived selector if that exposure is unacceptable.
+- **Support both the stable user ID and the current username.** Kody-generated
+  links should use the stable ID. Public usernames let others construct links,
+  but are visible to anyone who sees the URL and do not pin a person forever.
 - **Unhinted links and package-app URLs stay as they are.**
 
 ## 1. Identifier and parameter
 
-**Recommendation.** Use `authuser` for Google familiarity and accept one stable
-user ID (the existing 64-character lowercase hex form). Compare only with the
-verified active session and signed background roster. Do not query for an
-arbitrary hint. After a local match, apply normal account and session
-validation.
+**Recommendation.** Keep `authuser`. Gmail accepts a known account identifier
+such as an email address; Kody accepts `authuser=<stable-user-id>` or
+`authuser=<current-username>`. A public username lets a third party build a link
+without knowing the stable ID.
 
-**Alternatives rejected and why.** Email adds PII to URLs; compatibility with
-Google's formats is not needed. Roster indexes shift and handles are mutable.
-`account` is ambiguous alongside `/account` routes and `as` reads like
-impersonation. Prefer the stable ID for recipient-only links in v1, pending
-Kent's decision; a versioned HMAC-derived selector would avoid raw ID exposure
-but adds key management and rotation.
+- **Stable ID:** Decode the single query value and trim outer whitespace.
+  Exactly 64 lowercase hexadecimal characters identify a stable ID. Compare it
+  directly against the verified active session and signed background roster. Do
+  not retry an unmatched ID as a username.
+- **Username:** Otherwise, use Kody's trim and lowercase normalization, then
+  check its canonical format: 3 to 32 ASCII letters, digits, and single hyphens,
+  with alphanumeric ends and no consecutive hyphens. Match the normalized
+  current username, without an `@` prefix or any organization slug alias. The
+  lengths cannot overlap; a shorter all-hex username is still a username.
 
-**Grounding.** The active cookie already carries the stable user ID. The signed
-roster retains up to four background accounts; the manual switch addresses a
-roster entry by index and stable ID
+The cookies store stable IDs, not usernames. For an eligible username hint, load
+current usernames by the deduplicated IDs in the verified active session and
+signed roster, at most five total. This takes one bounded user-row read when the
+roster is nonempty; reuse those rows for target validation within the request.
+Use a fresh read rather than a cross-request username cache. Never query by the
+input name, look outside the roster, or follow old names or profile redirects.
+Both forms still require a live session and the same account readiness checks.
+
+**Changed username.** Ordinary profile edits cannot rename a user. Personal
+organization conversion assigns a new personal username and leaves the old
+handle with the team, so the old username uses the normal fallback. The legacy
+username redirects table was removed. Deleted-account identity release can free
+a handle. If another account later claims that username and is signed in here,
+an old link selects the current holder, not the original owner, even if there is
+an entry for the original owner under another name. A stale roster entry for a
+deleted account cannot match. This is appropriate for links explicitly addressed
+to the current username; use the stable ID for links meant to follow a
+particular person.
+
+**Alternatives rejected and why.** Email exposes PII; we do not need syntax
+compatibility with Gmail. Roster indexes shift. Historical aliases could select
+someone other than the current holder. `account` is ambiguous alongside
+`/account` routes; `as` reads like impersonation.
+
+**Grounding.** The picker already loads usernames by roster ID
 ([auth session](../../../packages/worker/src/app/auth-session.ts#L12),
 [roster](../../../packages/worker/src/app/account-switch-cookies.ts#L14),
-[switch](../../../packages/worker/src/app/browser-account-switch.ts#L202)).
+[roster user read](../../../packages/worker/src/app/browser-account-switch.ts#L85)).
+See the
+[stable ID format](../../../packages/shared/src/owner-person-ids.ts#L31),
+[handle rules](../../../packages/shared/src/handle-rules.ts#L14),
+[profile rename guard](../../../packages/worker/src/app/handlers/account-profile.ts#L66),
+[organization conversion](../../../packages/worker/src/orgs/convert-personal-org.ts#L764),
+[identity release](../../../packages/worker/src/identity/deleted-account-identity-release.ts#L179),
+and
+[legacy redirect removal](../../../packages/worker/migrations/0098-drop-username-redirects.sql).
 
 ## 2. Link states
 
@@ -102,10 +135,12 @@ SameSite=Lax still allows cookies on a cross-site top-level GET. Requiring
 activation for non-same-origin navigations blocks many automatic loads, but does
 not distinguish a genuine email click from a misleading third-party link the
 user clicks. A third party with a usable selector can still cause a switch among
-accounts already signed in here. It cannot add accounts or bypass destination
-permissions. Fetch Metadata is a browser signal, not a credential. If Kent does
-not accept that residual risk, require a first-party signed hint rather than
-shipping raw selectors that can switch.
+accounts already signed in here. A public username makes that link easier to
+construct. It cannot add accounts or bypass destination permissions. Fetch
+Metadata is a browser signal, not a credential. If Kent does not accept the
+residual risk, a first-party signature remains an option for browser-wide
+switches, but requiring it would prevent unsigned third-party links from
+switching in that mode. The no-confirmation decision remains open.
 
 **Other tabs.** A 303 cannot send a browser broadcast. On success, issue a
 short-lived signed switch marker bound to the new active session. The
@@ -115,10 +150,17 @@ put the marker in the URL or include account IDs in the broadcast. If delivery
 is unavailable, other tabs get the new actor on their next request. Verify stale
 UI cannot apply an action as the new actor before piloting.
 
-**Alternatives rejected and why.** An unconditional GET would also switch on
-background requests. Page-only identity splits loaders, actions, and navigation
-across accounts. A confirmation POST better protects intent but contradicts the
-reviewed direction.
+**Alternatives and trade-offs.** An unconditional GET would also switch on
+background requests. A confirmation POST better protects intent but adds the
+step Kent wanted to avoid. Google keeps the account in the URL (`authuser` or an
+account path such as `/u/N`), so selection applies to that page or tab instead
+of changing the browser-wide default. A URL-scoped Kody alternative would
+resolve the actor from the hint per request, preserve the hint on in-page
+navigation, and leave the active cookie unchanged. It would avoid switching
+other tabs but require propagating and validating the selected actor in loaders,
+actions, and links instead of relying on Kody's single active session. It also
+keeps the selector visible longer. It remains an option, not the flow specified
+here.
 
 **Grounding.** The manual POST checks same origin, expected actor, and roster
 index/ID agreement before the target's validity and organization binding checks
@@ -184,12 +226,13 @@ deployment, representation, path, and raw query
 ## 6. Links Kody generates
 
 **Recommendation.** After the pilot, use a helper such as
-`withAccountHint(url, recipientUserId)` only in personalized first-party
-builders that know the intended person and eligible destination. Start with
-notification email and browser push. In-app links for the current account need
-no hint; any future eligible in-app builder should use a full document link
-rather than a loader fetch. If the recipient has no matching session here, use
-the normal clean-destination fallback.
+`withAccountHint(url, recipientUserId)` to emit the stable ID in personalized
+first-party builders that know the intended person and eligible destination. Use
+usernames for hand-built and third-party links. Start with notification email
+and browser push. In-app links for the current account need no hint; any future
+eligible in-app builder should use a full document link rather than a loader
+fetch. If the recipient has no matching session here, use the normal
+clean-destination fallback.
 
 **Alternatives rejected and why.** The transport cannot judge resource
 eligibility. Do not guess the recipient from an organization URL or personalize
@@ -258,14 +301,16 @@ Renewal, unavailable, unknown, and malformed hints use the same fallback. A
 local switch is observable in a browser that already has that account, not proof
 that an arbitrary account exists. Set `Referrer-Policy: no-referrer` on resolver
 responses and redact `authuser` at first ingress from logs, Sentry, breadcrumbs,
-and telemetry. Record aggregate outcomes without IDs or raw query strings. The
-hint is not a credential. Rate-limit GET switches as in Section 3 and retain
+and telemetry. Strip either form before rendering the destination. Anyone who
+sees the URL can see the username, including in a forwarded link, shared
+screenshot, history, log, or referrer. A stable ID is also visible and
+correlatable. Record aggregate outcomes without selectors or raw query strings.
+The hint is not a credential. Rate-limit GET switches as in Section 3 and retain
 manual and sign-in protections.
 
 **Alternatives rejected and why.** A global lookup or distinct error could be an
-existence oracle. Log redaction alone cannot stop leaks through referrers or
-copying. An opaque selector reduces ID exposure but does not prove intent or
-remove the need for safeguards.
+existence oracle. Redaction and referrer controls reduce exposure, but cannot
+make the original link private. A public username does not prove intent.
 
 **Grounding.** Signed roster parsing rejects invalid and duplicate rows; manual
 mutations continue to use the origin checks
@@ -276,13 +321,14 @@ mutations continue to use the origin checks
 
 **Recommendation.**
 
-- **Unit and server:** strict parsing, raw query preservation, all account
-  states, safe resume and excluded auth routes, cache bypass on both lookup and
-  store, no arbitrary account lookup, and redaction. Only an eligible
-  ready-target GET may set switch cookies. Cover missing headers, rate limits,
-  HEAD, speculation, subresources, frames, and cross-origin navigation with and
-  without user activation. Keep manual POST checks for stale actor, stale
-  target, and origin.
+- **Unit and server:** strict parsing and disjoint formats, username case
+  normalization, bounded roster reads, rename and reuse, no historical alias
+  matching, raw query preservation, all account states, safe resume and excluded
+  auth routes, cache bypass on both lookup and store, no arbitrary account
+  lookup, and redaction. Only an eligible ready-target GET may set switch
+  cookies. Cover missing headers, rate limits, HEAD, speculation, subresources,
+  frames, and cross-origin navigation with and without user activation. Keep
+  manual POST checks for stale actor, stale target, and origin.
 - **Browser:** all states with flags on/off, normal login fallback, fragments on
   direct redirects and through login, ordinary authorization, cross-tab reload
   and concurrent switches, speculative fetch followed by a real click, and
@@ -295,8 +341,8 @@ mutations continue to use the origin checks
   Start with hand-built links and aggregate switch, suppression, fallback, and
   throttle counts. Turning off the sub-flag makes issued links open clean
   without switching.
-- **Phase 2:** after the pilot and identifier decision, start personalized email
-  and push behind a separate generation off switch.
+- **Phase 2:** after the pilot, start personalized email and push with stable ID
+  hints behind a separate generation off switch.
 - **Phase 3:** consider main-origin package-app entry and handoff separately.
 
 **Alternatives rejected and why.** Do not turn on global account switching to
@@ -311,6 +357,7 @@ proves the navigation safeguards and fallbacks.
 and
 [cache suites](../../../packages/worker/src/app/anonymous-html-cache.node.test.ts).
 
-**Out of scope:** new UI, page-only identity, target-bound login, email, handle,
-or index aliases, changing permissions or the roster schema, reorganizing menus,
-package-app behavior in v1, and CLI or native desktop login changes.
+**Out of scope for the proposed flow:** new UI, URL-scoped identity,
+target-bound login, email or index aliases, changing permissions or the roster
+schema, reorganizing menus, package-app behavior in v1, and CLI or native
+desktop login changes.
