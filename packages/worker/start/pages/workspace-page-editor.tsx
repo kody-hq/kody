@@ -2552,6 +2552,8 @@ const pageColumn = {
 	position: 'relative',
 } as const
 const tableBreakoutMargin = 'calc((100% - 100cqi) / 2)'
+const commentMarkerWidth = 23
+const commentMarkerGutter = commentMarkerWidth + 4
 const documentCss: import('@emotion/react').CSSObject = {
 	...workspaceProse.body,
 	containerType: 'inline-size',
@@ -2623,6 +2625,9 @@ const documentCss: import('@emotion/react').CSSObject = {
 		marginInline: tableBreakoutMargin,
 		[`@container (width > ${workspaceProse.width}px)`]: {
 			'& > .block-gutter': { insetInlineStart: -24, flexDirection: 'column' },
+		},
+		'&:has(.workspace-comment-marker)': {
+			paddingInlineEnd: commentMarkerGutter,
 		},
 		'& .workspace-comment-marker': { insetInlineEnd: 0 },
 	},
@@ -2698,9 +2703,9 @@ const documentCss: import('@emotion/react').CSSObject = {
 	},
 	'& .workspace-comment-marker': {
 		position: 'absolute',
-		insetInlineEnd: -27,
+		insetInlineEnd: -commentMarkerGutter,
 		top: 3,
-		width: 23,
+		width: commentMarkerWidth,
 		height: 22,
 		display: 'grid',
 		placeItems: 'center',

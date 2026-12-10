@@ -9,7 +9,7 @@ let script: string
 test.beforeAll(async () => {
 	const result = await build({
 		stdin: {
-			contents: `import React,{useState} from 'react';import{createRoot}from'react-dom/client';import{WorkspacePageEditor}from'./packages/worker/start/pages/workspace-page-editor.tsx';function App(){const[content,setContent]=useState(JSON.stringify({version:1,blocks:[{id:'00000000-0000-4000-8000-000000000001',kind:'heading',text:'Launch checklist'},{id:'00000000-0000-4000-8000-000000000002',kind:'quote',text:'Review with Kent'},{id:'00000000-0000-4000-8000-000000000003',kind:'paragraph',text:'Notes for the team.'}]}));const[readonly,setReadonly]=useState(false);return <><button onClick={()=>setReadonly(!readonly)}>Toggle readonly</button><WorkspacePageEditor content={content} onChange={readonly?undefined:setContent} files={[]} renderFile={()=>null} loadLinkTitle={async()=> "Project plan"}/><output data-testid="page-json">{content}</output></>}createRoot(document.getElementById('root')).render(<App/>);`,
+			contents: `import React,{useState} from 'react';import{createRoot}from'react-dom/client';import type{FileThread}from'./packages/worker/universal/file-collaboration.ts';import{WorkspacePageEditor}from'./packages/worker/start/pages/workspace-page-editor.tsx';function App(){const[content,setContent]=useState(JSON.stringify({version:1,blocks:[{id:'00000000-0000-4000-8000-000000000001',kind:'heading',text:'Launch checklist'},{id:'00000000-0000-4000-8000-000000000002',kind:'quote',text:'Review with Kent'},{id:'00000000-0000-4000-8000-000000000003',kind:'paragraph',text:'Notes for the team.'}]}));const[readonly,setReadonly]=useState(false);const[threads,setThreads]=useState<FileThread[]>([]);function commentOnTable(){const table=JSON.parse(content).blocks.find(block=>block.kind==='table');if(!table)return;const id='00000000-0000-4000-8000-000000000004';setThreads([{id,fileId:id,revisionId:id,anchor:{kind:'block',blockId:table.id},anchorVersion:1,createdAt:'2026-01-01T00:00:00Z',createdBy:{id,personId:id,name:'Avery',kind:'person',profileId:null,runId:null},resolvedAt:null,resolvedBy:null,version:1,outdated:false}])}return <><button onClick={()=>setReadonly(!readonly)}>Toggle readonly</button><button onClick={commentOnTable}>Add table discussion</button><WorkspacePageEditor threads={threads} content={content} onChange={readonly?undefined:setContent} files={[]} renderFile={()=>null} loadLinkTitle={async()=> "Project plan"}/><output data-testid="page-json">{content}</output></>}createRoot(document.getElementById('root')).render(<App/>);`,
 			resolveDir: process.cwd(),
 			loader: 'tsx',
 		},
@@ -474,6 +474,11 @@ test('wide tables use the page width and scroll within the table on mobile', asy
 	await expect(editor).toHaveAttribute('contenteditable', 'false')
 	expect(await scroller.boundingBox()).toEqual(desktopBounds)
 
+	await page.getByRole('button', { name: 'Add table discussion' }).click()
+	const marker = editor.getByRole('button', {
+		name: 'Open discussion on this block',
+	})
+	await expect(marker).toBeVisible()
 	await page.setViewportSize({ width: 375, height: 800 })
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
 		375,
@@ -485,6 +490,14 @@ test('wide tables use the page width and scroll within the table on mobile', asy
 		element.scrollLeft = element.scrollWidth
 	})
 	await expect(lastCell).toBeInViewport()
+	await expect(marker).toBeInViewport()
+	const lastHeader = (await table
+		.getByRole('columnheader')
+		.last()
+		.boundingBox())!
+	expect(lastHeader.x + lastHeader.width).toBeLessThan(
+		(await marker.boundingBox())!.x,
+	)
 	expect(await page.evaluate(() => window.scrollX)).toBe(0)
 	await page.screenshot({ path: testInfo.outputPath('files-table-mobile.png') })
 })
