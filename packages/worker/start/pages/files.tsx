@@ -123,12 +123,12 @@ import {
 	type ContextAction,
 } from '../components/context-menu-surface.tsx'
 import { FileActionDialog } from './file-action-dialog.tsx'
+import FileStorageSettings from './file-storage-settings.tsx'
 const PagePrintDialog = lazy(() =>
 	import('./page-print-dialog.tsx').then(({ PagePrintDialog }) => ({
 		default: PagePrintDialog,
 	})),
 )
-const FileStorageSettings = lazy(() => import('./file-storage-settings.tsx'))
 const FilePermissionsPanel = lazy(() => import('./file-permissions-panel.tsx'))
 import { HtmlPreview } from './file-viewers/html-file-viewer.tsx'
 import { CsvPreview } from './file-viewers/csv-file-viewer.tsx'
@@ -1860,14 +1860,10 @@ export function FilesPage({
 				/>
 				{message && !selected && !creating && <p role="status">{message}</p>}
 				{storageOpen && (
-					<Suspense
-						fallback={<LoadingIndicator label="Opening storage settings" />}
-					>
-						<FileStorageSettings
-							orgSlug={data.orgSlug}
-							onClose={() => setStorageOpen(false)}
-						/>
-					</Suspense>
+					<FileStorageSettings
+						orgSlug={data.orgSlug}
+						onClose={() => setStorageOpen(false)}
+					/>
 				)}
 				<WorkspaceExplorerLayout
 					browsing={
