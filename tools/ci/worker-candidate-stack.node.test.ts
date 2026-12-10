@@ -271,12 +271,24 @@ test('candidate jobs bootstrap keeps the generated config suffix', async () => {
 	}
 })
 
-test('candidate Artifacts prefers its dedicated credential and otherwise matches PR previews', () => {
+test('candidate Artifacts requires its dedicated credential even with a deploy token', async () => {
 	try {
-		vi.stubEnv('CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN', '')
-		expect(candidateArtifactsToken('deploy')).toBe('deploy')
-		vi.stubEnv('CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN', 'artifacts')
-		expect(candidateArtifactsToken('deploy')).toBe('artifacts')
+		vi.stubEnv('CLOUDFLARE_API_TOKEN', 'deploy')
+		for (const missing of [undefined, '', '   ']) {
+			vi.stubEnv('CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN', missing)
+			await expect(
+				prepareCandidateStack({
+					stack: candidateStack,
+					root: '.',
+					tree: '',
+					commit: '',
+				}),
+			).rejects.toThrow(
+				'Set the repository Actions secret CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN',
+			)
+		}
+		vi.stubEnv('CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN', ' artifacts ')
+		expect(candidateArtifactsToken()).toBe('artifacts')
 	} finally {
 		vi.unstubAllEnvs()
 	}

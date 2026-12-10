@@ -318,6 +318,19 @@ test('secret bulk detects Cloudflare 10215 undeployed-version refusals', () => {
 	).toBe(false)
 })
 
+test('live secret sync never falls back to staging a version', () => {
+	expect(
+		shouldFallbackToVersionedSecretBulk(
+			{ requireLive: true },
+			{
+				exitCode: 1,
+				output:
+					"Secret edit failed. The latest version of your Worker isn't currently deployed. [code: 10215]",
+			},
+		),
+	).toBe(false)
+})
+
 test('secret bulk rejects --env with --name so it cannot target name-env', () => {
 	const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => {
 		throw new Error('process.exit called')
