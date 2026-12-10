@@ -20,6 +20,7 @@ export function mountPageCaretLabels(
 	doc.body.append(layer)
 
 	const tracked = new Map<HTMLElement, boolean>()
+	const visibleRects = new Map<HTMLElement, DOMRect>()
 	let frame: number | undefined
 	const intersection = new win.IntersectionObserver(
 		(entries) => {
@@ -46,11 +47,29 @@ export function mountPageCaretLabels(
 	update()
 
 	function update() {
-		frame ??= win.requestAnimationFrame(render)
+		if (frame !== undefined) win.cancelAnimationFrame(frame)
+		frame = win.requestAnimationFrame(render)
+	}
+
+	function followLayout() {
+		for (const [caret, previous] of visibleRects) {
+			const rect = caret.getBoundingClientRect()
+			if (
+				rect.left !== previous.left ||
+				rect.top !== previous.top ||
+				rect.bottom !== previous.bottom ||
+				rect.right !== previous.right
+			) {
+				render()
+				return
+			}
+		}
+		frame = win.requestAnimationFrame(followLayout)
 	}
 
 	function render() {
 		frame = undefined
+		visibleRects.clear()
 		const carets = Array.from(
 			editor.querySelectorAll<HTMLElement>('.collaboration-carets__caret'),
 		).filter((caret) => labels.has(caret))
@@ -102,6 +121,7 @@ export function mountPageCaretLabels(
 				rect.bottom > top &&
 				rect.top < top + height
 			) {
+				visibleRects.set(caret, rect)
 				visible.push({
 					label,
 					caret: {
@@ -125,6 +145,7 @@ export function mountPageCaretLabels(
 			})
 			placed.push(rect)
 		}
+		if (visibleRects.size) frame = win.requestAnimationFrame(followLayout)
 	}
 
 	return {

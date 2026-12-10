@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { test, expect, waitForClientHydration } from './playwright-utils.ts'
 
-test('remote name labels escape a wide table and follow its horizontal scroll', async ({
+test('remote name labels escape a wide table and follow layout shifts and horizontal scroll', async ({
 	page,
 	seedE2eUser,
 	login,
@@ -39,6 +39,11 @@ test('remote name labels escape a wide table and follow its horizontal scroll', 
 		)
 	})
 	await expect(editor.getByRole('columnheader')).toHaveCount(12)
+	await page.getByRole('button', { name: 'Add block', exact: true }).click()
+	await page.getByRole('option', { name: 'Heading', exact: true }).click()
+	await page.keyboard.insertText('Milestones')
+	const outline = page.getByText('Outline', { exact: true })
+	await expect(outline).toBeVisible()
 	await expect(
 		page.getByRole('status').filter({ hasText: /^Saved$/ }),
 	).toBeVisible()
@@ -63,6 +68,29 @@ test('remote name labels escape a wide table and follow its horizontal scroll', 
 	await expect(table.locator('.collaboration-carets__label')).toHaveCount(0)
 	const initial = (await label.boundingBox())!
 	expect(initial.y).toBeLessThan((await table.boundingBox())!.y)
+
+	const initialCaret = (await caret.boundingBox())!
+	await outline.evaluate((summary) => summary.click())
+	await expect(
+		page.getByRole('navigation', { name: 'Page outline' }),
+	).toBeVisible()
+	const movedCaret = (await caret.boundingBox())!
+	expect(movedCaret.y).toBeGreaterThan(initialCaret.y)
+	await expect
+		.poll(async () => Math.round((await label.boundingBox())!.y - initial.y))
+		.toBe(Math.round(movedCaret.y - initialCaret.y))
+
+	const beforeShift = (await label.boundingBox())!
+	const caretBeforeShift = (await caret.boundingBox())!
+	await table.evaluate((element) => (element.style.translate = '0 24px'))
+	expect(Math.round((await caret.boundingBox())!.y - caretBeforeShift.y)).toBe(
+		24,
+	)
+	await expect
+		.poll(async () =>
+			Math.round((await label.boundingBox())!.y - beforeShift.y),
+		)
+		.toBe(24)
 
 	await table.evaluate((element) => (element.scrollLeft = 48))
 	await expect
