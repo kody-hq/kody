@@ -498,7 +498,12 @@ async function runExecuteToolCallUnobserved(input: {
 		...(activeStorageId ? { storageId: activeStorageId } : {}),
 	}
 	const taskDispatch = input.taskDispatch
-	const startEvidence: ExecuteStartEvidence = { started: false }
+	const normalizedIdempotencyKey =
+		normalizeExecuteIdempotencyKey(idempotencyKey)
+	// A lookup miss does not rule out a concurrent claim for the same key.
+	const startEvidence: ExecuteStartEvidence = {
+		started: normalizedIdempotencyKey && !taskDispatch ? null : false,
+	}
 	let claimedRunHandle: RunRecordHandle | null = taskDispatch?.runRecord ?? null
 	let runRowOwned = Boolean(taskDispatch?.runRecord.context.idempotencyKey)
 	let transportDetached = false
@@ -730,8 +735,6 @@ async function runExecuteToolCallUnobserved(input: {
 	}
 
 	async function runExecuteTool() {
-		const normalizedIdempotencyKey =
-			normalizeExecuteIdempotencyKey(idempotencyKey)
 		// Look up an existing keyed execute run before admission so
 		// transport-timeout retries can replay / report in-progress
 		// without spending the runaway brake or loading a worker.
@@ -741,7 +744,6 @@ async function runExecuteToolCallUnobserved(input: {
 			storageOwnerId,
 		)
 		if (!taskDispatch && normalizedIdempotencyKey && storageOwnerId) {
-			startEvidence.started = null
 			const existing = await getRunRecordByIdempotencyKey({
 				env,
 				userId: storageOwnerId,
@@ -757,7 +759,6 @@ async function runExecuteToolCallUnobserved(input: {
 					timing,
 				})
 			}
-			startEvidence.started = false
 		}
 
 		// Re-read caller flags per call so a kill-switch applies on the
@@ -900,6 +901,7 @@ async function runExecuteToolCallUnobserved(input: {
 			}
 			claimedRunHandle = claim.handle
 			runRowOwned = true
+			startEvidence.started = false
 		} else if (storageOwnerId) {
 			const generatedKey = createDefaultExecuteIdempotencyKey()
 			claimedRunHandle = beginRunRecord({
@@ -1028,13 +1030,12 @@ async function runExecuteToolCallUnobserved(input: {
 				idempotencyKey,
 			}
 		}
-		if (
+		const mayDispatchToContext =
+			!taskDispatch &&
 			liveFlags[executionContextsFlagKey] === true &&
 			callerContext.request?.actor &&
 			claimedRunHandle
-		) {
-			startEvidence.started = null
-		}
+		if (mayDispatchToContext) startEvidence.started = null
 		const routed = taskDispatch
 			? null
 			: await routeExecuteForCaller({
@@ -1054,7 +1055,9 @@ async function runExecuteToolCallUnobserved(input: {
 					}),
 					signal: activeTransportSignal.signal,
 				})
-		if (!routed || routed.kind === 'cloud') startEvidence.started = false
+		if (mayDispatchToContext && (!routed || routed.kind === 'cloud')) {
+			startEvidence.started = false
+		}
 		if (routed?.kind === 'cloud' && routed.metadata) {
 			Object.assign(executeRunMetadata, {
 				executionContext: routed.metadata,
