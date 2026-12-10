@@ -654,7 +654,9 @@ export async function runLocalExecute(
 			response = await postToWorkerd({
 				port: started.port,
 				runSecret,
-				body: JSON.stringify({ params: input.params ?? {} }),
+				body: JSON.stringify(
+					input.params === undefined ? {} : { params: input.params },
+				),
 			})
 		} catch (error) {
 			if (input.signal?.aborted) return cancelled()

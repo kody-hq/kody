@@ -504,10 +504,26 @@ test('an import of a dependency published before importable-module artifacts rea
 
 test('dependency scans read pinned and serving bundles without reading unrelated historical artifacts', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()
-	insertArtifact(sqlite, {
-		kodyId: 'gamma',
-		code: `const token = '{{secret:API_KEY}}'`,
-	})
+	sqlite
+		.prepare(
+			`UPDATE entity_sources SET published_commit = 'published-only', serving_commit = 'serving-1' WHERE id = 'src-gamma'`,
+		)
+		.run()
+	sqlite
+		.prepare(
+			`DELETE FROM published_bundle_artifacts WHERE source_id = 'src-gamma'`,
+		)
+		.run()
+	sqlite
+		.prepare(`INSERT INTO published_bundle_artifacts (
+		id, user_id, source_id, published_commit, artifact_kind, entry_point,
+		kv_key, created_at, updated_at
+	) VALUES
+		('published-only-artifact', ?, 'src-gamma', 'published-only', 'module', 'published-only.ts', 'kv-published-only', ?, ?),
+		('serving-artifact', ?, 'src-gamma', 'serving-1', 'module', 'index.ts', 'kv-serving', ?, ?)`)
+		.run(src, now, now, src, now, now)
+	kvValues.set('kv-published-only', `export default () => 'clean'`)
+	kvValues.set('kv-serving', `const token = '{{secret:API_KEY}}'`)
 	insertArtifact(sqlite, {
 		kodyId: 'beta',
 		dependencies: [{ ...gammaDependency, publishedCommit: 'pinned' }],
@@ -545,7 +561,8 @@ test('dependency scans read pinned and serving bundles without reading unrelated
 		'@bradhave/alpha through @bradhave/gamma',
 		'@bradhave/beta through @bradhave/gamma',
 	])
-	expect(kvGets).toEqual(expect.arrayContaining(['kv-gamma', 'kv-pinned']))
+	expect(kvGets).toEqual(expect.arrayContaining(['kv-serving', 'kv-pinned']))
+	expect(kvGets).not.toContain('kv-published-only')
 	expect(kvGets.some((key) => key.startsWith('kv-old-'))).toBe(false)
 })
 

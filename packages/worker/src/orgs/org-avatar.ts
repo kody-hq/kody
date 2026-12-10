@@ -9,7 +9,7 @@ import {
 } from '@kody-internal/shared/with-deadline.ts'
 
 const orgAvatarR2KeyPrefix = 'org-avatars/'
-const orgAvatarCacheControl = 'public, max-age=31536000, immutable'
+const orgAvatarCacheControl = 'public, max-age=60'
 
 function extensionForContentType(contentType: UserAvatarOutputContentType) {
 	switch (contentType) {

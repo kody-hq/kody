@@ -2309,3 +2309,20 @@ test('runLocalExecute offers the cached package graph for revalidation and cache
 	}).catch(() => {})
 	assert.deepEqual(plain.counts, { gets: 1, sets: 0 })
 })
+
+test(
+	'runLocalExecute passes undefined when params are omitted',
+	{ timeout: 180_000 },
+	async () => {
+		reset()
+		const res = await runLocalExecute({
+			code: 'export default async (params) => ({ isUndefined: params === undefined, typeofParams: typeof params })',
+			token: goodToken,
+			apiUrl,
+		})
+		assert.deepEqual((res.structuredContent as { result: unknown }).result, {
+			isUndefined: true,
+			typeofParams: 'undefined',
+		})
+	},
+)

@@ -26,7 +26,7 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 const userAvatarR2KeyPrefix = 'user-avatars/'
-const userAvatarCacheControl = 'public, max-age=31536000, immutable'
+const userAvatarCacheControl = 'public, max-age=60'
 
 export type UserAvatarContentType = UserAvatarOutputContentType
 
