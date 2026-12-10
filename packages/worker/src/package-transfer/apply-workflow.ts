@@ -12,8 +12,13 @@ import { isActiveSiteAdmin } from '#worker/identity/permissions-db.ts'
 import { buildSentryOptions } from '#worker/sentry-options.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OrgTransferMcpConnection } from '#worker/org-transfer/post-commit-result.ts'
-import { packageTransferCredentialUseBudget } from './credential-use.ts'
 import {
+	callerScopesDeferredReason,
+	isCallerScopesDeferral,
+	packageTransferCredentialUseBudget,
+} from './credential-use.ts'
+import {
+	callerScopesUnscannedFinding,
 	credentialSourceUsagePage,
 	driveCredentialSourceUsageScan,
 	orgTransferApplyMaxScanPages,
@@ -215,9 +220,10 @@ export type OrgTransferApplyOutput = {
 
 export { orgTransferApplyMaxScanPages }
 
+/** Room for the caller-scope budget plus a page's lead budget. */
 const scanStepConfig = {
 	retries: { limit: 3, delay: '5 seconds', backoff: 'exponential' },
-	timeout: '2 minutes',
+	timeout: '3 minutes',
 } as const
 
 /** Do not retry the move; a replay checks the instance's commit record. */
@@ -340,20 +346,50 @@ export async function runOrgTransferApply(input: {
 		credentialIds.size > 0
 			? await driveCredentialSourceUsageScan({
 					from: planned.from,
-					runPage: async (from, index) =>
-						await step.do(`scan page ${index + 1}`, scanStepConfig, async () =>
-							credentialSourceUsagePage(
-								await scanCredentialSourceUsage({
-									env,
-									from: planned.from,
-									credentialIds,
-									packageIds,
-									cursor: from,
-									budget: packageTransferCredentialUseBudget,
-									nowMs: input.nowMs,
-								}),
-							),
-						),
+					runPage: async (from, index) => {
+						try {
+							return await step.do(
+								`scan page ${index + 1}`,
+								scanStepConfig,
+								async () => {
+									const page = credentialSourceUsagePage(
+										await scanCredentialSourceUsage({
+											env,
+											from: planned.from,
+											credentialIds,
+											packageIds,
+											cursor: from,
+											budget: packageTransferCredentialUseBudget,
+											nowMs: input.nowMs,
+										}),
+									)
+									// Throwing retries the step, which recomputes the scopes.
+									if (
+										page.next_cursor === from &&
+										isCallerScopesDeferral(page.stopped_at?.reason)
+									)
+										throw new Error(callerScopesDeferredReason)
+									return page
+								},
+							)
+						} catch (error) {
+							if (
+								!(error instanceof Error) ||
+								!isCallerScopesDeferral(error.message)
+							)
+								throw error
+							return {
+								next_cursor: null,
+								scanned: 0,
+								blockers: [callerScopesUnscannedFinding(planned.from.slug)],
+								unknown: [],
+								digests: [],
+								cached: 0,
+								cache_bound: true,
+								stopped_at: null,
+							}
+						}
+					},
 				})
 			: { digests: new Map<string, string>(), refusals: [], progress: scan }
 	const digests = scanned.digests

@@ -23,7 +23,10 @@ import type {
 	OrgTransferRow,
 	OrgTransferSnapshot,
 } from '#worker/org-transfer/snapshot.ts'
-import { scanPackagesCredentialUse } from './credential-use.ts'
+import {
+	isCallerScopesDeferral,
+	scanPackagesCredentialUse,
+} from './credential-use.ts'
 import {
 	filterTransferMappings,
 	type ScanMappingRow,
@@ -918,9 +921,12 @@ export function credentialSourceUsageDryRunRefusals(
 			table: 'saved_packages',
 			subject,
 			message:
-				scan.next_cursor === cursor
-					? `The credential-use scan made no progress at ${subject} (${scan.stopped_at?.reason ?? 'unknown reason'}). This is not a complete consumer list. Run a credential-only dry run to give the scan more time, or report the stalled cursor if that still stalls.`
-					: `The credential-use scan stopped at ${subject}. This is not a complete consumer list. Continue the dry run with credential_use_scan.next_cursor.`,
+				scan.next_cursor === cursor &&
+				isCallerScopesDeferral(scan.stopped_at?.reason)
+					? `The credential-use scan stopped at ${subject}: caller scopes did not finish computing in time. This is transient and not a complete consumer list. Run the dry run again with the same credentialUseCursor.`
+					: scan.next_cursor === cursor
+						? `The credential-use scan made no progress at ${subject} (${scan.stopped_at?.reason ?? 'unknown reason'}). This is not a complete consumer list. Run a credential-only dry run to give the scan more time, or report the stalled cursor if that still stalls.`
+						: `The credential-use scan stopped at ${subject}. This is not a complete consumer list. Continue the dry run with credential_use_scan.next_cursor.`,
 		})
 	}
 	return findings
@@ -1195,6 +1201,9 @@ export async function driveCredentialSourceUsageScan(input: {
 			const capped = await input.stop?.(page.next_cursor, progress)
 			if (capped) return done([capped])
 			const at = page.stopped_at
+			if (isCallerScopesDeferral(at?.reason)) {
+				return done([callerScopesUnscannedFinding(input.from.slug)])
+			}
 			return done([
 				{
 					code: 'credential_use_unscanned',
@@ -1207,6 +1216,16 @@ export async function driveCredentialSourceUsageScan(input: {
 		cursor = page.next_cursor
 	} while (cursor !== null)
 	return done([])
+}
+
+/** Caller scopes timed out on every retry; nothing about the source is known. */
+export function callerScopesUnscannedFinding(slug: string): OrgTransferFinding {
+	return {
+		code: 'credential_use_unscanned',
+		message: `The credential-use scan of @${slug} could not compute which callers can run its packages within the caller-scope budget. Nothing moved. This is transient: apply again.`,
+		table: 'saved_packages',
+		subject: `@${slug}`,
+	}
 }
 
 export function credentialUseUnknownFinding(
