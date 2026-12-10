@@ -2,20 +2,16 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { clientReleaseIntents } from '../client-release-intent.ts'
 
-export function desktopSquashReleaseIntent({
-	base,
-	head,
+export function desktopSquashMessage({
 	number,
 	title,
 	messages,
-	cwd,
+	coAuthors,
 }: {
-	base: string
-	head: string
 	number: number
 	title: string
 	messages: Array<string>
-	cwd?: string
+	coAuthors: Array<string>
 }) {
 	const single = messages.length === 1 ? messages[0]!.trimEnd() : undefined
 	const [subject, ...body] = single?.split('\n') ?? [
@@ -23,7 +19,30 @@ export function desktopSquashReleaseIntent({
 		'',
 		messages.map((message) => `* ${message.trimEnd()}`).join('\n\n'),
 	]
-	const message = [`${subject} (#${number})`, ...body].join('\n')
+	return [
+		`${subject} (#${number})`,
+		...body,
+		...(single === undefined && coAuthors.length
+			? [
+					'',
+					'---------',
+					'',
+					...coAuthors.map((author) => `Co-authored-by: ${author}`),
+				]
+			: []),
+	].join('\n')
+}
+
+export function desktopSquashReleaseIntent({
+	base,
+	head,
+	cwd,
+	...squashMessage
+}: Parameters<typeof desktopSquashMessage>[0] & {
+	base: string
+	head: string
+	cwd?: string
+}) {
 	const squash = execFileSync(
 		'git',
 		[
@@ -38,7 +57,7 @@ export function desktopSquashReleaseIntent({
 			'-F',
 			'-',
 		],
-		{ cwd, input: message, encoding: 'utf8' },
+		{ cwd, input: desktopSquashMessage(squashMessage), encoding: 'utf8' },
 	).trim()
 	return clientReleaseIntents('desktop', base, squash, cwd).length > 0
 }
@@ -79,15 +98,36 @@ export function desktopPullRequestReleaseIntent(base: string) {
 			`${repo}/pulls/${pr.number}/commits?per_page=100`,
 			'--paginate',
 			'--slurp',
-		) as Array<Array<{ sha: string; commit: { message: string } }>>
+		) as Array<
+			Array<{
+				sha: string
+				commit: {
+					message: string
+					author: { name: string; email: string } | null
+				}
+			}>
+		>
 	).flat()
 	if (commits.length !== pr.commits || commits.at(-1)?.sha !== pr.head.sha)
 		throw new Error('Could not verify the commits for the validated PR head.')
+	const coAuthors = new Set<string>()
+	for (const { commit } of commits) {
+		if (commit.author) {
+			const { name, email } = commit.author
+			const author = `${name} <${email}>`
+			if (/^[^<>\r\n]+ <[^<>\s]+>$/.test(author)) coAuthors.add(author)
+		}
+		for (const match of commit.message.matchAll(
+			/^Co-authored-by: ([^<>\r\n]+ <[^<>\s]+>)$/gim,
+		))
+			coAuthors.add(match[1]!)
+	}
 	return desktopSquashReleaseIntent({
 		base,
 		head: 'HEAD',
 		number: pr.number,
 		title: pr.title,
 		messages: commits.map(({ commit }) => commit.message),
+		coAuthors: [...coAuthors],
 	})
 }
