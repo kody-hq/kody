@@ -123,6 +123,11 @@ function createAccessPass() {
 		lookups,
 	}
 }
+function presenceActor(actor: CollaborationActor): CollaborationActor {
+	return actor.kind === 'agent' && !actor.profileId && actor.clientKind
+		? { ...actor, id: `${actor.id}:client:${actor.clientKind}` }
+		: actor
+}
 const sessionKey = (attachment: Attachment) =>
 	JSON.stringify([attachment.request, attachment.session.issuedAt])
 function assertUnexpired(session: FileSessionProof | undefined) {
@@ -471,6 +476,7 @@ export class FileRoom extends DurableObject<Env> {
 					(p.actor.kind !== 'agent' ||
 						now - p.lastSeen < collaborationLimits.agentPresenceMs),
 			)
+			.map((p) => ({ ...p, actor: presenceActor(p.actor) }))
 		for (const [id, presence] of this.agentPresence)
 			if (now - presence.lastSeen >= collaborationLimits.agentPresenceMs)
 				this.agentPresence.delete(id)
@@ -487,12 +493,13 @@ export class FileRoom extends DurableObject<Env> {
 				throw new Error('Agent credentials are required.')
 			if (presence?.state === 'editing' && !access.write)
 				throw new Error('File edit access is required.')
-			const previous = this.agentPresence.get(actor.id)
+			const participant = presenceActor(actor)
+			const previous = this.agentPresence.get(participant.id)
 			if (presence) {
-				this.agentPresence.set(actor.id, {
+				this.agentPresence.set(participant.id, {
 					...presence,
 					sessionId: previous?.sessionId ?? crypto.randomUUID(),
-					actor,
+					actor: participant,
 					lastSeen: Date.now(),
 				})
 				await this.touch(
@@ -500,16 +507,17 @@ export class FileRoom extends DurableObject<Env> {
 					presence.state === 'editing' ? 'edited' : 'viewed',
 				)
 				await this.schedule()
-			} else this.agentPresence.delete(actor.id)
+			} else this.agentPresence.delete(participant.id)
 			await this.broadcastPresence()
 			return { ok: true as const }
 		})
 	}
 
 	private async touch(
-		actor: CollaborationActor,
+		participant: CollaborationActor,
 		lastAction: RecentParticipant['lastAction'],
 	) {
+		const actor = presenceActor(participant)
 		const previous = await this.ctx.storage.get<RecentParticipant>(
 			`recent:${actor.id}`,
 		)
@@ -1034,7 +1042,7 @@ export class FileRoom extends DurableObject<Env> {
 			type: 'update',
 			update: encodeCollaborationBytes(difference),
 			...(actor.kind === 'agent' && {
-				agent: { id: actor.id, name: actor.name },
+				agent: { id: presenceActor(actor).id, name: actor.name },
 			}),
 			sequence: next.sequence,
 			revisionId: next.revisionId,

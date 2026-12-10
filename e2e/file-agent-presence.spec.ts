@@ -34,6 +34,28 @@ test('an agent edit appears next to the page sync status', async ({
 	const auth = await resolveAppMcpAuth(baseURL!, owner, {
 		clientName: 'Generic MCP client',
 	})
+	await using liveAgent = await connectAppMcpClient(baseURL!, owner, {
+		cookieHeader: auth.cookieHeader,
+		clientName: 'Claude Code',
+	})
+	const liveResult = await liveAgent.client.callTool({
+		name: 'execute',
+		arguments: {
+			code: `import { kody } from 'kody:runtime'
+export default ({ fileId }) => kody.filePresenceSet({
+  file_id: fileId,
+  presence: { state: 'working' },
+})`,
+			params: { fileId },
+		},
+	})
+	expect(liveResult.isError, JSON.stringify(liveResult.content)).not.toBe(true)
+	expect(liveResult.structuredContent).toMatchObject({ result: { ok: true } })
+	const livePresence = toolbar.getByRole('button', {
+		name: /^Claude \(agent\), working now$/,
+	})
+	await expect(livePresence).toBeVisible()
+
 	await using agent = await connectAppMcpClient(baseURL!, owner, {
 		...auth,
 		clientName: 'Grok Bot',
@@ -62,6 +84,7 @@ export default async function main({ fileId }) {
 	const presence = toolbar.getByRole('button', { name: /^Grok Bot \(agent\)/ })
 	await expect(presence.locator('[data-icon="agent-grok-bot"]')).toBeVisible()
 	await expect(presence).toHaveAttribute('title', /^Grok Bot \(agent\)/)
+	await expect(livePresence).toBeVisible()
 	await expect(status).toHaveText('Saved')
 	expect(await status.boundingBox()).toEqual(initialStatus)
 })
