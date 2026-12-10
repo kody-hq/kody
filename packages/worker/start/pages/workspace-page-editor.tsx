@@ -17,6 +17,7 @@ import {
 	useId,
 	useState,
 	type ReactNode,
+	type RefObject,
 } from 'react'
 import { Plugin, TextSelection, type Command } from '@tiptap/pm/state'
 import {
@@ -858,7 +859,7 @@ export function WorkspacePageEditor({
 		return mountAgentEditOverlay(
 			collaboration,
 			view.dom,
-			view.dom,
+			layer,
 			layer,
 			({ start, end }) => {
 				const positions = pageEditorPositions(view.state)
@@ -1331,7 +1332,7 @@ export function WorkspacePageEditor({
 							)}
 					</CommentSelectionToolbar>
 				)}
-				<div ref={canvas} css={documentCss}>
+				<WorkspacePageCanvas canvas={canvas}>
 					{findOpen && editor && (
 						<WorkspacePageFind
 							editor={editor}
@@ -1358,7 +1359,10 @@ export function WorkspacePageEditor({
 								<div
 									ref={editLayer}
 									aria-hidden="true"
-									css={agentEditLayerStyle}
+									css={{
+										...agentEditLayerStyle,
+										marginInline: tableBreakoutMargin,
+									}}
 								/>
 							)}
 						</>
@@ -1790,9 +1794,25 @@ export function WorkspacePageEditor({
 					)}
 
 					{message && <p role="status">{message}</p>}
-				</div>
+				</WorkspacePageCanvas>
 			</ContextMenuSurface>
 		</WorkspaceEditorContext.Provider>
+	)
+}
+
+function WorkspacePageCanvas({
+	canvas,
+	children,
+}: {
+	canvas: RefObject<HTMLDivElement | null>
+	children: ReactNode
+}) {
+	return (
+		<div css={documentCss}>
+			<div ref={canvas} css={pageColumn}>
+				{children}
+			</div>
+		</div>
 	)
 }
 
@@ -2526,9 +2546,18 @@ const listCounters = Array.from(
 	(_, index) => 'page-list-' + index,
 )
 const resetListCounters = listCounters.map((name) => name + ' 0')
+const pageColumn = {
+	maxWidth: workspaceProse.width,
+	marginInline: 'auto',
+	position: 'relative',
+} as const
+const tableBreakoutMargin = 'calc((100% - 100cqi) / 2)'
+const commentMarkerWidth = 23
+const commentMarkerGutter = commentMarkerWidth + 4
 const documentCss: import('@emotion/react').CSSObject = {
 	...workspaceProse.body,
-	position: 'relative',
+	containerType: 'inline-size',
+	minWidth: 0,
 	'& a': {
 		color: colors.primary,
 		textDecoration: 'underline',
@@ -2581,6 +2610,16 @@ const documentCss: import('@emotion/react').CSSObject = {
 	'& .workspace-block': {
 		position: 'relative' as const,
 		...workspaceProse.block,
+	},
+	'& .workspace-block[data-kind="table"]': {
+		marginInline: tableBreakoutMargin,
+		[`@container (width > ${workspaceProse.width}px)`]: {
+			'& > .block-gutter': { insetInlineStart: -24, flexDirection: 'column' },
+		},
+		'&:has(.workspace-comment-marker)': {
+			paddingInlineEnd: commentMarkerGutter,
+		},
+		'& .workspace-comment-marker': { insetInlineEnd: 0 },
 	},
 	'& .block-row': {
 		display: 'flex',
@@ -2654,9 +2693,9 @@ const documentCss: import('@emotion/react').CSSObject = {
 	},
 	'& .workspace-comment-marker': {
 		position: 'absolute',
-		insetInlineEnd: -27,
+		insetInlineEnd: -commentMarkerGutter,
 		top: 3,
-		width: 23,
+		width: commentMarkerWidth,
 		height: 22,
 		display: 'grid',
 		placeItems: 'center',
