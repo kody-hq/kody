@@ -54,8 +54,9 @@ team's apps.
 To request more scopes for your connection, use
 `/connect/oauth?org=<team-slug>&app=<app-slug>&mode=personal&scopes=<additional-scopes>`.
 URL-encode the space-separated additional scopes. The page starts with your
-connection's saved scopes and the shared connection's scope defaults when
-available; review the total before reconnecting.
+connection's saved scopes and any defaults from a shared connection for that
+app. If several shared connections match, Kody uses the requested connection
+name or the app slug rather than guessing. Review the total before reconnecting.
 
 If there is no matching browser sign-in app, ask an Owner to set one up or send
 you the app's **Connect your own account** link. If you already connected
@@ -96,6 +97,12 @@ button. A self-hosted deployment uses its own origin plus `/connect/oauth`.
 Register the [callback](#redirect-uri), enable the provider's APIs and scopes,
 then paste the client ID and (for confidential flows) secret into
 `/connect/oauth`. See [provider setup](https://kody.codes/docs/connect).
+
+When editing an app with a saved client secret, re-enter the secret if you
+change its client ID, authorization URL, device authorization URL, token URL, or
+token exchange style. The
+[app save](../../packages/worker/src/integrations/repo.ts) rejects those changes
+without a replacement secret.
 
 ## Query parameters
 

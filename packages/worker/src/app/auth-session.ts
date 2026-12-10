@@ -98,10 +98,8 @@ function createAuthSessionId() {
 }
 
 /**
- * Server-side revocation key for a parsed cookie. Cookies minted before `sid`
- * existed fall back to their signed `issuedAt`, which every copy (and every
- * renewal, below) shares.
- * Permanent: stored data or clients from before this change still exist.
+ * Server-side revocation key. A cookie without `sid` uses its signed
+ * `issuedAt` as the fallback key; renewal stores that key as `sid`.
  */
 export function getAuthSessionId(issuedAt: number, sid?: string) {
 	return sid ?? `legacy-${issuedAt}`
@@ -241,10 +239,8 @@ export function hostCookiesToRead<T>(
 }
 
 /**
- * `sessionId` is only for re-minting an existing session (remember-me renewal,
- * email change): sign-out revokes the
- * whole family, so a copied cookie that renews itself cannot escape it. Every
- * fresh sign-in gets a new random id.
+ * Reuse `sessionId` when re-minting a session in the same revocation family
+ * (for example, remember-me renewal). Fresh sessions get a random id.
  */
 export async function createAuthCookie(
 	session: AuthSession,
@@ -298,8 +294,8 @@ export type ParsedAuthSession = {
 
 /**
  * Parse the signed session cookie and optionally renew a remember-me cookie.
- * Callers that need password-change invalidation should use `issuedAt`.
- * Signature-only: sign-out revocation is enforced by `resolveRequestAuth`.
+ * Parsing is not authentication: `resolveRequestAuth` checks expiry,
+ * password-change invalidation and sign-out revocation.
  */
 export async function readParsedAuthSession(
 	request: Request,

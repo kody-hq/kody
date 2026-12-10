@@ -447,7 +447,7 @@ export const adminPackageTransferCapability = defineDomainCapability(
 	},
 )
 
-/** Apply from an async dry run: the job completed with this plan. */
+/** Checks the actor's completed job, reviewed fingerprint and enablement mode. */
 export async function verifyCompletedDryRunJob(
 	env: Env,
 	actorId: string,

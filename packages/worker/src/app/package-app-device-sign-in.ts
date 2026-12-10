@@ -325,6 +325,10 @@ export async function startPackageAppDeviceSignIn(input: {
 	})
 }
 
+/**
+ * Starts a pending request from a returning app-host authorize URL.
+ * Client and callback registration are checked on the authenticated consent page.
+ */
 export async function resumePackageAppDeviceSignIn(input: {
 	request: Request
 	env: Env

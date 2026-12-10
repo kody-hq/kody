@@ -5,33 +5,9 @@ import { resolveOAuthHelpers } from '#worker/oauth-helpers.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 /**
- * Makes MCP OAuth authorization codes single-use across isolates.
- *
- * `@cloudflare/workers-oauth-provider` redeems a code by reading the grant from
- * `OAUTH_KV`, checking the code is unused and writing the consumed grant back,
- * so two concurrent exchanges can both pass the check and both mint tokens.
- * Before the provider sees an `authorization_code` exchange whose code matches
- * a live grant, `/oauth/token` claims the code's hash in D1
- * (`oauth_authorization_code_claims`); only the claim holder is forwarded.
- *
- * - A provider 4xx releases the claim, so a wrong verifier cannot burn a code.
- *   A success, 5xx or throw marks it consumed: the provider may already have
- *   written the consumed grant, which KV can serve stale to other colos.
- * - A loser to a pending claim gets `invalid_grant`. A replay of a consumed
- *   code goes to the provider, which authenticates the client and revokes the
- *   grant (RFC 6749 section 4.1.2); if stale KV lets it mint again, those tokens
- *   are revoked with the grant and never returned.
- * - The provider commits a redemption by writing the grant. The holder's
- *   exchange writes it through a fenced `OAUTH_KV` that renews the lease before
- *   the write starts, so a holder whose lease already expired never commits; a
- *   request that took over redeems the code alone. KV has no conditional
- *   write: a grant write that stalls past the renewed lease can still land
- *   after a takeover. That costs the replacement its refresh token, never a
- *   second redemption.
- * - A holder that loses its lease after committing does not return its
- *   tokens and deletes only its own access token. Grant-wide revocation would
- *   also revoke the replacement's tokens, and its refresh token was never
- *   disclosed.
+ * Uses a D1 claim to serialize MCP OAuth authorization-code redemption across
+ * isolates. See docs/contributing/architecture/authentication.md#authorization-code-claims
+ * for retry, replay and lease behavior.
  */
 
 /** How long a pending claim blocks other exchanges if its isolate dies. */

@@ -36,6 +36,13 @@ the job is complete. To apply a successful plan, call `adminPackageTransfer`
 with `mode: 'apply'`, the same selection and options, the instance ID as
 `dryRunJobId`, and `result.plan.fingerprint` as `expectedFingerprint`.
 
+To plan packages and credentials together, also pass `credentialIds`. Review
+`result.credential_use_scan` for references from packages staying in the source
+org. If it supplies a `next_cursor`, use it as `credentialUseCursor` with the
+same selection to continue the scan. Apply the reviewed combined plan with
+[`adminCredentialTransfer`](../../packages/worker/src/mcp/capabilities/admin/admin-credential-transfer.ts)
+using the same selection and options, `dryRunJobId`, and `expectedFingerprint`.
+
 The planner can continue beyond the initial ten-minute window if it finished a
 staging checkpoint in the final two minutes of that window. The continuation
 ends no later than thirteen minutes after the job started, leaving two minutes

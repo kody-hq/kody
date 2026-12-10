@@ -89,7 +89,8 @@ export type PackageSourceViewerToken = {
 
 /**
  * The viewer's compiled access in the org that owns a saved package, or null
- * when they are signed out or not bound to that org. Load it once and check
+ * when they are signed out, not bound to that org, or present a token fixed
+ * to another org. Token access includes its scopes and profile. Load it once and check
  * every flag with {@link savedPackageViewerAllows} so one page load compiles
  * (and reads the org `access_epoch`) once.
  */

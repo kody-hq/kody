@@ -74,6 +74,10 @@ One link can review multiple Keys and hosts. Enter exact host names, not
 wildcards, ports, paths, or truncated links. An agent sends the link and waits;
 a successful smoke test does not add hosts.
 
+Use **Edit hosts** to update the list separately from the Key value.
+[Host review applies additions and removals to the stored lists](../../packages/worker/src/mcp/secrets/repo.ts)
+and leaves the batch unchanged if any named Key is missing.
+
 For OAuth connections, do not build a `/connect/secrets` link. Send the error's
 **Edit hosts** link, or link to
 `/@<org-slug>/-/credentials/<credential-id>#edit-hosts` using the exact OAuth

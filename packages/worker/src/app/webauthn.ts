@@ -10,8 +10,8 @@ import { parsePersonId } from '@kody-internal/shared/owner-person-ids.ts'
 /**
  * WebAuthn ceremony state. The challenge lives in a short-lived signed
  * cookie (Epic Stack pattern) that also carries a signed `issuedAt` and a
- * single-use nonce stored in D1, so verify rejects expired, replayed or
- * already-cleared challenges server-side.
+ * single-use nonce stored in D1, so verification rejects expired or
+ * already-consumed challenges.
  */
 const challengeMaxAgeSeconds = 60 * 10
 const challengeMaxAgeMs = challengeMaxAgeSeconds * 1000
@@ -110,8 +110,7 @@ export async function destroyWebAuthnChallengeCookie(secure: boolean) {
 }
 
 /**
- * Reads the signed challenge and consumes its nonce, so each challenge
- * verifies at most once and only within the ceremony window.
+ * Reads a fresh signed challenge and consumes its nonce before verification.
  */
 export async function consumeWebAuthnChallenge(
 	request: Request,

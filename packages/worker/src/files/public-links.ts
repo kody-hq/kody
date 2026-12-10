@@ -229,7 +229,7 @@ export async function resolvePublicFileScope(
 	return { ownerId, file, files: visible }
 }
 
-/** This helper reads only a file already checked against a public scope. */
+/** Reads published bytes and prepares presentation audience data; callers authorize access. */
 export async function readScopedPublishedFile(
 	env: Env,
 	ownerId: Parameters<typeof fileStoreRpc>[1],
@@ -426,7 +426,7 @@ export async function mintFileAssetUrl(
 	}
 }
 
-/** Session tokens grant only the pinned live deck and its declared timeline. */
+/** Resolves presentation metadata before the caller checks the audience credential. */
 async function loadPresentationAudienceScope(
 	env: Env,
 	orgSlug: string,
