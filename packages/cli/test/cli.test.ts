@@ -31,6 +31,7 @@ import { localExecuteRunBeginPath } from '../src/local-execute-run-record.js'
 import {
 	createFileBackend,
 	fileStorePath,
+	loadCredentials,
 	saveCredentials,
 	saveInteractiveLogin,
 	type StoredCredentials,
@@ -112,6 +113,22 @@ test('account use changes the default while --account only selects one command',
 		assert.match(await run('org', 'list', '--account', 'second'), /second/)
 		assert.match(await run('org', 'list'), /first/)
 		assert.match(await run('account', 'list'), /\* first/)
+	})
+})
+
+test('a missing --account selector does not dispatch logout', async () => {
+	await withTempKodyHome(async () => {
+		const saved = sampleLoginCredentials({ org: 'work' })
+		saveCredentials(saved)
+		let errors = ''
+		assert.equal(
+			await runCli(['logout', '--account'], {
+				stderr: (value) => (errors += value),
+			}),
+			1,
+		)
+		assert.match(errors, /Expected an account selector/)
+		assert.equal(loadCredentials()?.accessToken, saved.accessToken)
 	})
 })
 

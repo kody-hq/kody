@@ -514,6 +514,8 @@ export async function runCli(
 				dispatch(parsed, write, writeErr, io.isTTY),
 			)
 		}
+		if (parsed.values.account !== undefined)
+			throw new Error('Expected an account selector after `--account`.')
 		return await dispatch(parsed, write, writeErr, io.isTTY)
 	} catch (error) {
 		const redacted = redactError(error)
