@@ -4,7 +4,7 @@ import {
 	presentationMemberAudienceToken,
 	type PresentationMediaState,
 } from '#universal/presentation-session.ts'
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, useRouter } from '@tanstack/react-router'
 import { lazy, Suspense, useState, useRef } from 'react'
 import { z } from 'zod'
 import {
@@ -200,6 +200,7 @@ function PublicPresentation({
 }: {
 	file: Extract<Result, { ok: true }>['file']
 }) {
+	const router = useRouter()
 	const { orgSlug, rootId, token } = Route.useParams()
 	const { session: sessionId, invite } = Route.useSearch()
 	const [sessionStatus, setSessionStatus] = useState<
@@ -226,6 +227,11 @@ function PublicPresentation({
 			Awaited<ReturnType<typeof loadPublicPresentationPosition>>,
 			{ status: 'live' | 'reconnecting' | 'ended' }
 		>
+		function markUnavailable() {
+			finished = true
+			setUnavailable(true)
+			void router.invalidate({ filter: (match) => match.routeId === Route.id })
+		}
 		function apply(snapshot: Snapshot) {
 			setSessionStatus(snapshot.status)
 			if (snapshot.deck) {
@@ -255,8 +261,7 @@ function PublicPresentation({
 					| Snapshot
 					| { unavailable: true }
 				if ('unavailable' in snapshot) {
-					finished = true
-					setUnavailable(true)
+					markUnavailable()
 					connection.close()
 					return
 				}
@@ -268,8 +273,7 @@ function PublicPresentation({
 			connection.onclose = async (event) => {
 				if (!active || finished) return
 				if (event.code === 4003) {
-					finished = true
-					setUnavailable(true)
+					markUnavailable()
 					return
 				}
 				setSessionStatus((status) => (status ? 'reconnecting' : status))
@@ -291,8 +295,7 @@ function PublicPresentation({
 						})
 						if (!active) return
 						if (!result.ok) {
-							finished = true
-							setUnavailable(true)
+							markUnavailable()
 							return
 						}
 						if ('status' in result && result.status === 'ended') {
@@ -313,7 +316,7 @@ function PublicPresentation({
 			clearTimeout(retry)
 			socket?.close()
 		}
-	}, [orgSlug, rootId, token, file.id, sessionId, invite])
+	}, [router, orgSlug, rootId, token, file.id, sessionId, invite])
 
 	if (unavailable) return <SharedFileUnavailable />
 	if (sessionId && !sessionStatus)
