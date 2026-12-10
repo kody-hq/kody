@@ -12,7 +12,7 @@ function scopesInclude(scopes: string, client: ReleaseClient) {
 function hasSquashReleaseTrailer(body: string, client: ReleaseClient) {
 	const blocks = body.trimEnd().split(/\n(?:[ \t]*\n)+/)
 	const attribution = blocks.at(-1)
-	const trailers = blocks.at(-2)
+	const trailers = blocks.at(blocks.at(-2) === '---------' ? -3 : -2)
 	if (
 		!attribution ||
 		!trailers ||

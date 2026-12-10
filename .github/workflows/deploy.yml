@@ -61,7 +61,7 @@ jobs:
   deploy:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     name: 🚀 Deploy to production
-    timeout-minutes: 60
+    timeout-minutes: 120
     env:
       HUSKY: '0'
     permissions:
@@ -112,7 +112,7 @@ jobs:
           ref:
             ${{ github.event_name == 'workflow_dispatch' && github.sha ||
             github.event.workflow_run.head_sha }}
-          fetch-depth: 0
+          fetch-depth: 1
 
       - name: 🟢 Setup Node
         uses: actions/setup-node@v6
@@ -131,7 +131,7 @@ jobs:
           # Tip-of-main workflow ↔ checkout contract. Bump together with
           # DEPLOY_WORKFLOW_CONTRACT_VERSION in tools/ci/deploy-workflow-contract.ts
           # when this workflow gains a checkout-coupled requirement.
-          EXPECTED_DEPLOY_WORKFLOW_CONTRACT: '8'
+          EXPECTED_DEPLOY_WORKFLOW_CONTRACT: '10'
         run: |
           set -euo pipefail
           DEPLOY_SHA="$WORKFLOW_RUN_SHA"
@@ -144,7 +144,7 @@ jobs:
             exit 1
           fi
 
-          git fetch origin main
+          git fetch --unshallow --no-tags origin +refs/heads/main:refs/remotes/origin/main
           HEAD_SHA="$(git rev-parse origin/main)"
           echo "deploy_sha=$DEPLOY_SHA" >> "$GITHUB_OUTPUT"
           {
@@ -171,6 +171,13 @@ jobs:
               exit 1
             fi
             node tools/ci/deploy-workflow-contract.ts
+            CHECKPOINT_REF=refs/heads/deploy-state/successful-workers
+            if git ls-remote --exit-code origin "$CHECKPOINT_REF" >/dev/null; then
+              git fetch --no-tags --depth=1 origin "$CHECKPOINT_REF:refs/remotes/origin/deploy-state/successful-workers"
+            else
+              status=$?
+              if [ "$status" -ne 2 ]; then exit "$status"; fi
+            fi
             PATH_PLAN="$(node tools/ci/deploy-worker-checkpoint.ts paths "$DEPLOY_SHA" "$EVENT_NAME")"
             PATH_MODE="$(jq -r '.mode' <<< "$PATH_PLAN")"
             echo "checkpoint_tip=$(jq -r '.tip' <<< "$PATH_PLAN")" >> "$GITHUB_OUTPUT"
@@ -303,6 +310,17 @@ jobs:
       - name: 📥 Install Dependencies
         if: steps.sha_guard.outputs.should_deploy == 'true'
         run: npm ci
+
+      - name: Desktop sign-in contract
+        if: steps.sha_guard.outputs.deploy_main == 'true'
+        uses: ./.github/actions/desktop-signin-contract
+        with:
+          github-token: ${{ github.token }}
+          wait-for-release: 'true'
+
+      - name: 🧊 Recheck production freeze after the desktop gate
+        if: steps.sha_guard.outputs.deploy_main == 'true'
+        run: node tools/ci/production-merge-freeze.ts check
 
       - name: Resolve tested Worker bundle
         id: tested_bundle
