@@ -951,6 +951,7 @@ export async function listSecretLocationsByNameForUser(input: {
 	userId: string
 	name: string
 	now?: string
+	includeExpiredEntries?: boolean
 }): Promise<Array<SecretLocationRow>> {
 	const now = input.now ?? new Date().toISOString()
 	const { results } = await input.db
@@ -960,10 +961,16 @@ export async function listSecretLocationsByNameForUser(input: {
 			JOIN secret_entries e ON e.bucket_id = b.id
 			WHERE b.user_id = ? AND e.name = ?
 				AND (b.expires_at IS NULL OR b.expires_at > ?)
-				AND (e.expires_at IS NULL OR e.expires_at > ?)${andLiveDeletedAtSql('b')}${andLiveDeletedAtSql('e')}
+				AND (? OR e.expires_at IS NULL OR e.expires_at > ?)${andLiveDeletedAtSql('b')}${andLiveDeletedAtSql('e')}
 			ORDER BY b.scope ASC, b.binding_key ASC`,
 		)
-		.bind(input.userId, input.name, now, now)
+		.bind(
+			input.userId,
+			input.name,
+			now,
+			Number(input.includeExpiredEntries === true),
+			now,
+		)
 		.all<Record<string, unknown>>()
 	return (results ?? []).map((row) => {
 		const mapped = mapSecretMetadataRow(row)

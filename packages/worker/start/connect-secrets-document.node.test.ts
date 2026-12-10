@@ -287,6 +287,36 @@ async function renderOrgScoped(
 	)
 }
 
+test('a missing unscoped Key offers scoped review links without an approval form', async () => {
+	const html = await renderOrgScoped('name=exampleKey&hosts=api.example.com', {
+		secrets: [],
+		approval: null,
+		approvalError: 'None of the listed secrets were found.',
+		scopedHostApprovalLinks: [
+			{
+				name: 'exampleKey',
+				scope: 'package',
+				id: 'package-example',
+				title: 'Example package',
+				href: '/@test-team/-/connect/secrets?name=exampleKey&hosts=api.example.com&scope=package&packageId=package-example',
+			},
+			{
+				name: 'exampleKey',
+				scope: 'session',
+				id: 'session-example',
+				title: null,
+				href: '/@test-team/-/connect/secrets?name=exampleKey&hosts=api.example.com&scope=session&sessionId=session-example',
+			},
+		],
+	})
+	expect(html).toContain('Found in this organization')
+	expect(html).toContain('Example package')
+	expect(html).toContain('scope=package&amp;packageId=package-example')
+	expect(html).toContain('scope=session&amp;sessionId=session-example')
+	expect(html).not.toContain('None of the listed secrets were found.')
+	expect(html).not.toContain('data-testid="connect-secrets-card"')
+})
+
 test('a missing Key that matches an OAuth connection links to its host settings', async () => {
 	const href = '/@test-team/-/credentials/test-credential#edit-hosts'
 	const html = await renderOrgScoped('names=google&hosts=api.example.com', {

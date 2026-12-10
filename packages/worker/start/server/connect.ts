@@ -76,6 +76,13 @@ export const readConnectSecrets = createServerOnlyFn(
 				user,
 				selectedSecretId: data.selectedSecretId,
 				approval: data.approval,
+				hostApprovalSearch:
+					path === '/connect/secrets' &&
+					data.orgSlug &&
+					data.placement.length === 0 &&
+					!data.placementCredentialId
+						? search
+						: undefined,
 			}),
 			path !== '/connect/secrets'
 				? null
@@ -95,6 +102,7 @@ export const readConnectSecrets = createServerOnlyFn(
 		const missingUserSecrets =
 			path === '/connect/secrets' &&
 			data.approval.scope === 'user' &&
+			!selection.scopedHostApprovalLinks?.length &&
 			selection.approvalError &&
 			approvalSecretsMissingErrors.has(selection.approvalError)
 		const [approvalOtherOrgs, oauthHostApproval] = missingUserSecrets
