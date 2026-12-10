@@ -76,6 +76,14 @@ const iconNames = [
 	'arrow-up-right',
 	'two-checkmarks',
 	'settings',
+	'robot',
+	'terminal',
+	'agent-grok-bot',
+	'agent-grok',
+	'agent-claude',
+	'agent-cursor',
+	'agent-devin',
+	'agent-chatgpt',
 ] as const
 
 export type IconName = (typeof iconNames)[number]

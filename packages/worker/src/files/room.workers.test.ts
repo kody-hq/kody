@@ -885,6 +885,23 @@ test('agent presence appears in the live room and clears on request', async () =
 	expect((await f.room.snapshot(f.request, f.fileId)).presence).toEqual([])
 })
 
+test('an edit from a Kody CLI connection retains its client kind in recent presence', async () => {
+	const f = await fixture()
+	const cli = deriveRequestContext({
+		user: {
+			userId: f.personId,
+			username: f.request.org.slug!,
+			personalOrgId: f.ownerId,
+		},
+		source: { kind: 'cli' },
+		orgBinding: { org: f.request.org, role: 'owner' },
+	})
+	await f.room.noteActivity(cli, f.fileId, 'edited')
+	expect((await f.room.snapshot(f.request, f.fileId)).recent).toMatchObject([
+		{ actor: { clientKind: 'kody-cli' }, lastAction: 'edited' },
+	])
+})
+
 test('live links isolate sessions and keep the presenter and audience on the starting revision', async () => {
 	const slide = {
 		id: crypto.randomUUID(),

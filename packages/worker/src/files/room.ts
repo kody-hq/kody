@@ -517,7 +517,8 @@ export class FileRoom extends DurableObject<Env> {
 			!previous ||
 			Date.now() - previous.lastSeen >
 				(actor.kind === 'agent' ? 5000 : 30_000) ||
-			lastAction !== previous.lastAction
+			lastAction !== previous.lastAction ||
+			actor.clientKind !== previous.actor.clientKind
 		)
 			await this.ctx.storage.put(`recent:${actor.id}`, {
 				id: actor.id,
