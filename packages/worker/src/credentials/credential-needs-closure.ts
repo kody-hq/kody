@@ -43,6 +43,7 @@ import {
 	PublishedSourceUnavailableError,
 } from '#worker/repo/published-source.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
+import { stagedTransferPackageBySource } from '#worker/package-runtime/staged-transfer-overlay.ts'
 import { isPackageCredentialSuppliersEnabled } from './credential-suppliers-flag.ts'
 import {
 	mergeCredentialNeeds,
@@ -366,7 +367,9 @@ async function loadDependencyCredentialNeeds(input: {
 		found.map(async (entry) => {
 			const { packageName, sourceId } = entry
 			if (input.visiting.has(sourceId)) return { packageName, needs: [] }
-			const source = sourcesById.get(sourceId)
+			const source =
+				stagedTransferPackageBySource(entry.userId, sourceId)?.source ??
+				sourcesById.get(sourceId)
 			const published = {
 				env: input.env,
 				userId: entry.userId,

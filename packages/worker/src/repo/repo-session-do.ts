@@ -116,6 +116,14 @@ import {
 	writePublishedSourceSnapshot,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import type { StagedCredentialImport } from '#worker/package-runtime/module-graph-workspace.ts'
+import {
+	loadStagedTransferPackages,
+	StagedTransferPackageUnavailable,
+} from '#worker/package-runtime/staged-transfer-packages.ts'
+import {
+	runWithStagedTransferPackages,
+	type StagedTransferPackage,
+} from '#worker/package-runtime/staged-transfer-overlay.ts'
 import { planRepoSessionContentEdits } from './plan-repo-session-content-edits.ts'
 import { searchRepoWorkspace } from './repo-session-search.ts'
 // Keep serving reconciliation off the RepoSession startup graph.
@@ -4295,6 +4303,24 @@ class RepoSessionBase extends DurableObject<Env> {
 		) {
 			return failAll(
 				'Isolated artifact build check staging key does not belong to the requesting user.',
+			)
+		}
+		const { stagedPackages, ...request } = input
+		if (stagedPackages?.length) {
+			let packages: Array<StagedTransferPackage>
+			try {
+				packages = await loadStagedTransferPackages({
+					env: this.env,
+					toOwnerId: input.userId,
+					refs: stagedPackages,
+				})
+			} catch (error) {
+				if (error instanceof StagedTransferPackageUnavailable)
+					return failAll(error.message)
+				throw error
+			}
+			return await runWithStagedTransferPackages(input.userId, packages, () =>
+				this.runIsolatedArtifactBuildCheck(request),
 			)
 		}
 		const staged = await getStagedJson<{

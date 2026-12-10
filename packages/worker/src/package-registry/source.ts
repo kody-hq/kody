@@ -19,6 +19,7 @@ import {
 	packageArtifactCacheBudget,
 	PromiseLruCache,
 } from './published-package-cache.ts'
+import { stagedTransferPackageBySource } from '#worker/package-runtime/staged-transfer-overlay.ts'
 import { parseAuthoredPackageJson } from './manifest.ts'
 import type { AuthoredPackageJson } from './types.ts'
 
@@ -170,6 +171,8 @@ export async function loadPackageSourceRowForUser(input: {
 	userId: string
 	sourceId: string
 }) {
+	const staged = stagedTransferPackageBySource(input.userId, input.sourceId)
+	if (staged) return staged.source
 	const db = input.env.APP_DB
 	return await new Promise<EntitySourceRow>((resolve, reject) => {
 		const pending = pendingPackageSourceRowBatches.get(db)
@@ -356,6 +359,19 @@ async function loadPackageSourceForView(
 	},
 	view: (row: EntitySourceRow) => EntitySourceRow,
 ): Promise<LoadedPackageSource> {
+	const staged = stagedTransferPackageBySource(input.userId, input.sourceId)
+	if (staged)
+		return finalizeLoadedSource({
+			source: staged.source,
+			manifest: parsePackageManifest({
+				source: staged.source,
+				content: getManifestContent({
+					source: staged.source,
+					files: staged.files,
+				}),
+			}),
+			files: staged.files,
+		})
 	if (!canResolveRepoBackedPackageSource(input.env)) {
 		throw new Error('Saved package source bindings are not available.')
 	}
