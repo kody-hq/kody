@@ -44,7 +44,20 @@ export const packageTransferCredentialUseBudget = {
 	 * can still be classified.
 	 */
 	leadBudgetMs: 90_000,
+	/**
+	 * Computing caller scopes on a cache miss, outside the page budget. Pages
+	 * of one scan share the cached result.
+	 */
+	callerScopesBudgetMs: 60_000,
 } as const
+
+export const callerScopesDeferredReason =
+	'credential caller scopes not enumerated (scan budget)'
+
+/** A page stalled on caller scopes is transient: a retry recomputes them. */
+export function isCallerScopesDeferral(reason: string | undefined) {
+	return reason?.includes(callerScopesDeferredReason) ?? false
+}
 
 type PackageCredentialUseHow = 'mapping' | 'auto' | 'name' | 'literal'
 
@@ -189,7 +202,7 @@ class CredentialScanMetadataDeadline extends Error {}
  * Bump when the scanner's logic changes: every cached result keyed under the
  * old version stops matching.
  */
-export const credentialUseScannerVersion = 16
+export const credentialUseScannerVersion = 17
 const credentialUseCacheTtlSeconds = 86_400
 
 async function sha256Hex(text: string) {
@@ -232,6 +245,7 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 		maxReads: number
 		budgetMs: number
 		leadBudgetMs?: number
+		callerScopesBudgetMs?: number
 	}
 	nowMs?: () => number
 	/** Only compute each package's input digest from D1; read no bundles. */
@@ -524,10 +538,14 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 	// a package too large; a shorter one defers it like any other package.
 	const leadIsFinal =
 		leadBudgetMs >= packageTransferCredentialUseBudget.leadBudgetMs
-	const overBudget = (lead: boolean) =>
-		lead
-			? leadReads >= budget.maxReads || nowMs() - startedAt >= leadBudgetMs
-			: reads >= budget.maxReads || nowMs() - startedAt >= budget.budgetMs
+	// Caller scopes have their own budget; time spent on them is not the page's.
+	let callerScopesMs = 0
+	const overBudget = (lead: boolean) => {
+		const elapsed = nowMs() - startedAt - callerScopesMs
+		return lead
+			? leadReads >= budget.maxReads || elapsed >= leadBudgetMs
+			: reads >= budget.maxReads || elapsed >= budget.budgetMs
+	}
 	const countRead = (lead: boolean) => {
 		reads += 1
 		if (lead) leadReads += 1
@@ -589,15 +607,27 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 	const redirectedPackageIdByName = new Map(
 		redirects.map((redirect) => [redirect.name, redirect.package_id]),
 	)
+	const callerScopesStartedAt = nowMs()
 	const callerScopes = await readCredentialCallerScopes({
 		env: input.env,
 		ownerId: input.ownerId,
 		packageIds: input.packages.map((pkg) => pkg.id),
 		excludedAppPackageIds: input.excludedAppPackageIds,
 		keyPackageIds: [...packageKeys.keys()],
-		concurrency: Math.min(4, budget.concurrency),
-		timeoutMs: budget.budgetMs,
+		credentialsDigest: await sha256Hex(
+			JSON.stringify([
+				credentialsDigest,
+				packageKeyRows,
+				// Expiry flips without a row change; the scopes pick keys by it.
+				[...packageKeys.values()].flat().map((key) => [key.id, key.expired]),
+			]),
+		),
+		concurrency: budget.concurrency,
+		timeoutMs:
+			budget.callerScopesBudgetMs ??
+			packageTransferCredentialUseBudget.callerScopesBudgetMs,
 	})
+	callerScopesMs = nowMs() - callerScopesStartedAt
 	const cacheKeyFor = async (pkg: CredentialUsePackage) => {
 		const dependencies = dependenciesBySource.get(pkg.sourceId)
 		return `credential-use:v${credentialUseScannerVersion}:${await sha256Hex(
@@ -713,6 +743,7 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 			}
 			const uses = new Map<string, PackageCredentialUseEntry>()
 			let budgetHit = false
+			let scopesDeferred = false
 			let transient = false
 			const add = (entry: PackageCredentialUseEntry) => {
 				const key = [
@@ -761,7 +792,8 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 					for (const need of needs) {
 						if (need.supplier === 'executor') continue
 						if (!callerScopes) {
-							unknown.push('credential caller scopes could not be enumerated')
+							scopesDeferred = true
+							unknown.push(callerScopesDeferredReason)
 							break
 						}
 						const needPackageIds = new Set([pkg.id])
@@ -943,8 +975,12 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 			}
 			// The lead read past the page budget and still ran out: another
 			// page would stop at the same place, so it is unknown, not deferred.
+			// Missing caller scopes are never the package's size: always retried.
 			const tooLarge =
-				lead && budgetHit && (leadIsFinal || leadReads >= budget.maxReads)
+				lead &&
+				budgetHit &&
+				!scopesDeferred &&
+				(leadIsFinal || leadReads >= budget.maxReads)
 			const reasons = [
 				...new Set(
 					tooLarge
@@ -959,7 +995,7 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 			].toSorted()
 			const onlyBudget =
 				!tooLarge &&
-				budgetHit &&
+				(budgetHit || scopesDeferred) &&
 				reasons.every((reason) => reason.endsWith('(scan budget)'))
 			const result: PackageCredentialUse = {
 				package_id: pkg.id,

@@ -4,9 +4,11 @@ import type { DatabaseSync } from 'node:sqlite'
 import { runOrgResourceTransfer } from '#worker/org-transfer/apply.ts'
 import { buildPublishedCredentialNeedsKvKey } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { scanCredentialSourceUsage } from '#worker/package-transfer/credentials.ts'
+import { runOrgTransferApply } from '#worker/package-transfer/apply-workflow.ts'
 import { packageTransferScope } from '#worker/package-transfer/run.ts'
 import {
 	createEffects,
+	dst,
 	env as cryptoEnv,
 	seed,
 	src,
@@ -269,4 +271,102 @@ export function addPackage(sqlite: DatabaseSync, kodyId: string, code: string) {
 		.run(`src-${kodyId}`, src, kodyId, `repo-${kodyId}`, now, now)
 	insertArtifact(sqlite, { kodyId, code, dependencies: [] })
 	return id
+}
+
+type StepConfig = { retries?: { limit: number } }
+/** Runs steps like Workflows: JSON round-trip outputs, bounded retries. */
+export function fakeStep(
+	hooks: {
+		before?: (name: string, attempt: number) => void | Promise<void>
+	} = {},
+) {
+	const names: Array<string> = []
+	const outputs: Array<string> = []
+	const step = {
+		do: async (
+			name: string,
+			configOrFn: StepConfig | (() => Promise<unknown>),
+			maybeFn?: () => Promise<unknown>,
+		) => {
+			const config = typeof configOrFn === 'function' ? {} : configOrFn
+			const fn = typeof configOrFn === 'function' ? configOrFn : maybeFn!
+			const attempts = (config.retries?.limit ?? 0) + 1
+			for (let attempt = 1; ; attempt += 1) {
+				names.push(name)
+				try {
+					await hooks.before?.(name, attempt)
+					const output = JSON.stringify((await fn()) ?? null)
+					outputs.push(output)
+					return JSON.parse(output)
+				} catch (error) {
+					if (attempt >= attempts) throw error
+				}
+			}
+		},
+	}
+	return { names, outputs, step: step as never }
+}
+
+export function workflowTransfer(db: D1Database, nowMs?: () => number) {
+	return (async (input: {
+		fromOrgId: string
+		toOrgId: string
+		packageIds: Array<string>
+		credentialIds?: Array<string>
+		mode: 'dry-run' | 'apply'
+		expectedFingerprint?: string
+		applyGate?: () => Promise<Array<never>>
+		transferId?: string
+	}) =>
+		await runOrgResourceTransfer({
+			db,
+			effects: createEffects({ db, calls: [], backups: [] }),
+			actorUserId: 'person-brad',
+			fromOrgId: input.fromOrgId,
+			toOrgId: input.toOrgId,
+			mode: input.mode,
+			skipOrphans: false,
+			expectedFingerprint: input.expectedFingerprint,
+			scope: {
+				...packageTransferScope({
+					env: testEnv(db),
+					baseUrl: 'https://kody.test',
+					packageIds: input.packageIds,
+					credentialIds: input.credentialIds,
+					transferId: input.transferId ?? `transfer-${crypto.randomUUID()}`,
+					nowMs,
+					applyGate: input.applyGate,
+				}),
+				freezeStorage: undefined,
+			},
+		})) as never
+}
+
+export async function startWorkflow(input: {
+	db: D1Database
+	credentialId: string
+	packageIds?: Array<string>
+	expectedFingerprint: string
+	step: ReturnType<typeof fakeStep>['step']
+	nowMs?: () => number
+	transfer?: never
+	instanceId?: string
+	env?: Env
+}) {
+	return await runOrgTransferApply({
+		env: input.env ?? testEnv(input.db),
+		instanceId: input.instanceId ?? 'org-transfer-test',
+		payload: {
+			actor: { userId: 'person-brad', username: 'bradhave' },
+			baseUrl: 'https://kody.test',
+			fromOrgId: src,
+			toOrgId: dst,
+			packageIds: input.packageIds ?? [],
+			credentialIds: [input.credentialId],
+			expectedFingerprint: input.expectedFingerprint,
+		},
+		step: input.step,
+		nowMs: input.nowMs,
+		transfer: input.transfer ?? workflowTransfer(input.db, input.nowMs),
+	})
 }

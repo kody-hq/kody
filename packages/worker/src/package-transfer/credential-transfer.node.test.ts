@@ -15,6 +15,9 @@ import {
 	addPackage,
 	msPerRead,
 	setMsPerRead,
+	fakeStep,
+	startWorkflow,
+	workflowTransfer,
 } from '#worker/test-support/credential-transfer.ts'
 import { expect, test, vi } from 'vitest'
 import type { DatabaseSync } from 'node:sqlite'
@@ -31,7 +34,6 @@ import {
 	loadCredentialMappings,
 	resolveStoredMapping,
 } from '#worker/credentials/credential-mappings.ts'
-import { runOrgResourceTransfer } from '#worker/org-transfer/apply.ts'
 import {
 	buildPublishedCredentialNeedsKvKey,
 	buildPublishedSourceSnapshotKvKey,
@@ -55,12 +57,10 @@ import {
 	credentialTransferApplyScanBudgetMs,
 	movedPackagesCredentialUse,
 	packageTransferDryRunBudgetMs,
-	packageTransferScope,
 	type runPackageTransfer,
 } from '#worker/package-transfer/run.ts'
 import {
 	connectionId,
-	createEffects,
 	dst,
 	env as cryptoEnv,
 	expectNoSecretMaterial,
@@ -572,6 +572,8 @@ test('a package dry run reports credentials used through imports, and unknown wh
 		packageIds: new Set([pkgA, pkgB]),
 		movedCredentialIds: new Set(),
 		budgetMs: packageTransferCredentialUseBudget.budgetMs,
+		callerScopesBudgetMs:
+			packageTransferCredentialUseBudget.callerScopesBudgetMs,
 	})
 	expect(use.find((entry) => entry.package_id === pkgA)).toMatchObject({
 		status: 'resolved',
@@ -1020,16 +1022,23 @@ test('apply on a kentcdodds-sized org with production-slow reads uses the dry ru
 		pages += 1
 	} while (cursor !== null)
 	expect(pages).toBeGreaterThan(1)
-	const keys = [...cacheValues.keys()]
+	// Every page shared one caller-scope result.
+	const scopeKeys = [...cacheValues.keys()].filter((key) =>
+		key.startsWith('credential-caller-scopes:'),
+	)
+	expect(scopeKeys).toHaveLength(1)
+	const keys = [...cacheValues.keys()].filter((key) => !scopeKeys.includes(key))
 	expect(keys.length).toBeGreaterThanOrEqual(staying)
 	expect(
 		keys.every((key) =>
 			key.startsWith(`credential-use:v${credentialUseScannerVersion}:`),
 		),
 	).toBe(true)
-	expect([...cacheValues.values()].every((entry) => entry.ttl === 86_400)).toBe(
-		true,
-	)
+	expect(
+		[...cacheValues].every(
+			([key, entry]) => entry.ttl === (scopeKeys.includes(key) ? 900 : 86_400),
+		),
+	).toBe(true)
 	const cachedText = [...cacheValues.values()]
 		.map((entry) => entry.value)
 		.join('\n')
@@ -1273,104 +1282,6 @@ test('a package Key shadows the org secret only for default-scope placeholders w
 		.run()
 	expect(await users()).toEqual(['@bradhave/beta'])
 })
-
-type StepConfig = { retries?: { limit: number } }
-/** Runs steps like Workflows: JSON round-trip outputs, bounded retries. */
-function fakeStep(
-	hooks: {
-		before?: (name: string, attempt: number) => void | Promise<void>
-	} = {},
-) {
-	const names: Array<string> = []
-	const outputs: Array<string> = []
-	const step = {
-		do: async (
-			name: string,
-			configOrFn: StepConfig | (() => Promise<unknown>),
-			maybeFn?: () => Promise<unknown>,
-		) => {
-			const config = typeof configOrFn === 'function' ? {} : configOrFn
-			const fn = typeof configOrFn === 'function' ? configOrFn : maybeFn!
-			const attempts = (config.retries?.limit ?? 0) + 1
-			for (let attempt = 1; ; attempt += 1) {
-				names.push(name)
-				try {
-					await hooks.before?.(name, attempt)
-					const output = JSON.stringify((await fn()) ?? null)
-					outputs.push(output)
-					return JSON.parse(output)
-				} catch (error) {
-					if (attempt >= attempts) throw error
-				}
-			}
-		},
-	}
-	return { names, outputs, step: step as never }
-}
-
-function workflowTransfer(db: D1Database, nowMs?: () => number) {
-	return (async (input: {
-		fromOrgId: string
-		toOrgId: string
-		packageIds: Array<string>
-		credentialIds?: Array<string>
-		mode: 'dry-run' | 'apply'
-		expectedFingerprint?: string
-		applyGate?: () => Promise<Array<never>>
-		transferId?: string
-	}) =>
-		await runOrgResourceTransfer({
-			db,
-			effects: createEffects({ db, calls: [], backups: [] }),
-			actorUserId: 'person-brad',
-			fromOrgId: input.fromOrgId,
-			toOrgId: input.toOrgId,
-			mode: input.mode,
-			skipOrphans: false,
-			expectedFingerprint: input.expectedFingerprint,
-			scope: {
-				...packageTransferScope({
-					env: testEnv(db),
-					baseUrl: 'https://kody.test',
-					packageIds: input.packageIds,
-					credentialIds: input.credentialIds,
-					transferId: input.transferId ?? `transfer-${crypto.randomUUID()}`,
-					nowMs,
-					applyGate: input.applyGate,
-				}),
-				freezeStorage: undefined,
-			},
-		})) as never
-}
-
-async function startWorkflow(input: {
-	db: D1Database
-	credentialId: string
-	packageIds?: Array<string>
-	expectedFingerprint: string
-	step: ReturnType<typeof fakeStep>['step']
-	nowMs?: () => number
-	transfer?: never
-	instanceId?: string
-	env?: Env
-}) {
-	return await runOrgTransferApply({
-		env: input.env ?? testEnv(input.db),
-		instanceId: input.instanceId ?? 'org-transfer-test',
-		payload: {
-			actor: { userId: 'person-brad', username: 'bradhave' },
-			baseUrl: 'https://kody.test',
-			fromOrgId: src,
-			toOrgId: dst,
-			packageIds: input.packageIds ?? [],
-			credentialIds: [input.credentialId],
-			expectedFingerprint: input.expectedFingerprint,
-		},
-		step: input.step,
-		nowMs: input.nowMs,
-		transfer: input.transfer ?? workflowTransfer(input.db, input.nowMs),
-	})
-}
 
 test('the apply workflow scans a cold kentcdodds-sized org in durable pages past the old 40s cap, then moves', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()

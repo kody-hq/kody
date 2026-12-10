@@ -774,6 +774,10 @@ async function runPackageTransferPlan(
 							packageTransferCredentialUseBudget.budgetMs,
 							remainingMs() / 3,
 						),
+						callerScopesBudgetMs: Math.min(
+							packageTransferCredentialUseBudget.callerScopesBudgetMs,
+							remainingMs() / 3,
+						),
 					}),
 				)
 			: null
@@ -789,6 +793,10 @@ async function runPackageTransferPlan(
 						cursor: input.credentialUseCursor ?? null,
 						budget: {
 							...packageTransferCredentialUseBudget,
+							callerScopesBudgetMs: Math.min(
+								packageTransferCredentialUseBudget.callerScopesBudgetMs,
+								remainingMs() / 3,
+							),
 							budgetMs: Math.min(
 								packageTransferCredentialUseBudget.budgetMs,
 								remainingMs() / 2,
@@ -882,6 +890,7 @@ async function credentialSourceUsageGate(input: {
 							left,
 						),
 						leadBudgetMs: Math.max(left, 1),
+						callerScopesBudgetMs: Math.max(left, 1),
 					},
 					nowMs,
 				}),
@@ -905,6 +914,7 @@ export async function movedPackagesCredentialUse(input: {
 	packageIds: ReadonlySet<string>
 	movedCredentialIds: ReadonlySet<string>
 	budgetMs: number
+	callerScopesBudgetMs: number
 }) {
 	const packages = await input.env.APP_DB.prepare(
 		`SELECT id, name, source_id FROM saved_packages
@@ -941,6 +951,7 @@ export async function movedPackagesCredentialUse(input: {
 			...packageTransferCredentialUseBudget,
 			budgetMs: input.budgetMs,
 			leadBudgetMs: input.budgetMs,
+			callerScopesBudgetMs: input.callerScopesBudgetMs,
 		},
 	})
 	const uses = scanned.map((usage) => ({

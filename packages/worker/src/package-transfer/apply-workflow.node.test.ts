@@ -5,6 +5,7 @@ import {
 	type PackageTransferDryRunPayload,
 } from './apply-workflow.ts'
 import { runPackageTransfer } from './run.ts'
+import { callerScopesDeferredReason } from './credential-use.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import { TransferCheckpointRefused } from './stage-release.ts'
 import { packageTransferPlanningWindows } from './planning-windows.ts'
@@ -417,4 +418,74 @@ test('a combined dry-run job stops paging when the scan stalls and reports it un
 		},
 	})
 	expect(scanCredentialSourceUsage).toHaveBeenCalledOnce()
+})
+
+function retryingStep() {
+	return {
+		do: async (
+			_name: string,
+			configOrWork: unknown,
+			attempt?: () => Promise<unknown>,
+		) => {
+			const work = attempt ?? (configOrWork as () => Promise<unknown>)
+			const limit = attempt
+				? ((configOrWork as { retries?: { limit: number } }).retries?.limit ??
+					0)
+				: 0
+			for (let tries = 0; ; tries++) {
+				try {
+					return await work()
+				} catch (error) {
+					if (tries >= limit) throw error
+				}
+			}
+		},
+	} as WorkflowStep
+}
+
+function deferredPage(cursor: string) {
+	return usagePage(cursor, {
+		scanned: 0,
+		stopped_at: {
+			package_id: cursor,
+			package: cursor,
+			reason: callerScopesDeferredReason,
+		},
+	})
+}
+
+test('a combined dry-run job retries a page whose caller scopes timed out', async () => {
+	vi.mocked(scanCredentialSourceUsage).mockReset()
+	vi.mocked(scanCredentialSourceUsage)
+		.mockResolvedValueOnce(deferredPage('package-c'))
+		.mockResolvedValueOnce(usagePage(null, { scanned: 1 }))
+	plannedWith(usagePage('package-c'))
+	const entry = new OrgTransferApplyWorkflow({} as ExecutionContext, ownedEnv())
+	expect(await entry.run(combinedDryRun(), retryingStep())).toMatchObject({
+		outcome: 'complete',
+		credential_use_scan: { pages: 2, scanned: 3, next_cursor: null },
+	})
+	expect(scanCredentialSourceUsage).toHaveBeenCalledTimes(2)
+})
+
+test('a combined dry-run job reports caller scopes that keep timing out as transient', async () => {
+	vi.mocked(scanCredentialSourceUsage).mockReset()
+	vi.mocked(scanCredentialSourceUsage).mockResolvedValue(
+		deferredPage('package-c'),
+	)
+	plannedWith(usagePage('package-c'))
+	const entry = new OrgTransferApplyWorkflow({} as ExecutionContext, ownedEnv())
+	expect(await entry.run(combinedDryRun(), retryingStep())).toMatchObject({
+		outcome: 'refused',
+		credential_use_scan: {
+			next_cursor: 'package-c',
+			refusals: [
+				expect.objectContaining({
+					code: 'credential_use_unscanned',
+					message: expect.stringContaining('This is transient'),
+				}),
+			],
+		},
+	})
+	expect(scanCredentialSourceUsage).toHaveBeenCalledTimes(4)
 })
