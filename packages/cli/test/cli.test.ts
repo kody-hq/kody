@@ -157,9 +157,17 @@ test('a registered runner resolves its original account after switching logins',
 		})
 		const registration: Array<string | null> = []
 		const loginChecks: Array<string | null> = []
+		let legacyOwner = 'a'.repeat(64)
 		t.mock.method(globalThis, 'fetch', (url: URL, init?: RequestInit) => {
 			const authorization = new Headers(init?.headers).get('authorization')
 			switch (url.pathname) {
+				case '/v1/me':
+					if (legacyOwner !== 'a'.repeat(64))
+						setTimeout(() => process.emit('SIGTERM'), 0)
+					return Response.json({
+						user_id: legacyOwner,
+						org: { slug: 'shared' },
+					})
 				case '/v1/execution-contexts/registration-challenge':
 					registration.push(authorization)
 					return Response.json({ challenge: 'fixture' })
@@ -228,6 +236,27 @@ test('a registered runner resolves its original account after switching logins',
 			clearTimeout(stop)
 		}
 		assert.deepEqual(loginChecks, [`Bearer ${firstToken}`])
+		const legacy = createFileBackend(
+			fileStorePath(mcpUrl, process.env.HOME!, apiUrl),
+		)
+		const saved = JSON.parse(legacy.get()!)
+		legacy.set(JSON.stringify(saved.accounts['a'.repeat(64)].store))
+		try {
+			await run('daemon', '--context', ecid)
+			assert.deepEqual(loginChecks, [
+				`Bearer ${firstToken}`,
+				`Bearer ${firstToken}`,
+			])
+			legacyOwner = 'b'.repeat(64)
+			legacy.set(JSON.stringify(saved.accounts[legacyOwner].store))
+			assert.match(
+				await run('daemon', '--context', ecid),
+				/does not belong to this runner/,
+			)
+		} finally {
+			clearTimeout(stop)
+		}
+		assert.equal(loginChecks.length, 2)
 	})
 })
 

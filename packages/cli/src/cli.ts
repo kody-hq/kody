@@ -796,16 +796,12 @@ async function dispatch(
 				...(org ? { org } : {}),
 				registrationAccount: () => credentialAccountKey(mcpUrl, apiUrl),
 				runnerToken: (context) =>
-					withCredentialAccount(
-						context.credentialAccount ?? legacyCredentialAccount,
-						() =>
-							accessTokenForOpenApi({
-								tokenValues: {},
-								apiUrl,
-								mcpUrl,
-								...(context.orgSlug ? { org: context.orgSlug } : {}),
-							}),
-					),
+					runnerLoginToken({
+						account: context.credentialAccount ?? legacyCredentialAccount,
+						apiUrl,
+						mcpUrl,
+						...(context.orgSlug ? { org: context.orgSlug } : {}),
+					}),
 				token: () =>
 					accessTokenForOpenApi({
 						tokenValues: tokenFlagValues(parsed.values),
@@ -3070,6 +3066,39 @@ async function accessTokenForOpenApi(input: {
 	})
 	noteActiveLoginCredential({ login: session })
 	return session.accessToken
+}
+
+async function runnerLoginToken(input: {
+	account: string
+	apiUrl: string
+	mcpUrl: string
+	org?: string
+}): Promise<string> {
+	const { account, ...target } = input
+	const accounts = listStoredAccounts(
+		target.mcpUrl,
+		undefined,
+		undefined,
+		target,
+	)
+	const downgraded =
+		/^[a-f0-9]{64}$/.test(account) &&
+		!accounts.some((row) => row.key === account) &&
+		accounts.some((row) => row.key === legacyCredentialAccount)
+	if (!downgraded)
+		return withCredentialAccount(account, () =>
+			accessTokenForOpenApi({ ...target, tokenValues: {} }),
+		)
+	return withCredentialAccount(legacyCredentialAccount, async () => {
+		const { ensureOpenApiCredentials } = await import('./auth.js')
+		const { discoverLoginIdentity } =
+			await import('./discover-login-identity.js')
+		const { accessToken } = await ensureOpenApiCredentials(target)
+		const { personId } = await discoverLoginIdentity({ ...target, accessToken })
+		if (personId !== account)
+			throw new Error('The saved legacy login does not belong to this runner.')
+		return accessToken
+	})
 }
 
 const packageIdUuidPattern =
