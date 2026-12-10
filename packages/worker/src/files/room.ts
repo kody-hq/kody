@@ -124,8 +124,8 @@ function createAccessPass() {
 	}
 }
 function presenceActor(actor: CollaborationActor): CollaborationActor {
-	return actor.kind === 'agent' && !actor.profileId && actor.clientKind
-		? { ...actor, id: `${actor.id}:client:${actor.clientKind}` }
+	return actor.kind === 'agent' && !actor.profileId
+		? { ...actor, id: `${actor.id}:client:${actor.clientKind ?? 'unknown'}` }
 		: actor
 }
 const sessionKey = (attachment: Attachment) =>
@@ -494,11 +494,16 @@ export class FileRoom extends DurableObject<Env> {
 			if (presence?.state === 'editing' && !access.write)
 				throw new Error('File edit access is required.')
 			const participant = presenceActor(actor)
-			const previous = this.agentPresence.get(participant.id)
+			const { kind, id } = request.credential
+			const key =
+				kind === 'mcp-oauth' && id && !actor.profileId
+					? JSON.stringify([actor.id, id, request.clientKind])
+					: participant.id
 			if (presence) {
-				this.agentPresence.set(participant.id, {
+				this.agentPresence.set(key, {
 					...presence,
-					sessionId: previous?.sessionId ?? crypto.randomUUID(),
+					sessionId:
+						this.agentPresence.get(key)?.sessionId ?? crypto.randomUUID(),
 					actor: participant,
 					lastSeen: Date.now(),
 				})
@@ -507,7 +512,7 @@ export class FileRoom extends DurableObject<Env> {
 					presence.state === 'editing' ? 'edited' : 'viewed',
 				)
 				await this.schedule()
-			} else this.agentPresence.delete(participant.id)
+			} else this.agentPresence.delete(key)
 			await this.broadcastPresence()
 			return { ok: true as const }
 		})
@@ -527,14 +532,21 @@ export class FileRoom extends DurableObject<Env> {
 				(actor.kind === 'agent' ? 5000 : 30_000) ||
 			lastAction !== previous.lastAction ||
 			actor.clientKind !== previous.actor.clientKind
-		)
-			await this.ctx.storage.put(`recent:${actor.id}`, {
+		) {
+			const entry = {
 				id: actor.id,
 				actor,
 				lastSeen: Date.now(),
 				lastAction,
 				...(actor.kind === 'agent' ? { activeUntil: Date.now() + 15_000 } : {}),
-			} satisfies RecentParticipant)
+			} satisfies RecentParticipant
+			if (!previous && actor.id !== participant.id) {
+				await this.ctx.storage.transaction(async (tx) => {
+					await tx.put(`recent:${actor.id}`, entry)
+					await tx.delete(`recent:${participant.id}`)
+				})
+			} else await this.ctx.storage.put(`recent:${actor.id}`, entry)
+		}
 	}
 	async snapshot(request: RequestContext, fileId: string, cursor?: string) {
 		return this.serial(async () => {
