@@ -23,6 +23,7 @@ import {
 } from '@kody-internal/shared/chunk.ts'
 import {
 	type OwnerId,
+	type PersonId,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import {
