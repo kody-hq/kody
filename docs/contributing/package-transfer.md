@@ -1,19 +1,32 @@
 # Package transfer
 
 `adminPackageTransfer` moves selected packages between orgs without changing
-their package IDs. Run a dry run, review the plan, then apply it with the
-reviewed fingerprint and poll for completion. The
+their package IDs. The
 [transfer handler](../../packages/worker/src/mcp/capabilities/admin/admin-package-transfer.ts)
 requires the acting admin to own both orgs.
 
-- **Running a transfer?** Follow the [runbook](#runbook) and
-  [apply status instructions](#apply).
 - **Reviewing a plan?** Check [what moves](#what-moves-and-what-stays),
   [enablements](#enablements), [blockers](#dry-run-blockers), and
   [release and approval changes](#release-and-approval-review).
 - **Preparing the target?** Inventory the
   [credentials in use](#credentials-the-packages-use) and decide
   [which to move](#moving-credentials).
+
+## Runbook
+
+1. [Dry-run](#dry-run-example) with the package set. Add packages until no
+   `old_org_importer` or `event_edge_broken` blockers remain.
+2. Add the credentials the packages use (`credential_use`) to the batch with
+   `adminCredentialTransfer`, or set them and connect the rest in the target.
+3. [Apply and poll](#apply) with `expectedFingerprint` from the reviewed
+   dry-run. Record `backup_key`. Check the apply status for `parked_releases`
+   and `post_commit_warnings`. If `post_commit_step_failed` appears without
+   `parked_releases`, parking may have failed too. Inspect the affected staged
+   releases before pushing or publishing.
+4. Watch each moved job's next real run and send a test delivery to each
+   webhook.
+5. For packages that cannot be staged, check the warnings and update their
+   manifests and imports to the target scope before republishing.
 
 ## Dry-run example
 
@@ -433,22 +446,6 @@ await kody.adminOrgPlanSet({
 
 Then add the org id to `FIRST_PARTY_ORG_IDS` in `packages/worker/wrangler.jsonc`
 before moving any platform-topic subscriber into it.
-
-## Runbook
-
-1. Dry-run with the package set. Add packages until no `old_org_importer` or
-   `event_edge_broken` blockers remain.
-2. Add the credentials the packages use (`credential_use`) to the batch with
-   `adminCredentialTransfer`, or set them and connect the rest in the target.
-3. Apply with `expectedFingerprint` from the reviewed dry-run. Record
-   `backup_key`. Check the apply status for `parked_releases` and
-   `post_commit_warnings`. If `post_commit_step_failed` appears without
-   `parked_releases`, parking may have failed too. Inspect the affected staged
-   releases before pushing or publishing.
-4. Watch each moved job's next real run and send a test delivery to each
-   webhook.
-5. For packages that cannot be staged, check the warnings and update their
-   manifests and imports to the target scope before republishing.
 
 ## Related
 

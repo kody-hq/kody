@@ -1,10 +1,18 @@
 # Files collaboration spike
 
-Two parts: a **local spike** (`tools/files-spike`, not connected to production
-accounts, MCP, billing or deploys) proving one portable Markdown document that
-two people and an agent edit together, survive Worker restarts, and move between
-object stores without changing ID, history or grants; and the
-[production foundation](#production-foundation) that ships Files.
+The local Files spike demonstrates people and an agent editing a portable
+Markdown document. The production Files implementation has its own storage and
+access model.
+
+- **Try the local spike:** [start it](#run-it), follow the
+  [agent workflow](#agent-workflow), or run the [verification](#verification).
+- **Understand the prototype:** see [storage](#storage),
+  [what is authoritative](#what-is-authoritative), and
+  [bounds and access](#bounds-and-access).
+- **Work on production Files:** start with the
+  [production foundation](#production-foundation), then see
+  [live room access](#live-room-access) or
+  [Pages and Presentations parity](#pages-and-presentations-parity-backlog).
 
 ## Run it
 

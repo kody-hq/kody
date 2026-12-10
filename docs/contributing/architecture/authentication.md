@@ -1,22 +1,22 @@
 # Authentication
 
-`kody` is multi-user. Each signed-in user has a fully isolated assistant: their
-own packages, jobs, secrets, memories, MCP servers, email inboxes, and durable
-storage. The auth layer is the boundary that establishes which user a request
-belongs to before any handler reads or writes data.
+Kody authenticates browser users with session cookies and MCP clients with OAuth
+bearer tokens. In production,
+[hosted package apps](../../../packages/worker/src/app/package-app-origin.ts)
+use their own origin and handoff credential. Authentication identifies the
+caller; [authorization](./authorization.md) covers what the caller may access.
 
-`kody` uses two related authentication models:
-
-1. Cookie-based app sessions for browser users
-2. OAuth bearer tokens for MCP access
-
-Hosted package apps are served from a separate origin in production and use a
-third, deliberately narrow credential — see
-[Package app origin handoff](#package-app-origin-handoff).
-
-Authorization (roles and permissions) is layered on top of authentication. See
-[Authorization](./authorization.md) for the RBAC model, admin routes, and the
-`any`-access exception for account administration.
+- **Browser identity:** [session cookies](#browser-app-sessions),
+  [login and signup](#login-and-signup),
+  [social login](#social-login-github--google--x--discord), and
+  [two-factor authentication and passkeys](#two-factor-authentication-and-passkeys).
+- **MCP and hosted apps:** [OAuth for MCP](#oauth-for-mcp) and
+  [package app origin handoff](#package-app-origin-handoff).
+- **Account operations:** [password reset](#password-reset),
+  [password change](#password-change), [secret reveal](#account-secret-reveal),
+  and [account deletion](#account-deletion).
+- **Changing auth?** Start with the
+  [implementation map](#what-to-read-when-changing-auth).
 
 ## Browser app sessions
 

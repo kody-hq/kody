@@ -4,12 +4,19 @@ The GitHub Actions preview workflow creates per-preview Cloudflare resources so
 each PR preview is isolated. See the [setup index](./index.md) for the other
 setup pages.
 
-PR previews are opt-in. On a ready-for-review PR in this repository, add the
-`preview` label or dispatch `preview.yml` with `action=deploy`, `target=pr`, and
-the PR number. Later pushes update a requested preview. A `preview-flag:*`,
-`preview-plan:*`, `preview-seed:*` or `preview-vectorize-split` label configures
-a requested preview but does not request one on its own. Advice appears in one
-PR comment and is not a merge requirement. Forks do not deploy PR previews.
+## Request a PR preview
+
+PR previews are opt-in. For a ready-for-review PR from this repository targeting
+`main`, add the `preview` label or dispatch `preview.yml` with `action=deploy`,
+`target=pr`, and the PR number. Later pushes update a requested preview. A
+`preview-flag:*`, `preview-plan:*`, `preview-seed:*` or
+`preview-vectorize-split` label configures a requested preview but does not
+request one on its own. Advice appears in one PR comment and is not a merge
+requirement. The [workflow routing job](../../../.github/workflows/preview.yml)
+excludes forks, and [request routing](../../../tools/ci/preview-request.ts)
+skips deploys for drafts.
+
+## Preview resources
 
 - App worker: `<preview-worker-name>` (for kody: `kody-pr-<n>`). Generated
   preview config sets `workers_dev: true` so secret-bulk reapply cannot drop the
@@ -152,13 +159,10 @@ and fail the job if any expected worker is missing the deployed commit:
 - jobs: `/health` on the jobs workers.dev URL → `{ ok: true, commit }` (jobs has
   no public hostname; the workflow uses the deploy output URL)
 
-Preview deploys also run `node tools/seed-test-data.ts --remote` after deploy,
-seeding `me@kentcdodds.com` / `ilikecode` (a non-admin account; the `jane`
-companion account is only seeded locally). A `preview-flag:<key>` label on the
-PR adds `--enable-flag <key>` for keys on
-`tools/preview-seed-flag-allowlist.ts`. See `.github/workflows/preview.yml` for
-the exact invocation and
-[Manual preview testing](../preview-manual-testing.md#feature-flags-on-the-preview-seed).
+The [preview workflow](../../../.github/workflows/preview.yml) seeds test data
+after deploy. For accounts and label-driven fixtures, see manual preview
+testing's [seed login](../preview-manual-testing.md#seed-login) and
+[feature flags](../preview-manual-testing.md#feature-flags-on-the-preview-seed).
 
 Preview deploys do **not** set a GitHub Actions `environment:` on the deploy
 job. The preview URL is posted as a PR comment instead.
