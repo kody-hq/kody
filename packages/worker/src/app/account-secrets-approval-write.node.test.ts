@@ -224,7 +224,12 @@ async function setup() {
 			scope === 'session'
 				? {
 						...owner,
-						storageContext: { sessionId: 'session-example', appId: null },
+						storageContext: {
+							sessionId: 'session-example',
+							appId: null,
+							packageId: null,
+							storageId: null,
+						},
 					}
 				: owner
 		await secretSetCapability.handler(

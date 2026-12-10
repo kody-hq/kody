@@ -11,6 +11,11 @@ import { listSecrets } from '#mcp/secrets/service.ts'
 import { secretScopeValues } from '#mcp/secrets/types.ts'
 import { loadSecretListScope } from './authorize-secret.ts'
 import { listedSecretSchema, toListedSecretCapabilityOutput } from './shared.ts'
+import {
+	hostApprovalOutputFields,
+	requestedHostsSchema,
+	secretHostApprovalOutput,
+} from './host-approval-output.ts'
 
 export const secretListCapability = defineDomainCapability(
 	capabilityDomainNames.secrets,
@@ -19,12 +24,13 @@ export const secretListCapability = defineDomainCapability(
 		contextRuns: 'allow',
 		orgPermission: 'secret:use',
 		description:
-			'List secret metadata, never values. Use credential_id for accessGrant. Execute can list owned package-scoped metadata but needs package context to use it. Package code sees secrets allowlisted for it; self-authored/adopted packages also see empty allowlists, never nonempty lists that exclude them. Listing does not approve hosts for credential(key).fetch. Call kody.secretList({ scope }) inside execute. scope means storage (user/package/session), not owner scope as in credentialList or credential(key).scope. For user entry or rotation use `/@<org-slug>/-/credentials/new?kind=secret`.',
+			'List secret metadata, never values. Use credential_id for accessGrant. Execute can list owned package-scoped metadata but needs package context to use it. Package code sees secrets allowlisted for it; self-authored/adopted packages also see empty allowlists, never nonempty lists that exclude them. Listing does not approve hosts for credential(key).fetch. Pass requested_hosts to get a scoped host_approval_url per secret. Share the returned URL unchanged and wait for approval. Call kody.secretList({ scope }) inside execute. scope means storage (user/package/session), not owner scope as in credentialList or credential(key).scope. For user entry or rotation use `/@<org-slug>/-/credentials/new?kind=secret`.',
 		keywords: ['secret', 'list', 'discovery', 'metadata', 'credentials'],
 		readOnly: true,
 		idempotent: true,
 		destructive: false,
 		inputSchema: z.object({
+			requested_hosts: requestedHostsSchema,
 			scope: z
 				.enum(secretScopeValues)
 				.optional()
@@ -33,7 +39,7 @@ export const secretListCapability = defineDomainCapability(
 				),
 		}),
 		outputSchema: z.object({
-			secrets: z.array(listedSecretSchema),
+			secrets: z.array(listedSecretSchema.extend(hostApprovalOutputFields)),
 		}),
 		async handler(args, ctx: CapabilityContext) {
 			requireMcpUser(ctx.callerContext)
@@ -66,9 +72,15 @@ export const secretListCapability = defineDomainCapability(
 					})
 				: secrets
 			return {
-				secrets: accessibleSecrets.map((secret) =>
-					toListedSecretCapabilityOutput(secret),
-				),
+				secrets: accessibleSecrets.map((secret) => ({
+					...toListedSecretCapabilityOutput(secret),
+					...secretHostApprovalOutput({
+						secret,
+						caller: ctx.callerContext,
+						storageContext,
+						requestedHosts: args.requested_hosts,
+					}),
+				})),
 			}
 		},
 	},

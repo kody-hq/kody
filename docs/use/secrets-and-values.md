@@ -127,9 +127,13 @@ HTTP signatures, or opt-in raw RSA.
 
 ## Host approval
 
-Use the approval URL from the error. See
-[host approval](../guides/credentials.md#host-approval) for the link format and
-host rules.
+Share the approval URL from the fetch error, or pass `requested_hosts` to
+`secretSet` or `secretList` and share the returned `host_approval_url`
+unchanged. This input never approves a host. Package-owned Keys need
+`scope=package&packageId=<owning-package-id>` and session-owned Keys need
+`scope=session&sessionId=<owning-session-id>`. The unscoped form targets a
+user-owned Key. See [host approval](../guides/credentials.md#host-approval) for
+examples and host rules.
 
 ## Package approval
 
