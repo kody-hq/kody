@@ -1,6 +1,6 @@
 /** @jsxImportSource @emotion/react */
-import { lazy, Suspense, useState } from 'react'
-import { LoadingIndicator } from './loading-indicator.tsx'
+import { useState } from 'react'
+import FileStorageSettings from '../pages/file-storage-settings.tsx'
 import { Button } from './button.tsx'
 import { renderIcon } from './icon.tsx'
 import {
@@ -11,9 +11,6 @@ import {
 	MenuTrigger,
 } from './menu.tsx'
 import { colors } from '#universal/styles/tokens.ts'
-const FileStorageSettings = lazy(
-	() => import('../pages/file-storage-settings.tsx'),
-)
 /** The link the Create menu's New page item opens. */
 export function workspaceNewPageHref(orgSlug: string, parentId?: string) {
 	return `/@${orgSlug}/-/files?new=page${parentId ? `&parent=${parentId}` : ''}`
@@ -86,14 +83,10 @@ export function WorkspaceCreateMenu({
 				</MenuContent>
 			</Menu>
 			{storageOpen && (
-				<Suspense
-					fallback={<LoadingIndicator label="Opening storage settings" />}
-				>
-					<FileStorageSettings
-						orgSlug={orgSlug}
-						onClose={() => setStorageOpen(false)}
-					/>
-				</Suspense>
+				<FileStorageSettings
+					orgSlug={orgSlug}
+					onClose={() => setStorageOpen(false)}
+				/>
 			)}
 		</>
 	)

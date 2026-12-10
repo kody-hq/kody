@@ -2,8 +2,6 @@
 import { stackCss } from '../components/layout.tsx'
 import { appHotkeys } from '../commands/hotkeys.ts'
 import {
-	lazy,
-	Suspense,
 	useCallback,
 	useEffectEvent,
 	type RefObject,
@@ -102,8 +100,8 @@ import { fileAssetUrl } from '#universal/file-assets.ts'
 import { fileViewerKind } from '#universal/file-viewers.ts'
 import { VideoCommentPlayer } from './file-viewers/video-comment-player.tsx'
 import { workspaceProse } from './workspace-prose.ts'
+import FileStorageSettings from './file-storage-settings.tsx'
 
-const FileStorageSettings = lazy(() => import('./file-storage-settings.tsx'))
 const commentsSlideMs = 220
 const pageColumn = { maxWidth: workspaceProse.width, marginInline: 'auto' }
 const avatarSize = 26
@@ -1028,17 +1026,13 @@ function CollaborationView({
 		<>
 			{toolbarHost ? createPortal(toolbar, toolbarHost) : null}
 			{storageOpen && (
-				<Suspense
-					fallback={<LoadingIndicator label="Opening storage settings" />}
-				>
-					<FileStorageSettings
-						orgSlug={props.orgSlug}
-						onClose={() => {
-							setStorageOpen(false)
-							client.retry()
-						}}
-					/>
-				</Suspense>
+				<FileStorageSettings
+					orgSlug={props.orgSlug}
+					onClose={() => {
+						setStorageOpen(false)
+						client.retry()
+					}}
+				/>
 			)}
 			<div
 				css={{
