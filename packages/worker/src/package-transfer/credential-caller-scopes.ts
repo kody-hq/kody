@@ -112,7 +112,7 @@ export async function readCredentialCallerScopes(
 		}),
 	)}`
 	const cached = cache ? await readCachedScopes(cache, cacheKey) : null
-	if (cached) return expandScopes(cached, inputs.candidates)
+	if (cached) return expandScopes(cached, inputs.candidates, input.packageIds)
 	let computed: CachedCallerScopes
 	try {
 		computed = await withDeadline(
@@ -129,7 +129,7 @@ export async function readCredentialCallerScopes(
 		return null
 	}
 	if (cache) await storeCachedScopes(cache, cacheKey, computed)
-	return expandScopes(computed, inputs.candidates)
+	return expandScopes(computed, inputs.candidates, input.packageIds)
 }
 
 async function sha256Hex(text: string) {
@@ -179,13 +179,21 @@ async function storeCachedScopes(
 	}
 }
 
+/** Scopes of the requested packages only; the cache covers every candidate. */
 function expandScopes(
 	scopes: CachedCallerScopes,
 	candidates: ReadonlyArray<string>,
+	requested: ReadonlyArray<string>,
 ): CredentialCallerScopes {
+	const requestedIds = new Set(requested)
+	const requestedCandidates = candidates.filter((id) => requestedIds.has(id))
 	const byPackage: CredentialCallerScopes = new Map()
 	for (const { pool, packages } of scopes.callers) {
-		for (const id of packages === 'all' ? candidates : packages) {
+		const ids =
+			packages === 'all'
+				? requestedCandidates
+				: packages.filter((id) => requestedIds.has(id))
+		for (const id of ids) {
 			const list = byPackage.get(id)
 			if (list) list.push(pool)
 			else byPackage.set(id, [pool])
@@ -286,7 +294,7 @@ async function readScopeInputs({
 				: Promise.resolve([...packageIds].toSorted()),
 			// Role and team changes bump the epoch; grant and profile edits
 			// (credential grants, token profiles) move these stamps. The next
-			// grant expiry changes once that grant expires, so the key misses.
+			// grant or profile expiry changes once it passes, so the key misses.
 			db
 				.prepare(
 					`SELECT
@@ -296,7 +304,19 @@ async function readScopeInputs({
 				 (SELECT MIN(expires_at) FROM grants
 				    WHERE org_id = ?1 AND deleted_at IS NULL AND expires_at > ?2) AS next_grant_expiry,
 				 (SELECT json_array(COUNT(*), MAX(updated_at), MAX(revoked_at))
-				    FROM profiles WHERE org_id = ?1) AS profiles`,
+				    FROM profiles WHERE org_id = ?1) AS profiles,
+				 (WITH RECURSIVE scoped(id) AS (
+				    SELECT id FROM profiles WHERE org_id = ?1
+				    UNION
+				    SELECT profile_id FROM api_tokens
+				    WHERE (org_id = ?1 OR org_binding = 'user') AND profile_id IS NOT NULL
+				      AND deleted_at IS NULL AND revoked_at IS NULL AND expires_at > ?2
+				    UNION
+				    SELECT p.parent_profile_id FROM profiles p JOIN scoped s ON s.id = p.id
+				    WHERE p.parent_profile_id IS NOT NULL
+				  )
+				  SELECT MIN(p.expires_at) FROM profiles p JOIN scoped s ON s.id = p.id
+				  WHERE p.expires_at > ?2) AS next_profile_expiry`,
 				)
 				.bind(ownerId, now)
 				.first<{
@@ -304,6 +324,7 @@ async function readScopeInputs({
 					grants: string
 					next_grant_expiry: string | null
 					profiles: string
+					next_profile_expiry: string | null
 				}>(),
 		])
 	return {
