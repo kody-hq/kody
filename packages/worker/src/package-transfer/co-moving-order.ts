@@ -1,3 +1,4 @@
+import { packageSourceFiles } from '#worker/credentials/credential-needs-closure.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { readPublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { collectStaticKodyPackageImportsFromFiles } from '#worker/package-runtime/static-kody-imports.ts'
@@ -83,8 +84,13 @@ export async function readCoMovingImports(input: {
 				})
 			: null
 		const deps = new Set<string>()
+		// Snapshots can hold the whole repository; only the package root counts.
+		const files =
+			source && snapshot
+				? packageSourceFiles({ source, files: snapshot.files }).files
+				: {}
 		for (const imported of await collectStaticKodyPackageImportsFromFiles(
-			snapshot?.files ?? {},
+			files,
 		)) {
 			const dep = idByName.get(imported.packageName)
 			if (dep && dep !== pkg.id) deps.add(dep)

@@ -358,8 +358,16 @@ export async function stageRenamedTransferRelease(
 			refs,
 		})
 	} catch (error) {
-		if (!(error instanceof StagedTransferPackageUnavailable)) throw error
-		return { failure: 'renamed_build_failed', message: error.message }
+		input.signal?.throwIfAborted()
+		if (!(error instanceof StagedTransferPackageUnavailable))
+			reportHandledError('load-staged-transfer-dependencies', error)
+		return {
+			failure: 'renamed_build_failed',
+			message:
+				error instanceof StagedTransferPackageUnavailable
+					? error.message
+					: `Could not load the staged releases of the co-moving packages ${input.targetName} imports. Run a fresh dry run.`,
+		}
 	}
 	return await runWithStagedTransferPackages(input.to.id, staged, () =>
 		stageRelease(input),
