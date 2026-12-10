@@ -416,7 +416,7 @@ function grantFamilyOf(
 	return resourceType
 }
 
-export async function upsertGrant(input: {
+export async function planGrantUpsert(input: {
 	db: D1Database
 	orgId: string
 	resourceType: GrantResourceType
@@ -449,7 +449,6 @@ export async function upsertGrant(input: {
 	 * has unmappable credentials. Omitted keeps an existing grant's choice.
 	 */
 	allowUnmappableCredentialChanges?: boolean
-	audit: OrgAuditWriter
 }) {
 	assertGrantSubjectInOrg(input)
 	const origin = input.origin ?? 'manual'
@@ -496,7 +495,7 @@ export async function upsertGrant(input: {
 			? existing.expires_at
 			: null
 	const expiresAt = input.expiresAt === undefined ? keptExpiry : input.expiresAt
-	const statements: Array<{ run(): Promise<unknown> }> = []
+	const statements: Array<D1PreparedStatement> = []
 	if (existing) {
 		statements.push(
 			input.db
@@ -568,34 +567,42 @@ export async function upsertGrant(input: {
 		)
 	}
 	statements.push(bumpAccessEpochStatement(input.db, input.orgId))
+	const event: OrgAuditOutboxEvent = {
+		orgId: input.orgId,
+		action: existing ? 'grant.updated' : 'grant.created',
+		resourceType: input.resourceType,
+		resourceId: input.resourceId,
+		targetUserId: input.subject.type === 'user' ? input.subject.id : null,
+		details: {
+			grantId,
+			subjectType: input.subject.type,
+			subjectId: input.subject.id,
+			preset: input.preset,
+			permissions,
+			origin,
+			expiresAt,
+			...(input.allowUnmappableCredentialChanges === undefined
+				? {}
+				: {
+						allowUnmappableCredentialChanges:
+							input.allowUnmappableCredentialChanges,
+					}),
+		},
+	}
+	return { statements, event, grant: { id: grantId, permissions, expiresAt } }
+}
+
+export async function upsertGrant(
+	input: Parameters<typeof planGrantUpsert>[0] & { audit: OrgAuditWriter },
+) {
+	const { statements, event, grant } = await planGrantUpsert(input)
 	await runAccessBatchWithAudit({
 		db: input.db,
 		audit: input.audit,
 		statements,
-		event: {
-			orgId: input.orgId,
-			action: existing ? 'grant.updated' : 'grant.created',
-			resourceType: input.resourceType,
-			resourceId: input.resourceId,
-			targetUserId: input.subject.type === 'user' ? input.subject.id : null,
-			details: {
-				grantId,
-				subjectType: input.subject.type,
-				subjectId: input.subject.id,
-				preset: input.preset,
-				permissions,
-				origin,
-				expiresAt,
-				...(input.allowUnmappableCredentialChanges === undefined
-					? {}
-					: {
-							allowUnmappableCredentialChanges:
-								input.allowUnmappableCredentialChanges,
-						}),
-			},
-		},
+		event,
 	})
-	return { id: grantId, permissions, expiresAt }
+	return grant
 }
 
 export async function softDeleteGrant(input: {
