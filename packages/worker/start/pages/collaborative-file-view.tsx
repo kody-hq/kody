@@ -106,6 +106,12 @@ import { workspaceProse } from './workspace-prose.ts'
 const FileStorageSettings = lazy(() => import('./file-storage-settings.tsx'))
 const commentsSlideMs = 220
 const avatarSize = 26
+const desktopAvatarLimit = 4
+const mobileAvatarLimit = 1
+
+function presenceOverflowLabel(count: number, visible: number) {
+	return count > visible ? `+${count - visible}` : '⋯'
+}
 
 const avatarButtonCss = {
 	position: 'relative',
@@ -750,14 +756,15 @@ function CollaborationView({
 					alignItems: 'center',
 					gap: spacing.sm,
 					flexShrink: 0,
-					width: `calc(${5 * avatarSize}px + 4 * ${spacing.sm})`,
+					width: `calc(${(desktopAvatarLimit + 1) * avatarSize}px + ${desktopAvatarLimit} * ${spacing.sm})`,
 					[mq.mobile]: {
-						width: `calc(${2 * avatarSize}px + ${spacing.sm})`,
-						'& > [data-presence-avatar]:nth-of-type(n+2)': { display: 'none' },
+						width: `calc(${(mobileAvatarLimit + 1) * avatarSize}px + ${mobileAvatarLimit} * ${spacing.sm})`,
+						[`& > [data-presence-avatar]:nth-of-type(n+${mobileAvatarLimit + 1})`]:
+							{ display: 'none' },
 					},
 				}}
 			>
-				{actors.slice(0, 4).map((p) => {
+				{actors.slice(0, desktopAvatarLimit).map((p) => {
 					const canJump = participantCanJump(p.id)
 					const active = isActive(p.id)
 					const mark =
@@ -822,7 +829,12 @@ function CollaborationView({
 						css={{ width: avatarSize, minWidth: avatarSize, paddingInline: 0 }}
 						onClick={() => setPeople(!people)}
 					>
-						{actors.length > 4 ? `+${actors.length - 4}` : '⋯'}
+						<span css={{ [mq.mobile]: { display: 'none' } }}>
+							{presenceOverflowLabel(actors.length, desktopAvatarLimit)}
+						</span>
+						<span css={{ display: 'none', [mq.mobile]: { display: 'inline' } }}>
+							{presenceOverflowLabel(actors.length, mobileAvatarLimit)}
+						</span>
 					</Button>
 				)}
 			</div>

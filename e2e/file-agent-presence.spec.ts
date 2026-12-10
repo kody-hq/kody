@@ -87,4 +87,12 @@ export default async function main({ fileId }) {
 	await expect(livePresence).toBeVisible()
 	await expect(status).toHaveText('Saved')
 	expect(await status.boundingBox()).toEqual(initialStatus)
+
+	const overflow = toolbar.getByRole('button', { name: 'People and agents' })
+	const visibleAvatars = toolbar.locator('[data-presence-avatar]:visible')
+	await expect(visibleAvatars).toHaveCount(2)
+	await expect(overflow.locator('span:visible')).toHaveText('⋯')
+	await page.setViewportSize({ width: 390, height: 844 })
+	await expect(visibleAvatars).toHaveCount(1)
+	await expect(overflow.locator('span:visible')).toHaveText('+1')
 })
