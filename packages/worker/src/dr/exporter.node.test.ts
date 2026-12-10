@@ -664,6 +664,64 @@ test('daytime catch-up resumes a stranded previous day until its summary is writ
 	})
 })
 
+test('nightly storage gets a longer slice and daytime catch-up resumes the same dump', async () => {
+	storageMocks.exportStorage.mockImplementation(
+		async ({ startAfter }: { startAfter: string | null }) => {
+			const page = Number(startAfter) + 1
+			return {
+				entries: page < 5 ? [{ key: String(page), value: page }] : [],
+				truncated: page < 5,
+				nextStartAfter: page < 5 ? String(page) : null,
+			}
+		},
+	)
+	const { client, readNdjson } = createMemoryS3()
+	using budget = useBudgetClock(client, (key) =>
+		key.includes('/chunks/storage-dump/'),
+	)
+	const ownerId = ownerIdFromStored('user-a')
+	const storageId = 'job:1'
+	const env = createEnv({
+		APP_DB: createDb({ jobs: [{ userId: ownerId, storageId }] }),
+	})
+	const tick = (time: string) =>
+		runDrExportTick({ env, now: at(time), s3: client })
+
+	expect(await tick('06:10')).toMatchObject({
+		mode: 'nightly',
+		phase: 'storage',
+		timeBudgetExhausted: true,
+		storagePagesProcessed: 3,
+		storageDumpsCompleted: 0,
+		summaryWritten: false,
+	})
+	expect(await client.getText(stagingSummaryKey(day))).toBeNull()
+	budget.clock.nowMs += 300_000
+	expect(await tick('06:15')).toMatchObject({
+		mode: 'catch-up',
+		phase: 'storage',
+		timeBudgetExhausted: true,
+		storagePagesProcessed: 1,
+		storageDumpsCompleted: 0,
+		summaryWritten: false,
+	})
+	budget.clock.nowMs += 300_000
+	expect(await tick('06:20')).toMatchObject({
+		mode: 'catch-up',
+		phase: 'done',
+		storagePagesProcessed: 1,
+		storageDumpsCompleted: 1,
+		summaryWritten: true,
+	})
+	expect(
+		storageMocks.exportStorage.mock.calls.map(([input]) => input.startAfter),
+	).toEqual([null, '1', '2', '3', '4'])
+	const dump = await readNdjson<{ key: string }>(
+		stagingStorageDumpKey(day, encodeStorageIdentity(ownerId, storageId)),
+	)
+	expect(dump.map(({ key }) => key)).toEqual(['1', '2', '3', '4'])
+})
+
 test('catch-up prefers the oldest stranded day in the lookback', async () => {
 	const { client } = createMemoryS3()
 	const env = createEnv()
