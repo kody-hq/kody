@@ -297,6 +297,28 @@ test('copy cannot remove a package lock when no allowed packages exist in the ta
 	expect(t.getRow(t.target)).toBeUndefined()
 })
 
+test('copy commits creator access before its creation event enters the outbox', async () => {
+	const t = await setup()
+	t.sqlite.exec(`
+		CREATE TRIGGER check_copy_event_access BEFORE INSERT ON org_audit_outbox
+		WHEN json_extract(NEW.payload_json, '$.action') = 'credential.copied_in'
+			AND NOT EXISTS (
+				SELECT 1 FROM grants g JOIN grant_permissions p ON p.grant_id = g.id
+				WHERE g.org_id = NEW.org_id AND g.resource_type = 'credential'
+					AND g.resource_id = json_extract(NEW.payload_json, '$.resourceId')
+					AND g.subject_type = 'user'
+					AND g.subject_id = json_extract(NEW.payload_json, '$.actorUserId')
+					AND g.origin = 'created' AND g.deleted_at IS NULL
+					AND p.permission = 'secret:use'
+			)
+		BEGIN
+			SELECT RAISE(ABORT, 'copy event queued before creator access');
+		END;
+	`)
+	const plan = await t.plan()
+	expect((await t.apply(plan.fingerprint)).outcome).toBe('applied')
+})
+
 test('copy is independent, preserves credential settings, grants creator access, and audits both orgs', async () => {
 	const t = await setup()
 	await t.grant(['secret:use'])

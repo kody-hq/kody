@@ -25,7 +25,8 @@ import {
 } from '#worker/entitlements/service.ts'
 import { isActiveSiteAdmin } from '#worker/identity/permissions-db.ts'
 import { resealStoredSecret } from '#worker/org-transfer/reencrypt.ts'
-import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
+import { planGrantUpsert } from '#worker/orgs/access-writes.ts'
+import { findMemberRole } from '#worker/orgs/creator-access.ts'
 import { orgAuditWriterFromRequest } from '#worker/orgs/org-audit.ts'
 import {
 	commitOrgAuditOutbox,
@@ -516,6 +517,10 @@ export async function runCredentialCopy(input: CopyInput) {
 			return { ...result, outcome: 'refused' as const }
 		if (!rows.length) return { ...result, outcome: 'applied' as const }
 		const targetOwner = to.org.id
+		const targetRole = await findMemberRole(db, {
+			orgId: targetOwner,
+			userId: actor.userId,
+		})
 		await assertWithinEntitlement({
 			db,
 			userId: targetOwner,
@@ -588,6 +593,22 @@ export async function runCredentialCopy(input: CopyInput) {
 					},
 				}),
 			)
+			if (targetRole && targetRole !== 'owner' && targetRole !== 'admin') {
+				const grant = await planGrantUpsert({
+					db,
+					orgId: targetOwner,
+					resourceType: 'credential',
+					resourceId: id,
+					family: 'secret',
+					subject: { type: 'user', id: actor.userId },
+					preset: 'manage',
+					permissions: null,
+					createdByUserId: actor.userId,
+					origin: 'created',
+				})
+				statements.push(...grant.statements)
+				audits.push(planOrgAuditOutbox(audit, grant.event))
+			}
 			const details = {
 				fromOrgId,
 				toOrgId,
@@ -647,24 +668,6 @@ export async function runCredentialCopy(input: CopyInput) {
 		}
 		bumpUsableCredentialsGeneration(db)
 		await Promise.all(audits.map((entry) => commitOrgAuditOutbox(audit, entry)))
-		try {
-			await grantCreatorAccess({
-				env,
-				orgId: toOrgId,
-				creatorUserId: actor.userId,
-				creatorProfileId: request.credential.profileId,
-				audit,
-				resources: created.map(({ target_id }) => ({
-					resourceType: 'credential',
-					resourceId: target_id,
-					family: 'secret',
-				})),
-			})
-		} catch {
-			warnings.push(
-				'Copies were created, but creator access could not be fully granted. Review access in the target organization.',
-			)
-		}
 		return { ...result, outcome: 'applied' as const }
 	}
 
