@@ -28,6 +28,22 @@ test('CLI sign-in never passes the verifier to the bundled CLI', async () => {
 	assert.equal(await attempt.result, 'session')
 })
 
+test('CLI sign-in does not report success if canceled during the exchange', async () => {
+	const started = Promise.withResolvers()
+	const finish = Promise.withResolvers()
+	const attempt = cliLogin({
+		grant: async () => 'grant',
+		exchange: async () => {
+			started.resolve()
+			return finish.promise
+		},
+	})
+	await started.promise
+	attempt.cancel()
+	finish.resolve('session')
+	await assert.rejects(attempt.result, /sign-in canceled/)
+})
+
 test('add account requires the active cookie, background accounts and cleared intent', () => {
 	const headers = [
 		'__Host-kody_session=current; Path=/; HttpOnly; Secure',

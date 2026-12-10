@@ -180,9 +180,12 @@ function cliLogin({ grant, exchange }) {
 	const verifier = secret()
 	const challenge = createHash('sha256').update(verifier).digest('base64url')
 	return {
-		result: grant(challenge, signal).then((code) =>
-			exchange({ code, verifier, signal }),
-		),
+		result: grant(challenge, signal).then(async (code) => {
+			signal.throwIfAborted()
+			const session = await exchange({ code, verifier, signal })
+			signal.throwIfAborted()
+			return session
+		}),
 		cancel: () => controller.abort(new Error('Browser sign-in canceled.')),
 	}
 }
