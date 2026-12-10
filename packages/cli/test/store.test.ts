@@ -15,6 +15,7 @@ import {
 	fileCredentialStoreForced,
 	fileStorePath,
 	parseCredentials,
+	parseCredentialStore,
 	saveCredentials,
 	loadCredentials,
 	listStoredAccounts,
@@ -82,8 +83,35 @@ test('migrates v1 and v2 logins without overwriting colliding orgs or the old ru
 			/different account/,
 		)
 		assert.equal(deleteCredentials(sample.mcpUrl, backend).deleted, true)
+		assert.equal(
+			parseCredentialStore(backend.value!).orgs.shared?.accessToken,
+			'access-1',
+		)
 		assert.equal(local()?.accessToken, 'access-1')
 	}
+})
+
+test('an identified single account is readable by the version 2 parser and keeps its key', () => {
+	const identity = { id: 'a'.repeat(64), username: 'first' }
+	const backend = memoryKeyring()
+	const apiUrl = 'https://api.kody.codes'
+	saveInteractiveLogin(
+		{ ...sample, org: 'shared' },
+		{ apiUrl, backend, identity },
+	)
+	assert.equal(
+		parseCredentialStore(backend.value!).orgs.shared?.accessToken,
+		'access-1',
+	)
+	assert.deepEqual(listStoredAccounts(sample.mcpUrl, backend), [
+		{ key: identity.id, username: identity.username, active: true },
+	])
+	assert.equal(
+		withCredentialAccount(identity.id, () =>
+			loadCredentials(sample.mcpUrl, backend),
+		)?.accessToken,
+		'access-1',
+	)
 })
 
 function memoryKeyring(initial: string | null = null): SecretBackend & {

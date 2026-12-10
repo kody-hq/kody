@@ -566,11 +566,21 @@ function readAccountStore(
 	if (!raw) return null
 	const parsed: unknown = JSON.parse(raw)
 	if (!isRecord(parsed) || parsed.version !== 3) {
+		const entry =
+			isRecord(parsed) && parsed.version === 2 ? parsed.account : undefined
+		const key =
+			isRecord(entry) && typeof entry.key === 'string'
+				? entry.key
+				: legacyCredentialAccount
+		const identity = isRecord(entry)
+			? parseAccountIdentity(entry.identity)
+			: undefined
 		return {
 			version: 3,
-			activeAccount: legacyCredentialAccount,
+			activeAccount: key,
 			accounts: {
-				[legacyCredentialAccount]: {
+				[key]: {
+					...(identity ? { identity } : {}),
 					store: parseCredentialStore(raw, mcpUrl, apiUrl),
 				},
 			},
@@ -584,21 +594,37 @@ function readAccountStore(
 		if (!isRecord(value) || !isRecord(value.store)) {
 			throw new Error('Stored Kody accounts are invalid. Run `kody login`.')
 		}
-		const identity =
-			isRecord(value.identity) && typeof value.identity.id === 'string'
-				? {
-						id: value.identity.id,
-						...(typeof value.identity.username === 'string'
-							? { username: value.identity.username }
-							: {}),
-					}
-				: undefined
+		const identity = parseAccountIdentity(value.identity)
 		accounts[key] = {
 			...(identity ? { identity } : {}),
 			store: parseCredentialStore(JSON.stringify(value.store), mcpUrl, apiUrl),
 		}
 	}
 	return { version: 3, activeAccount: parsed.activeAccount, accounts }
+}
+
+function parseAccountIdentity(value: unknown): AccountIdentity | undefined {
+	return isRecord(value) && typeof value.id === 'string'
+		? {
+				id: value.id,
+				...(typeof value.username === 'string'
+					? { username: value.username }
+					: {}),
+			}
+		: undefined
+}
+
+function serializeAccountStore(snapshot: AccountStore): string {
+	const entries = Object.entries(snapshot.accounts)
+	if (entries.length === 1) {
+		const [key, { store, identity }] = entries[0]!
+		return JSON.stringify(
+			key === legacyCredentialAccount && !identity
+				? store
+				: { ...store, account: { key, identity } },
+		)
+	}
+	return JSON.stringify(snapshot)
 }
 
 function selectedAccount(snapshot: AccountStore | null) {
@@ -636,13 +662,7 @@ function writeStore(
 	const activeAccount = options?.activateAccount
 		? account
 		: (existing?.activeAccount ?? account)
-	const value =
-		account === legacyCredentialAccount &&
-		!identity &&
-		Object.keys(accounts).length === 1
-			? snapshot
-			: { version: 3, activeAccount, accounts }
-	store.set(JSON.stringify(value))
+	store.set(serializeAccountStore({ version: 3, activeAccount, accounts }))
 }
 
 function emptyStore(mcpUrl: string, apiUrl?: string): MultiOrgCredentialStore {
@@ -765,7 +785,7 @@ export function setActiveCredentialAccount(
 		throw new Error('No saved login for that account. Run `kody account list`.')
 	const target = credentialStoreTarget(mcpUrl, apiUrl)
 	const backend = resolveBackend(target)
-	const value = JSON.stringify({ ...snapshot, activeAccount: key })
+	const value = serializeAccountStore({ ...snapshot, activeAccount: key })
 	try {
 		backend.set(value)
 	} catch (error) {
@@ -1360,7 +1380,7 @@ function wipeStore(
 		const { [key]: removed, ...accounts } = snapshot.accounts
 		if (!removed) return { deleted: false, backend: store, remaining: 0 }
 		store.set(
-			JSON.stringify({
+			serializeAccountStore({
 				...snapshot,
 				accounts,
 				activeAccount:
