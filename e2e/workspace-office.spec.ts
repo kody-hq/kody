@@ -7608,18 +7608,21 @@ test('selects a workbook range by dragging and formats the whole range', async (
 	await waitForClientHydration(page)
 	await page.getByRole('button', { name: 'Create', exact: true }).last().click()
 	await page.getByRole('menuitem', { name: 'New workbook' }).click()
+	await expect(page).toHaveURL(/\?file=/)
 	const grid = page.getByRole('table', { name: 'Sheet 1', exact: true })
 	const cell = (name: string) =>
 		grid.getByRole('textbox', { name, exact: true })
+	const requireBox = async (locator: ReturnType<typeof cell>) => {
+		await expect.poll(async () => locator.boundingBox()).not.toBeNull()
+		const box = await locator.boundingBox()
+		if (!box) throw new Error('expected a layout box')
+		return box
+	}
 	await expect(cell('A1')).toBeVisible()
-	const start = (await cell('A1').boundingBox())!
-	const end = (await cell('C2').boundingBox())!
-	await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2)
-	await page.mouse.down()
-	await page.mouse.move(end.x + end.width / 2, end.y + end.height / 2, {
-		steps: 4,
-	})
-	await page.mouse.up()
+	await expect(
+		page.getByRole('status').filter({ hasText: /^Saved$/ }),
+	).toBeVisible()
+	await cell('A1').dragTo(cell('C2'))
 	const address = page.getByRole('textbox', { name: 'Cell address' })
 	await expect(address).toHaveValue('A1:C2')
 	await expect(cell('A1')).toBeFocused()
@@ -7639,7 +7642,7 @@ test('selects a workbook range by dragging and formats the whole range', async (
 	const initialScroll = await panel.evaluate((element) => element.scrollTop)
 	await page.mouse.down()
 	await expect(address).toHaveValue('A1')
-	const secondColumn = (await cell('B2').boundingBox())!
+	const secondColumn = await requireBox(cell('B2'))
 	await page.mouse.move(secondColumn.x + secondColumn.width / 2, edge, {
 		steps: 6,
 	})
@@ -7661,7 +7664,7 @@ test('selects a workbook range by dragging and formats the whole range', async (
 		.getByRole('button', { name: 'Copy cell formatting', exact: true })
 		.click()
 	await cell('D2').hover()
-	const startPaint = (await cell('D2').boundingBox())!
+	const startPaint = await requireBox(cell('D2'))
 	const horizontal = await panel.evaluate((element) => ({
 		x: element.getBoundingClientRect().left + element.clientWidth - 8,
 		scroll: element.scrollLeft,
@@ -11118,15 +11121,39 @@ test('imports Markdown as an editable Page', async ({
 		'#block-' + (await heading.getAttribute('data-page-block-id')),
 	)
 	await expect(editor).toBeEditable()
-	await heading.locator('.block-text').click()
-	await page.keyboard.press('End')
+	await expect(
+		page.getByRole('status').filter({ hasText: /^Saved$/ }),
+	).toBeVisible()
+	const headingText = heading.locator('.block-text')
+	await headingText.click()
+	await headingText.evaluate((element) => {
+		const range = document.createRange()
+		range.selectNodeContents(element)
+		range.collapse(false)
+		const selection = window.getSelection()
+		selection?.removeAllRanges()
+		selection?.addRange(range)
+	})
+	await expect
+		.poll(() =>
+			headingText.evaluate((element) => {
+				const selection = window.getSelection()
+				if (!selection?.rangeCount || !selection.isCollapsed) return false
+				const node = selection.anchorNode
+				return Boolean(
+					node &&
+					element.contains(
+						node.nodeType === Node.TEXT_NODE ? node.parentNode : node,
+					),
+				)
+			}),
+		)
+		.toBe(true)
 	await page.keyboard.insertText(' for the copy')
-	await expect(heading.locator('.block-text')).toHaveText(
-		'Review steps for the copy',
-	)
+	await expect(headingText).toHaveText('Review steps for the copy')
 	const copyUrl = page.url()
-	await heading.locator('.block-text').click()
-	await heading.locator('.block-text').evaluate((element) => {
+	await headingText.click()
+	await headingText.evaluate((element) => {
 		const range = document.createRange()
 		range.selectNodeContents(element)
 		const selection = window.getSelection()
