@@ -47,6 +47,7 @@ export function rankedPageCarets(awareness: Awareness) {
 								key: JSON.stringify([id, user.name, user.color]),
 								side: 10,
 								ignoreSelection: true,
+								stopEvent: (event) => event.type === 'keydown',
 							},
 						),
 					)
