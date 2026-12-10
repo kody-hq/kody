@@ -33,11 +33,6 @@ import {
 } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
 import {
-	createIsomorphicFn,
-	getGlobalStartContext,
-} from '@tanstack/react-start'
-import type {} from '../request-context.ts'
-import {
 	useExternalInstanceSync,
 	useResourceLifetime,
 } from '../lib/primitives.ts'
@@ -70,6 +65,10 @@ import { Toaster } from '../components/toaster.tsx'
 import { YouTubeWatchOverlay } from '../components/youtube-watch-overlay.tsx'
 
 import { readDocumentFailure } from '#start/server/document-failure'
+import {
+	accountSwitchEventMetaName,
+	readDocumentAccountSwitchEvent,
+} from '#start/server/document-account-switch'
 import { documentForbiddenMessage } from '../document-failure.ts'
 import { SiteLink } from '../components/site-link.tsx'
 import { verifySession } from '#start/server/shell'
@@ -385,16 +384,6 @@ function LoadedAppLayout() {
 }
 
 /** The document must render even when beforeLoad prevents every loader. */
-const accountSwitchEventMetaName = 'kody-account-switch-event'
-const readDocumentAccountSwitchEvent = createIsomorphicFn()
-	.server(() => getGlobalStartContext()?.accountSwitchEvent ?? null)
-	.client(
-		() =>
-			document.querySelector<HTMLMetaElement>(
-				`meta[name="${accountSwitchEventMetaName}"]`,
-			)?.content ?? null,
-	)
-
 function DocumentShell({ children }: { children: ReactNode }) {
 	const accountSwitchEvent = readDocumentAccountSwitchEvent()
 	useExternalInstanceSync(
