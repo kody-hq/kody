@@ -3096,6 +3096,9 @@ test('a live audience follows muted media and sees only the data it can read', a
 			await expect(guest).toHaveTitle('Data review | Kody')
 			await page.getByRole('button', { name: 'Revoke session invite' }).click()
 			await expect(
+				page.getByRole('button', { name: 'Create session invite' }),
+			).toBeEnabled()
+			await expect(
 				guest.getByRole('region', { name: 'Presentation' }),
 			).toHaveCount(0)
 			await expect(
