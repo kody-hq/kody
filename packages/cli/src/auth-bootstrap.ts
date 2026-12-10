@@ -3,6 +3,7 @@ import {
 	capabilityProxyUrl,
 } from './capability-proxy.js'
 import { defaultApiUrl, defaultMcpUrl } from './defaults.js'
+import { discoverLoginIdentity } from './discover-login-identity.js'
 import { summarizeNonJsonErrorBody } from './http-error-body.js'
 import {
 	formatUnreachableApiMessage,
@@ -19,6 +20,7 @@ import {
 	loadCredentials,
 	saveCredentials,
 	saveInteractiveLogin,
+	withCredentialAccount,
 	type SecretBackend,
 	type StoreResolution,
 } from './store.js'
@@ -335,16 +337,17 @@ function storedApiTokenFromRedeem(input: {
  * Save a redeemed token as the one CLI credential, in the slot and shape
  * `kody login` uses for its device token. Replaces that org's saved login.
  */
-function saveRedeemedCredential(input: {
+async function saveRedeemedCredential(input: {
 	stored: StoredApiToken
 	mcpUrl?: string
 	org?: string
 	orgBinding?: 'org' | 'user'
 	userId?: string
 	mintedByCaller?: boolean
+	fetchFn?: typeof fetch
 	backend?: SecretBackend
 	resolution?: StoreResolution
-}): { backend: SecretBackend } {
+}): Promise<{ backend: SecretBackend }> {
 	const mcpUrl = input.mcpUrl || defaultMcpUrl
 	const apiUrl = input.stored.apiUrl
 	if (!input.org && !input.userId) {
@@ -372,12 +375,33 @@ function saveRedeemedCredential(input: {
 		...(input.orgBinding ? { orgBinding: input.orgBinding } : {}),
 	})
 	if (input.userId || !input.mintedByCaller) {
-		const legacyIdentity =
-			input.userId &&
+		const legacyMinterId =
 			input.mintedByCaller &&
 			hasCredentialAccountSelection() &&
 			credentialAccountKey(mcpUrl, apiUrl) === legacyCredentialAccount
-				? { id: input.userId }
+				? input.userId
+				: undefined
+		const legacy =
+			input.userId && !legacyMinterId
+				? withCredentialAccount(legacyCredentialAccount, () =>
+						loadCredentials(mcpUrl, input.backend, input.resolution, {
+							apiUrl,
+						}),
+					)
+				: undefined
+		const discovered = legacy
+			? await discoverLoginIdentity({
+					mcpUrl,
+					apiUrl,
+					accessToken: legacy.accessToken,
+					org: legacy.org,
+					fetchFn: input.fetchFn,
+				}).catch(() => undefined)
+			: undefined
+		const legacyIdentity = legacyMinterId
+			? { id: legacyMinterId }
+			: discovered?.personId
+				? { id: discovered.personId, username: discovered.account.username }
 				: undefined
 		return saveInteractiveLogin(credentials, {
 			apiUrl,
@@ -422,12 +446,13 @@ export async function authBootstrap(input: {
 		fetchFn: input.fetchFn,
 	})
 	const stored = storedApiTokenFromRedeem({ apiUrl, redeemed })
-	const saved = saveRedeemedCredential({
+	const saved = await saveRedeemedCredential({
 		stored,
 		mcpUrl: input.mcpUrl,
 		org: redeemed.login_org?.slug,
 		userId: redeemed.user_id,
 		orgBinding: redeemed.org_binding,
+		fetchFn: input.fetchFn,
 		backend: input.backend,
 		resolution: input.resolution,
 	})
@@ -549,7 +574,7 @@ export async function authBootstrapWithScopes(input: {
 	const stored = storedApiTokenFromRedeem({ apiUrl, redeemed })
 	// This user's own credential minted the code, so an org-less redeem
 	// replaces the login for the org it targeted.
-	const saved = saveRedeemedCredential({
+	const saved = await saveRedeemedCredential({
 		stored,
 		mcpUrl: input.mcpUrl,
 		userId: redeemed.user_id,
@@ -564,6 +589,7 @@ export async function authBootstrapWithScopes(input: {
 				{ apiUrl },
 			)?.org,
 		orgBinding: redeemed.org_binding,
+		fetchFn: input.fetchFn,
 		backend: input.backend,
 		resolution: input.resolution,
 	})

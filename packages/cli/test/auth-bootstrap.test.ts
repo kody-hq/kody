@@ -286,6 +286,45 @@ test('bootstrapping a known owner preserves the saved username', async () => {
 	])
 })
 
+test('bootstrap reuses the legacy slot only when its discovered owner matches', async () => {
+	const legacyOwner = 'a'.repeat(64)
+	for (const owner of [legacyOwner, 'b'.repeat(64)]) {
+		reset()
+		const backend = tempBackend()
+		const options = { code: goodCode, apiUrl, backend }
+		redeemBody = {
+			...(redeemBody as Record<string, unknown>),
+			login_org: { slug: 'acme' },
+		}
+		await authBootstrap({ ...options, fetchFn: fetch })
+		const replacement = 'kody_at_replacement_fixture'
+		redeemBody = {
+			...(redeemBody as Record<string, unknown>),
+			user_id: owner,
+			token: replacement,
+		}
+		const fetchFn: typeof fetch = (url, init) =>
+			new URL(String(url)).pathname === '/v1/me'
+				? Promise.resolve(
+						Response.json({ user_id: legacyOwner, org: { slug: 'acme' } }),
+					)
+				: fetch(url, init)
+		const redeem = () => authBootstrap({ ...options, fetchFn })
+		if (owner === legacyOwner) await withCredentialAccount('legacy', redeem)
+		else await redeem()
+		const load = () => loadCredentials(undefined, backend)
+		assert.equal(load()?.accessToken, replacement)
+		assert.equal(
+			withCredentialAccount('legacy', load)?.accessToken,
+			owner === legacyOwner ? replacement : goodToken,
+		)
+		assert.equal(
+			listStoredAccounts(load()!.mcpUrl, backend).length,
+			owner === legacyOwner ? 1 : 2,
+		)
+	}
+})
+
 test('authBootstrap refuses to park an org-less token behind the active org login', async () => {
 	reset()
 	redeemBody = {
