@@ -1114,3 +1114,55 @@ test('an uncertain private publish asks an owner for its new access, and approvi
 		commit: 'commit-4',
 	})
 })
+
+test('missing credential error names both the connection and the triggering need', async () => {
+	const t = await setup()
+	const memberAccess = await loadPublisherAccess({
+		env: t.env,
+		orgId: t.orgId,
+		publisherId: t.member,
+	})
+	expect(memberAccess).not.toBeNull()
+	const needs = packageAppProfileNeeds({
+		orgId: t.orgId,
+		packageId: t.scope.packageId,
+		capabilities: [],
+		surfacePermissionOf: () => null,
+		capabilityEntries: [
+			{
+				kind: 'credential',
+				credentialKind: 'oauth',
+				credentialId: 'cred-shared-google',
+				name: 'shared-google',
+				hosts: ['www.googleapis.com'],
+				source: 'need',
+				needKey: 'google',
+				via: ['@acme/board'],
+			},
+			{
+				kind: 'credential',
+				credentialKind: 'secret',
+				credentialId: 'cred-direct-secret',
+				name: 'direct-secret',
+				hosts: ['api.example.com'],
+				via: ['@acme/board'],
+			},
+		],
+		importedPackages: [],
+	})
+	expect(needs.map((need) => need.label)).toEqual([
+		'credential "shared-google" (needed by "google")',
+		'credential "direct-secret"',
+	])
+	const resolved = resolvePackageAppProfileNeeds({
+		needs,
+		publisherAccess: memberAccess!,
+	})
+	const error = new PackageAppProfileGrantsMissingError({
+		missing: resolved.missing,
+	})
+	expect(error.message).toContain(
+		'integration:use for credential "shared-google" (needed by "google")',
+	)
+	expect(error.message).toContain('secret:use for credential "direct-secret"')
+})

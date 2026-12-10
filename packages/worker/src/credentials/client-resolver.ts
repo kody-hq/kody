@@ -15,6 +15,8 @@ import {
 	resolveIntegrationAccessToken,
 } from '#worker/integrations/credentials.ts'
 import { refreshIntegrationTokens } from '#worker/integrations/token-refresh.ts'
+import { oauthEditHostsHint } from '#mcp/execute-modules/integration-host-allowlist.ts'
+import { resolveOAuthHostEditHref } from './oauth-host-edit-href.ts'
 import {
 	findCredentialById,
 	type UsableCredential,
@@ -519,11 +521,30 @@ function oauthHandle(
 	return {
 		async authorize() {
 			await authorizeOauthConnection(call, found)
-			assertRequestOnHosts(
-				found!.connection.hosts,
-				call.credential.requestUrl,
-				'This connection',
-			)
+			try {
+				assertRequestOnHosts(
+					found!.connection.hosts,
+					call.credential.requestUrl,
+					'This connection',
+				)
+			} catch (error) {
+				if (
+					!(error instanceof CredentialRequestRefusedError) ||
+					error.code !== 'host_not_allowed'
+				)
+					throw error
+				const href = await resolveOAuthHostEditHref({
+					db: call.input.env.APP_DB,
+					ownerId: found!.owner,
+					credentialId: found!.connection.id,
+					request: call.input.actor,
+					baseUrl: call.input.baseUrl,
+				})
+				throw new CredentialRequestRefusedError(
+					error.code,
+					`${error.message} ${oauthEditHostsHint(href)}`,
+				)
+			}
 		},
 		async apply() {
 			const resolved = await resolveIntegrationAccessToken({

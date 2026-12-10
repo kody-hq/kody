@@ -2135,6 +2135,7 @@ export type PendingVerificationLoaderData = {
 export type AccountIntegrationListItem = {
 	/** Org OAuth app a member connects their own account through (ADR 0068). */
 	pinnedAppSlug?: string | null
+	memberConnectionName?: string
 	name: string
 	appSlug: string
 	provider: string
@@ -2306,6 +2307,7 @@ export type ConnectOauthLoaderData = {
 		orgSlug: string
 		appSlug: string
 		appLabel: string | null
+		connectionName: string
 		existing: { credentialId: string; accountLabel: string | null } | null
 	}
 	/** Why `mode=personal` cannot connect here (not a member, no app, ...). */
@@ -2990,6 +2992,13 @@ export type AccountSecretsLoaderData = {
 		displayName: string | null
 		names: Array<string>
 	}>
+	oauthHostApprovalTargets?: Array<{
+		id: string
+		name: string
+		scope: 'org' | 'personal'
+		href: string | null
+	}>
+	oauthHostApprovalUnmatchedNames?: Array<string>
 	/** `/connect/secrets?placement=`: the fill placement the owner is asked to allow. */
 	placementApproval?: CredentialPlacementApprovalView | null
 	placementApprovalError?: string | null

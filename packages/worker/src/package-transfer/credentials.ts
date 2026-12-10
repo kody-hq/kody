@@ -32,6 +32,8 @@ import {
 const inJson = (column: string, param: string) =>
 	`${column} IN (SELECT value FROM json_each(${param}))`
 
+const credentialSourcePackagePageSize = 128
+
 /** Any of a JSON id array column's values is in the bound JSON set. */
 const jsonArrayHits = (column: string, param: string) =>
 	`EXISTS (SELECT 1 FROM json_each(${column}) c WHERE c.value IN (SELECT value FROM json_each(${param})))`
@@ -949,29 +951,32 @@ export async function scanCredentialSourceUsage(input: {
 	const blockers: Array<OrgTransferFinding> = []
 	const warnings: Array<OrgTransferFinding> = []
 	const unknownUsage: CredentialSourceUsageScan['unknown'] = []
-	const listedPackages = await rows<{
-		id: string
-		name: string
-		sourceId: string
-	}>(
-		input.env.APP_DB,
-		`SELECT id, name, source_id AS sourceId FROM saved_packages
+	const sourcePackages =
+		input.credentialIds.size === 0
+			? []
+			: await rows<{
+					id: string
+					name: string
+					sourceId: string
+				}>(
+					input.env.APP_DB,
+					`SELECT id, name, source_id AS sourceId FROM saved_packages
 		 WHERE user_id = ?1 AND deleted_at IS NULL AND source_id IS NOT NULL
 		   AND NOT ${inJson('id', '?2')} AND id >= ?3
-		 ORDER BY id`,
-		from.id,
-		JSON.stringify([...input.packageIds]),
-		input.cursor ?? '',
-	)
-	const only = input.onlyPackageIds
-	const sourcePackages = only
-		? listedPackages.filter((pkg) => only.has(pkg.id))
-		: listedPackages
+		   ${input.onlyPackageIds ? `AND ${inJson('id', '?4')}` : ''}
+		 ORDER BY id LIMIT ${credentialSourcePackagePageSize + 1}`,
+					from.id,
+					JSON.stringify([...input.packageIds]),
+					input.cursor ?? '',
+					...(input.onlyPackageIds
+						? [JSON.stringify([...input.onlyPackageIds])]
+						: []),
+				)
 	const cacheBound = Boolean(
 		(input.env as Env & { CREDENTIAL_USE_CACHE_KV?: KVNamespace })
 			.CREDENTIAL_USE_CACHE_KV,
 	)
-	if (input.credentialIds.size === 0 || sourcePackages.length === 0) {
+	if (sourcePackages.length === 0) {
 		return {
 			scanned: 0,
 			next_cursor: null,
@@ -992,16 +997,18 @@ export async function scanCredentialSourceUsage(input: {
 	const scanned = await scanPackagesCredentialUse({
 		env: input.env,
 		ownerId: from.id,
-		packages: sourcePackages,
+		packages: sourcePackages.slice(0, credentialSourcePackagePageSize),
+		excludedAppPackageIds: input.packageIds,
 		credentials,
 		budget: input.budget,
 		nowMs: input.nowMs,
 		digestsOnly: input.digestsOnly,
 	})
-	const firstDeferred = scanned.find((usage) => usage.deferred)
-	const sourceUsage = firstDeferred
-		? scanned.filter((usage) => usage.package_id < firstDeferred.package_id)
-		: scanned
+	const deferredIndex = scanned.findIndex((usage) => usage.deferred)
+	const firstDeferred = deferredIndex < 0 ? undefined : scanned[deferredIndex]
+	const sourceUsage =
+		deferredIndex < 0 ? scanned : scanned.slice(0, deferredIndex)
+	const nextPackage = sourcePackages[credentialSourcePackagePageSize]
 	const used = (user: CredentialTransferSourceUser, message: string) => {
 		sourceUsers.push(user)
 		blockers.push({
@@ -1055,7 +1062,7 @@ export async function scanCredentialSourceUsage(input: {
 
 	return {
 		scanned: sourceUsage.length,
-		next_cursor: firstDeferred?.package_id ?? null,
+		next_cursor: firstDeferred?.package_id ?? nextPackage?.id ?? null,
 		source_users: sourceUsers,
 		unknown: unknownUsage,
 		blockers,
@@ -1069,7 +1076,13 @@ export async function scanCredentialSourceUsage(input: {
 					package: firstDeferred.package,
 					reason: firstDeferred.unknown_reason ?? 'not scanned (scan budget)',
 				}
-			: null,
+			: nextPackage
+				? {
+						package_id: nextPackage.id,
+						package: nextPackage.name,
+						reason: 'package page limit',
+					}
+				: null,
 	}
 }
 

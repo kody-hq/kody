@@ -6,6 +6,7 @@ import {
 import {
 	buildConnectOauthAuthorizeUrl,
 	connectOauthDataWithChooserOrg,
+	readStoredConnectOauthConfig,
 	readConnectOauthQueryConfig,
 } from './pages/connect-oauth-shared.ts'
 
@@ -95,6 +96,47 @@ test('a pinned connect link can select scopes but not override the team app', ()
 		authorizeUrl: googlePersonalStored.authorization?.authorizeUrl,
 		tokenUrl: googlePersonalStored.tokenUrl,
 		scopes: ['email', 'profile'],
+	})
+})
+
+test('a member reconnect adds linked scopes without replacing stored scopes', () => {
+	const queryConfig = googlePersonalQuery(
+		'/connect/oauth?provider=google-personal&scopes=email%20calendar',
+	)
+	const config = mergeConnectOauthConfig({
+		queryConfig,
+		storedIntegration: {
+			...googlePersonalStored,
+			pinnedAppSlug: 'google-personal',
+			authorization: {
+				...googlePersonalStored.authorization!,
+				scopes: ['openid', 'email', 'contacts'],
+			},
+		},
+	})
+	expect(config?.scopes).toEqual(['openid', 'email', 'contacts', 'calendar'])
+})
+
+test('the OAuth callback restores a renamed member connection separately from the app key', async () => {
+	using _browser = installBrowserSession()
+	const config = mergeConnectOauthConfig({
+		queryConfig: googlePersonalQuery('/connect/oauth?provider=google-personal'),
+		storedIntegration: {
+			...googlePersonalStored,
+			pinnedAppSlug: 'google-personal',
+			memberConnectionName: 'renamed-member-connection',
+		},
+	})
+	if (!config) throw new Error('Expected OAuth config')
+	await buildConnectOauthAuthorizeUrl({
+		config,
+		hasConfigError: false,
+		redirectUri: 'https://kody.codes/connect/oauth',
+	})
+	expect(readStoredConnectOauthConfig()).toMatchObject({
+		providerKey: 'google-personal',
+		pinnedAppSlug: 'google-personal',
+		memberConnectionName: 'renamed-member-connection',
 	})
 })
 

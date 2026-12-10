@@ -32,6 +32,27 @@ test('only resource change actions emit', () => {
 	expect(projectResourceChange(row('credential.used'))).toBeNull()
 })
 
+test('credential copy projects only the target credential creation', () => {
+	expect(isResourceChangeAuditAction('credential.copied_in')).toBe(true)
+	expect(isResourceChangeAuditAction('credential.copied_out')).toBe(false)
+	expect(projectResourceChange(row('credential.copied_out'))).toBeNull()
+	expect(
+		projectResourceChange(
+			row(
+				'credential.copied_in',
+				{ sourceCredentialId: 'source', targetCredentialId: 'target' },
+				{ resourceType: 'credential', resourceId: 'target' },
+			),
+		),
+	).toMatchObject({
+		topic: 'credential.created',
+		kind: 'credential',
+		resourceId: 'target',
+		changedFields: [],
+		changes: {},
+	})
+})
+
 test('credential value replacement is a rotation with no values', () => {
 	const projection = projectResourceChange(
 		row('credential.value_replaced', {

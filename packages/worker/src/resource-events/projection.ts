@@ -78,6 +78,7 @@ const credentialUpdateActions = new Set([
 
 const directActions: Record<string, ResourceEventTopic> = {
 	'credential.created': 'credential.created',
+	'credential.copied_in': 'credential.created',
 	'credential.value_replaced': 'credential.rotated',
 	'credential.deleted': 'credential.deleted',
 	'credential.disconnected': 'credential.disconnected',

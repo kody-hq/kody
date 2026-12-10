@@ -210,6 +210,33 @@ export async function listJoinedIntegrationsForUser(input: {
 	return joined
 }
 
+export async function loadSharedOAuthScopeDefaults(input: {
+	db: D1Database
+	orgId: string
+	appSlug: string
+	connectionName: string
+}) {
+	const { results } = await input.db
+		.prepare(
+			`SELECT name, scopes_json FROM user_integrations
+		WHERE user_id = ? AND COALESCE(app_owner_id, user_id) = user_id
+			AND app_slug = ? AND deleted_at IS NULL
+		ORDER BY (name = ?) DESC, (name = ?) DESC, name
+		LIMIT 2`,
+		)
+		.bind(input.orgId, input.appSlug, input.connectionName, input.appSlug)
+		.all<{ name: string; scopes_json: string }>()
+	const [first] = results
+	if (
+		!first ||
+		(results.length > 1 &&
+			first.name !== input.connectionName &&
+			first.name !== input.appSlug)
+	)
+		return []
+	return parseJsonStringArray(first.scopes_json)
+}
+
 export async function getJoinedIntegrationByName(input: {
 	db: D1Database
 	userId: string

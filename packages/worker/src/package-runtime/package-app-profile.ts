@@ -89,12 +89,17 @@ export function packageAppProfileNeeds(input: {
 	}
 	for (const entry of input.capabilityEntries) {
 		if (entry.kind === 'credential' && entry.credentialId) {
+			const baseLabel = `credential "${entry.name ?? entry.credentialId}"`
+			const label =
+				entry.source === 'need' && entry.needKey
+					? `${baseLabel} (needed by "${entry.needKey}")`
+					: baseLabel
 			needs.push({
 				resourceType: 'credential',
 				resourceId: entry.credentialId,
 				orgId: input.orgId,
 				permissions: [credentialPermission(entry.credentialKind)],
-				label: `credential "${entry.name ?? entry.credentialId}"`,
+				label,
 			})
 		}
 		if (entry.kind === 'storage' && entry.storageId) {
@@ -255,7 +260,7 @@ export class PackageAppProfileGrantsMissingError extends McpCallerError {
 			[
 				'This app version needs access its publisher (you) does not have, so it was not published:',
 				...lines,
-				'Ask an owner of this org to give that access to the publisher, or remove what needs it, then publish again.',
+				'The app runs with a profile limited to the publisher’s access. Ask an org owner to grant the publisher the listed permissions, or remove the dependency on that access, then publish again.',
 			].join('\n'),
 		)
 		this.name = 'PackageAppProfileGrantsMissingError'

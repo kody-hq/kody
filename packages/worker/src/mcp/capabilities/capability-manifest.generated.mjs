@@ -40322,6 +40322,293 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminPackageCopyOutput = {\n\toutcome: \"planned\" | \"refused\" | \"applied\"\n\tfrom_org_id: string\n\tto_org_id: string\n\tsource_package_id: string\n\tsource_revision: string | null\n\ttarget_name: string | null\n\tfingerprint: string\n\tcreated_package_id: string | null\n\tnotice: string\n\tnext_action: string\n\tfindings: Array<{\n\tcode: \"source_read_denied\" | \"target_create_denied\" | \"no_published_revision\" | \"published_revision_held_for_approval\" | \"target_scope_or_name_invalid\" | \"name_collision\" | \"plan_drifted\"\n\tmessage: string\n}>\n\tskipped: {\n\tgrants: number\n\tcredential_secret_bindings: number\n\toauth_connections: number\n\tpackage_storage_kv: {\n\tregistered_buckets: number\n\tnotice: string\n}\n\tjobs: {\n\trecords: number\n\tdeclared: Array<string>\n}\n\ttriggers: {\n\tenablements: number\n\tdeclared_subscriptions: Array<string>\n}\n\twebhooks: {\n\tendpoints: number\n\tdeclared: Array<string>\n}\n} | null\n}"
 				},
 				{
+					"name": "adminCredentialCopy",
+					"domain": "admin",
+					"description": "Site admins who are owners or admins of the source organization and can create credentials in the target can copy stored org-level credentials as independent records. Only the owner can copy from their private vault. Dry-run lists copies, conflicts, connections that need reconnecting, and allowed package IDs omitted because they do not exist in the target. Apply requires the dry-run fingerprint. Values are never returned and source grants are not copied. Audited in both organizations.",
+					"keywords": [
+						"admin",
+						"credential",
+						"secret",
+						"copy",
+						"org",
+						"reveal"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"oneOf": [
+							{
+								"type": "object",
+								"properties": {
+									"fromOrgId": {
+										"type": "string",
+										"minLength": 1
+									},
+									"toOrgId": {
+										"type": "string",
+										"minLength": 1
+									},
+									"credentialIds": {
+										"minItems": 1,
+										"maxItems": 20,
+										"type": "array",
+										"items": {
+											"type": "string",
+											"minLength": 1
+										}
+									},
+									"mode": {
+										"type": "string",
+										"const": "dry-run"
+									}
+								},
+								"required": [
+									"fromOrgId",
+									"toOrgId",
+									"credentialIds",
+									"mode"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"fromOrgId": {
+										"type": "string",
+										"minLength": 1
+									},
+									"toOrgId": {
+										"type": "string",
+										"minLength": 1
+									},
+									"credentialIds": {
+										"minItems": 1,
+										"maxItems": 20,
+										"type": "array",
+										"items": {
+											"type": "string",
+											"minLength": 1
+										}
+									},
+									"mode": {
+										"type": "string",
+										"const": "apply"
+									},
+									"expectedFingerprint": {
+										"type": "string",
+										"pattern": "^[a-f0-9]{64}$"
+									}
+								},
+								"required": [
+									"fromOrgId",
+									"toOrgId",
+									"credentialIds",
+									"mode",
+									"expectedFingerprint"
+								],
+								"additionalProperties": false
+							}
+						]
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"outcome": {
+								"type": "string",
+								"enum": [
+									"planned",
+									"refused",
+									"applied"
+								]
+							},
+							"from_org_id": {
+								"type": "string"
+							},
+							"to_org_id": {
+								"type": "string"
+							},
+							"fingerprint": {
+								"type": "string"
+							},
+							"access": {
+								"type": "string"
+							},
+							"creates": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"source_id": {
+											"type": "string"
+										},
+										"name": {
+											"type": "string"
+										},
+										"kind": {
+											"type": "string"
+										},
+										"expires_at": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"allowed_package_ids": {
+											"type": "array",
+											"items": {
+												"type": "string"
+											}
+										},
+										"skipped_allowed_package_ids": {
+											"type": "array",
+											"items": {
+												"type": "string"
+											}
+										}
+									},
+									"required": [
+										"source_id",
+										"name",
+										"kind",
+										"expires_at",
+										"allowed_package_ids",
+										"skipped_allowed_package_ids"
+									],
+									"additionalProperties": false
+								}
+							},
+							"reconnect": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"source_id": {
+											"type": "string"
+										},
+										"name": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string",
+											"enum": [
+												"platform_oauth",
+												"byo_oauth",
+												"external_oauth",
+												"mcp_server",
+												"rotating_login"
+											]
+										},
+										"message": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"source_id",
+										"name",
+										"code",
+										"message"
+									],
+									"additionalProperties": false
+								}
+							},
+							"findings": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"code": {
+											"type": "string",
+											"enum": [
+												"source_access_denied",
+												"target_create_denied",
+												"target_storage_unavailable",
+												"private_vault",
+												"reveal_required",
+												"not_found",
+												"not_copyable",
+												"vault_backed",
+												"package_scoped",
+												"allowed_packages_unavailable",
+												"composition_requires_reconfiguration",
+												"name_collision",
+												"plan_drifted"
+											]
+										},
+										"source_id": {
+											"type": "string"
+										},
+										"name": {
+											"type": "string"
+										},
+										"message": {
+											"type": "string"
+										},
+										"skipped_allowed_package_ids": {
+											"type": "array",
+											"items": {
+												"type": "string"
+											}
+										}
+									},
+									"required": [
+										"code",
+										"message"
+									],
+									"additionalProperties": false
+								}
+							},
+							"created": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"source_id": {
+											"type": "string"
+										},
+										"target_id": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"source_id",
+										"target_id"
+									],
+									"additionalProperties": false
+								}
+							},
+							"warnings": {
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
+							}
+						},
+						"required": [
+							"outcome",
+							"from_org_id",
+							"to_org_id",
+							"fingerprint",
+							"access",
+							"creates",
+							"reconnect",
+							"findings",
+							"created",
+							"warnings"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminCredentialCopyInput = {\n\tfromOrgId: string\n\ttoOrgId: string\n\tcredentialIds: Array<string>\n\tmode: \"dry-run\"\n} | {\n\tfromOrgId: string\n\ttoOrgId: string\n\tcredentialIds: Array<string>\n\tmode: \"apply\"\n\texpectedFingerprint: string\n}",
+					"outputTypeDefinition": "type AdminCredentialCopyOutput = {\n\toutcome: \"planned\" | \"refused\" | \"applied\"\n\tfrom_org_id: string\n\tto_org_id: string\n\tfingerprint: string\n\taccess: string\n\tcreates: Array<{\n\tsource_id: string\n\tname: string\n\tkind: string\n\texpires_at: string | null\n\tallowed_package_ids: Array<string>\n\tskipped_allowed_package_ids: Array<string>\n}>\n\treconnect: Array<{\n\tsource_id: string\n\tname: string\n\tcode: \"platform_oauth\" | \"byo_oauth\" | \"external_oauth\" | \"mcp_server\" | \"rotating_login\"\n\tmessage: string\n}>\n\tfindings: Array<{\n\tcode: \"source_access_denied\" | \"target_create_denied\" | \"target_storage_unavailable\" | \"private_vault\" | \"reveal_required\" | \"not_found\" | \"not_copyable\" | \"vault_backed\" | \"package_scoped\" | \"allowed_packages_unavailable\" | \"composition_requires_reconfiguration\" | \"name_collision\" | \"plan_drifted\"\n\tsource_id?: string\n\tname?: string\n\tmessage: string\n\tskipped_allowed_package_ids?: Array<string>\n}>\n\tcreated: Array<{\n\tsource_id: string\n\ttarget_id: string\n}>\n\twarnings: Array<string>\n}"
+				},
+				{
 					"name": "adminCredentialTransfer",
 					"domain": "admin",
 					"description": "Admin-only: move selected credentials (org-level Keys, URLs, logins, signing keys and platform OAuth connections) from one org to another without re-entering the value; the acting admin must own both orgs (a personal org's owner owns its personal credentials). A personal credential becomes org-owned in the target; org to org works too, and moving back into the personal org is the reverse. Secrets and OAuth grants never leave Kody. Apply re-seals them in the worker and retains the connection's provider account and scopes, without reconnecting. Only the personal credential's actual owner can transfer it. The credential keeps its id, kind, provider, host approvals, capabilities, allowed packages and fill placement exactly (dry-run lists them); local reads and raw signing reset to off. Optional packageIds move packages in the same atomic batch (as adminPackageTransfer), and their credential_mappings to a moved credential move with them. dry-run lists everything left in the source that still uses each credential (mappings, member grants, personal org grants, app grants, webhooks, secret providers, and packages whose code or needs reach it, including through imported packages) and refuses while any remain, plus target name clashes; packages whose use cannot be read are listed as unknown. Not moved: BYO OAuth connections, personal connections pinned to an external OAuth app, MCP servers, package-scoped Keys, or vault-backed secrets. Use full org transfer for the OAuth app or reconnect in the target. apply needs the dry-run fingerprint: it checks the plan, then starts a workflow and returns outcome started with workflow.instance_id right away; poll adminOrgTransferApplyStatus. The workflow scans the source in durable pages (no time limit), rechecks packages that changed since their page, and only then holds both orgs' write leases, writes an R2 backup, switches ownership in one D1 batch, and writes org audit events on both orgs. Audited.",

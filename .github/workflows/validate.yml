@@ -12,6 +12,7 @@ on:
       - reopened
       - synchronize
       - ready_for_review
+      - edited
   merge_group:
     types: [checks_requested]
   workflow_dispatch:
@@ -1180,6 +1181,9 @@ jobs:
       inputs.runner) || vars.CI_RUNNER || 'ubuntu-latest' }}
     name: 🧰 CLI
     timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: read
     needs: tested_tree
     if: >-
       !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
@@ -1210,6 +1214,28 @@ jobs:
 
       - name: Desktop validate
         run: npm run desktop:validate
+
+      - name: Fetch main history for the desktop sign-in contract
+        if:
+          github.event_name == 'pull_request' || github.event_name ==
+          'merge_group'
+        run: |
+          refs=(+refs/heads/main:refs/remotes/origin/main)
+          if [[ "$GITHUB_EVENT_NAME" == 'merge_group' ]]; then
+            refs+=("$GITHUB_SHA")
+          fi
+          git fetch --unshallow --no-tags origin "${refs[@]}"
+
+      - name: Desktop sign-in contract
+        if:
+          github.event_name == 'pull_request' || github.event_name ==
+          'merge_group'
+        uses: ./.github/actions/desktop-signin-contract
+        with:
+          github-token: ${{ github.token }}
+          intent-base:
+            ${{ github.event.pull_request.base.sha ||
+            github.event.merge_group.base_sha }}
 
       - name: ⏱️ Job wall-clock
         if: always() && !cancelled()

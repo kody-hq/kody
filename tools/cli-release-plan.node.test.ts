@@ -4,6 +4,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import {
+	desktopSquashMessage,
+	desktopSquashReleaseIntent,
+} from './ci/desktop-signin-intent.ts'
+import {
 	clientReleaseIntents,
 	featureReleaseIntent,
 	isClientShipPath,
@@ -435,6 +439,54 @@ function withReleaseRepo(
 	}
 }
 
+test('desktop PR intent must survive GitHub squash formatting', () => {
+	withReleaseRepo(({ cwd, commit }) => {
+		const base = commit('README.md', 'Initial commit', '')
+		const head = commit('packages/desktop/main.cjs', 'fix(desktop): retry', '')
+		const squash = {
+			cwd,
+			base,
+			head,
+			number: 1,
+			title: 'fix(desktop): retry',
+			coAuthors: ['Test Contributor <test@example.com>'],
+		}
+		const intent = 'fix(desktop): retry\n\nClient-Release: desktop'
+		const later = 'fix(desktop): handle a timeout'
+		const githubMessage = [
+			'fix(desktop): retry (#1)',
+			'',
+			'* fix(desktop): handle a timeout',
+			'',
+			'* fix(desktop): retry',
+			'',
+			'Client-Release: desktop',
+			'',
+			'---------',
+			'',
+			'Co-authored-by: Test Contributor <test@example.com>',
+		].join('\n')
+		expect(desktopSquashMessage({ ...squash, messages: [later, intent] })).toBe(
+			githubMessage,
+		)
+		expect(desktopSquashReleaseIntent({ ...squash, messages: [intent] })).toBe(
+			true,
+		)
+		expect(
+			desktopSquashReleaseIntent({ ...squash, messages: [intent, later] }),
+		).toBe(false)
+		expect(
+			desktopSquashReleaseIntent({ ...squash, messages: [later, intent] }),
+		).toBe(true)
+		expect(
+			desktopSquashReleaseIntent({
+				...squash,
+				messages: [later, 'feat(desktop): add sign-in retry'],
+			}),
+		).toBe(true)
+	})
+})
+
 test('scoped features require client ship paths and only actual trailers opt in a fix', () => {
 	withReleaseRepo(({ cwd, commit }) => {
 		const base = commit('README.md', 'Initial commit', '')
@@ -522,6 +574,40 @@ test('the 561ca6f squash message still opts in when GitHub separates the co-auth
 	})
 })
 
+test('desktop release recognizes a trailer before GitHub’s dashed co-author block', () => {
+	withReleaseRepo(({ cwd, git, commit }) => {
+		const base = commit('README.md', 'Initial commit', '')
+		const squash = commit(
+			'packages/desktop/main.cjs',
+			'fix(desktop): retry (#1)',
+			[
+				'* fix(desktop): handle a timeout',
+				'',
+				'* fix(desktop): retry',
+				'',
+				'Client-Release: desktop',
+				'',
+				'---------',
+				'',
+				'Co-authored-by: Test Bot <test-bot@example.com>',
+				'Co-authored-by: Test Contributor <test@example.com>',
+			].join('\n'),
+		)
+		expect(
+			git(
+				'show',
+				'-s',
+				'--format=%(trailers:key=Client-Release,valueonly)',
+				squash,
+			),
+		).toBe('')
+		expect(clientReleaseIntents('desktop', base, squash, cwd)).toEqual([
+			{ sha: squash, bump: 'patch' },
+		])
+		expect(clientReleaseIntents('cli', base, squash, cwd)).toEqual([])
+	})
+})
+
 test.each([
 	[
 		'not adjacent',
@@ -534,6 +620,14 @@ test.each([
 	[
 		'not followed by a co-author-only block',
 		'Client-Release: cli\n\nCo-authored-by: Test <test@example.com>\nSigned-off-by: Test <test@example.com>',
+	],
+	[
+		'followed by a different separator',
+		'Client-Release: cli\n\n----------\n\nCo-authored-by: Test <test@example.com>',
+	],
+	[
+		'followed by the separator without a co-author-only block',
+		'Client-Release: cli\n\n---------\n\nCo-authored-by: Test <test@example.com>\nSigned-off-by: Test <test@example.com>',
 	],
 ])('ignores apparent squash release intent when %s', (_scenario, body) => {
 	withReleaseRepo(({ cwd, commit }) => {

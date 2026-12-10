@@ -357,6 +357,9 @@ test('main reuses matching stamps with full-suite fallback and deploy checks the
 	expect(gate).toContain('node tools/ci/tested-tree.ts stamp-queue')
 	expect(gate).toContain('node tools/ci/production-merge-freeze.ts check')
 	expect(deploy).toContain('node tools/ci/production-merge-freeze.ts check')
+	expect(deploy).toMatch(
+		/wait-for-release: 'true'\s+- name: [^\n]+\n\s+if: steps\.sha_guard\.outputs\.deploy_main == 'true'\n\s+run: node tools\/ci\/production-merge-freeze\.ts check\s+- name: Resolve tested Worker bundle/,
+	)
 	expect(
 		gate.slice(gate.indexOf('    needs:'), gate.indexOf('    permissions:')),
 	).not.toMatch(/e2e_report|queue_shadow/)
