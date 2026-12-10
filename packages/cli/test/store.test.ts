@@ -283,6 +283,40 @@ test('loadCredentials falls back to the file when keyring credentials are invali
 	assert.deepEqual(loaded, sample)
 })
 
+test('logging out of the last org preserves other accounts when keyring writes fail', () => {
+	const keyring = memoryKeyring()
+	const path = tempFilePath()
+	const resolution = { createKeyring: () => keyring, fileStorePath: () => path }
+	const apiUrl = 'https://api.kody.codes'
+	const first = { id: 'a'.repeat(64) }
+	const second = { id: 'b'.repeat(64) }
+	for (const identity of [first, second]) {
+		saveInteractiveLogin(
+			{ ...sample, org: 'shared', accessToken: identity.id },
+			{ apiUrl, identity, resolution },
+		)
+	}
+	keyring.set = () => {
+		throw new Error('setPassword failed')
+	}
+	const result = deleteCredentials(sample.mcpUrl, undefined, resolution, {
+		apiUrl,
+		org: 'shared',
+	})
+	assert.equal(result.deleted, true)
+	assert.equal(result.backend.kind, 'file')
+	assert.equal(keyring.value, null)
+	assert.deepEqual(
+		listStoredAccounts(sample.mcpUrl, undefined, resolution, { apiUrl }),
+		[{ key: first.id, active: true }],
+	)
+	assert.equal(
+		loadCredentials(sample.mcpUrl, undefined, resolution, { apiUrl })
+			?.accessToken,
+		first.id,
+	)
+})
+
 test('loadCredentials surfaces invalid file credentials after a keyring miss', () => {
 	const path = tempFilePath()
 	createFileBackend(path).set('{"version":1}')

@@ -1400,17 +1400,28 @@ function wipeStore(
 		const key = selectedAccount(snapshot)
 		const { [key]: removed, ...accounts } = snapshot.accounts
 		if (!removed) return { deleted: false, backend: store, remaining: 0 }
-		store.set(
-			serializeAccountStore({
-				...snapshot,
-				accounts,
-				activeAccount:
-					snapshot.activeAccount === key
-						? Object.keys(accounts)[0]
-						: snapshot.activeAccount,
-			}),
-		)
-		return { deleted: true, backend: store, remaining: 0 }
+		const reduced = serializeAccountStore({
+			...snapshot,
+			accounts,
+			activeAccount:
+				snapshot.activeAccount === key
+					? Object.keys(accounts)[0]
+					: snapshot.activeAccount,
+		})
+		try {
+			store.set(reduced)
+			return { deleted: true, backend: store, remaining: 0 }
+		} catch (error) {
+			if (store.kind !== 'keyring' || backend) throw error
+			const fallback = fileBackendFor(target, resolution)
+			fallback.set(reduced)
+			try {
+				store.delete()
+			} catch {
+				// best-effort; file has the reduced store either way
+			}
+			return { deleted: true, backend: fallback, remaining: 0 }
+		}
 	}
 	let deleted = false
 	try {
