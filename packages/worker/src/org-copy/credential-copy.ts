@@ -46,6 +46,7 @@ import type { StoredCredentialKind } from '#mcp/secrets/types.ts'
 import { readVaultItemConfig } from '#mcp/secrets/vault-item-config.ts'
 import {
 	describeOAuthCopy,
+	guardOAuthSourceMappings,
 	matchingOAuthCopyApp,
 	prepareOAuthCopy,
 	prepareOAuthFinalize,
@@ -977,11 +978,12 @@ export async function runCredentialCopy(input: CopyInput) {
 				requested,
 			})
 		if (finalize) {
+			const connections = oauthItems.map(({ source }) => source)
 			const currentUsage = await reviewOAuthCopyDependents({
 				env,
 				from: from.org,
 				to: to.org,
-				connections: oauthItems.map(({ source }) => source),
+				connections,
 				digestsOnly: true,
 			})
 			if (
@@ -997,6 +999,14 @@ export async function runCredentialCopy(input: CopyInput) {
 				)
 				return { ...result, outcome: 'refused' as const }
 			}
+			statements.unshift(
+				guardOAuthSourceMappings(
+					db,
+					from.org.id,
+					connections.map(({ id }) => id),
+					currentUsage.mappingSnapshot,
+				),
+			)
 		}
 		try {
 			await db.batch([

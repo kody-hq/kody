@@ -684,6 +684,39 @@ test.each(['platform', 'byo'] as const)(
 	},
 )
 
+test('finalize refuses a source mapping saved after dependency review', async () => {
+	const t = await setup()
+	const oauth = await seedOAuthCopy(t, 'platform')
+	expect((await oauth.apply((await oauth.dryRun()).fingerprint)).outcome).toBe(
+		'applied',
+	)
+	const plan = await oauth.dryRun('finalize-dry-run')
+	expect(plan.findings).toEqual([])
+	const db = t.env.APP_DB
+	const batch = db.batch.bind(db)
+	const spy = vi.spyOn(db, 'batch').mockImplementationOnce((statements) => {
+		const now = new Date().toISOString()
+		t.sqlite
+			.prepare(`INSERT INTO credential_mappings (
+			id, org_id, package_id, need_key, target, credential_ids_json, created_at, updated_at
+		) VALUES ('new-mapping', ?, 'source-package', 'account', 'org', ?, ?, ?)`)
+			.run(t.source, JSON.stringify([oauth.id]), now, now)
+		return batch(statements)
+	})
+	try {
+		const result = await oauth.apply(plan.fingerprint, 'finalize-apply')
+		expect(spy).toHaveBeenCalled()
+		expect(result.findings).toContainEqual(
+			expect.objectContaining({ code: 'plan_drifted' }),
+		)
+		expect(result.outcome).toBe('refused')
+		expect(oauth.row()?.['deleted_at']).toBeNull()
+		expect(oauth.row(t.target)?.['pending_source_id']).toBe(oauth.id)
+	} finally {
+		spy.mockRestore()
+	}
+})
+
 test('a rotating grant uses only the original until explicit finalize and does not revoke upstream', async () => {
 	const t = await setup()
 	const oauth = await seedOAuthCopy(t, 'platform')

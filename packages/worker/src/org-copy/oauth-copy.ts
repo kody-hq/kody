@@ -175,6 +175,9 @@ export async function reviewOAuthCopyDependents(input: {
 	const to = { id: input.to.id, slug: input.to.slug ?? 'target' }
 	const credentialIds = new Set(connections.map(({ id }) => id))
 	const packageIds = new Set<string>()
+	const mappingSnapshot = await env.APP_DB.prepare(sourceMappingsSql)
+		.bind(from.id, JSON.stringify([...credentialIds]))
+		.first<{ mappings: string }>()
 	const metadata = await reviewCredentialRemoval({ env, from, to, connections })
 	const dependents = [...metadata.details.source_users]
 	const warnings = [...metadata.warnings]
@@ -195,11 +198,34 @@ export async function reviewOAuthCopyDependents(input: {
 		},
 	})
 	return {
+		mappingSnapshot: mappingSnapshot?.mappings ?? null,
 		dependents,
 		warnings,
 		blockers: [...metadata.blockers, ...scanned.refusals],
 		digests: [...scanned.digests],
 	}
+}
+
+const sourceMappingsSql = `SELECT json_group_array(json(mapping)) AS mappings FROM (
+	SELECT json_array(id, package_id, need_key, target, person_user_id, enablement_id, credential_ids_json) AS mapping
+	FROM credential_mappings AS m
+	WHERE org_id = ? AND EXISTS (
+		SELECT 1 FROM json_each(m.credential_ids_json) WHERE value IN (SELECT value FROM json_each(?))
+	)
+	ORDER BY id
+)`
+
+export function guardOAuthSourceMappings(
+	db: D1Database,
+	owner: string,
+	ids: Array<string>,
+	snapshot: string | null,
+) {
+	return db
+		.prepare(
+			`SELECT CASE WHEN (${sourceMappingsSql}) IS NOT ? THEN json('OAuth source mappings changed') END`,
+		)
+		.bind(owner, JSON.stringify(ids), snapshot)
 }
 
 function guardSource(db: D1Database, item: OAuthCopyItem, finalize: boolean) {
