@@ -61,7 +61,7 @@ jobs:
   deploy:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     name: 🚀 Deploy to production
-    timeout-minutes: 60
+    timeout-minutes: 120
     env:
       HUSKY: '0'
     permissions:
@@ -131,7 +131,7 @@ jobs:
           # Tip-of-main workflow ↔ checkout contract. Bump together with
           # DEPLOY_WORKFLOW_CONTRACT_VERSION in tools/ci/deploy-workflow-contract.ts
           # when this workflow gains a checkout-coupled requirement.
-          EXPECTED_DEPLOY_WORKFLOW_CONTRACT: '9'
+          EXPECTED_DEPLOY_WORKFLOW_CONTRACT: '10'
         run: |
           set -euo pipefail
           DEPLOY_SHA="$WORKFLOW_RUN_SHA"
@@ -171,6 +171,13 @@ jobs:
               exit 1
             fi
             node tools/ci/deploy-workflow-contract.ts
+            CHECKPOINT_REF=refs/heads/deploy-state/successful-workers
+            if git ls-remote --exit-code origin "$CHECKPOINT_REF" >/dev/null; then
+              git fetch --no-tags --depth=1 origin "$CHECKPOINT_REF:refs/remotes/origin/deploy-state/successful-workers"
+            else
+              status=$?
+              if [ "$status" -ne 2 ]; then exit "$status"; fi
+            fi
             PATH_PLAN="$(node tools/ci/deploy-worker-checkpoint.ts paths "$DEPLOY_SHA" "$EVENT_NAME")"
             PATH_MODE="$(jq -r '.mode' <<< "$PATH_PLAN")"
             echo "checkpoint_tip=$(jq -r '.tip' <<< "$PATH_PLAN")" >> "$GITHUB_OUTPUT"
@@ -309,6 +316,7 @@ jobs:
         uses: ./.github/actions/desktop-signin-contract
         with:
           github-token: ${{ github.token }}
+          wait-for-release: 'true'
 
       - name: Resolve tested Worker bundle
         id: tested_bundle
