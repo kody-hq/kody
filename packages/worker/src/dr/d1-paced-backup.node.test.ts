@@ -44,7 +44,10 @@ import {
 	D1PacedBackupLeaseLostError,
 	claimD1PacedBackupLease,
 } from '#worker/dr/d1-paced-backup-lease.ts'
-import { sealPacedD1SourceNight } from '#worker/dr/d1-paced-backup-seal.ts'
+import {
+	pacedD1SealProgressKey,
+	sealPacedD1SourceNight,
+} from '#worker/dr/d1-paced-backup-seal.ts'
 import {
 	D1PacedRestoreDrillError,
 	runD1PacedRestoreDrillTick,
@@ -526,12 +529,11 @@ test('seal time budget can leave a night unsealed across ticks', async () => {
 	const itemsDataKey = pacedD1SealedDataKey(tier, appId, day, 'items')
 	const itemsIndexKey = pacedD1SealedIndexKey(tier, appId, day, 'items')
 	expect(objects.has(sealedKey)).toBe(true)
-	// Drop tip keys too — otherwise resume skips the table and writes the
-	// sealed manifest even under a zero budget.
+	objects.delete(pacedD1SealProgressKey(day, 'kody'))
 	objects.delete(sealedKey)
 	objects.delete(itemsDataKey)
 	objects.delete(itemsIndexKey)
-	// Exhaust the budget before any table copy so seal returns incomplete.
+	// An exhausted deadline still permits a bounded seal step.
 	const stalled = await runD1PacedBackupTick({
 		env,
 		now: at('12:00'),
@@ -541,6 +543,11 @@ test('seal time budget can leave a night unsealed across ticks', async () => {
 	})
 	expect(stalled.skipped).toBe(false)
 	expect(stalled.nightsSealed).toBe(0)
+	expect(stalled.sealProgress[0]).toMatchObject({
+		table: 'items',
+		partsValidated: 1,
+		partsSealed: 0,
+	})
 	expect(objects.has(sealedKey)).toBe(false)
 	const finished = await runD1PacedBackupTick({
 		env,
@@ -596,6 +603,7 @@ test('seal resume skips already-sealed tables instead of re-verifying them', asy
 	// Simulate a mid-night seal: tip keys for items remain; notes + night
 	// manifest still need work on the next tick.
 	objects.delete(sealedManifestKey)
+	objects.delete(pacedD1SealProgressKey(day, 'kody'))
 	objects.delete(notesDataKey)
 	objects.delete(notesIndexKey)
 
@@ -622,7 +630,7 @@ test('seal resume skips already-sealed tables instead of re-verifying them', asy
 		tablesSealed: 1,
 	})
 	expect(objects.has(sealedManifestKey)).toBe(false)
-	expect(putKeys).toEqual([])
+	expect(putKeys).toEqual([pacedD1SealProgressKey(day, 'kody')])
 
 	putKeys.length = 0
 	const finished = await sealPacedD1SourceNight({
@@ -1517,6 +1525,7 @@ test('seal rejects a table index that repeats a rowid and writes nothing sealed 
 	for (const key of objects.keys()) {
 		if (!key.startsWith('staging/')) objects.delete(key)
 	}
+	objects.delete(pacedD1SealProgressKey(day, 'kody'))
 	await repeatLastItemsPart({ objects, day, location: 'staging' })
 
 	await expect(
@@ -1760,6 +1769,7 @@ test('a large parted table seal stops between parts on budget and resumes withou
 	for (const key of [...partKeys.flat(), ...tipKeys, sealedManifestKey]) {
 		objects.delete(key)
 	}
+	objects.delete(pacedD1SealProgressKey(day, 'kody'))
 
 	const putKeys: Array<string> = []
 	const originalPut = client.put.bind(client)
@@ -1824,6 +1834,7 @@ test('a parted table seal makes progress when index validation alone uses the wh
 	objects.delete(pacedD1SealedDataKey(tier, appId, day, 'items'))
 	objects.delete(pacedD1SealedIndexKey(tier, appId, day, 'items'))
 	objects.delete(sealedManifestKey)
+	objects.delete(pacedD1SealProgressKey(day, 'kody'))
 
 	const stagingIndexKeys = new Set(
 		Array.from({ length: partCount }, (_, i) =>
@@ -1842,7 +1853,7 @@ test('a parted table seal makes progress when index validation alone uses the wh
 	try {
 		let calls = 0
 		let complete = false
-		while (!complete && calls <= partCount) {
+		while (!complete && calls <= partCount + 2) {
 			calls += 1
 			const result = await sealPacedD1SourceNight({
 				s3: client,
@@ -1853,9 +1864,15 @@ test('a parted table seal makes progress when index validation alone uses the wh
 			})
 			if (calls === 1) {
 				expect(result.complete).toBe(false)
+				expect(result).toMatchObject({
+					phase: 'validate-index',
+					nextPart: 2,
+					partsValidated: 2,
+					partsSealed: 0,
+				})
 				expect(
 					objects.has(pacedD1SealedDataPartKey(tier, appId, day, 'items', 0)),
-				).toBe(true)
+				).toBe(false)
 			}
 			complete = result.complete
 		}
@@ -1864,4 +1881,119 @@ test('a parted table seal makes progress when index validation alone uses the wh
 	} finally {
 		vi.useRealTimers()
 	}
+})
+
+test('a slow completed seal prefix advances across ticks without being checked again', async () => {
+	const { client, objects } = createMemoryS3()
+	const sqlite = seedNarrowItems(1)
+	sqlite.exec('CREATE TABLE alpha (id INTEGER); CREATE TABLE beta (id INTEGER)')
+	const env = createEnv({ APP_DB: createAppD1(sqlite) })
+	await runNightToSeal({ env, client, day })
+	const tier = pacedD1RetentionTierForDay(day)
+	const manifest = pacedD1SealedManifestKey(tier, appId, day)
+	objects.delete(manifest)
+	objects.delete(pacedD1SealProgressKey(day, 'kody'))
+	objects.delete(pacedD1SealedDataKey(tier, appId, day, 'items'))
+	objects.delete(pacedD1SealedIndexKey(tier, appId, day, 'items'))
+	const prefix = ['alpha', 'beta'].map((table) =>
+		pacedD1SealedDataKey(tier, appId, day, table),
+	)
+	const prefixReads: Array<string> = []
+	const head = client.head.bind(client)
+	client.head = async (key) => {
+		if (prefix.includes(key)) {
+			prefixReads.push(key)
+			vi.setSystemTime(Date.now() + 2_000)
+		}
+		return head(key)
+	}
+	vi.useFakeTimers({ toFake: ['Date'] })
+	try {
+		for (const tablesSealed of [1, 2]) {
+			const tick = await runD1PacedBackupTick({
+				env,
+				now: at('12:00'),
+				s3: client,
+				timeBudgetMs: 1_000,
+			})
+			expect(tick.sealProgress).toEqual([
+				expect.objectContaining({ binding: 'APP_DB', tablesSealed }),
+			])
+			expect(objects.has(manifest)).toBe(false)
+		}
+		const tick = await runD1PacedBackupTick({
+			env,
+			now: at('12:05'),
+			s3: client,
+			timeBudgetMs: 1_000,
+		})
+		expect(tick.sealProgress[0]).toMatchObject({ phase: 'complete' })
+		expect(prefixReads).toEqual(prefix)
+		expect(objects.has(manifest)).toBe(true)
+	} finally {
+		vi.useRealTimers()
+	}
+})
+
+test('a recurring seal failure does not block the next staged source', async () => {
+	const { client, objects } = createMemoryS3()
+	const env = createEnv({
+		DR_D1_PACED_SOURCES: sourcesJson([
+			{ binding: 'AUDIT_DB', name: 'kody-audit', id: auditId },
+			{ binding: 'APP_DB', name: 'kody', id: appId },
+		]),
+	})
+	const tier = pacedD1RetentionTierForDay(day)
+	const auditManifest = pacedD1SealedManifestKey(tier, auditId, day)
+	const appManifest = pacedD1SealedManifestKey(tier, appId, day)
+	const tick = () =>
+		runD1PacedBackupTick({ env, day, s3: client, now: at('12:00') })
+	expect((await tick()).nightsSealed).toBe(2)
+	objects.delete(auditManifest)
+	objects.delete(appManifest)
+
+	const put = client.put.bind(client)
+	client.put = async (key, body, options) => {
+		if (key === auditManifest) throw new Error('audit seal write failed')
+		return put(key, body, options)
+	}
+
+	await expect(tick()).rejects.toThrow('audit seal write failed')
+	expect(objects.has(appManifest)).toBe(false)
+	await expect(tick()).rejects.toThrow('audit seal write failed')
+	expect(objects.has(appManifest)).toBe(true)
+	expect(objects.has(auditManifest)).toBe(false)
+})
+
+test('seal resumes an interrupted part pair without rewriting its immutable half', async () => {
+	const { client, objects } = createMemoryS3()
+	const env = createEnv({ APP_DB: createAppD1(seedWideItems(4)) })
+	await runNightToSeal({ env, client, day })
+	for (const key of objects.keys()) {
+		if (!key.startsWith('staging/')) objects.delete(key)
+	}
+	objects.delete(pacedD1SealProgressKey(day, 'kody'))
+	const tier = pacedD1RetentionTierForDay(day)
+	const data = pacedD1SealedDataPartKey(tier, appId, day, 'items', 0)
+	const index = pacedD1SealedIndexPartKey(tier, appId, day, 'items', 0)
+	const manifest = pacedD1SealedManifestKey(tier, appId, day)
+	const put = client.put.bind(client)
+	let interrupt = true
+	let dataWrites = 0
+	client.put = async (key, body, options) => {
+		if (key === data) dataWrites += 1
+		if (key === index && interrupt) throw new Error('interrupted part pair')
+		return put(key, body, options)
+	}
+	const tick = () => runD1PacedBackupTick({ env, s3: client, now: at('12:00') })
+	await expect(tick()).rejects.toThrow('interrupted part pair')
+	expect(objects.has(data)).toBe(true)
+	expect(objects.has(index)).toBe(false)
+	expect(objects.has(manifest)).toBe(false)
+	interrupt = false
+	const resumed = await tick()
+	expect(resumed.sealProgress[0]).toMatchObject({ phase: 'complete' })
+	expect(dataWrites).toBe(1)
+	expect(objects.has(index)).toBe(true)
+	expect(objects.has(manifest)).toBe(true)
 })

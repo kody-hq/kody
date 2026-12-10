@@ -54,6 +54,7 @@ import {
 	shouldRunD1PacedBackupCron,
 } from '#worker/dr/d1-paced-backup-schedule.ts'
 import {
+	D1PacedBackupLeaseLostError,
 	claimD1PacedBackupLease,
 	guardDrBackupS3Writes,
 } from '#worker/dr/d1-paced-backup-lease.ts'
@@ -62,7 +63,10 @@ import {
 	resolvePacedD1Binding,
 	type PacedD1SourceConfig,
 } from '#worker/dr/d1-paced-backup-sources.ts'
-import { sealPacedD1SourceNight } from '#worker/dr/d1-paced-backup-seal.ts'
+import {
+	sealPacedD1SourceNight,
+	type PacedD1SealTickProgress,
+} from '#worker/dr/d1-paced-backup-seal.ts'
 
 export {
 	shouldRunD1PacedBackupCatchUpCron,
@@ -167,6 +171,7 @@ export type D1PacedBackupTickResult = {
 	manifestsWritten: number
 	nightsSealed: number
 	bindingsMissing: number
+	sealProgress: Array<PacedD1SealTickProgress>
 }
 
 export type D1PacedBackupWatchdogResult = {
@@ -804,7 +809,7 @@ async function finalizeSourceNight(input: {
 	progress: PacedD1ProgressCursor
 	startedAtMs?: number
 	timeBudgetMs?: number
-}): Promise<{ sealed: boolean }> {
+}) {
 	const tables: Record<string, PacedD1TableManifest> = {}
 	for (const tableName of input.progress.completedTables) {
 		const raw = await input.s3.getText(
@@ -849,7 +854,7 @@ async function finalizeSourceNight(input: {
 		{ contentType: 'application/json' },
 	)
 	await clearProgress(input.s3, input.day, input.source.name)
-	const sealed = await sealPacedD1SourceNight({
+	return sealPacedD1SourceNight({
 		s3: input.s3,
 		source: input.source,
 		day: input.day,
@@ -857,7 +862,6 @@ async function finalizeSourceNight(input: {
 		startedAtMs: input.startedAtMs ?? input.meta.wallStartedAtMs,
 		timeBudgetMs: input.timeBudgetMs,
 	})
-	return { sealed: sealed.complete }
 }
 
 async function sourceHasSealedManifest(
@@ -870,29 +874,6 @@ async function sourceHasSealedManifest(
 	return head.exists
 }
 
-async function ensureSourceSealed(input: {
-	s3: DrBackupS3Client
-	source: PacedD1SourceConfig
-	day: string
-	startedAtMs?: number
-	timeBudgetMs?: number
-}): Promise<boolean> {
-	if (await sourceHasSealedManifest(input.s3, input.source, input.day)) {
-		return false
-	}
-	if (!(await sourceHasManifest(input.s3, input.day, input.source.name))) {
-		return false
-	}
-	const sealed = await sealPacedD1SourceNight({
-		s3: input.s3,
-		source: input.source,
-		day: input.day,
-		startedAtMs: input.startedAtMs,
-		timeBudgetMs: input.timeBudgetMs,
-	})
-	return sealed.complete
-}
-
 async function workSourceTick(input: {
 	env: Env
 	s3: DrBackupS3Client
@@ -902,6 +883,7 @@ async function workSourceTick(input: {
 	now: Date
 	startedAtMs: number
 	timeBudgetMs: number
+	hasStagingManifest: boolean
 	walkerOpts?: Partial<PacedD1WalkerOptions>
 	partMaxBytes?: number
 	tickByteBudget: number
@@ -910,12 +892,13 @@ async function workSourceTick(input: {
 	tablesCompleted: number
 	manifestWritten: boolean
 	nightSealed: boolean
+	sealProgress?: PacedD1SealTickProgress
 }> {
 	let tablesCompleted = 0
 	let manifestWritten = false
 	let nightSealed = false
-	if (await sourceHasManifest(input.s3, input.day, input.source.name)) {
-		nightSealed = await ensureSourceSealed({
+	if (input.hasStagingManifest) {
+		const { complete, ...sealProgress } = await sealPacedD1SourceNight({
 			s3: input.s3,
 			source: input.source,
 			day: input.day,
@@ -923,10 +906,11 @@ async function workSourceTick(input: {
 			timeBudgetMs: input.timeBudgetMs,
 		})
 		return {
-			timeBudgetExhausted: !nightSealed,
+			timeBudgetExhausted: !complete,
 			tablesCompleted,
 			manifestWritten,
-			nightSealed,
+			nightSealed: complete,
+			sealProgress,
 		}
 	}
 
@@ -984,7 +968,7 @@ async function workSourceTick(input: {
 
 		const table = pickNext()
 		if (!table) {
-			const finalized = await finalizeSourceNight({
+			const { complete, ...sealProgress } = await finalizeSourceNight({
 				s3: input.s3,
 				source: input.source,
 				day: input.day,
@@ -995,12 +979,13 @@ async function workSourceTick(input: {
 				timeBudgetMs: input.timeBudgetMs,
 			})
 			manifestWritten = true
-			nightSealed = finalized.sealed
+			nightSealed = complete
 			return {
-				timeBudgetExhausted: !finalized.sealed,
+				timeBudgetExhausted: !complete,
 				tablesCompleted,
 				manifestWritten,
 				nightSealed,
+				sealProgress,
 			}
 		}
 
@@ -1347,6 +1332,7 @@ export async function runD1PacedBackupTick(input: {
 		manifestsWritten: 0,
 		nightsSealed: 0,
 		bindingsMissing: 0,
+		sealProgress: [],
 	})
 
 	if (mode === 'catch-up' && !shouldRunD1PacedBackupCatchUpCron(now)) {
@@ -1402,59 +1388,21 @@ export async function runD1PacedBackupTick(input: {
 				: d1PacedBackupTickByteBudget)
 		const startedAtMs = Date.now()
 
-		// Cheap exit when every bound source already finished and sealed tonight.
-		// Seal may span ticks under the time budget (large APP/AUDIT nights).
-		let allDone = true
-		let bindingsMissing = 0
+		const bindingsMissing = sources.filter(
+			(source) => !resolvePacedD1Binding(input.env, source.binding),
+		).length
 		let nightsSealed = 0
-		for (const source of sources) {
-			if (!resolvePacedD1Binding(input.env, source.binding)) {
-				bindingsMissing += 1
-				continue
-			}
-			if (!(await sourceHasManifest(s3, day, source.name))) {
-				allDone = false
-				continue
-			}
-			if (await sourceHasSealedManifest(s3, source, day)) {
-				continue
-			}
-			allDone = false
-			if (
-				await ensureSourceSealed({
-					s3,
-					source,
-					day,
-					startedAtMs,
-					timeBudgetMs,
-				})
-			) {
-				nightsSealed += 1
-			}
-		}
-		if (allDone) {
-			return {
-				day,
-				mode,
-				skipped: nightsSealed === 0,
-				reason: nightsSealed === 0 ? 'already-complete' : undefined,
-				timeBudgetExhausted: false,
-				sourcesWorked: 0,
-				tablesCompleted: 0,
-				manifestsWritten: 0,
-				nightsSealed,
-				bindingsMissing,
-			}
-		}
 
 		const lane = await loadLaneProgress(s3, day)
+		const sealProgress: Array<PacedD1SealTickProgress> = []
 		let sourcesWorked = 0
 		let tablesCompleted = 0
 		let manifestsWritten = 0
 		let timeBudgetExhausted = false
 
+		const nextSourceIndex = lane.nextSourceIndex
 		for (let offset = 0; offset < sources.length; offset += 1) {
-			const index = (lane.nextSourceIndex + offset) % sources.length
+			const index = (nextSourceIndex + offset) % sources.length
 			const source = sources[index]!
 			const db = resolvePacedD1Binding(input.env, source.binding)
 			if (!db) {
@@ -1475,14 +1423,22 @@ export async function runD1PacedBackupTick(input: {
 				now,
 				startedAtMs,
 				timeBudgetMs,
+				hasStagingManifest: alreadyManifest,
 				walkerOpts: input.walkerOpts,
 				partMaxBytes: input.partMaxBytes,
 				tickByteBudget,
+			}).catch(async (error: unknown) => {
+				if (!(error instanceof D1PacedBackupLeaseLostError)) {
+					lane.nextSourceIndex = (index + 1) % sources.length
+					await persistLaneProgress(s3, lane)
+				}
+				throw error
 			})
 			sourcesWorked += 1
 			tablesCompleted += result.tablesCompleted
 			if (result.manifestWritten) manifestsWritten += 1
 			if (result.nightSealed) nightsSealed += 1
+			if (result.sealProgress) sealProgress.push(result.sealProgress)
 			lane.nextSourceIndex = (index + 1) % sources.length
 			await persistLaneProgress(s3, lane)
 			if (result.timeBudgetExhausted) {
@@ -1495,6 +1451,10 @@ export async function runD1PacedBackupTick(input: {
 			}
 		}
 
+		if (sourcesWorked === 0) {
+			return { ...empty('already-complete'), bindingsMissing }
+		}
+
 		const tickResult: D1PacedBackupTickResult = {
 			day,
 			mode,
@@ -1505,6 +1465,7 @@ export async function runD1PacedBackupTick(input: {
 			manifestsWritten,
 			nightsSealed,
 			bindingsMissing,
+			sealProgress,
 		}
 		console.info(
 			'dr_d1_paced_backup_tick',

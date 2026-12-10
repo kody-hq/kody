@@ -59,3 +59,19 @@ Page yourself on paced freshness or watchdog Sentry issues, seal failures
 (`paced-d1-seal-missing`, `paced-d1-seal-corrupt`), paced drill failures, or
 unexpected disablement of the enable gates. REST-era days are not restorable;
 their immutable media stays unchanged until it ages out.
+
+## Paced D1 seals
+
+Once a paced staging manifest exists, the scheduled lane seals that source
+without walking D1 again. Staging keeps a `seal-progress-v1.json` cursor per
+source and day, tied to the staging manifest digest. A tick checkpoints a
+bounded unit before yielding on time: a validated index part, a copied part
+pair, or a completed table. No part is copied until its table's index has passed
+ordering validation. The sealed night manifest is written last.
+
+In `dr_d1_paced_backup_tick`, use `sealProgress` to compare the frontier across
+ticks for the same day and source `binding`. Its entries report the next
+`phase`, `table` and `nextPart`, cumulative `tablesSealed`, and this tick's
+`partsValidated` and `partsSealed`. A tick can make progress even when
+`tablesCompleted` and `manifestsWritten` are zero. If the frontier stops moving,
+check the scheduled lane's failure logs and the staging seal cursor.
