@@ -17,11 +17,11 @@ Choose the operation by what should happen to the source:
 
 ## Transfer an org's resources
 
-The transfer is an admin capability. It is destructive,
-[audited on both orgs](../../packages/worker/src/org-transfer/apply.node.test.ts),
-and runs only through
-[`execute`](../../packages/worker/src/mcp/capabilities/admin/admin-org-resource-transfer.ts);
-never call it from package or user code.
+The transfer is a destructive
+[site-admin capability](../../packages/worker/src/mcp/capabilities/admin/admin-org-resource-transfer.node.test.ts)
+with an
+[audit record in both orgs](../../packages/worker/src/org-transfer/apply.node.test.ts).
+Run it through `execute` as an operator, not from package or user code.
 
 ```ts
 await kody.adminOrgResourceTransfer({
@@ -38,9 +38,7 @@ The engine lives in `packages/worker/src/org-transfer/`.
 
 ## Copy credentials without transferring them
 
-`adminCredentialCopy` is
-[execute-only](../../packages/worker/src/mcp/capabilities/admin/admin-credential-copy.ts).
-Use a signed-in session or a
+Run `adminCredentialCopy` through `execute` with a signed-in session or a
 [user-owned device token from `kody login`](../../packages/worker/src/org-copy/credential-copy.node.test.ts).
 The
 [copy permission checks](../../packages/worker/src/org-copy/credential-copy.ts)
