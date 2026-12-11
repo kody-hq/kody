@@ -5,6 +5,7 @@ import {
 import { inferPackageAppAssetContentType } from '#worker/package-runtime/package-app-assets-directory.ts'
 import { directAssetsDocumentSchema } from '#worker/publish-offload/direct-assets.ts'
 import { sha256Hex } from '#worker/publish-offload/module-hashes.ts'
+import { publishOffloadLimits } from '#worker/publish-offload/policy.ts'
 import {
 	publishBuildBlobKey,
 	publishBuildDocumentKey,
@@ -59,7 +60,8 @@ export async function readStaticPreviewAsset(input: {
 			? null
 			: new ReadableStream<Uint8Array>({
 					async pull(controller) {
-						const hash = file.chunks[offset++]
+						const index = offset++
+						const hash = file.chunks[index]
 						if (!hash) {
 							controller.close()
 							return
@@ -74,6 +76,14 @@ export async function readStaticPreviewAsset(input: {
 								return await object.arrayBuffer()
 							},
 						)
+						const { chunkBytes } = publishOffloadLimits
+						if (
+							bytes.byteLength !==
+								Math.min(chunkBytes, file.size - index * chunkBytes) ||
+							(await sha256Hex(bytes)) !== hash
+						) {
+							throw new Error('Preview asset chunk integrity check failed.')
+						}
 						controller.enqueue(new Uint8Array(bytes))
 					},
 				})

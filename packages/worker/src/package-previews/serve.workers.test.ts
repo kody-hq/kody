@@ -162,6 +162,10 @@ test.each([
 		expect(head.status).toBe(200)
 		expect(await head.text()).toBe('')
 		expect(
+			(await send(url, { headers: { ...headers, 'Service-Worker': 'script' } }))
+				.status,
+		).toBe(405)
+		expect(
 			await env.APP_DB.prepare(
 				"SELECT event_count, total_bytes FROM usage_rollups WHERE user_id = ? AND metric = 'api_call'",
 			)
@@ -180,6 +184,14 @@ test.each([
 			.bind(pass.expiresAt, previewId)
 			.run()
 		expect((await send(url, { headers })).status).toBe(200)
+		if (hosted) {
+			await env.REPO_SESSION_BLOBS.put(
+				publishBuildBlobKey(buildId, hash),
+				content.replace('Built preview', 'Wrong preview'),
+			)
+			const corrupt = await send(url, { headers })
+			await expect(corrupt.text()).rejects.toThrow()
+		}
 		if (revoke === 'source delete' && source) {
 			await env.APP_DB.prepare('DELETE FROM saved_packages WHERE id = ?')
 				.bind(source.packageId)

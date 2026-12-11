@@ -110,6 +110,7 @@ export async function servePackagePreviewRequest(input: {
 	if (!hosted && !inline) return null
 	if (
 		request.headers.has('Upgrade') ||
+		request.headers.get('Service-Worker') === 'script' ||
 		(request.method !== 'GET' && request.method !== 'HEAD')
 	)
 		return reject(405)
