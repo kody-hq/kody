@@ -7,11 +7,11 @@ import { expect, test, vi } from 'vitest'
 import { restoreStalePatches } from './restore-stale-patches.ts'
 
 test.each([
-	{ lineEnding: 'LF', eol: '\n' },
-	{ lineEnding: 'CRLF', eol: '\r\n' },
+	{ lineEnding: 'LF', eol: '\n', npmMajor: 11 },
+	{ lineEnding: 'CRLF', eol: '\r\n', npmMajor: 12 },
 ])(
 	'restores only stale patched packages with $lineEnding patches and preserves nested installs',
-	async ({ eol }) => {
+	async ({ eol, npmMajor }) => {
 		const root = await mkdtemp(path.join(os.tmpdir(), 'restore-stale-patches-'))
 		try {
 			const name = '@example/dependency'
@@ -83,8 +83,45 @@ test.each([
 			await expect(
 				readFile(path.join(installed, 'old-extra-file')),
 			).rejects.toMatchObject({ code: 'ENOENT' })
+
+			const npm = path.join(root, 'npm.mjs')
+			const packResult = { filename: path.basename(archive) }
+			await writeFile(
+				npm,
+				`import assert from 'node:assert/strict'
+import { copyFile } from 'node:fs/promises'
+import path from 'node:path'
+const [,, ...args] = process.argv
+const destination = args[args.indexOf('--pack-destination') + 1]
+assert.deepEqual(args, ['pack', '--json', '--allow-remote=all', '--ignore-scripts',
+  '--prefer-offline', '--pack-destination', destination, ${JSON.stringify(resolved)}])
+await copyFile(${JSON.stringify(archive)}, path.join(destination, ${JSON.stringify(packResult.filename)}))
+console.log(${JSON.stringify(JSON.stringify(npmMajor === 11 ? [packResult] : { [name]: packResult }))})
+`,
+			)
+			vi.stubEnv('npm_execpath', npm)
+			try {
+				await writeFile(installedFile, fileContents('stale'))
+				await restoreStalePatches(root)
+				expect(await readFile(installedFile, 'utf8')).toBe(
+					fileContents('pristine'),
+				)
+			} finally {
+				vi.unstubAllEnvs()
+			}
 		} finally {
 			await rm(root, { recursive: true, force: true })
 		}
 	},
 )
+
+test('Acorn recovery has a locked registry tarball and integrity', async () => {
+	const lock = JSON.parse(
+		await readFile(new URL('../package-lock.json', import.meta.url), 'utf8'),
+	) as { packages: Record<string, { version: string }> }
+	const acorn = lock.packages['node_modules/acorn']
+	expect(acorn).toMatchObject({
+		resolved: `https://registry.npmjs.org/acorn/-/acorn-${acorn?.version}.tgz`,
+		integrity: expect.stringMatching(/^sha512-[A-Za-z0-9+/]{86}==$/),
+	})
+})

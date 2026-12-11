@@ -20,13 +20,15 @@ async function packFromNpm(resolved: string, destination: string) {
 		npm,
 		'pack',
 		'--json',
+		'--allow-remote=all',
 		'--ignore-scripts',
 		'--prefer-offline',
 		'--pack-destination',
 		destination,
 		resolved,
 	])
-	const [archive] = JSON.parse(stdout) as Array<{ filename: string }>
+	const archives = JSON.parse(stdout) as Record<string, { filename: string }>
+	const [archive] = Object.values(archives)
 	if (!archive?.filename) throw new Error('npm pack did not return a tarball.')
 	return path.join(destination, archive.filename)
 }
