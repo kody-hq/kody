@@ -66,10 +66,13 @@ and Login for token exchange.
 ### Host approval
 
 The
-[client's host and transport checks](../../packages/worker/src/credentials/credential-hosts.node.test.ts)
-reject unapproved or insecure destinations. A Key with no allowed hosts sends
-nowhere. Share the approval URL Kody returns from a fetch denial, or ask for one
-before fetching:
+[Key client](../../packages/worker/src/credentials/client-resolver.ts#L140-L157)
+rejects non-HTTPS requests and requests to hosts outside the Key's allowlist.
+The same check rejects requests when the Key's allowlist is empty.
+
+Share the approval URL from a fetch denial unchanged and wait for approval. To
+get a link before fetching or when a denial has no link, pass the destination
+hostname in `requested_hosts`:
 
 ```ts
 const { secrets } = await kody.secretList({
@@ -82,16 +85,14 @@ const approvalUrl = secrets.find(
 )?.host_approval_url
 ```
 
-`secretSet` accepts the same `requested_hosts` input while saving a Key. Neither
-call approves hosts or changes `allowed_hosts` when `requested_hosts` is used.
-Give the user the matching URL unchanged and wait for approval. Use exact
-hostnames, not wildcards, ports, or paths.
-
-`/@<org-slug>/-/connect/secrets?name=exampleKey&hosts=api.example.com` is the
-user-scope form. A package-owned Key needs
-`&scope=package&packageId=<owning-package-id>`, and a session-owned Key needs
-`&scope=session&sessionId=<owning-session-id>`. Kody fills in the correct scope
-and ID when it returns the link.
+`secretSet` also accepts `requested_hosts` when saving a Key. Pass exact
+hostnames, not wildcards, ports, or paths. The
+[`secretSet` and `secretList` contract tests](../../packages/worker/src/mcp/capabilities/secrets/secret-set-package-target.node.test.ts#L145-L237)
+show that `requested_hosts` does not change `allowed_hosts`; Kody uses it to
+build the review link, including the owning package or session ID when scoped.
+If the result has no `host_approval_url`, follow its `host_approval_hint`.
+[URL credentials return a hint instead of a link](../../packages/worker/src/mcp/capabilities/secrets/opt-in-credential-fields.node.test.ts#L152-L183)
+even with `requested_hosts`.
 
 Use **Edit hosts** to update the list separately from the Key value.
 [Host review applies additions and removals to the stored lists](../../packages/worker/src/mcp/secrets/repo.ts)
