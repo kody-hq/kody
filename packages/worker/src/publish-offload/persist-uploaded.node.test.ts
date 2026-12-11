@@ -73,10 +73,6 @@ vi.mock('./link-dependencies.ts', () => ({
 	linkUploadedPackageImports: vi.fn(),
 }))
 
-vi.mock('#worker/package-runtime/package-wasm-flag.ts', () => ({
-	isPackageWasmModulesEnabledForOwner: vi.fn(async () => false),
-}))
-
 const { persistUploadedPublishBuildTargets } =
 	await import('./persist-uploaded.ts')
 
@@ -192,7 +188,15 @@ test('a sealed document with a malformed files entry rejects the build instead o
 	)
 })
 
-test('an uploaded Wasm module from an org without WebAssembly support rejects the build', async () => {
+test('an uploaded Wasm module is accepted for any org', async () => {
+	const { createHash } = await import('node:crypto')
+	const { linkUploadedPackageImports } = await import('./link-dependencies.ts')
+	vi.mocked(linkUploadedPackageImports).mockImplementation(async (input) => ({
+		modules: input.modules,
+		publishedArtifactDependencies: [],
+		credentialImports: [],
+		linkedBytes: 0,
+	}))
 	const tagged = new Uint8Array([
 		...new TextEncoder().encode('wasm\0'),
 		0,
@@ -204,24 +208,25 @@ test('an uploaded Wasm module from an org without WebAssembly support rejects th
 		0,
 		0,
 	])
+	const sha = createHash('sha256').update(tagged).digest('hex')
+	const wasmSha = createHash('sha256')
+		.update(tagged.subarray('wasm\0'.length))
+		.digest('hex')
+	const path = `.__kody_wasm__/${wasmSha}.wasm`
 	state.document = documentWith({
 		...jsonModuleTarget,
-		mainModule: 'engine.wasm',
+		mainModule: path,
 		modules: {
-			'engine.wasm': {
-				sha256: chunkSha,
-				size: tagged.byteLength,
-				chunks: [chunkSha],
-			},
+			[path]: { sha256: sha, size: tagged.byteLength, chunks: [sha] },
 		},
 	})
+	persistTargets.mockClear()
 	const result = await persist({
 		get: async () => ({ arrayBuffer: async () => tagged.slice().buffer }),
 	})
-	expect(result).toMatchObject({
-		ok: false,
-		message: expect.stringContaining('early access'),
-	})
+	expect(result).toEqual({ ok: true, results: [] })
+	expect(persistTargets).toHaveBeenCalledTimes(1)
+	expect(finished).not.toHaveBeenCalled()
 })
 
 test.each([false, true])(
