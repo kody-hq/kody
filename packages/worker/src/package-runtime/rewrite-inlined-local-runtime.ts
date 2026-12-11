@@ -110,6 +110,11 @@ export async function rewriteInlinedLocalExecuteBundleSource(input: {
 		authorBindings,
 		removableInitNames,
 		sharedRuntimeExportAliases,
+		realtimePackageId: packageBoundBindings.every(
+			(binding) => binding.packageId === packageId,
+		)
+			? readInlinedRealtimePackageId(preambleSource, packageId)
+			: null,
 	})
 
 	// Walk sections in order: keep author modules where they were, emit the
@@ -132,6 +137,21 @@ export async function rewriteInlinedLocalExecuteBundleSource(input: {
 		rewritten: true,
 		packageId,
 	}
+}
+
+function readInlinedRealtimePackageId(
+	source: string,
+	packageId: string | null,
+) {
+	if (packageId === null) return null
+	const bindings = [
+		...source.matchAll(
+			/=\s*__kodyCreatePackageBoundRealtime\(\s*["']([^"']+)["']\s*\)/g,
+		),
+	]
+	return bindings.length === 1 && bindings[0]?.[1] === packageId
+		? packageId
+		: null
 }
 
 type VirtualSection = {
@@ -814,6 +834,7 @@ function createInlinedRuntimeReplacementPreamble(input: {
 	authorBindings: ReadonlySet<string>
 	removableInitNames?: ReadonlyArray<string>
 	sharedRuntimeExportAliases?: ReadonlyArray<SharedRuntimeExportAlias>
+	realtimePackageId: string | null
 }) {
 	const {
 		packageStorage,
@@ -824,6 +845,15 @@ function createInlinedRuntimeReplacementPreamble(input: {
 		packageRuntimeDefault,
 		kodyRuntime,
 	} = input.bindingNames
+	const realtimeFactoryName = '__kodyCreatePackageBoundRealtime'
+	const realtimeFactory = pickCollisionFreeLocalName(
+		realtimeFactoryName,
+		input.authorBindings,
+	)
+	const realtimeImport: ShimImportBinding =
+		realtimeFactory === realtimeFactoryName
+			? realtimeFactoryName
+			: { name: realtimeFactoryName, as: realtimeFactory }
 
 	const facadeDefaultObject = `{
 	createAuthenticatedFetch: ${createAuthenticatedFetch},
@@ -837,6 +867,7 @@ function createInlinedRuntimeReplacementPreamble(input: {
 	workflows,
 	packages,
 	events,
+	realtime: ${realtimeFactory}(${JSON.stringify(input.realtimePackageId)})(),
 }`
 	const facadeLines: Array<string> = []
 	if (packageRuntimeDefault) {
@@ -1018,6 +1049,7 @@ function createInlinedRuntimeReplacementPreamble(input: {
 					'workflows',
 					'packages',
 					'events',
+					...(facadeLines.length ? [realtimeImport] : []),
 					...sharedShimImportBindings,
 					...(needsPackageBoundFactories || emitFetchBinding
 						? (['__kodySecretRef'] as const)
@@ -1095,6 +1127,7 @@ ${facadeBlock}
 				'workflows',
 				'packages',
 				'events',
+				...(facadeLines.length ? [realtimeImport] : []),
 				...sharedShimImportBindings,
 			],
 			input.authorBindings,
