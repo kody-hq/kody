@@ -483,6 +483,7 @@ primitives:
       - docs/contributing/decisions/0089-packages-declare-capabilities.md
       - docs/contributing/decisions/0098-kody-hosted-build-boxes.md
       - docs/contributing/decisions/0104-package-apps-act-as-a-publisher-profile.md
+      - docs/contributing/decisions/0107-one-off-package-app-previews.md
 
   - id: jobs
     group: assistant

@@ -68,6 +68,7 @@ Common tasks:
 | Read or inject a secret       | `kody secret get <name>`, `kody run --secret <name>[=ENV] -- <cmd>` |
 | Open billing                  | `kody billing checkout-link`, `kody billing manage-link`            |
 | Publish or manage access      | `kody package publish`, `kody package collaborators\|grant\|revoke` |
+| Preview a built static site   | `kody preview [dir]`                                                |
 
 See the [Open API](https://kody.codes/docs/open-api),
 [package sharing](https://kody.codes/docs/package-sharing), and
@@ -87,6 +88,24 @@ for stdin. With `--file -`, stdin carries the module. Omitting `--params` on
 `--json` prints structured results or an error on stdout. On transport failure
 `outcome` can be `"unknown"`: the run may have started. `runId` and
 `idempotencyKey` appear only if the API returned them.
+
+## Preview a static site
+
+```sh
+kody preview dist/ --open
+kody preview dist/ --from <app> --ttl 2d --json
+kody preview list
+kody preview share <id> --ttl 1d
+kody preview delete <id>
+```
+
+Pass the built directory you intend to share, not the source tree. The directory
+defaults to the current directory. `--from` links the preview to an existing app
+without publishing it. Without `--from`, the preview is standalone and `--name`
+can override the directory-derived name. Previews expire in seven days by
+default and can last up to thirty days. `--json` returns structured output
+including the preview ID and URL. Treat a friend link as private: anyone holding
+it can read the static preview until the link or the preview expires.
 
 ## Token-authenticated execute (no `kody login`)
 

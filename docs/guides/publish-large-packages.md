@@ -36,6 +36,20 @@ kody package publish @you/big-package --build context
 - Try first with `kody dev check --build local`: same build on the working tree,
   no upload, no experiment needed.
 
+## Upload built assets for a preview
+
+`kody preview dist/` uploads a built static directory as a separate
+`direct_assets` deployment. The upload requires permission to create a
+standalone preview or write the app named by `--from <app>`. Its identity is the
+SHA-256 digest of the sealed asset manifest. You do not need to commit generated
+files such as pre-rendered pages and resized images.
+
+The Git-bound path below still requires uploaded sources to match the pinned Git
+commit. A preview upload does not change the live app or use the Execution
+contexts experiment. See
+[Preview built assets before publishing](./package-apps.md#preview-built-assets-before-publishing)
+for access and sharing.
+
 ## Where a publish builds
 
 With the experiment on, a standard publish picks, in order

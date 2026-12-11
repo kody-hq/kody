@@ -52,6 +52,8 @@ Add new steering records to the steering list, not a catch-all numbered dump.
 
 ## Steering list
 
+- [0107: One-off app previews are separate from live packages](./0107-one-off-package-app-previews.md)
+
 - [0106: Post-quantum cryptography audit and migration plan](./0106-post-quantum-crypto-audit.md)
   proposed; TLS coverage first, then Web Push payloads and an ECP standby root
   before hybrid signatures, no re-encryption at rest

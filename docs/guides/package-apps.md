@@ -34,6 +34,23 @@ read in that org, with search, visibility, sort and icon, card or list views.
 Packages without `kody.app.entry` appear only on **Repositories**. Opening an
 app uses the [session handoff](#session-handoff).
 
+## Preview built assets before publishing
+
+Use `kody preview dist/` to get a cloud preview of a built static site without
+starting a local server or pushing a Git commit. Add `--from <app>` to associate
+it with an existing app. The URL requires access to that app or, for a
+standalone preview, the creator's signed-in session in the workspace. Use
+`kody preview list` to find previews and `kody preview delete <id>` to revoke
+one.
+
+To ask someone outside the workspace for feedback, use
+`kody preview share <id>`. The resulting link allows anyone holding it to read
+the static preview until it expires. It does not run app code or use the
+publisher's secrets. Deleting the preview revokes its links. See the
+[preview access tests](../../packages/worker/src/package-previews/serve.workers.test.ts)
+and
+[upload details](./publish-large-packages.md#upload-built-assets-for-a-preview).
+
 > [!WATCH] https://www.youtube.com/watch?v=WjogtbCssZc Watch: Build a Software
 > Pipeline: Help your agent help you
 
