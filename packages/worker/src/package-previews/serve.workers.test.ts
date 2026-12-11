@@ -191,7 +191,9 @@ test.each([
 		)
 			.bind(pass.expiresAt, previewId)
 			.run()
-		expect((await send(url, { headers })).status).toBe(200)
+		const restored = await send(url, { headers })
+		expect(restored.status).toBe(200)
+		expect(await restored.text()).toContain('<aside>Preview</aside>')
 		if (hosted) {
 			await env.REPO_SESSION_BLOBS.put(
 				publishBuildBlobKey(buildId, hash),
