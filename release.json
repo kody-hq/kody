@@ -1,12 +1,12 @@
 {
-	"commit": "489298935362ce3a502187e1c2741249eeed0842",
+	"commit": "2584519277ec4ef70911d0c3e9288213ae83c824",
 	"versions": {
-		"platform": "42d1db6c-945c-488e-aad7-08d85f46c21c",
-		"runtime": "f6ac9d54-ad9a-45ba-8666-1f94bc04c3f3",
-		"origin": "e9801cb0-6935-4bbe-92e9-db2b1a7078ee"
+		"platform": "0a8c388b-df21-4857-800c-a4a6319736a7",
+		"runtime": "539cdfcc-1c3d-4e74-b696-d800ff44bdd8",
+		"origin": "50cccfc6-7ee6-41b2-b54e-914f6b0d77e4"
 	},
 	"migrationHead": {
-		"packages/worker/migrations": "0f090b68c6469fd1728f717062f0bd998bed685e:0399-pending-oauth-transfer.sql",
+		"packages/worker/migrations": "77356f637f5400d565fcae029e96a53be3a1c874:0400-delete-package-wasm-modules-feature-flag.sql",
 		"packages/jobs-worker/migrations": "2913d019b7449cdf63e2faa0df50d506382fa59e:0008-retire-once-job-schedules.sql",
 		"packages/worker/audit-migrations": "97982b2104f12b77d2ae406d15b79f2b38423d8a:0004-legacy-credential-fill-usage.sql"
 	}
