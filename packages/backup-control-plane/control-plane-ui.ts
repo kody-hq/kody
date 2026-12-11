@@ -31,7 +31,7 @@ import { verifyBackupFullManifestSignature } from './full-manifest-signing.ts'
 import type { PacedDrillProgress } from './paced-restore-drill.ts'
 import type { ProductionRestoreProgress } from './production-restore.ts'
 import type { RestoreConfirmToken } from './restore-confirm-token.ts'
-import { readFullManifest, readSealedPacedNight } from './seal-full-backup.ts'
+import { readFullManifest, readPacedNightManifest } from './seal-full-backup.ts'
 import type { SealStatusView } from './seal-day-run.ts'
 
 const DASHBOARD_DAY_COUNT = 14
@@ -316,7 +316,11 @@ export async function collectDayStatuses(
 		const d1Restorable: boolean | null = null
 		try {
 			for (const source of pacedSourceDatabases(env)) {
-				const paced = await readSealedPacedNight(env.BACKUP_BUCKET, source, day)
+				const paced = await readPacedNightManifest(
+					env.BACKUP_BUCKET,
+					source,
+					day,
+				)
 				if (paced.kind === 'incomplete') {
 					d1Present = false
 					warnings.push(`${source.name}: ${paced.reason}`)

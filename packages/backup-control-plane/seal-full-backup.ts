@@ -24,8 +24,11 @@ import {
 } from '@kody-internal/shared/backup-staging.ts'
 import {
 	pacedD1RetentionTierForDay,
+	pacedD1SealedDataKey,
+	pacedD1SealedIndexKey,
 	pacedD1SealedManifestKey,
 	parsePacedD1NightManifest,
+	type PacedD1NightManifest,
 } from '@kody-internal/shared/backup-d1-paced.ts'
 import { isRecord } from '@kody-internal/shared/is-record.ts'
 
@@ -511,26 +514,24 @@ export type SealDayResult =
  * The paced lane's sealed night for one source and day, or why it cannot be
  * referenced. A missing or corrupt paced seal blocks the full seal.
  */
-export async function readSealedPacedNight(
+export async function readPacedNightManifest(
 	bucket: R2Bucket,
 	source: SourceDatabase,
 	day: string,
 ): Promise<
-	| { kind: 'ok'; ref: BackupFullD1Source }
+	| { kind: 'ok'; ref: BackupFullD1Source; night: PacedD1NightManifest }
 	| { kind: 'incomplete'; reason: string }
 > {
-	const manifestKey = pacedD1SealedManifestKey(
-		pacedD1RetentionTierForDay(day),
-		source.id,
-		day,
-	)
+	const tier = pacedD1RetentionTierForDay(day)
+	const manifestKey = pacedD1SealedManifestKey(tier, source.id, day)
 	const object = await bucket.get(manifestKey)
 	if (object === null) {
 		return { kind: 'incomplete', reason: 'paced-d1-seal-missing' }
 	}
 	const bytes = new Uint8Array(await object.arrayBuffer())
+	let night: PacedD1NightManifest
 	try {
-		const night = parsePacedD1NightManifest(
+		night = parsePacedD1NightManifest(
 			JSON.parse(new TextDecoder().decode(bytes)),
 		)
 		if (
@@ -544,6 +545,7 @@ export async function readSealedPacedNight(
 	}
 	return {
 		kind: 'ok',
+		night,
 		ref: {
 			databaseId: source.id,
 			databaseName: source.name,
@@ -551,6 +553,29 @@ export async function readSealedPacedNight(
 			manifestSha256: await sha256Bytes(bytes),
 		},
 	}
+}
+
+export async function readSealedPacedNight(
+	bucket: R2Bucket,
+	source: SourceDatabase,
+	day: string,
+): Promise<
+	| { kind: 'ok'; ref: BackupFullD1Source }
+	| { kind: 'incomplete'; reason: string }
+> {
+	const result = await readPacedNightManifest(bucket, source, day)
+	if (result.kind === 'incomplete') return result
+	const tier = pacedD1RetentionTierForDay(day)
+	for (const table of Object.keys(result.night.tables)) {
+		// The sealer publishes the tips only after verifying and writing all parts.
+		const [data, index] = await Promise.all([
+			bucket.head(pacedD1SealedDataKey(tier, source.id, day, table)),
+			bucket.head(pacedD1SealedIndexKey(tier, source.id, day, table)),
+		])
+		if (!data || !index)
+			return { kind: 'incomplete', reason: 'paced-d1-seal-missing' }
+	}
+	return { kind: 'ok', ref: result.ref }
 }
 
 export async function sealFullBackupDay(

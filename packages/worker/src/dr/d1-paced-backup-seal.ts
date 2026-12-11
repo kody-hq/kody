@@ -13,6 +13,7 @@ import {
 	pacedD1StagingPrefix,
 	parsePacedD1NightManifest,
 	type PacedD1NightManifest,
+	type PacedD1TableManifest,
 } from '@kody-internal/shared/backup-d1-paced.ts'
 import {
 	createPacedD1IndexOrderCheck,
@@ -178,12 +179,15 @@ async function readPointer(s3: DrBackupS3Client, key: string) {
 
 export type PacedD1SealTickProgress = {
 	binding: PacedD1SourceConfig['binding']
-	phase: SealCursor['phase'] | 'manifest' | 'complete'
+	phase: SealCursor['phase'] | 'walk' | 'manifest' | 'complete'
 	table: string | null
 	nextPart: number | null
 	partsValidated: number
 	partsSealed: number
 	tablesSealed: number
+	tablesSealedThisTick: number
+	totalTables: number
+	elapsedMs: number
 }
 
 export async function sealPacedD1SourceNight(input: {
@@ -195,12 +199,7 @@ export async function sealPacedD1SourceNight(input: {
 	timeBudgetMs?: number
 }): Promise<PacedD1SealTickProgress & { complete: boolean }> {
 	const { s3, source, day } = input
-	const tier = pacedD1RetentionTierForDay(day)
 	const startedAtMs = input.startedAtMs ?? Date.now()
-	const timeBudgetMs = input.timeBudgetMs
-	const outOfBudget = () =>
-		timeBudgetMs !== undefined && Date.now() - startedAtMs >= timeBudgetMs
-	const manifestKey = pacedD1SealedManifestKey(tier, source.id, day)
 	const staging = input.manifest
 		? { text: `${JSON.stringify(input.manifest, null, 1)}\n` }
 		: await s3.getText(pacedD1StagingManifestKey(day, source.name))
@@ -220,8 +219,72 @@ export async function sealPacedD1SourceNight(input: {
 			`paced D1 seal identity mismatch for ${source.name} on ${day}`,
 		)
 	}
-	const tables = Object.entries(manifest.tables)
-	const cursorKey = pacedD1SealProgressKey(day, source.name)
+	return sealPacedD1Tables({
+		...input,
+		startedAtMs,
+		tables: Object.entries(manifest.tables),
+		cursorKey: pacedD1SealProgressKey(day, source.name),
+		checkpointText: staging.text,
+		publishNight: true,
+	})
+}
+
+export function sealPacedD1WalkTable(input: {
+	s3: DrBackupS3Client
+	source: PacedD1SourceConfig
+	day: string
+	table: string
+	stagedTableManifest: string
+	startedAtMs: number
+	timeBudgetMs: number
+}) {
+	return sealPacedD1Tables({
+		...input,
+		tables: [
+			[
+				input.table,
+				JSON.parse(input.stagedTableManifest) as PacedD1TableManifest,
+			],
+		],
+		cursorKey: `${pacedD1StagingPrefix(input.day, input.source.name)}table-seals/${encodeURIComponent(input.table)}.json`,
+		checkpointText: input.stagedTableManifest,
+	})
+}
+
+export async function publishPacedD1NightManifest(input: {
+	s3: DrBackupS3Client
+	source: PacedD1SourceConfig
+	day: string
+	text: string
+}) {
+	await sealJson(
+		input.s3,
+		pacedD1SealedManifestKey(
+			pacedD1RetentionTierForDay(input.day),
+			input.source.id,
+			input.day,
+		),
+		input.text.endsWith('\n') ? input.text : `${input.text}\n`,
+	)
+}
+
+async function sealPacedD1Tables(input: {
+	s3: DrBackupS3Client
+	source: PacedD1SourceConfig
+	day: string
+	startedAtMs: number
+	timeBudgetMs?: number
+	tables: Array<[string, PacedD1TableManifest]>
+	cursorKey: string
+	checkpointText: string
+	publishNight?: boolean
+}): Promise<PacedD1SealTickProgress & { complete: boolean }> {
+	const { s3, source, day, cursorKey, tables } = input
+	const tier = pacedD1RetentionTierForDay(day)
+	const sealStartedAtMs = Date.now()
+	const outOfBudget = () =>
+		input.timeBudgetMs !== undefined &&
+		Date.now() - input.startedAtMs >= input.timeBudgetMs
 	const savedCursor = await s3.getText(cursorKey)
 	let cursorEtag = savedCursor?.etag ?? null
 	if (savedCursor && !cursorEtag) {
@@ -229,11 +292,12 @@ export async function sealPacedD1SourceNight(input: {
 	}
 	const cursor = readCursor(
 		savedCursor?.text,
-		await sha256HexOfText(staging.text),
+		await sha256HexOfText(input.checkpointText),
 		tables.length,
 	)
 	let partsValidated = 0
 	let partsSealed = 0
+	const firstTableIndex = cursor.tableIndex
 	const result = (complete: boolean) => ({
 		binding: source.binding,
 		phase: complete
@@ -246,6 +310,9 @@ export async function sealPacedD1SourceNight(input: {
 		partsValidated,
 		partsSealed,
 		tablesSealed: cursor.tableIndex,
+		tablesSealedThisTick: cursor.tableIndex - firstTableIndex,
+		totalTables: tables.length,
+		elapsedMs: Date.now() - sealStartedAtMs,
 		complete,
 	})
 	const checkpoint = async () => {
@@ -262,7 +329,9 @@ export async function sealPacedD1SourceNight(input: {
 		cursor.phase = 'table'
 		cursor.partIndex = 0
 		cursor.previousIndexLine = null
-		return checkpoint()
+		return checkpoint().then(
+			(expired) => expired && input.publishNight === true,
+		)
 	}
 
 	for (
@@ -375,10 +444,13 @@ export async function sealPacedD1SourceNight(input: {
 		if (await advanceTable()) return result(false)
 	}
 
-	await sealJson(
-		s3,
-		manifestKey,
-		staging.text.endsWith('\n') ? staging.text : `${staging.text}\n`,
-	)
+	if (input.publishNight) {
+		await publishPacedD1NightManifest({
+			s3,
+			source,
+			day,
+			text: input.checkpointText,
+		})
+	}
 	return result(true)
 }
