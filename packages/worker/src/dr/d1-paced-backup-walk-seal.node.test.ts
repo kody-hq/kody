@@ -5,6 +5,7 @@ import {
 	pacedD1SealedIndexKey,
 	pacedD1SealedDataPartKey,
 	pacedD1SealedIndexPartKey,
+	pacedD1StagingProgressKey,
 	parsePacedD1NightManifest,
 } from '@kody-internal/shared/backup-d1-paced.ts'
 import {
@@ -15,6 +16,7 @@ import {
 	d1PacedBackupRunTimeBudgetMs,
 	d1PacedBackupTickByteBudget,
 	runD1PacedBackupTick,
+	runD1PacedBackupWatchdogTick,
 } from '#worker/dr/d1-paced-backup.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { readSealedPacedNight } from '../../../backup-control-plane/seal-full-backup.ts'
@@ -171,14 +173,20 @@ test('a walk seals completed tables before publishing and resumes an interrupted
 	const { client, objects } = createMemoryS3()
 	const sqlite = seedNarrowItems(1)
 	sqlite.exec(
-		'CREATE TABLE notes (id INTEGER PRIMARY KEY); INSERT INTO notes VALUES (1)',
+		'CREATE TABLE z_notes (id INTEGER PRIMARY KEY); INSERT INTO z_notes VALUES (1)',
 	)
 	const env = createEnv({ APP_DB: createAppD1(sqlite) })
 	const tier = pacedD1RetentionTierForDay(day)
 	const manifestKey = pacedD1SealedManifestKey(tier, appId, day)
 	const itemsTip = pacedD1SealedIndexKey(tier, appId, day, 'items')
-	const notesDataPart = pacedD1SealedDataPartKey(tier, appId, day, 'notes', 0)
-	const notesIndexPart = pacedD1SealedIndexPartKey(tier, appId, day, 'notes', 0)
+	const notesDataPart = pacedD1SealedDataPartKey(tier, appId, day, 'z_notes', 0)
+	const notesIndexPart = pacedD1SealedIndexPartKey(
+		tier,
+		appId,
+		day,
+		'z_notes',
+		0,
+	)
 	const put = client.put.bind(client)
 	let interrupt = true
 	let interruptPublish = true
@@ -200,7 +208,16 @@ test('a walk seals completed tables before publishing and resumes an interrupted
 	await expect(runD1PacedBackupTick(tick)).rejects.toThrow('interrupted seal')
 	expect(objects.has(itemsTip)).toBe(true)
 	expect(objects.has(notesDataPart)).toBe(true)
+	expect(objects.has(pacedD1SealedIndexKey(tier, appId, day, 'z_notes'))).toBe(
+		false,
+	)
 	expect(objects.has(manifestKey)).toBe(false)
+	await expect(
+		runD1PacedBackupWatchdogTick({ env, s3: client, now: at('06:15') }),
+	).resolves.toMatchObject({
+		reason: 'seal-pending',
+		sealPendingSources: 1,
+	})
 	interrupt = false
 	await expect(runD1PacedBackupTick(tick)).rejects.toThrow(
 		'interrupted publication',
@@ -220,8 +237,8 @@ test('a walk seals completed tables before publishing and resumes an interrupted
 			reader: client,
 			source,
 			day,
-			table: 'notes',
-			tableManifest: chain.at(-1)!.manifest.tables.notes!,
+			table: 'z_notes',
+			tableManifest: chain.at(-1)!.manifest.tables.z_notes!,
 			onLine() {},
 		})
 	const bucket = {
@@ -243,8 +260,82 @@ test('a walk seals completed tables before publishing and resumes an interrupted
 	).resolves.toMatchObject({ kind: 'ok' })
 	objects.delete(notesDataPart)
 	await expect(verifyTable()).rejects.toThrow(/missing/i)
+	await expect(
+		readSealedPacedNight(bucket, source, day),
+	).resolves.toMatchObject({
+		kind: 'ok',
+	})
+	objects.delete(pacedD1SealedIndexKey(tier, appId, day, 'z_notes'))
 	await expect(readSealedPacedNight(bucket, source, day)).resolves.toEqual({
 		kind: 'incomplete',
 		reason: 'paced-d1-seal-missing',
 	})
+})
+
+test('a dropped active table does not prevent sealing the remaining tables', async () => {
+	const sqlite = seedNarrowItems(4)
+	sqlite.exec(
+		'CREATE TABLE notes (id INTEGER PRIMARY KEY); INSERT INTO notes VALUES (1)',
+	)
+	const env = createEnv({ APP_DB: createAppD1(sqlite) })
+	const { client } = createMemoryS3()
+	const tick = { env, day, s3: client, now: at('01:00') }
+	await runD1PacedBackupTick({
+		...tick,
+		walkerOpts: {
+			...fastWalker,
+			minPage: 1,
+			maxPage: 1,
+			shouldStop: () => true,
+		},
+	})
+	const progress = await client.getText(pacedD1StagingProgressKey(day, 'kody'))
+	expect(JSON.parse(progress!.text).currentTable).toBe('items')
+	sqlite.exec('DROP TABLE items')
+	await expect(
+		runD1PacedBackupTick({ ...tick, walkerOpts: fastWalker }),
+	).resolves.toMatchObject({ nightsSealed: 1 })
+	const manifest = await client.getText(
+		pacedD1SealedManifestKey(pacedD1RetentionTierForDay(day), appId, day),
+	)
+	const night = parsePacedD1NightManifest(JSON.parse(manifest!.text))
+	expect(night.tables).toHaveProperty('notes')
+	expect(night.tables).not.toHaveProperty('items')
+	expect(night.schemaStableDuringWalk).toBe(false)
+})
+
+test('sealing one source does not spend the next source’s walk budget', async () => {
+	const { client } = createMemoryS3()
+	const env = createEnv({
+		DR_D1_PACED_SOURCES: sourcesJson([
+			{ binding: 'APP_DB', name: 'kody', id: appId },
+			{ binding: 'AUDIT_DB', name: 'kody-audit', id: auditId },
+		]),
+	})
+	const tip = pacedD1SealedIndexKey(
+		pacedD1RetentionTierForDay(day),
+		appId,
+		day,
+		'items',
+	)
+	const put = client.put.bind(client)
+	client.put = async (key, body, options) => {
+		if (key === tip) vi.setSystemTime(Date.now() + 46_000)
+		return put(key, body, options)
+	}
+	vi.useFakeTimers({ toFake: ['Date'] })
+	try {
+		vi.setSystemTime(at('01:00'))
+		await expect(
+			runD1PacedBackupTick({
+				env,
+				day,
+				now: at('01:00'),
+				s3: client,
+				walkerOpts: fastWalker,
+			}),
+		).resolves.toMatchObject({ nightsSealed: 2 })
+	} finally {
+		vi.useRealTimers()
+	}
 })

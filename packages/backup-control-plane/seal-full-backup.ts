@@ -25,15 +25,11 @@ import {
 import {
 	pacedD1RetentionTierForDay,
 	pacedD1SealedDataKey,
-	pacedD1SealedDataPartKey,
 	pacedD1SealedIndexKey,
-	pacedD1SealedIndexPartKey,
 	pacedD1SealedManifestKey,
 	parsePacedD1NightManifest,
 	type PacedD1NightManifest,
 } from '@kody-internal/shared/backup-d1-paced.ts'
-import { parsePacedD1PartsPointer } from '@kody-internal/shared/backup-d1-paced-read.ts'
-import { sha256HexOfText } from '@kody-internal/shared/backup-d1-paced-encode.ts'
 import { isRecord } from '@kody-internal/shared/is-record.ts'
 
 import {
@@ -518,12 +514,12 @@ export type SealDayResult =
  * The paced lane's sealed night for one source and day, or why it cannot be
  * referenced. A missing or corrupt paced seal blocks the full seal.
  */
-export async function readSealedPacedNight(
+export async function readPacedNightManifest(
 	bucket: R2Bucket,
 	source: SourceDatabase,
 	day: string,
 ): Promise<
-	| { kind: 'ok'; ref: BackupFullD1Source }
+	| { kind: 'ok'; ref: BackupFullD1Source; night: PacedD1NightManifest }
 	| { kind: 'incomplete'; reason: string }
 > {
 	const tier = pacedD1RetentionTierForDay(day)
@@ -547,68 +543,9 @@ export async function readSealedPacedNight(
 	} catch {
 		return { kind: 'incomplete', reason: 'paced-d1-seal-corrupt' }
 	}
-	for (const [table, expected] of Object.entries(night.tables)) {
-		const data = await bucket.head(
-			pacedD1SealedDataKey(tier, source.id, day, table),
-		)
-		const index = await bucket.get(
-			pacedD1SealedIndexKey(tier, source.id, day, table),
-		)
-		if (!data || !index)
-			return { kind: 'incomplete', reason: 'paced-d1-seal-missing' }
-		const indexText = await index.text()
-		const pointer = parsePacedD1PartsPointer(indexText)
-		if (!pointer) {
-			if ((await sha256HexOfText(indexText)) !== expected.indexSha256) {
-				return { kind: 'incomplete', reason: 'paced-d1-seal-corrupt' }
-			}
-			continue
-		}
-		if (
-			pointer.dataSha256 !== expected.dataSha256 ||
-			pointer.indexSha256 !== expected.indexSha256 ||
-			(await sha256HexOfText(`${pointer.dataPartDigests.join('\n')}\n`)) !==
-				expected.dataSha256 ||
-			(await sha256HexOfText(`${pointer.indexPartDigests.join('\n')}\n`)) !==
-				expected.indexSha256
-		) {
-			return { kind: 'incomplete', reason: 'paced-d1-seal-corrupt' }
-		}
-		const dataBody = await bucket.get(
-			pacedD1SealedDataKey(tier, source.id, day, table),
-		)
-		if (!dataBody)
-			return { kind: 'incomplete', reason: 'paced-d1-seal-missing' }
-		const dataPointer = parsePacedD1PartsPointer(await dataBody.text())
-		if (
-			!dataPointer ||
-			dataPointer.partCount !== pointer.partCount ||
-			dataPointer.dataSha256 !== expected.dataSha256 ||
-			dataPointer.indexSha256 !== expected.indexSha256 ||
-			!dataPointer.dataPartDigests.every(
-				(digest, i) => digest === pointer.dataPartDigests[i],
-			) ||
-			!dataPointer.indexPartDigests.every(
-				(digest, i) => digest === pointer.indexPartDigests[i],
-			)
-		) {
-			return { kind: 'incomplete', reason: 'paced-d1-seal-corrupt' }
-		}
-		for (let part = 0; part < pointer.partCount; part++) {
-			const [dataPart, indexPart] = await Promise.all([
-				bucket.head(
-					pacedD1SealedDataPartKey(tier, source.id, day, table, part),
-				),
-				bucket.head(
-					pacedD1SealedIndexPartKey(tier, source.id, day, table, part),
-				),
-			])
-			if (!dataPart || !indexPart)
-				return { kind: 'incomplete', reason: 'paced-d1-seal-missing' }
-		}
-	}
 	return {
 		kind: 'ok',
+		night,
 		ref: {
 			databaseId: source.id,
 			databaseName: source.name,
@@ -616,6 +553,29 @@ export async function readSealedPacedNight(
 			manifestSha256: await sha256Bytes(bytes),
 		},
 	}
+}
+
+export async function readSealedPacedNight(
+	bucket: R2Bucket,
+	source: SourceDatabase,
+	day: string,
+): Promise<
+	| { kind: 'ok'; ref: BackupFullD1Source }
+	| { kind: 'incomplete'; reason: string }
+> {
+	const result = await readPacedNightManifest(bucket, source, day)
+	if (result.kind === 'incomplete') return result
+	const tier = pacedD1RetentionTierForDay(day)
+	for (const table of Object.keys(result.night.tables)) {
+		// The sealer publishes the tips only after verifying and writing all parts.
+		const [data, index] = await Promise.all([
+			bucket.head(pacedD1SealedDataKey(tier, source.id, day, table)),
+			bucket.head(pacedD1SealedIndexKey(tier, source.id, day, table)),
+		])
+		if (!data || !index)
+			return { kind: 'incomplete', reason: 'paced-d1-seal-missing' }
+	}
+	return { kind: 'ok', ref: result.ref }
 }
 
 export async function sealFullBackupDay(
