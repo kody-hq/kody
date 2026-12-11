@@ -540,6 +540,40 @@ test('a background dry run is incomplete when a moved package has unknown creden
 	})
 })
 
+test('oversized source reference pages replay by digest and refuse changed data', async () => {
+	const { kv } = createMemoryKvNamespace()
+	const env = { ...ownedEnv(), BUNDLE_ARTIFACTS_KV: kv }
+	const scan = vi.mocked(scanPackageTransferSourceReferences)
+	scan.mockClear()
+	const references = Array.from({ length: 6000 }, (_, index) => ({
+		importer_id: String(index),
+		importer: '@source/importer',
+		package_id: 'package',
+		package: `@source/${'x'.repeat(100)}`,
+	}))
+	const page = { scanned: 600, next_cursor: null, references, warnings: [] }
+	expect(JSON.stringify(page).length).toBeGreaterThan(1024 * 1024)
+	scan.mockResolvedValueOnce(page)
+	plannedWith(usagePage(null))
+	const entry = new OrgTransferApplyWorkflow({} as ExecutionContext, env)
+	const { step, steps } = cachingStep()
+	for (let replay = 0; replay < 2; replay++) {
+		expect(await entry.run(combinedDryRun(), step)).toMatchObject({
+			outcome: 'complete',
+			plan: { sourceReferenceScan: page },
+		})
+	}
+	expect(scan).toHaveBeenCalledOnce()
+	const checkpoint = steps.get('source reference page 1') as { key: string }
+	expect(JSON.stringify(checkpoint).length).toBeLessThan(256)
+	await kv.put(checkpoint.key, JSON.stringify('{}'))
+	expect(await entry.run(combinedDryRun(), step)).toMatchObject({
+		outcome: 'refused',
+		reason:
+			'Incomplete scan evidence: a source reference page is missing or changed.',
+	})
+})
+
 function retryingStep() {
 	return {
 		do: async (

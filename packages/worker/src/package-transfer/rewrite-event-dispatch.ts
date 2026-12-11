@@ -16,8 +16,8 @@ function isGeneratedScript(filePath: string) {
 	return (
 		hash !== undefined &&
 		(/^[A-Z\d_]+$/u.test(hash) ||
-			/\d/u.test(hash) ||
-			/[A-Z].*[a-z]|[a-z].*[A-Z]/u.test(hash))
+			/^[a-f\d]+$/iu.test(hash) ||
+			(/[A-Z]/u.test(hash) && /\d/u.test(hash)))
 	)
 }
 
@@ -60,7 +60,7 @@ export async function collectEventDispatchEdits(
 	verified: Set<string>,
 ): Promise<Array<TopicEdit>> {
 	if (isGeneratedScript(filePath)) {
-		const literalText = source.replace(
+		const decoded = source.replace(
 			/\\(?:x([a-f\d]{2})|u([a-f\d]{4})|u\{([a-f\d]{1,6})\}|\r?\n|([^\r\n]))/giu,
 			(escape, hex, unicode, codePoint, char) => {
 				if (char) return char
@@ -71,11 +71,18 @@ export async function collectEventDispatchEdits(
 			},
 		)
 		for (const topic of topics.keys()) {
-			if (source.includes(topic) || literalText.includes(topic))
+			if (source.includes(topic) || decoded.includes(topic))
 				throw new UnverifiedTransferEventDispatch(
 					`Generated output "${filePath}" contains a repointed dispatch topic. Remove or regenerate it before transferring.`,
 				)
 		}
+		if (
+			decoded.includes('kody:runtime') ||
+			/\bevents\s*(?:(?:\?\.|\.)\s*dispatch\b|(?:\?\.\s*)?\[)/u.test(decoded)
+		)
+			throw new UnverifiedTransferEventDispatch(
+				`Generated output "${filePath}" may dispatch an unverifiable topic. Remove or regenerate it before transferring.`,
+			)
 		return []
 	}
 	if (source.length > maxDispatchSourceLength)

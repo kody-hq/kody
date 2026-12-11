@@ -57,6 +57,44 @@ import {
 
 const inlineCheckpointMaxBytes = 384 * 1024
 
+type DryRunCheckpoint = { completed: string } | { key: string; digest: string }
+
+async function storeDryRunCheckpoint(
+	env: Env,
+	instanceId: string,
+	value: unknown,
+): Promise<DryRunCheckpoint> {
+	const completed = JSON.stringify(value)
+	if (
+		new TextEncoder().encode(completed).byteLength <= inlineCheckpointMaxBytes
+	)
+		return { completed }
+	const digest = await sha256Hex(completed)
+	const key = `package-transfer:checkpoint:${instanceId}:${crypto.randomUUID()}`
+	await putStagedJson({
+		kv: env.BUNDLE_ARTIFACTS_KV,
+		key,
+		value: completed,
+		expirationTtl: backgroundTransferStagingTtlSeconds,
+	})
+	return { key, digest }
+}
+
+async function readDryRunCheckpoint<T>(
+	env: Env,
+	result: DryRunCheckpoint,
+	onMissing: () => Error,
+): Promise<T> {
+	if ('completed' in result) return JSON.parse(result.completed)
+	const stored = await getStagedJson<string>({
+		kv: env.BUNDLE_ARTIFACTS_KV,
+		key: result.key,
+	})
+	if (stored === null || (await sha256Hex(stored)) !== result.digest)
+		throw onMissing()
+	return JSON.parse(stored)
+}
+
 /** Transfer selection and review metadata; credentials are referenced by ID. */
 export type OrgTransferApplyPayload = {
 	actor: { userId: string; username: string | null }
@@ -207,6 +245,7 @@ export async function packageTransferDryRunIdPrefix(actorId: string) {
 
 async function pageDryRunSourceReferences(input: {
 	env: Env
+	instanceId: string
 	step: Pick<WorkflowStep, 'do'>
 	from: { id: string; slug: string }
 	packageIds: ReadonlyArray<string>
@@ -224,11 +263,11 @@ async function pageDryRunSourceReferences(input: {
 		const remaining = input.deadline - Date.now()
 		if (remaining <= 0) break
 		const from = cursor
-		const page = await input.step.do(
+		const result = await input.step.do(
 			`source reference page ${index}`,
 			scanStepConfig,
-			() =>
-				scanPackageTransferSourceReferences({
+			async () => {
+				const page = await scanPackageTransferSourceReferences({
 					env: input.env,
 					fromOrgId: input.from.id,
 					fromSlug: input.from.slug,
@@ -244,7 +283,17 @@ async function pageDryRunSourceReferences(input: {
 							),
 						),
 					},
-				}),
+				})
+				return await storeDryRunCheckpoint(input.env, input.instanceId, page)
+			},
+		)
+		const page = await readDryRunCheckpoint<PackageTransferSourceScan>(
+			input.env,
+			result,
+			() =>
+				new McpCallerError(
+					'Incomplete scan evidence: a source reference page is missing or changed.',
+				),
 		)
 		scanned += page.scanned
 		for (const reference of page.references)
@@ -321,7 +370,7 @@ async function runPackageTransferDryRunJob(input: {
 				},
 				clock: windows.clock,
 				timings,
-				checkpoint: async (name, work) => {
+				checkpoint: async <T>(name: string, work: () => Promise<T>) => {
 					const result = await step.do(
 						name,
 						{
@@ -332,21 +381,11 @@ async function runPackageTransferDryRunJob(input: {
 							const denial = await actorDenied(env, payload)
 							if (denial) return { refused: denial.message }
 							try {
-								const completed = JSON.stringify(await work())
-								if (
-									new TextEncoder().encode(completed).byteLength <=
-									inlineCheckpointMaxBytes
+								return await storeDryRunCheckpoint(
+									env,
+									instanceId,
+									await work(),
 								)
-									return { completed }
-								const digest = await sha256Hex(completed)
-								const key = `package-transfer:checkpoint:${instanceId}:${crypto.randomUUID()}`
-								await putStagedJson({
-									kv: env.BUNDLE_ARTIFACTS_KV,
-									key,
-									value: completed,
-									expirationTtl: backgroundTransferStagingTtlSeconds,
-								})
-								return { key, digest }
 							} catch (error) {
 								if (error instanceof TransferCheckpointRefused)
 									return { refused: error.message }
@@ -354,23 +393,16 @@ async function runPackageTransferDryRunJob(input: {
 							}
 						},
 					)
-					if (result.refused !== undefined)
+					if ('refused' in result)
 						throw new TransferCheckpointRefused(result.refused)
-					let completed: string
-					if (result.completed !== undefined) {
-						completed = result.completed
-					} else {
-						const stored = await getStagedJson<string>({
-							kv: env.BUNDLE_ARTIFACTS_KV,
-							key: result.key,
-						})
-						if (stored === null || (await sha256Hex(stored)) !== result.digest)
-							throw new TransferCheckpointRefused(
+					const value = await readDryRunCheckpoint<T>(
+						env,
+						result,
+						() =>
+							new TransferCheckpointRefused(
 								'Transfer refused: an oversized staging checkpoint is missing or changed. No fingerprint was issued.',
-							)
-						completed = stored
-					}
-					const value = JSON.parse(completed)
+							),
+					)
 					windows.checkpointCompleted()
 					return value
 				},
@@ -381,6 +413,7 @@ async function runPackageTransferDryRunJob(input: {
 			payload.packageIds.length > 0 && plan.refusals.length === 0
 				? await pageDryRunSourceReferences({
 						env,
+						instanceId,
 						step,
 						from: plan.summary.from,
 						packageIds: payload.packageIds,

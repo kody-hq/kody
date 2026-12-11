@@ -76,7 +76,7 @@ export type OrgTransferSummary = {
 
 export function summarizeOrgTransferPlan(
 	plan: OrgTransferPlan,
-	appHostnameCount: number,
+	appHostnameCount = 0,
 ): OrgTransferSummary {
 	const packageKodyIds = new Map(
 		plan.moves.saved_packages.map((row) => [

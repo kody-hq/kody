@@ -3,6 +3,8 @@ import { rewriteTransferRelease } from './renamed-release.ts'
 
 test('verifies real emitters without parsing generated bundles and refuses retained topics in them', async () => {
 	const dist = 'dist/dashboard.js'
+	const hashChunk = 'dashboard-CWGAZK3J.js'
+	const emitter = 'handlers.handleUpdate.js'
 	const largeBundle = '0;'.repeat(70_000)
 	const input = {
 		files: {
@@ -15,9 +17,10 @@ test('verifies real emitters without parsing generated bundles and refuses retai
 					emits: { '@source/demo.updated': { description: 'Update' } },
 				},
 			}),
-			'emit.js': `import { events } from 'kody:runtime'
+			[emitter]: `import { events } from 'kody:runtime'
 events.dispatch({ topic: '@source/demo.updated' })`,
 			[dist]: largeBundle,
+			[hashChunk]: largeBundle,
 		},
 		manifestPath: 'package.json',
 		targetName: '@target/demo',
@@ -28,7 +31,8 @@ events.dispatch({ topic: '@source/demo.updated' })`,
 	}
 	const result = await rewriteTransferRelease(input)
 	expect(result.files[dist]).toBe(largeBundle)
-	expect(result.files['emit.js']).toContain('@target/demo.updated')
+	expect(result.files[hashChunk]).toBe(largeBundle)
+	expect(result.files[emitter]).toContain('@target/demo.updated')
 	await expect(
 		rewriteTransferRelease({
 			...input,
@@ -38,4 +42,14 @@ events.dispatch({ topic: '@source/demo.updated' })`,
 			},
 		}),
 	).rejects.toThrow('contains a repointed dispatch topic')
+	await expect(
+		rewriteTransferRelease({
+			...input,
+			files: {
+				...input.files,
+				[dist]: `import { events as e } from 'kody:runtime'
+e.dispatch({ topic: '@source/' + 'demo.updated' })`,
+			},
+		}),
+	).rejects.toThrow('may dispatch an unverifiable topic')
 })
