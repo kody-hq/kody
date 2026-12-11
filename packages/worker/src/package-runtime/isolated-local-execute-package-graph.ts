@@ -54,7 +54,7 @@ import {
 } from '@kody-internal/shared/with-deadline.ts'
 
 /** Bump when the unsigned graph or its cache envelope changes. */
-const cacheKeyVersion = 'v6'
+const cacheKeyVersion = 'v7'
 const cacheKeyPrefix = `local-execute-package-graph:${cacheKeyVersion}:`
 const cacheTtlSeconds = 7 * 24 * 60 * 60
 /** KV values cap at 25 MiB; leave headroom for the size metadata. */

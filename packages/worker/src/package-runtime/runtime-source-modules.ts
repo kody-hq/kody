@@ -1400,7 +1400,8 @@ const __kodyPackageBound = Object.fromEntries(
 		([, value]) => value !== undefined,
 	),
 );
-const __kodyPackageRuntimeDefault = new Proxy(__kodyBaseRuntimeDefault, {
+// Keep the dynamic base as a prototype, never as the Proxy target.
+const __kodyPackageRuntimeDefault = new Proxy(Object.create(__kodyBaseRuntimeDefault), {
 	get(target, property, receiver) {
 		if (property === 'realtime') return __kodyPackageRealtime();
 		if (Object.hasOwn(__kodyPackageBound, property)) return __kodyPackageBound[property];
@@ -1408,6 +1409,18 @@ const __kodyPackageRuntimeDefault = new Proxy(__kodyBaseRuntimeDefault, {
 	},
 	has(target, property) {
 		return Object.hasOwn(__kodyPackageBound, property) || Reflect.has(target, property);
+	},
+	ownKeys(target) {
+		return [...new Set([...Reflect.ownKeys(target), ...Reflect.ownKeys(__kodyBaseRuntimeDefault)])];
+	},
+	getOwnPropertyDescriptor(target, property) {
+		const own = Reflect.getOwnPropertyDescriptor(target, property);
+		if (own) return own;
+		const base = Reflect.getOwnPropertyDescriptor(__kodyBaseRuntimeDefault, property);
+		return base && { ...base, configurable: true };
+	},
+	preventExtensions() {
+		return false;
 	},
 });
 export default __kodyPackageRuntimeDefault;
