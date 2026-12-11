@@ -60,13 +60,14 @@ a run actually happened.
 
 **What changed:** Lock a package and its `main` is protected. Instead of pushing
 straight to `main`, a change lands through a lightweight merge request that you
-open, review, merge, or reject on the website or with
-`kody package mr open|list|show|merge|reject`. Unlocked packages can still push
-to `main` and publish as before. Package repos have a **Merge requests** tab
-with an open-count badge. Codemods go through the same door, so they can't
-publish past a package lock anymore. When you merge, it publishes as you. And
-the capability approval page now shows what changed since you last approved:
-added, removed, and changed capabilities, credentials, hosts, and app access.
+open, review, or reject on the website or with
+`kody package mr open|list|show|reject`. When an agent opened the request, you
+merge on the website. Unlocked packages can still push to `main` and publish as
+before. Package repos have a **Merge requests** tab with an open-count badge.
+Codemods go through the same door, so they can't publish past a package lock
+anymore. When you merge, it publishes as you. And the capability approval page
+now shows what changed since you last approved: added, removed, and changed
+capabilities, credentials, hosts, and app access.
 
 **Why it matters:** Most of the time you don't need to look closely at the code
 in your packages; the models are getting really good at this. For a long time
