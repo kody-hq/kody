@@ -1,9 +1,9 @@
 {
-	"commit": "e659141d6f1a12e790e135b8ce9c01f6829999f1",
+	"commit": "7918b5d518836c6618e7687a842ed7eb5683420d",
 	"versions": {
-		"platform": "1ef8a257-5305-49c8-8cb0-d1727fdf58f2",
-		"runtime": "175a3d10-50e6-400b-8b51-940243f486ed",
-		"origin": "34a4e7b0-2af2-4cd0-9980-37869a732b33"
+		"platform": "363af302-18f2-43eb-865f-0f9593d027a6",
+		"runtime": "3ee7d77c-55b8-4849-8311-789e13b5fb13",
+		"origin": "37fae3f2-bfb1-4201-be2e-039527ba2d38"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "0f090b68c6469fd1728f717062f0bd998bed685e:0399-pending-oauth-transfer.sql",
