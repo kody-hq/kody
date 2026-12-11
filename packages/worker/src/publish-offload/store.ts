@@ -425,6 +425,7 @@ export async function purgeExpiredPublishBuilds(input: {
 	bucket: R2Bucket
 	now?: number
 	limit?: number
+	purpose?: PublishBuildRow['purpose']
 }) {
 	const now = input.now ?? Date.now()
 	const cutoff = new Date(now - publishBuildRetentionMs).toISOString()
@@ -435,12 +436,18 @@ export async function purgeExpiredPublishBuilds(input: {
 				.prepare(
 					`SELECT b.id, b.status FROM publish_builds b
 					WHERE b.expires_at < ?
+						${input.purpose ? 'AND b.purpose = ?' : ''}
 						AND (b.status != 'committed' OR b.document_sha256 IS NOT NULL)
 						AND NOT EXISTS (SELECT 1 FROM package_previews p
 							WHERE p.build_id = b.id AND p.revoked_at IS NULL AND p.expires_at > ?)
 					ORDER BY b.expires_at LIMIT ?`,
 				)
-				.bind(cutoff, new Date(now).toISOString(), input.limit ?? 10)
+				.bind(
+					cutoff,
+					...(input.purpose ? [input.purpose] : []),
+					new Date(now).toISOString(),
+					input.limit ?? 10,
+				)
 				.all<{ id: string; status: PublishBuildStatus }>(),
 	)
 	for (const row of results) {

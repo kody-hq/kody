@@ -18,6 +18,7 @@ import { checkEmailVerificationStallsAndNotify } from '#app/email-verification-s
 import { refreshFleetUsersAffectedAndMaybeAlert } from '#app/fleet-users-affected-alerts.ts'
 import { refreshPackageOwnerErrorSpikesAndMaybeAlert } from '#app/package-owner-error-spike-alerts.ts'
 import { pruneRetention } from '#app/retention.ts'
+import { cleanupPackagePreviews } from '#worker/package-previews/cleanup.ts'
 import { pruneUnverifiedAccounts } from '#worker/account/unverified-account-purge.ts'
 import { pruneSoftDeleted } from '#worker/orgs/purge.ts'
 import { reconcileKitSubscribers } from '#worker/kit/subscriber-sync.ts'
@@ -179,6 +180,8 @@ export async function runScheduledLane(input: {
 			})
 		case 'retention':
 			return pruneRetention({ env: input.env, now: input.scheduledAt })
+		case 'package_preview_cleanup':
+			return cleanupPackagePreviews({ env: input.env, now: input.scheduledAt })
 		case 'unverified_account_purge': {
 			const unverified = await pruneUnverifiedAccounts({
 				env: input.env,

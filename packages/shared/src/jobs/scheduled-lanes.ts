@@ -17,6 +17,7 @@ export const scheduledLaneNames = [
 	'second_agent_gift_reconciliation',
 	'oauth_purge_expired',
 	'retention',
+	'package_preview_cleanup',
 	'unverified_account_purge',
 	'soft_delete_purge',
 	'usage_aggregation',
@@ -373,7 +374,12 @@ export function getScheduledLaneCadence(
 		lanes.push('package_app_host_migration_reminder')
 	}
 	if (shouldRunRetentionCron(scheduledAt)) {
-		lanes.push('retention', 'unverified_account_purge', 'soft_delete_purge')
+		lanes.push(
+			'retention',
+			'unverified_account_purge',
+			'soft_delete_purge',
+			'package_preview_cleanup',
+		)
 	}
 	if (shouldRunUsageAggregationCron(scheduledAt)) {
 		lanes.push('usage_aggregation')

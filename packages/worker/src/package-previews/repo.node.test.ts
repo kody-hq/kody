@@ -4,6 +4,7 @@ import { expect, test } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { purgeExpiredPublishBuilds } from '#worker/publish-offload/store.ts'
 import { authorizeStaticPreviewPass, issueStaticPreviewPass } from './access.ts'
+import { cleanupPackagePreviews } from './cleanup.ts'
 import {
 	activateStaticPreview,
 	getActivePackagePreview,
@@ -13,6 +14,53 @@ import {
 } from './repo.ts'
 
 const now = Date.parse('2026-12-01T00:00:00.000Z')
+
+test('scheduled cleanup removes revoked and expired previews and only unretained direct builds', async () => {
+	const { db, sqlite, create } = setup()
+	try {
+		sqlite.exec('PRAGMA foreign_keys = ON')
+		await create('expired', null, 60)
+		await create('revoked', null)
+		await create('active', null)
+		await revokePackagePreview({
+			db,
+			orgId: 'org-a',
+			previewId: 'revoked',
+			now,
+		})
+		sqlite.exec(`
+			INSERT INTO package_preview_passes VALUES ('token-hash', 'expired', 'https://preview.example', '2026-12-01T00:01:00Z', NULL);
+			INSERT INTO publish_builds (id, status, expires_at, purpose)
+			VALUES ('expired-build', 'sealed', '2026-12-01T00:30:00Z', 'direct_assets'),
+				('active-build', 'sealed', '2026-12-01T00:30:00Z', 'direct_assets'),
+				('git-build', 'sealed', '2026-12-01T00:30:00Z', 'git');
+			UPDATE package_previews SET build_id = 'expired-build' WHERE id = 'expired';
+			UPDATE package_previews SET build_id = 'active-build' WHERE id = 'active';
+		`)
+		const bucket = {
+			list: async () => ({ objects: [], truncated: false }),
+			delete: async () => {},
+		} as unknown as R2Bucket
+		const sweep = () =>
+			cleanupPackagePreviews({
+				env: { APP_DB: db, REPO_SESSION_BLOBS: bucket },
+				now: new Date(now + 2 * 86400_000),
+			})
+		expect(await sweep()).toEqual({ previews: 2, builds: 1 })
+		expect(await sweep()).toEqual({ previews: 0, builds: 0 })
+		expect(sqlite.prepare('SELECT id FROM package_previews').all()).toEqual([
+			{ id: 'active' },
+		])
+		expect(
+			sqlite.prepare('SELECT token_sha256 FROM package_preview_passes').all(),
+		).toEqual([])
+		expect(
+			sqlite.prepare('SELECT id FROM publish_builds ORDER BY id').all(),
+		).toEqual([{ id: 'active-build' }, { id: 'git-build' }])
+	} finally {
+		sqlite.close()
+	}
+})
 
 test('only the creator can attach the sealed direct build, and its bytes remain retained', async () => {
 	const { db, sqlite, create } = setup()

@@ -4,9 +4,11 @@ import { getScheduledLaneCadence } from '@kody-internal/shared/jobs/scheduled-la
 test('scheduled lanes use their intended cadences', () => {
 	const hourly = getScheduledLaneCadence(new Date('2026-09-02T12:00:00.000Z'))
 	expect(hourly).toContain('retention')
+	expect(hourly).toContain('package_preview_cleanup')
 	expect(hourly).toContain('unverified_account_purge')
 	const offHour = getScheduledLaneCadence(new Date('2026-09-02T12:05:00.000Z'))
 	expect(offHour.includes('retention')).toBe(false)
+	expect(offHour).not.toContain('package_preview_cleanup')
 	expect(offHour.includes('unverified_account_purge')).toBe(false)
 	expect(
 		getScheduledLaneCadence(new Date('2026-09-02T12:00:00.000Z')),

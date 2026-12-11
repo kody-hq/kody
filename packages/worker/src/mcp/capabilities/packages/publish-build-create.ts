@@ -280,6 +280,7 @@ async function createBuild(
 		await purgeExpiredPublishBuilds({
 			db: ctx.env.APP_DB,
 			bucket: ctx.env.REPO_SESSION_BLOBS,
+			purpose: 'git',
 		})
 	} catch (error) {
 		// The new build can proceed and a later sweep can retry leftover uploads.
