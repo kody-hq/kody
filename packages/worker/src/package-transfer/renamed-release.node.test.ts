@@ -6,7 +6,11 @@ test('verifies real emitters without parsing generated bundles and refuses retai
 	const hashChunk = 'dashboard-CWGAZK3J.js'
 	const emitter = 'handlers.handleUpdate.js'
 	const largeBundle =
-		'0;'.repeat(70_000) + "const events = ['click']; console.log(events[0]);"
+		'import { packageStorage as events } from "kody:runtime";' +
+		'const helper = require("kody:runtime").packageStorage; helper.events;' +
+		'import * as rt from "kody:runtime"; rt.packageStorage; helper.rt.events;' +
+		'0;'.repeat(70_000) +
+		'console.log(events[0]);'
 	const input = {
 		files: {
 			'package.json': JSON.stringify({
@@ -53,4 +57,21 @@ e.dispatch({ topic: '@source/' + 'demo.updated' })`,
 			},
 		}),
 	).rejects.toThrow('may dispatch an unverifiable topic')
+	for (const bundle of [
+		'import * as rt from "kody:runtime"; rt.events;',
+		'import rt from "kody:runtime"; rt?.["events"];',
+		'import { default as rt } from "kody:runtime"; rt.events;',
+		'const rt = await import("kody:runtime"); rt.events;',
+		'(await import("kody:runtime")).events;',
+		'import("kody:runtime").then((rt) => rt.events);',
+		'const rt = require("kody:runtime"); rt["events"];',
+		'require("kody:runtime").events;',
+	]) {
+		await expect(
+			rewriteTransferRelease({
+				...input,
+				files: { ...input.files, [dist]: bundle },
+			}),
+		).rejects.toThrow('may dispatch an unverifiable topic')
+	}
 })
