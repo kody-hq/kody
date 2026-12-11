@@ -342,6 +342,7 @@ function PackageFilesExplorerContent({
 					viewerCanManage: data.viewerCanManage ?? false,
 					viewerCanManageAccess: data.viewerCanManageAccess,
 					viewerCanSeeConnectedPeople: data.viewerCanSeeConnectedPeople,
+					viewerCanManagePreviews: data.viewerCanManagePreviews,
 					openMergeRequestCount: data.openMergeRequestCount,
 					active: 'files',
 					actions: renderPackageRepoActions(data.repoActions ?? null),

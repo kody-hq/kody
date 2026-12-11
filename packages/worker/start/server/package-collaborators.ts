@@ -72,6 +72,7 @@ export const loadPackageCollaborators = createServerFn({ method: 'GET' })
 						ownerProfilePublic: page.ownerProfilePublic,
 						viewerCanManage: page.viewerCanManage,
 						viewerCanSeeConnectedPeople: page.viewerCanSeeConnectedPeople,
+						viewerCanManagePreviews: page.viewerCanManagePreviews,
 						openMergeRequestCount: page.openMergeRequestCount,
 					},
 					view: result.data,

@@ -176,6 +176,7 @@ export function PackageCredentialsRoute({
 				viewerCanManageAccess: shell?.viewerCanManageAccess ?? false,
 				viewerCanSeeConnectedPeople:
 					shell?.viewerCanSeeConnectedPeople ?? false,
+				viewerCanManagePreviews: shell?.viewerCanManagePreviews,
 				openMergeRequestCount: shell?.openMergeRequestCount,
 				active: path.tab,
 				filesHref: getPackageTreeHref({

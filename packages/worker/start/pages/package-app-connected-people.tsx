@@ -215,6 +215,7 @@ export function PackageAppConnectedPeopleRoute({
 				viewerCanManage: shell.viewerCanManage,
 				viewerCanManageAccess: shell.viewerCanManageAccess,
 				viewerCanSeeConnectedPeople: true,
+				viewerCanManagePreviews: shell.viewerCanManagePreviews,
 				openMergeRequestCount: shell.openMergeRequestCount,
 				active: 'connected-people',
 				filesHref: getPackageTreeHref({

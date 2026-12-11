@@ -262,6 +262,26 @@ test('package tabs keep access flags without loading full owner details', async 
 	)
 })
 
+test('preview management requires write access to an app, not connected people data', async () => {
+	mockModule.readAuthenticatedAppUser.mockResolvedValue(ownerUser)
+	mockModule.loadAccountPackageDetail.mockResolvedValue({
+		...ownerPackageDetail,
+		hasApp: false,
+	})
+	resolvesTo('package', pkg({ hasApp: true }))
+	expect(await load()).toMatchObject({
+		kind: 'page',
+		viewerCanManagePreviews: true,
+		viewerCanSeeConnectedPeople: false,
+	})
+
+	resolvesTo('package', pkg({ hasApp: false }))
+	expect(await load()).toMatchObject({
+		kind: 'page',
+		viewerCanManagePreviews: false,
+	})
+})
+
 test('an org-bound or profile-bound source credential cannot inherit the owner session view', async () => {
 	resolvesTo('package', pkg({ isPrivate: true }))
 	mockModule.loadAccountPackageDetail.mockResolvedValue(ownerPackageDetail)

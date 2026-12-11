@@ -20,6 +20,7 @@ export type CommunityDetailApiPayload = {
 	viewerCanManageAccess?: boolean
 	/** Manage on a package with an app: shows the Connected people tab. */
 	viewerCanSeeConnectedPeople?: boolean
+	viewerCanManagePreviews?: boolean
 	viewerCanPublish?: boolean
 	viewerCanDelete?: boolean
 	viewerCanAdoptCommunityFork?: boolean

@@ -240,6 +240,7 @@ export const loadPackageCredentialsPage = createServerFn({ method: 'GET' })
 				viewerCanManage: page.viewerCanManage,
 				viewerCanManageAccess: page.viewerCanManageAccess,
 				viewerCanSeeConnectedPeople: page.viewerCanSeeConnectedPeople,
+				viewerCanManagePreviews: page.viewerCanManagePreviews,
 				openMergeRequestCount: page.openMergeRequestCount,
 			},
 			view,

@@ -121,6 +121,7 @@ export type PackagePageAccess<OwnerPackage = AccountPackageDetail> =
 			viewerCanManageAccess: boolean
 			/** Sees the Connected people tab (Manage on a package with an app). */
 			viewerCanSeeConnectedPeople: boolean
+			viewerCanManagePreviews: boolean
 			openMergeRequestCount?: number
 			/** May adopt a community fork (Owner or Admin of the owning org). */
 			viewerCanAdoptCommunityFork: boolean
@@ -405,6 +406,7 @@ async function loadPlainRepoPage(input: {
 		viewerCanDelete: false,
 		viewerCanManageAccess: false,
 		viewerCanSeeConnectedPeople: false,
+		viewerCanManagePreviews: false,
 		viewerCanAdoptCommunityFork: false,
 		loggedIn: Boolean(viewer),
 		viewerMayRun: false,
@@ -688,6 +690,7 @@ async function resolvePackagePageForViewer(
 			viewerCanManageAccess,
 			viewerCanSeeConnectedPeople:
 				viewerCanManage && ownerPackage?.hasApp === true,
+			viewerCanManagePreviews: viewerCanManage && pkg.hasApp,
 			openMergeRequestCount,
 			viewerCanAdoptCommunityFork,
 			viewerMayRun,
@@ -728,6 +731,7 @@ async function resolvePackagePageForViewer(
 			viewerCanDelete: false,
 			viewerCanManageAccess: false,
 			viewerCanSeeConnectedPeople: false,
+			viewerCanManagePreviews: false,
 			viewerCanAdoptCommunityFork: false,
 			viewerMayRun,
 			redirectsToApp: savedPackageRedirectsToApp(target.savedPackage),

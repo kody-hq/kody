@@ -76,6 +76,7 @@ export const loadPackageAppConnectedPeople = createServerFn({ method: 'GET' })
 						ownerProfilePublic: page.ownerProfilePublic,
 						viewerIsOwner: page.viewerIsOwner,
 						viewerCanManage: page.viewerCanManage,
+						viewerCanManagePreviews: page.viewerCanManagePreviews,
 						viewerCanManageAccess: page.viewerCanManageAccess,
 						openMergeRequestCount: page.openMergeRequestCount,
 					},

@@ -309,6 +309,7 @@ export const loadPackage = createServerFn({ method: 'GET' })
 			viewerCanManage: result.viewerCanManage,
 			viewerCanManageAccess: result.viewerCanManageAccess,
 			viewerCanSeeConnectedPeople: result.viewerCanSeeConnectedPeople,
+			viewerCanManagePreviews: result.viewerCanManagePreviews,
 			hasPackage: result.hasPackage,
 			packageShaped: result.packageShaped === true,
 			repoActions: result.repoActions ?? null,

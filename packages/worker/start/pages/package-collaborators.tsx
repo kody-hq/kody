@@ -759,6 +759,7 @@ export function PackageCollaboratorsRoute({
 				viewerCanManageAccess: true,
 				viewerCanSeeConnectedPeople:
 					shell?.viewerCanSeeConnectedPeople ?? false,
+				viewerCanManagePreviews: shell?.viewerCanManagePreviews,
 				openMergeRequestCount: shell?.openMergeRequestCount,
 				active: 'collaborators',
 				filesHref: getPackageTreeHref({

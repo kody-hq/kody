@@ -52,6 +52,7 @@ export type CommunityDetailContentProps = {
 	viewerCanManage: boolean
 	viewerCanManageAccess?: boolean
 	viewerCanSeeConnectedPeople?: boolean
+	viewerCanManagePreviews?: boolean
 	repoActions: PackageRepoActions | null
 	treeRef?: string
 	/** Defaults to true. Plain repos pass false for the Repo mark. */
@@ -79,6 +80,7 @@ export function CommunityDetailContent(props: CommunityDetailContentProps) {
 		viewerCanManage,
 		viewerCanManageAccess,
 		viewerCanSeeConnectedPeople,
+		viewerCanManagePreviews,
 		repoActions,
 		treeRef,
 		hasPackage,
@@ -110,6 +112,7 @@ export function CommunityDetailContent(props: CommunityDetailContentProps) {
 				viewerCanManage,
 				viewerCanManageAccess,
 				viewerCanSeeConnectedPeople,
+				viewerCanManagePreviews,
 				openMergeRequestCount,
 				active: 'repo',
 				filesHref,

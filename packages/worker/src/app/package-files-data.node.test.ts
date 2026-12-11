@@ -357,6 +357,7 @@ function plainRepoPage(
 		viewerCanManage: false,
 		viewerCanManageAccess: false,
 		viewerCanSeeConnectedPeople: false,
+		viewerCanManagePreviews: false,
 		viewerCanPublish: false,
 		viewerCanDelete: false,
 		viewerCanAdoptCommunityFork: false,

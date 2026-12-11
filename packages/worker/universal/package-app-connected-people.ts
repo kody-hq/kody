@@ -41,6 +41,7 @@ type PackageAppConnectedPeoplePageShell = {
 	viewerIsOwner: boolean
 	viewerCanManage: boolean
 	viewerCanManageAccess: boolean
+	viewerCanManagePreviews?: boolean
 	openMergeRequestCount?: number
 }
 

@@ -379,6 +379,7 @@ type PackageCollaboratorsPageShell = {
 	ownerProfilePublic: boolean
 	viewerCanManage: boolean
 	viewerCanSeeConnectedPeople: boolean
+	viewerCanManagePreviews?: boolean
 	openMergeRequestCount?: number
 }
 

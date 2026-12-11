@@ -31,6 +31,7 @@ type PackageForksShell = {
 	viewerCanManage: boolean
 	viewerCanManageAccess: boolean
 	viewerCanSeeConnectedPeople: boolean
+	viewerCanManagePreviews?: boolean
 	openMergeRequestCount?: number
 }
 

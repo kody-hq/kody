@@ -47,6 +47,7 @@ function renderPackageRepoNav(input: {
 	showCollaboratorsTab: boolean
 	/** Manage on a package with an app: who signed in with Kody. */
 	showConnectedPeopleTab: boolean
+	showPreviewsTab: boolean
 	/** Defaults to true. Pass false only to hide Files intentionally. */
 	showFilesNav?: boolean
 	active: PackageRepoNavActive
@@ -142,30 +143,30 @@ function renderPackageRepoNav(input: {
 					Collaborators
 				</SiteLink>
 			) : null}
+			{input.showPreviewsTab ? (
+				<SiteLink
+					href={routes.communityPackagePreviews.href(input)}
+					aria-current={input.active === 'previews' ? 'page' : undefined}
+					data-testid="package-repo-nav-previews"
+					css={underlineLinkTabCss}
+				>
+					Previews
+				</SiteLink>
+			) : null}
 			{input.showConnectedPeopleTab ? (
-				<>
-					<SiteLink
-						href={routes.communityPackagePreviews.href(input)}
-						aria-current={input.active === 'previews' ? 'page' : undefined}
-						data-testid="package-repo-nav-previews"
-						css={underlineLinkTabCss}
-					>
-						Previews
-					</SiteLink>
-					<SiteLink
-						href={routes.communityPackageConnectedPeople.href({
-							username: input.username,
-							kodyId: input.kodyId,
-						})}
-						aria-current={
-							input.active === 'connected-people' ? 'page' : undefined
-						}
-						data-testid="package-repo-nav-connected-people"
-						css={underlineLinkTabCss}
-					>
-						Connected people
-					</SiteLink>
-				</>
+				<SiteLink
+					href={routes.communityPackageConnectedPeople.href({
+						username: input.username,
+						kodyId: input.kodyId,
+					})}
+					aria-current={
+						input.active === 'connected-people' ? 'page' : undefined
+					}
+					data-testid="package-repo-nav-connected-people"
+					css={underlineLinkTabCss}
+				>
+					Connected people
+				</SiteLink>
 			) : null}
 			{input.viewerCanManage ? (
 				<SiteLink
@@ -194,6 +195,7 @@ export function renderPackageRepoChrome(input: {
 	viewerCanManageAccess?: boolean
 	/** Shows the Connected people tab. Defaults to false. */
 	viewerCanSeeConnectedPeople?: boolean
+	viewerCanManagePreviews?: boolean
 	openMergeRequestCount?: number
 	active: PackageRepoNavActive
 	filesHref: string
@@ -299,6 +301,7 @@ export function renderPackageRepoChrome(input: {
 						input.viewerCanManageAccess === true && hasPackage,
 					showConnectedPeopleTab:
 						input.viewerCanSeeConnectedPeople === true && hasPackage,
+					showPreviewsTab: input.viewerCanManagePreviews === true && hasPackage,
 					active: input.active,
 				})}
 			</div>

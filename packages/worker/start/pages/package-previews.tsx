@@ -76,7 +76,6 @@ export function PackagePreviewsPage({
 		<article css={detailArticleCss} data-testid="package-previews">
 			{renderPackageRepoChrome({
 				...data,
-				viewerCanSeeConnectedPeople: true,
 				active: 'previews',
 				filesHref: getPackageTreeHref({
 					username: data.username,

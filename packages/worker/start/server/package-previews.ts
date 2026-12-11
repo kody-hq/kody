@@ -33,7 +33,7 @@ export const loadPackagePreviews = createServerFn({ method: 'GET' })
 				})
 				if (page.kind === 'redirect')
 					throw redirect({ href: `${page.to}/previews`, statusCode: 302 })
-				if (page.kind !== 'page' || !page.viewerCanSeeConnectedPeople)
+				if (page.kind !== 'page' || !page.viewerCanManagePreviews)
 					throw notFound()
 				const { loadOrgBindingForSlug } = await import('../../src/orgs/repo.ts')
 				const orgBinding = await loadOrgBindingForSlug(
@@ -54,6 +54,8 @@ export const loadPackagePreviews = createServerFn({ method: 'GET' })
 					isListed: page.ownerPackage?.hasCommunityListing === true,
 					viewerIsOwner: page.viewerIsOwner,
 					viewerCanManage: page.viewerCanManage,
+					viewerCanManagePreviews: page.viewerCanManagePreviews,
+					viewerCanSeeConnectedPeople: page.viewerCanSeeConnectedPeople,
 					viewerCanManageAccess: page.viewerCanManageAccess,
 					openMergeRequestCount: page.openMergeRequestCount,
 					description: page.ownerPackage?.description,

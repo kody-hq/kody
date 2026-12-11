@@ -84,6 +84,7 @@ export function PackageSettingsRoute({
 				viewerCanManage: data.viewerCanManage,
 				viewerCanManageAccess: data.viewerCanManageAccess,
 				viewerCanSeeConnectedPeople: data.viewerCanSeeConnectedPeople,
+				viewerCanManagePreviews: data.viewerCanManagePreviews,
 				openMergeRequestCount: data.openMergeRequestCount,
 				active: 'settings',
 				actions: renderPackageRepoActions(data.repoActions ?? null),

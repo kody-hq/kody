@@ -310,6 +310,7 @@ export type PackageFilesLoaderData = {
 	viewerCanManageAccess?: boolean
 	/** Manage on a package with an app: shows the Connected people tab. */
 	viewerCanSeeConnectedPeople?: boolean
+	viewerCanManagePreviews?: boolean
 	openMergeRequestCount?: number
 	isPrivate?: boolean
 	isListed?: boolean
@@ -354,6 +355,7 @@ type CommunityDetailShellLoaderData = {
 	viewerCanManageAccess?: boolean
 	/** Manage on a package with an app: shows the Connected people tab. */
 	viewerCanSeeConnectedPeople?: boolean
+	viewerCanManagePreviews?: boolean
 	openMergeRequestCount?: number
 	viewerCanPublish?: boolean
 	viewerCanDelete?: boolean
