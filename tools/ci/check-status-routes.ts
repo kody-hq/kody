@@ -9,6 +9,7 @@ export type CloudflareZoneRoute = {
 
 export type StatusWorkerConfig = {
 	workerName: string
+	canonicalDomain: string
 	customDomains: Array<string>
 }
 
@@ -89,6 +90,7 @@ export function parseStatusCustomDomains(rawJsonc: string): StatusWorkerConfig {
 	const parsed = JSON.parse(stripJsonc(rawJsonc)) as {
 		name?: unknown
 		routes?: unknown
+		vars?: { STATUS_PAGE_URL?: unknown }
 	}
 	const workerName = typeof parsed.name === 'string' ? parsed.name.trim() : ''
 	if (!workerName) {
@@ -104,7 +106,14 @@ export function parseStatusCustomDomains(rawJsonc: string): StatusWorkerConfig {
 			if (host) customDomains.push(host)
 		}
 	}
-	return { workerName, customDomains }
+	const rawStatusUrl =
+		typeof parsed.vars?.STATUS_PAGE_URL === 'string'
+			? parsed.vars.STATUS_PAGE_URL.trim()
+			: ''
+	const canonicalDomain = rawStatusUrl
+		? new URL(rawStatusUrl).hostname.toLowerCase()
+		: (customDomains[0] ?? '')
+	return { workerName, canonicalDomain, customDomains }
 }
 
 function splitRoutePattern(pattern: string): {
@@ -282,6 +291,7 @@ export async function checkZoneRoutesForDomain(input: {
 export async function checkCustomDomainHealth(input: {
 	hostname: string
 	expectedCommit: string
+	expectedRedirectTarget?: string
 	fetchFn?: typeof fetch
 	timeoutMs?: number
 }): Promise<CustomDomainHealthResult> {
@@ -295,6 +305,33 @@ export async function checkCustomDomainHealth(input: {
 			signal: AbortSignal.timeout(input.timeoutMs ?? 10_000),
 		})
 		const location = response.headers.get('location')
+		if (input.expectedRedirectTarget) {
+			if (
+				response.status === 308 &&
+				location === input.expectedRedirectTarget
+			) {
+				return {
+					hostname: input.hostname,
+					ok: true,
+					status: response.status,
+					location,
+					commit: null,
+					reason: 'ok',
+				}
+			}
+			return {
+				hostname: input.hostname,
+				ok: false,
+				status: response.status,
+				location,
+				commit: null,
+				reason:
+					response.status >= 300 && response.status < 400
+						? 'redirect-shadowed'
+						: 'http-status',
+				detail: `Expected HTTP 308 redirect to ${input.expectedRedirectTarget}, got HTTP ${response.status} (Location: ${location ?? 'none'})`,
+			}
+		}
 		if (response.status >= 300 && response.status < 400) {
 			return {
 				hostname: input.hostname,
@@ -391,9 +428,8 @@ async function main() {
 		'..',
 	)
 	const wranglerPath = path.join(repoRoot, 'packages/status/wrangler.jsonc')
-	const { workerName, customDomains } = parseStatusCustomDomains(
-		readFileSync(wranglerPath, 'utf8'),
-	)
+	const { workerName, canonicalDomain, customDomains } =
+		parseStatusCustomDomains(readFileSync(wranglerPath, 'utf8'))
 	if (customDomains.length === 0) {
 		throw new Error(
 			'No custom_domain routes found in packages/status/wrangler.jsonc',
@@ -444,9 +480,14 @@ async function main() {
 			`Attempt ${attempt}/${attempts} checking ${[...pending].join(', ')}`,
 		)
 		for (const hostname of [...pending]) {
+			const expectedRedirectTarget =
+				hostname !== canonicalDomain
+					? `https://${canonicalDomain}/health`
+					: undefined
 			const result = await checkCustomDomainHealth({
 				hostname,
 				expectedCommit,
+				expectedRedirectTarget,
 			})
 			lastResults.set(hostname, result)
 			if (result.ok) {

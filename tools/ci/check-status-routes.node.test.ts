@@ -23,6 +23,7 @@ test('parseStatusCustomDomains reads packages/status/wrangler.jsonc', () => {
 	)
 	const parsed = parseStatusCustomDomains(raw)
 	expect(parsed.workerName).toBe('kody-status')
+	expect(parsed.canonicalDomain).toBe('status.kody.build')
 	expect(parsed.customDomains).toContain('status.kody.build')
 	expect(parsed.customDomains).toContain('status.kody.codes')
 })
@@ -88,6 +89,36 @@ test('checkCustomDomainHealth validates ok and expected commit', async () => {
 		ok: false,
 		commit: 'def456',
 		reason: 'commit-mismatch',
+	})
+})
+
+test('checkCustomDomainHealth validates legacy host 308 redirect to canonical host', async () => {
+	const okLegacy = await checkCustomDomainHealth({
+		hostname: 'status.kody.codes',
+		expectedCommit: 'abc123',
+		expectedRedirectTarget: 'https://status.kody.build/health',
+		fetchFn: async () =>
+			new Response(null, {
+				status: 308,
+				headers: { location: 'https://status.kody.build/health' },
+			}),
+	})
+	expect(okLegacy).toMatchObject({ ok: true, status: 308, reason: 'ok' })
+
+	const shadowedLegacy = await checkCustomDomainHealth({
+		hostname: 'status.kody.codes',
+		expectedCommit: 'abc123',
+		expectedRedirectTarget: 'https://status.kody.build/health',
+		fetchFn: async () =>
+			new Response(null, {
+				status: 301,
+				headers: { location: 'https://kody.codes/health' },
+			}),
+	})
+	expect(shadowedLegacy).toMatchObject({
+		ok: false,
+		status: 301,
+		reason: 'redirect-shadowed',
 	})
 })
 
