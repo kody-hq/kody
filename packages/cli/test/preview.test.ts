@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -111,3 +111,47 @@ test('preview refuses symlink assets before preparing an upload', async (t) => {
 		/Cannot upload a symlink: alias\.html/,
 	)
 })
+
+for (const output of ['dist', 'build']) {
+	test(`preview detects ${output}/ without including project files`, async (t) => {
+		const dir = await mkdtemp(join(tmpdir(), 'kody-preview-'))
+		t.after(() => rm(dir, { recursive: true, force: true }))
+		await mkdir(join(dir, output))
+		await writeFile(join(dir, 'not-built.ts'), 'export {}')
+		await writeFile(join(dir, 'package.json'), '{}')
+		await writeFile(join(dir, output, 'index.html'), '<h1>Test</h1>')
+		let uploaded: unknown
+		const buildId = 'pb_' + 'a'.repeat(24)
+		const preview = { preview_id: 'b'.repeat(24), url: 'https://example.test/' }
+		await runPreview({
+			positionals: [],
+			flags: { name: 'site' },
+			cwd: dir,
+			apiUrl: 'https://api.example.test',
+			call: async (_id, args) =>
+				args.preview_id
+					? { preview }
+					: {
+							preview,
+							upload: {
+								build_id: buildId,
+								upload_path: `/v1/publish-builds/${buildId}`,
+								upload_ticket: 'test-ticket',
+								chunk_bytes: 32,
+								max_upload_bytes: 32,
+							},
+						},
+			fetchFn: async (_url, init) => {
+				if (init?.method === 'POST') {
+					uploaded = JSON.parse(String(init.body)).files.map(
+						(file: { path: string }) => file.path,
+					)
+				}
+				return Response.json({ status: 'sealed' })
+			},
+			write() {},
+			writeErr: assert.fail,
+		})
+		assert.deepEqual(uploaded, ['index.html'])
+	})
+}

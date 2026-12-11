@@ -338,6 +338,9 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 		usage: [
 			'kody preview [dir] [--from <app> | --name <name>] [--ttl <duration>] [--open] [--json]',
 		],
+		notes: [
+			'Without a directory, look for index.html in the current directory, dist/, or build/.',
+		],
 		flags: [
 			['--from <app>', 'Attach the preview to an existing app'],
 			[

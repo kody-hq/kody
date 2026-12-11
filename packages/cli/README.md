@@ -99,13 +99,14 @@ kody preview share <id> --ttl 1d
 kody preview delete <id>
 ```
 
-Pass the built directory you intend to share, not the source tree. The directory
-defaults to the current directory. `--from` links the preview to an existing app
-without publishing it. Without `--from`, the preview is standalone and `--name`
-can override the directory-derived name. Previews expire in seven days by
-default and can last up to thirty days. `--json` returns structured output
-including the preview ID and URL. Treat a friend link as private: anyone holding
-it can read the static preview until the link or the preview expires.
+Pass the built directory you intend to share, not the source tree. With no
+directory, Kody looks for `index.html` in the current directory, then in `dist/`
+and `build/`. `--from` links the preview to an existing app without publishing
+it. Without `--from`, the preview is standalone and `--name` can override the
+directory-derived name. Previews expire in seven days by default and can last up
+to thirty days. `--json` returns structured output including the preview ID and
+URL. Treat a friend link as private: anyone holding it can read the static
+preview until the link or the preview expires.
 
 ## Token-authenticated execute (no `kody login`)
 

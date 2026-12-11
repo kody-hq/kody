@@ -60,6 +60,42 @@ const excluded = new Set([
 const privateFile = /(?:^|\.)(?:env|pem|key|pfx|p12|sql|sqlite|sqlite3)$/i
 const assetPath = /^[^.%/\\\p{Cc}][^%/\\\p{Cc}]*$/u
 
+function statIfPresent(path: string) {
+	return lstat(path).catch((error: NodeJS.ErrnoException) => {
+		if (error.code === 'ENOENT') return null
+		throw error
+	})
+}
+
+async function resolveStaticPreviewDirectory(cwd: string, directory?: string) {
+	const root = resolve(cwd, directory ?? '.')
+	if (!(await statIfPresent(root))?.isDirectory())
+		throw new Error('Choose a built assets directory, not a file or symlink.')
+	const manifest = join(root, 'package.json')
+	const manifestStat = await statIfPresent(manifest)
+	if (manifestStat?.isSymbolicLink())
+		throw new Error('Cannot read a symlink: package.json')
+	if (manifestStat?.isFile()) {
+		const pkg = JSON.parse(await readFile(manifest, 'utf8')) as {
+			kody?: { app?: unknown }
+		}
+		if (pkg?.kody?.app)
+			throw new Error(
+				'This directory is a Kody package app. Choose the built static output directory to preview only its assets.',
+			)
+	}
+	if (directory !== undefined) return root
+	for (const candidate of [root, join(root, 'dist'), join(root, 'build')]) {
+		const stat = await statIfPresent(candidate)
+		if (!stat?.isDirectory()) continue
+		const index = await statIfPresent(join(candidate, 'index.html'))
+		if (index?.isFile()) return candidate
+	}
+	throw new Error(
+		'No index.html found in this directory, dist/, or build/. Specify the built assets directory explicitly.',
+	)
+}
+
 async function listAssets(directory: string) {
 	const files: Array<{ path: string; local: string; size: number }> = []
 	const root = await lstat(directory)
@@ -226,24 +262,11 @@ export async function runPreview(input: {
 			throw new Error(
 				'Usage: kody preview [dir] [--from <app> | --name <name>] [--ttl <duration>] [--open] [--json]',
 			)
-		const dir = resolve(input.cwd, first ?? '.')
-		const pkg = await readFile(join(dir, 'package.json'), 'utf8').catch(
-			(error: NodeJS.ErrnoException) => {
-				if (error.code === 'ENOENT') return null
-				throw error
-			},
-		)
-		if (
-			pkg !== null &&
-			(JSON.parse(pkg) as { kody?: { app?: unknown } }).kody?.app
-		)
-			throw new Error(
-				'This directory is a Kody package app. Choose the built static output directory to preview only its assets.',
-			)
+		const dir = await resolveStaticPreviewDirectory(input.cwd, first)
 		const files = await listAssets(dir)
 		const name =
 			flags.name ??
-			(basename(dir)
+			(basename(first === undefined ? resolve(input.cwd) : dir)
 				.toLowerCase()
 				.replace(/[^a-z0-9]+/g, '-')
 				.replace(/^-|-$/g, '') ||
