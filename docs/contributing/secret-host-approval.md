@@ -41,12 +41,8 @@ correct behavior is:
 3. Ask the user whether they want to approve that host in the admin UI.
 4. Retry only after the user approves it.
 
-To get an approval link without attempting the outbound request, pass
-`requested_hosts: ['api.example.com']` to `secretSet` while saving the Key or to
-`secretList` for existing Keys. Give the user the matching `host_approval_url`
-unchanged. This input never changes `allowed_hosts`. Without it, Kody can build
-a link from already-approved hosts or return a `host_approval_hint` asking for
-the destination hostnames.
+See the [host approval guide](../guides/credentials.md#host-approval) for
+requesting a scoped review link without making the outbound request.
 
 The unscoped form (`/@<org-slug>/-/connect/secrets?names=...&hosts=...`) targets
 user-owned secrets. Package-owned secrets need
