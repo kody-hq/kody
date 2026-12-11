@@ -1511,27 +1511,11 @@ import __kodyBaseRuntimeDefault, {
 // Same lexical bindings as the hosted facade (GHSA-5fv3-qv7j-rqf5): stamped
 // modules import \`fetch\` and \`kody\` from here, so they act as this package.
 ${createPackageBoundRuntimeExportLines(packageId)}
-const __kodyPackageBound = { ${boundNames.join(', ')} };
-// Local base runtime default is Object.freeze'd. Proxying that frozen target
-// while returning different package-bound values violates Proxy invariants
-// and throws on default-export property access. Clone with the bound
-// overrides first.
-const __kodyPackageRuntimeDefault = new Proxy(
-	Object.freeze({
-		...__kodyBaseRuntimeDefault,
-		...__kodyPackageBound,
-		realtime: __kodyCreatePackageBoundRealtime(${JSON.stringify(packageId)})(),
-	}),
-	{
-		get(target, property, receiver) {
-			if (Object.hasOwn(__kodyPackageBound, property)) return __kodyPackageBound[property];
-			return Reflect.get(target, property, receiver);
-		},
-		has(target, property) {
-			return Object.hasOwn(__kodyPackageBound, property) || Reflect.has(target, property);
-		},
-	},
-);
+const __kodyPackageRuntimeDefault = Object.freeze({
+	...__kodyBaseRuntimeDefault,
+	${boundNames.join(', ')},
+	realtime: __kodyCreatePackageBoundRealtime(${JSON.stringify(packageId)})(),
+});
 export default __kodyPackageRuntimeDefault;
 export const KodyRuntime = Object.freeze({ defaultValue: __kodyPackageRuntimeDefault });
 `.trim()
