@@ -1043,9 +1043,8 @@ without a topic filter.
 
 **Browser side.** Open a WebSocket at the page origin plus
 `packageContext.appBasePath` and `/ws` (or `/ws/{facet}`). Use `wss:` for HTTPS
-and `ws:` for HTTP, for example
-`new WebSocket('wss://{username}.kody.run/{leaf}/ws')`. Each delivered broadcast
-is one text frame: object `data` arrives as `JSON.stringify(data)` and string
+and `ws:` for HTTP, as in the browser example below. Each delivered broadcast is
+one text frame: object `data` arrives as `JSON.stringify(data)` and string
 `data` arrives unchanged. The same format applies to `send` and `emit` hook
 actions. An opening message comes from your connect hook, not from Kody. For
 example, the `{ type: 'connected' }` frame in the
@@ -1117,7 +1116,9 @@ decides whether to subscribe.
 
 ```ts
 const appBasePath = document.documentElement.dataset.appBase ?? ''
-const socket = new WebSocket(`${appBasePath}/ws`)
+const socketUrl = new URL(`${appBasePath}/ws`, location.origin)
+socketUrl.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
+const socket = new WebSocket(socketUrl)
 socket.addEventListener('open', () => socket.send('watch-records'))
 socket.addEventListener('message', () => refreshRecords())
 ```
