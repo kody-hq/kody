@@ -16,7 +16,7 @@ import type {
  * `credential-scan-cache.node.test.ts` fails when the scanner sources change
  * without it.
  */
-export const credentialScanCacheVersion = 25 as const
+export const credentialScanCacheVersion = 26 as const
 
 const credentialScanCacheKeyPrefix = 'credential-scan-cache:'
 /** Entries are rewritten on every scan, so this only ages out idle packages. */
