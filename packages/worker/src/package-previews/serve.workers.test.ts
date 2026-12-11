@@ -5,9 +5,10 @@ import {
 	type D1Migration,
 	waitOnExecutionContext,
 } from 'cloudflare:test'
-import { beforeAll, expect, test } from 'vitest'
+import { beforeAll, expect, test, vi } from 'vitest'
 import { handlePackageAppOriginRequest } from '#app/package-app-origin.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
+import { checkPackageAppRateLimit } from '#worker/package-runtime/package-app-rate-limit.ts'
 import { sha256Hex } from '#worker/publish-offload/module-hashes.ts'
 import {
 	publishBuildBlobKey,
@@ -191,6 +192,35 @@ test.each([
 			)
 			const corrupt = await send(url, { headers })
 			await expect(corrupt.text()).rejects.toThrow()
+		}
+		if (revoke === 'delete') {
+			vi.useFakeTimers({ toFake: ['Date'] })
+			try {
+				const now = Date.now()
+				vi.setSystemTime(now)
+				const bucket = {
+					buckets: env.PACKAGE_APP_RATE_LIMIT_BUCKET,
+					packageId: `preview:${previewId}`,
+					windowSeconds: 60,
+					nowMilliseconds: now,
+					...(hosted
+						? { key: 'all-passes', limit: 600 }
+						: { key: `pass:${pass.token}`, limit: 300 }),
+				}
+				let remaining = bucket.limit
+				while (remaining > 0) {
+					const rate = await checkPackageAppRateLimit(bucket)
+					expect(rate.allowed).toBe(true)
+					remaining = rate.remaining
+				}
+				const limited = await send(url, { method: 'HEAD', headers })
+				expect(limited.status).toBe(429)
+				expect(limited.headers.get('Retry-After')).toBe(
+					String(60 - (Math.floor(now / 1000) % 60)),
+				)
+			} finally {
+				vi.useRealTimers()
+			}
 		}
 		if (revoke === 'source delete' && source) {
 			await env.APP_DB.prepare('DELETE FROM saved_packages WHERE id = ?')
