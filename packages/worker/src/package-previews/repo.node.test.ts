@@ -7,6 +7,7 @@ import { authorizeStaticPreviewPass, issueStaticPreviewPass } from './access.ts'
 import { cleanupPackagePreviews } from './cleanup.ts'
 import {
 	activateStaticPreview,
+	adoptStaticPreviewDeployment,
 	getActivePackagePreview,
 	listActivePackagePreviews,
 	reservePackagePreview,
@@ -105,6 +106,61 @@ test('only the creator can attach the sealed direct build, and its bytes remain 
 	}
 })
 
+test('adoption retains the exact build after revocation and fences conflicting publishes', async () => {
+	const { db, sqlite, create } = setup()
+	try {
+		await create('first', 'app')
+		await create('stale', 'app')
+		sqlite.exec(`
+			INSERT INTO publish_builds (id, package_id, requester_user_id, org_id, status, expires_at, document_sha256, purpose)
+			VALUES ('build-a', 'first', 'person', 'org-a', 'sealed', '2026-12-01T00:30:00Z', 'digest-a', 'direct_assets'),
+			       ('build-b', 'stale', 'person', 'org-a', 'sealed', '2026-12-01T00:30:00Z', 'digest-b', 'direct_assets');
+			UPDATE package_previews SET build_id = 'build-a', deployment_digest = 'digest-a' WHERE id = 'first';
+			UPDATE package_previews SET build_id = 'build-b', deployment_digest = 'digest-b' WHERE id = 'stale';
+		`)
+		const adopt = (previewId: string, expectedPublishAttempt = 1) =>
+			adoptStaticPreviewDeployment({
+				db,
+				previewId,
+				orgId: 'org-a',
+				packageId: 'app',
+				sourceId: 'source',
+				expectedCommit: 'base',
+				expectedPublishAttempt,
+				now,
+			})
+		sqlite.exec("UPDATE saved_packages SET locked_at = 'locked'")
+		expect(await adopt('first')).toBeNull()
+		sqlite.exec(
+			'UPDATE saved_packages SET locked_at = NULL, is_internet_visible = 1',
+		)
+		expect(await adopt('first')).toBeNull()
+		sqlite.exec('UPDATE saved_packages SET is_internet_visible = 0')
+		expect(await adopt('first', 0)).toBeNull()
+		expect(await adopt('first')).toEqual({
+			build_id: 'build-a',
+			deployment_digest: 'digest-a',
+		})
+		expect(await adopt('first')).toMatchObject({ build_id: 'build-a' })
+		expect(await adopt('stale')).toBeNull()
+		await revokePackagePreview({ db, orgId: 'org-a', previewId: 'first', now })
+		const bucket = {
+			list: async () => ({ objects: [], truncated: false }),
+			delete: async () => {},
+		} as unknown as R2Bucket
+		const sweep = () =>
+			purgeExpiredPublishBuilds({ db, bucket, now: now + 2 * 86400_000 })
+		expect(await sweep()).toBe(0)
+		sqlite.exec("UPDATE entity_sources SET published_commit = 'next'")
+		expect(await sweep()).toBe(0)
+		sqlite.exec("UPDATE entity_sources SET serving_commit = 'next'")
+		expect(await sweep()).toBe(1)
+		expect(await adopt('stale')).toBeNull()
+	} finally {
+		sqlite.close()
+	}
+})
+
 test('scheduled cleanup retries chunk deletion without losing the expired build', async () => {
 	const { db, sqlite } = setup()
 	try {
@@ -118,10 +174,10 @@ test('scheduled cleanup retries chunk deletion without losing the expired build'
 		const bucket = {
 			list: async () => ({ objects: [], truncated: false }),
 		} as unknown as R2Bucket
-		const sweep = () =>
+		const sweep = (elapsedMs = 0) =>
 			cleanupPackagePreviews({
 				env: { APP_DB: db, REPO_SESSION_BLOBS: bucket },
-				now: new Date(now + 2 * 86400_000),
+				now: new Date(now + 2 * 86400_000 + elapsedMs),
 			})
 		await expect(sweep()).rejects.toThrow('chunk deletion failed')
 		expect(sqlite.prepare('SELECT id FROM publish_builds').all()).toEqual([
@@ -129,7 +185,8 @@ test('scheduled cleanup retries chunk deletion without losing the expired build'
 		])
 
 		sqlite.exec('DROP TRIGGER refuse_chunk_delete')
-		expect(await sweep()).toEqual({ previews: 0, builds: 1 })
+		expect(await sweep()).toEqual({ previews: 0, builds: 0 })
+		expect(await sweep(5 * 60_000)).toEqual({ previews: 0, builds: 1 })
 		expect(sqlite.prepare('SELECT id FROM publish_builds').all()).toEqual([])
 		expect(
 			sqlite.prepare('SELECT build_id FROM publish_build_chunks').all(),
@@ -200,7 +257,12 @@ function setup() {
 	sqlite.exec(`
 		CREATE TABLE orgs (id TEXT PRIMARY KEY, deleted_at TEXT, suspended_at TEXT);
 		CREATE TABLE saved_packages (
-			id TEXT PRIMARY KEY, user_id TEXT, source_id TEXT, deleting_at TEXT, deleted_at TEXT
+			id TEXT PRIMARY KEY, user_id TEXT, source_id TEXT, deleting_at TEXT, deleted_at TEXT,
+			has_app INTEGER NOT NULL DEFAULT 1, locked_at TEXT, is_internet_visible INTEGER NOT NULL DEFAULT 0
+		);
+		CREATE TABLE entity_sources (
+			id TEXT PRIMARY KEY, user_id TEXT, entity_kind TEXT, entity_id TEXT,
+			serving_commit TEXT, published_commit TEXT, held_commit TEXT, publish_attempt_seq INTEGER, deleted_at TEXT
 		);
 		CREATE TABLE publish_builds (
 			id TEXT PRIMARY KEY, package_id TEXT, org_id TEXT, requester_user_id TEXT,
@@ -209,13 +271,18 @@ function setup() {
 		CREATE TABLE publish_build_chunks (build_id TEXT);
 		INSERT INTO orgs (id) VALUES ('org-a'), ('org-b');
 		INSERT INTO saved_packages (id, user_id, source_id) VALUES ('app', 'org-a', 'source');
+		INSERT INTO entity_sources VALUES ('source', 'org-a', 'package', 'app', 'base', 'base', NULL, 1, NULL);
 	`)
-	sqlite.exec(
-		readFileSync(
-			new URL('../../migrations/0401-package-previews.sql', import.meta.url),
-			'utf8',
-		),
-	)
+	for (const name of [
+		'0401-package-previews',
+		'0402-package-static-deployments',
+	])
+		sqlite.exec(
+			readFileSync(
+				new URL(`../../migrations/${name}.sql`, import.meta.url),
+				'utf8',
+			),
+		)
 	const db = createD1FromSqlite(sqlite)
 	const create = (id: string, source: 'app' | null, ttlSeconds?: number) =>
 		reservePackagePreview({

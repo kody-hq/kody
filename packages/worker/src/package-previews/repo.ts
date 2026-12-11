@@ -57,9 +57,12 @@ export async function reservePackagePreview(input: {
 		.prepare(
 			`INSERT INTO package_previews (
 			id, org_id, creator_user_id, source_package_id, source_id,
-			destination_leaf, host_label, kind, created_at, expires_at
+			destination_leaf, host_label, kind, created_at, expires_at,
+			base_serving_commit, base_deployment_digest
 		)
-		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+			(SELECT serving_commit FROM entity_sources WHERE id = ?),
+			(SELECT deployment_digest FROM package_static_deployments WHERE package_id = ?)
 		WHERE EXISTS (SELECT 1 FROM orgs o WHERE o.id = ?${andActiveOrgSql('o')})
 			AND (SELECT COUNT(*) FROM package_previews
 				WHERE org_id = ? AND expires_at > ? AND revoked_at IS NULL) < ?
@@ -83,6 +86,8 @@ export async function reservePackagePreview(input: {
 			input.kind,
 			createdAt,
 			expiresAt,
+			sourceId,
+			sourcePackageId,
 			input.orgId,
 			input.orgId,
 			createdAt,
@@ -96,6 +101,56 @@ export async function reservePackagePreview(input: {
 			maxPreviewsPerPackage,
 		)
 		.first<PackagePreviewRow>()
+}
+
+export async function adoptStaticPreviewDeployment(input: {
+	db: D1Database
+	previewId: string
+	orgId: string
+	packageId: string
+	sourceId: string
+	expectedCommit: string
+	expectedPublishAttempt: number
+	now?: number
+}) {
+	return await input.db
+		.prepare(
+			`INSERT INTO package_static_deployments (
+				package_id, source_id, build_id, deployment_digest
+			)
+			SELECT s.id, source.id, b.id, b.document_sha256
+			FROM package_previews p
+			JOIN saved_packages s ON s.id = ? AND s.user_id = p.org_id
+			JOIN entity_sources source ON source.id = s.source_id AND source.user_id = s.user_id
+			JOIN publish_builds b ON b.id = p.build_id AND b.document_sha256 = p.deployment_digest
+			LEFT JOIN package_static_deployments current ON current.package_id = s.id
+			WHERE p.id = ? AND p.org_id = ? AND p.kind = 'static' AND ${activePreviewSql}
+				AND source.id = ? AND source.serving_commit = ? AND source.publish_attempt_seq = ?
+				AND source.published_commit = source.serving_commit AND source.held_commit IS NULL
+				AND source.entity_kind = 'package' AND source.entity_id = s.id${andLiveDeletedAtSql('source')}
+				AND s.has_app = 1 AND s.locked_at IS NULL AND s.is_internet_visible = 0
+				AND s.deleting_at IS NULL${andLiveDeletedAtSql('s')}
+				AND b.status = 'sealed' AND b.purpose = 'direct_assets'
+				AND b.direct_assets_cleanup_claim_until IS NULL
+				AND b.package_id = p.id AND b.org_id = p.org_id
+				AND (p.source_package_id = s.id AND p.source_id = source.id
+					AND p.base_serving_commit = source.serving_commit
+					OR p.source_package_id IS NULL AND current.package_id IS NULL)
+				AND (current.deployment_digest IS p.base_deployment_digest OR current.build_id = b.id)
+			ON CONFLICT(package_id) DO UPDATE SET
+				build_id = excluded.build_id, deployment_digest = excluded.deployment_digest
+			RETURNING build_id, deployment_digest`,
+		)
+		.bind(
+			input.packageId,
+			input.previewId,
+			input.orgId,
+			new Date(input.now ?? Date.now()).toISOString(),
+			input.sourceId,
+			input.expectedCommit,
+			input.expectedPublishAttempt,
+		)
+		.first<{ build_id: string; deployment_digest: string }>()
 }
 
 export async function getActivePackagePreview(input: {
@@ -180,6 +235,7 @@ export async function activateStaticPreview(input: {
 			AND b.id = ? AND b.package_id = p.id AND b.org_id = p.org_id
 			AND b.requester_user_id = ? AND b.requester_user_id = p.creator_user_id
 			AND b.purpose = 'direct_assets' AND b.status = 'sealed'
+			AND b.direct_assets_cleanup_claim_until IS NULL
 			AND b.expires_at > ? AND b.document_sha256 IS NOT NULL
 		RETURNING *`,
 		)

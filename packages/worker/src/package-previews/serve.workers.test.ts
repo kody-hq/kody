@@ -30,9 +30,12 @@ beforeAll(async () => {
 	await env.APP_DB.prepare(
 		'CREATE TABLE IF NOT EXISTS saved_packages (id TEXT PRIMARY KEY, user_id TEXT, source_id TEXT, deleting_at TEXT, deleted_at TEXT)',
 	).run()
+	await env.APP_DB.prepare(
+		'CREATE TABLE IF NOT EXISTS entity_sources (id TEXT PRIMARY KEY, serving_commit TEXT)',
+	).run()
 	await applyD1Migrations(
 		env.APP_DB,
-		TEST_MIGRATIONS.filter(({ name }) => /^(0247|0401)-/.test(name)),
+		TEST_MIGRATIONS.filter(({ name }) => /^(0247|0401|0402)-/.test(name)),
 	)
 })
 

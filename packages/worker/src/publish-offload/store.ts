@@ -413,6 +413,36 @@ async function deletePublishBuildBlobs(bucket: R2Bucket, buildId: string) {
 	await deletePrefix(bucket, publishBuildDocumentPrefix(buildId))
 }
 
+const hasNoDeploymentPins = `NOT EXISTS (SELECT 1 FROM package_previews p
+	WHERE p.build_id = b.id AND p.revoked_at IS NULL AND p.expires_at > ?)
+	AND NOT EXISTS (SELECT 1 FROM package_static_deployments d WHERE d.build_id = b.id)`
+
+async function claimExpiredDirectAssetsBuild(input: {
+	db: D1Database
+	id: string
+	now: number
+}) {
+	const now = new Date(input.now).toISOString()
+	const leaseUntil = new Date(input.now + 5 * 60_000).toISOString()
+	const result = await withDeadline(
+		{
+			label: 'publish_builds.claim_direct_assets_cleanup',
+			timeoutMs: outboundTimeoutMs.d1,
+		},
+		() =>
+			input.db
+				.prepare(
+					`UPDATE publish_builds AS b SET direct_assets_cleanup_claim_until = ?
+			WHERE b.id = ? AND b.purpose = 'direct_assets'
+				AND (b.direct_assets_cleanup_claim_until IS NULL OR b.direct_assets_cleanup_claim_until <= ?)
+				AND ${hasNoDeploymentPins}`,
+				)
+				.bind(leaseUntil, input.id, now, now)
+				.run(),
+	)
+	return (result.meta.changes ?? 0) > 0
+}
+
 /**
  * Drops the chunks of builds whose ticket expired over a day ago (a
  * committed build's targets are already written by then). Committed rows
@@ -434,23 +464,30 @@ export async function purgeExpiredPublishBuilds(input: {
 		() =>
 			input.db
 				.prepare(
-					`SELECT b.id, b.status FROM publish_builds b
+					`SELECT b.id, b.status, b.purpose FROM publish_builds b
 					WHERE b.expires_at < ?
 						${input.purpose ? 'AND b.purpose = ?' : ''}
 						AND (b.status != 'committed' OR b.document_sha256 IS NOT NULL)
-						AND NOT EXISTS (SELECT 1 FROM package_previews p
-							WHERE p.build_id = b.id AND p.revoked_at IS NULL AND p.expires_at > ?)
+						AND ${hasNoDeploymentPins}
+						AND (b.direct_assets_cleanup_claim_until IS NULL OR b.direct_assets_cleanup_claim_until <= ?)
 					ORDER BY b.expires_at LIMIT ?`,
 				)
 				.bind(
 					cutoff,
 					...(input.purpose ? [input.purpose] : []),
 					new Date(now).toISOString(),
+					new Date(now).toISOString(),
 					input.limit ?? 10,
 				)
-				.all<{ id: string; status: PublishBuildStatus }>(),
+				.all<Pick<PublishBuildRow, 'id' | 'status' | 'purpose'>>(),
 	)
+	let purged = 0
 	for (const row of results) {
+		if (
+			row.purpose === 'direct_assets' &&
+			!(await claimExpiredDirectAssetsBuild({ db: input.db, id: row.id, now }))
+		)
+			continue
 		await deletePublishBuildBlobs(input.bucket, row.id)
 		await deletePublishBuildChunks(input.db, row.id)
 		if (row.status === 'committed') {
@@ -483,8 +520,9 @@ export async function purgeExpiredPublishBuilds(input: {
 						.run(),
 			)
 		}
+		purged++
 	}
-	return results.length
+	return purged
 }
 
 export async function readPublishBuildDocument(input: {

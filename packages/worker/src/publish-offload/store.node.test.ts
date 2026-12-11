@@ -211,8 +211,10 @@ test('a committed build that still had a document before 0289 is purged after it
 	sqlite.exec(
 		`CREATE TABLE package_previews (build_id TEXT, revoked_at TEXT, expires_at TEXT)`,
 	)
+	sqlite.exec(`CREATE TABLE package_static_deployments (build_id TEXT)`)
 	sqlite.exec(
-		`CREATE TABLE publish_builds (id TEXT PRIMARY KEY, status TEXT, document_json TEXT, updated_at TEXT, expires_at TEXT)`,
+		`CREATE TABLE publish_builds (id TEXT PRIMARY KEY, status TEXT, document_json TEXT, updated_at TEXT, expires_at TEXT,
+		purpose TEXT NOT NULL DEFAULT 'git', direct_assets_cleanup_claim_until TEXT)`,
 	)
 	sqlite.exec(
 		`CREATE TABLE publish_build_chunks (build_id TEXT NOT NULL, sha256 TEXT NOT NULL, bytes INTEGER NOT NULL, PRIMARY KEY (build_id, sha256))`,
