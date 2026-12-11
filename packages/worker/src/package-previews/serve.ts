@@ -33,7 +33,7 @@ import {
 	parseInlinePreviewPath,
 	previewPassQueryParam,
 } from './address.ts'
-import { readStaticPreviewAsset } from './assets.ts'
+import { readDirectDeploymentAsset } from './assets.ts'
 import { getActivePackagePreview, type PackagePreviewRow } from './repo.ts'
 
 const html = 'text/html'
@@ -129,7 +129,12 @@ export async function servePackagePreviewRequest(input: {
 		db: env.APP_DB,
 		target: hosted ? { hostLabel: hosted.label } : { id: inline!.id },
 	})
-	if (!preview || preview.kind !== 'static' || !preview.deployment_digest)
+	if (
+		!preview ||
+		preview.kind !== 'static' ||
+		!preview.build_id ||
+		!preview.deployment_digest
+	)
 		return reject()
 	const secure = isSecureRequest(request)
 	const hostedUrl = buildPreviewUrl({
@@ -280,9 +285,10 @@ export async function servePackagePreviewRequest(input: {
 		}
 	}
 
-	const asset = await readStaticPreviewAsset({
+	const asset = await readDirectDeploymentAsset({
 		bucket: env.REPO_SESSION_BLOBS,
-		preview,
+		buildId: preview.build_id,
+		deploymentDigest: preview.deployment_digest,
 		method: request.method,
 		pathname: inline?.assetPath ?? url.pathname,
 	})

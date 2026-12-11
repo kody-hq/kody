@@ -10,16 +10,16 @@ import {
 	publishBuildBlobKey,
 	publishBuildDocumentKey,
 } from '#worker/publish-offload/store.ts'
-import type { PackagePreviewRow } from './repo.ts'
 
-export async function readStaticPreviewAsset(input: {
+export async function readDirectDeploymentAsset(input: {
 	bucket: R2Bucket
-	preview: PackagePreviewRow
+	buildId: string
+	deploymentDigest: string
 	pathname: string
 	method: string
 }) {
-	const { build_id: buildId, deployment_digest: digest } = input.preview
-	if (!buildId || !digest || input.preview.kind !== 'static') return null
+	const { buildId, deploymentDigest } = input
+	if (input.method !== 'GET' && input.method !== 'HEAD') return null
 	let path: string
 	try {
 		const segments = input.pathname.slice(1).split('/').map(decodeURIComponent)
@@ -37,12 +37,13 @@ export async function readStaticPreviewAsset(input: {
 		{ label: 'preview_manifest.get', timeoutMs: outboundTimeoutMs.r2 },
 		async () => {
 			const stored = await input.bucket.get(
-				publishBuildDocumentKey(buildId, digest),
+				publishBuildDocumentKey(buildId, deploymentDigest),
 			)
 			return stored ? await stored.text() : null
 		},
 	)
-	if (manifest === null || (await sha256Hex(manifest)) !== digest) return null
+	if (manifest === null || (await sha256Hex(manifest)) !== deploymentDigest)
+		return null
 	const parsed = directAssetsDocumentSchema.safeParse(JSON.parse(manifest))
 	if (!parsed.success) return null
 	const file =

@@ -97,11 +97,16 @@ test.each([
 				? '<h1>Built preview</h1>'
 				: '<html><body>Built preview</body></html>'
 		const hash = await sha256Hex(content)
+		const image = Uint8Array.of(0, 255, 128, 1)
+		const imageHash = await sha256Hex(image)
 		const buildId = crypto.randomUUID()
 		const document = JSON.stringify({
 			purpose: 'direct_assets',
 			version: 1,
-			files: [{ path: 'index.html', size: content.length, chunks: [hash] }],
+			files: [
+				{ path: 'image.png', size: image.byteLength, chunks: [imageHash] },
+				{ path: 'index.html', size: content.length, chunks: [hash] },
+			],
 		})
 		const digest = await sha256Hex(document)
 		await Promise.all([
@@ -115,6 +120,10 @@ test.each([
 				document,
 			),
 			env.REPO_SESSION_BLOBS.put(publishBuildBlobKey(buildId, hash), content),
+			env.REPO_SESSION_BLOBS.put(
+				publishBuildBlobKey(buildId, imageHash),
+				image,
+			),
 		])
 		const send = async (target: URL, init?: RequestInit) => {
 			const request = new Request(target, init)
@@ -180,6 +189,10 @@ test.each([
 				.bind(orgId)
 				.first(),
 		).toEqual({ event_count: 2, total_bytes: content.length })
+		const servedImage = await send(new URL('image.png', url), { headers })
+		expect(servedImage.status).toBe(200)
+		expect(servedImage.headers.get('Content-Type')).toBe('image/png')
+		expect(new Uint8Array(await servedImage.arrayBuffer())).toEqual(image)
 		await env.APP_DB.prepare(
 			"UPDATE package_preview_passes SET expires_at = '2026-01-01' WHERE preview_id = ?",
 		)
