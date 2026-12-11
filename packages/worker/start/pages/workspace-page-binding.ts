@@ -82,8 +82,7 @@ function mergeNextText(text: Y.XmlText) {
 }
 
 /**
- * Keeps one projection of the shared Page and reprojects only the blocks a Yjs
- * transaction touched, so typing and remote edits cost one block, not the Page.
+ * Caches projected Yjs nodes so untouched blocks can be reused across edits.
  */
 function rankedPageReader(document: Y.Doc, schema: Schema) {
 	const fragment = document.getXmlFragment('default')
@@ -250,7 +249,7 @@ export const rankedPageBindingKey = new PluginKey<RankedPageBinding>(
 	'rankedPageBinding',
 )
 
-/** The Page as the editor shows it, shared by every reader of this state's document. */
+/** The page in editor order, using the view's cached projection when available. */
 export function rankedPageOf(state: EditorState) {
 	const binding = rankedPageBindingKey.getState(state)
 	if (!binding) return undefined

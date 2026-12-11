@@ -94,11 +94,10 @@ Contract: `packages/shared/src/backup-staging.ts`.
      `staging/{day}/d1-paced/{databaseName}/`, sealing to
      `daily/d1-paced/{databaseId}/{day}/` or Sunday
      `weekly/d1-paced/{databaseId}/{day}/`. TSV parts flush at page boundaries
-     at 4 MiB.
-     [Tick budgets](../../../packages/worker/src/dr/d1-paced-backup.ts):
-     standard 45 s wall and 32 MiB per table walk; Sunday and operator full
-     bases 180 s and 128 MiB (the 2026-11-22 full base needed ~72 tick-minutes,
-     more than the ~62 that fit before the 07:00 check; AUDIT_DB sealed 07:41).
+     at 4 MiB. The soft per-table walk byte budget is 32 MiB, or 128 MiB for
+     Sunday and operator-requested full bases. See
+     [Paced D1 seals](./schedules.md#paced-d1-seals) for the separate walk and
+     combined wall-time budgets.
    - **Resume:** a delta tick stopping mid-table records `prevIndexPart` in
      `progress.json`; the next reopens the multipart index there (no cursor =
      part zero)
@@ -108,9 +107,14 @@ Contract: `packages/shared/src/backup-staging.ts`.
      means skip with `reason: "lease-held"`; every put renews first and throws
      `D1PacedBackupLeaseLostError` on failure
      ([guard](../../../packages/worker/src/dr/d1-paced-backup-lease.ts)).
-   - **Seal** requires strictly increasing rowids (`PacedD1IndexOrderError`
-     leaves the night unsealed) and resumes multipart tables, skipping copied
-     parts ([seal](../../../packages/worker/src/dr/d1-paced-backup-seal.ts)).
+   - **Seal**:
+     [`sealPacedD1WalkTable`](../../../packages/worker/src/dr/d1-paced-backup-seal.ts)
+     checkpoints and seals each completed table during the walk. It validates
+     that rowids increase across the full multipart index before copying that
+     table's parts (`PacedD1IndexOrderError` leaves the night unsealed). The
+     walk calls `publishPacedD1NightManifest` after all tables are sealed.
+     `sealPacedD1SourceNight` resumes staged nights that use the source-level
+     seal cursor instead.
    - **Weekly drill** (Sunday 07:00–08:59 UTC) verifies each table's tip
      checksum from the sealed chain, streaming one part at a time and keeping
      only rowids touched since the last `full` base. Resumable: each tick holds

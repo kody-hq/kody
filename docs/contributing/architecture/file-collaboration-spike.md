@@ -312,6 +312,12 @@ by block ID. The editor and saved Page content display blocks in rank order. The
 editor translates displayed positions back to their original text nodes for
 typing, selections, carets, comments, and suggestions.
 
+[`rankedPageBinding`](../../../packages/worker/start/pages/workspace-page-binding.ts)
+reuses projected ProseMirror nodes for unchanged Yjs content. It replaces the
+changed range of top-level editor blocks, with a full content replacement if the
+schema reshapes the partial edit. `rankedPageOf` lets editor position helpers
+reuse the binding's projection rather than decoding the document again.
+
 Keyboard shortcuts, block actions, and drag handles update ranks in the editor.
 Agent edits through `pagePatch` keep the existing XML sequence and change only
 the ranks needed to express the requested order. When two peers insert into the
