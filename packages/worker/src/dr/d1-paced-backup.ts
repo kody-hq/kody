@@ -64,7 +64,9 @@ import {
 	type PacedD1SourceConfig,
 } from '#worker/dr/d1-paced-backup-sources.ts'
 import {
+	publishPacedD1NightManifest,
 	sealPacedD1SourceNight,
+	sealPacedD1WalkTable,
 	type PacedD1SealTickProgress,
 } from '#worker/dr/d1-paced-backup-seal.ts'
 
@@ -145,6 +147,11 @@ type LaneProgress = {
 	schemaVersion: typeof pacedD1BackupSchemaVersion
 	day: string
 	nextSourceIndex: number
+}
+
+type WalkProgress = PacedD1ProgressCursor & {
+	sealedTables?: Array<string>
+	readyManifestSha256?: string
 }
 
 type PrevIndexReader = PacedD1IndexReader & {
@@ -627,20 +634,38 @@ async function loadProgress(
 	s3: DrBackupS3Client,
 	day: string,
 	databaseName: string,
-): Promise<PacedD1ProgressCursor | null> {
+): Promise<WalkProgress | null> {
 	const raw = await s3.getText(pacedD1StagingProgressKey(day, databaseName))
 	if (!raw) return null
 	try {
-		return parsePacedD1ProgressCursor(JSON.parse(raw.text))
+		const progress: WalkProgress = parsePacedD1ProgressCursor(
+			JSON.parse(raw.text),
+		)
+		if (
+			progress.sealedTables !== undefined &&
+			(!Array.isArray(progress.sealedTables) ||
+				!progress.sealedTables.every((name) =>
+					progress.completedTables.includes(name),
+				))
+		)
+			throw new Error('invalid paced D1 walk seal checkpoint')
+		if (
+			progress.readyManifestSha256 !== undefined &&
+			(typeof progress.readyManifestSha256 !== 'string' ||
+				!/^[0-9a-f]{64}$/.test(progress.readyManifestSha256) ||
+				progress.currentTable !== null ||
+				!progress.completedTables.every((table) =>
+					progress.sealedTables?.includes(table),
+				))
+		)
+			throw new Error('invalid paced D1 final manifest checkpoint')
+		return progress
 	} catch {
 		return null
 	}
 }
 
-async function persistProgress(
-	s3: DrBackupS3Client,
-	progress: PacedD1ProgressCursor,
-) {
+async function persistProgress(s3: DrBackupS3Client, progress: WalkProgress) {
 	await s3.put(
 		pacedD1StagingProgressKey(progress.day, progress.databaseName),
 		`${JSON.stringify(progress)}\n`,
@@ -807,9 +832,7 @@ async function finalizeSourceNight(input: {
 	day: string
 	schema: PacedD1SchemaSnapshot
 	meta: NightMeta
-	progress: PacedD1ProgressCursor
-	startedAtMs?: number
-	timeBudgetMs?: number
+	progress: WalkProgress
 }) {
 	const tables: Record<string, PacedD1TableManifest> = {}
 	for (const tableName of input.progress.completedTables) {
@@ -824,7 +847,7 @@ async function finalizeSourceNight(input: {
 		tables[tableName] = JSON.parse(raw.text) as PacedD1TableManifest
 	}
 	const wallMs = Math.max(1, Date.now() - input.meta.wallStartedAtMs)
-	const { manifest } = await buildPacedD1NightManifest({
+	const { manifest, sha256 } = await buildPacedD1NightManifest({
 		databaseName: input.source.name,
 		databaseId: input.source.id,
 		day: input.day,
@@ -849,20 +872,23 @@ async function finalizeSourceNight(input: {
 		}),
 		shadow: true,
 	})
+	const text = `${JSON.stringify(manifest, null, 1)}\n`
+	await persistProgress(input.s3, {
+		...input.progress,
+		readyManifestSha256: sha256,
+	})
 	await input.s3.put(
 		pacedD1StagingManifestKey(input.day, input.source.name),
-		`${JSON.stringify(manifest, null, 1)}\n`,
+		text,
 		{ contentType: 'application/json' },
 	)
-	await clearProgress(input.s3, input.day, input.source.name)
-	return sealPacedD1SourceNight({
+	await publishPacedD1NightManifest({
 		s3: input.s3,
 		source: input.source,
 		day: input.day,
-		manifest,
-		startedAtMs: input.startedAtMs ?? input.meta.wallStartedAtMs,
-		timeBudgetMs: input.timeBudgetMs,
+		text,
 	})
+	await clearProgress(input.s3, input.day, input.source.name)
 }
 
 async function sourceHasSealedManifest(
@@ -900,6 +926,45 @@ async function workSourceTick(input: {
 	let manifestWritten = false
 	let nightSealed = false
 	if (input.hasStagingManifest) {
+		const progress = await loadProgress(input.s3, input.day, input.source.name)
+		if (progress?.readyManifestSha256) {
+			const raw = await input.s3.getText(
+				pacedD1StagingManifestKey(input.day, input.source.name),
+			)
+			if (
+				!raw ||
+				(await sha256HexOfText(raw.text)) !== progress.readyManifestSha256
+			) {
+				throw new Error(
+					'paced D1 staged manifest does not match completed walk',
+				)
+			}
+			await publishPacedD1NightManifest({
+				s3: input.s3,
+				source: input.source,
+				day: input.day,
+				text: raw.text,
+			})
+			await clearProgress(input.s3, input.day, input.source.name)
+			return {
+				timeBudgetExhausted: false,
+				tablesCompleted,
+				manifestWritten,
+				nightSealed: true,
+				sealProgress: {
+					binding: input.source.binding,
+					phase: 'complete',
+					table: null,
+					nextPart: null,
+					partsValidated: 0,
+					partsSealed: 0,
+					tablesSealedThisTick: 0,
+					tablesSealed: progress.completedTables.length,
+					totalTables: progress.completedTables.length,
+					elapsedMs: 0,
+				},
+			}
+		}
 		const { complete, ...sealProgress } = await sealPacedD1SourceNight({
 			s3: input.s3,
 			source: input.source,
@@ -931,7 +996,7 @@ async function workSourceTick(input: {
 		prev,
 		schema,
 	})
-	let progress =
+	let progress: WalkProgress =
 		(await loadProgress(input.s3, input.day, input.source.name)) ??
 		createInitialProgress({
 			day: input.day,
@@ -944,6 +1009,88 @@ async function workSourceTick(input: {
 	const remainingTables = schema.tables.filter(
 		(table) => !progress.completedTables.includes(table.name),
 	)
+	const sealedTables = new Set(progress.sealedTables)
+	let sealProgress: PacedD1SealTickProgress | undefined
+	const sealTable = async (table: string, stagedTableManifest: string) => {
+		if (sealedTables.has(table)) return true
+		const { complete, ...result } = await sealPacedD1WalkTable({
+			s3: input.s3,
+			source: input.source,
+			day: input.day,
+			table,
+			stagedTableManifest,
+			startedAtMs: input.startedAtMs,
+			timeBudgetMs: input.sealTimeBudgetMs,
+		})
+		if (complete) sealedTables.add(table)
+		sealProgress = {
+			...result,
+			phase: complete ? 'walk' : result.phase,
+			tablesSealed: sealedTables.size,
+			totalTables: progress.completedTables.length + remainingTables.length,
+			tablesSealedThisTick:
+				(sealProgress?.tablesSealedThisTick ?? 0) + result.tablesSealedThisTick,
+			partsValidated:
+				(sealProgress?.partsValidated ?? 0) + result.partsValidated,
+			partsSealed: (sealProgress?.partsSealed ?? 0) + result.partsSealed,
+			elapsedMs: (sealProgress?.elapsedMs ?? 0) + result.elapsedMs,
+		}
+		return complete
+	}
+	const readTableManifest = async (table: string) => {
+		const raw = await input.s3.getText(
+			pacedD1StagingTableManifestKey(input.day, input.source.name, table),
+		)
+		if (!raw)
+			throw new Error(`paced D1 missing staging table manifest: ${table}`)
+		return raw.text
+	}
+	const yieldTick = () => ({
+		timeBudgetExhausted: true,
+		tablesCompleted,
+		manifestWritten,
+		nightSealed,
+		sealProgress,
+	})
+	for (const table of progress.completedTables) {
+		if (sealedTables.has(table)) continue
+		if (!(await sealTable(table, await readTableManifest(table))))
+			return yieldTick()
+		progress = { ...progress, sealedTables: [...sealedTables] }
+		await persistProgress(input.s3, progress)
+		if (
+			Date.now() - input.startedAtMs >= input.sealTimeBudgetMs &&
+			(remainingTables.length > 0 ||
+				sealedTables.size < progress.completedTables.length)
+		)
+			return yieldTick()
+	}
+
+	const budgetElapsed = () => Date.now() - input.startedAtMs
+	const completeTable = async (name: string, stagedTableManifest: string) => {
+		progress = {
+			...progress,
+			completedTables: [...progress.completedTables, name],
+			currentTable: null,
+			lastRowid: null,
+			partialUpserts: 0,
+			partialDeletes: 0,
+			partialCount: 0,
+			partialChecksum: '0000000000000000',
+			partCount: 0,
+			prevIndexPart: 0,
+			revision: progress.revision + 1,
+		}
+		const idx = remainingTables.findIndex((table) => table.name === name)
+		if (idx >= 0) remainingTables.splice(idx, 1)
+		tablesCompleted += 1
+		await persistProgress(input.s3, progress)
+		await persistNightMeta(input.s3, meta)
+		if (!(await sealTable(name, stagedTableManifest))) return false
+		progress = { ...progress, sealedTables: [...sealedTables] }
+		await persistProgress(input.s3, progress)
+		return true
+	}
 
 	const pickNext = (): PacedD1DiscoveredTable | null => {
 		if (progress.currentTable) {
@@ -956,67 +1103,63 @@ async function workSourceTick(input: {
 	}
 
 	while (true) {
-		const budgetLeft = input.timeBudgetMs - (Date.now() - input.startedAtMs)
-		if (budgetLeft <= 0) {
+		const table = pickNext()
+		const elapsed = budgetElapsed()
+		const budgetLeft = Math.min(
+			input.timeBudgetMs - (elapsed - (sealProgress?.elapsedMs ?? 0)),
+			input.sealTimeBudgetMs - elapsed,
+		)
+		if (table && budgetLeft <= 0) {
 			await persistProgress(input.s3, progress)
 			await persistNightMeta(input.s3, meta)
-			return {
-				timeBudgetExhausted: true,
-				tablesCompleted,
-				manifestWritten,
-				nightSealed,
-			}
+			return yieldTick()
 		}
 
-		const table = pickNext()
 		if (!table) {
-			const { complete, ...sealProgress } = await finalizeSourceNight({
+			if (
+				remainingTables.length ||
+				progress.completedTables.some((name) => !sealedTables.has(name))
+			) {
+				throw new Error('paced D1 cannot publish with unsealed tables')
+			}
+			await finalizeSourceNight({
 				s3: input.s3,
 				source: input.source,
 				day: input.day,
 				schema,
 				meta,
 				progress,
-				startedAtMs: input.startedAtMs,
-				timeBudgetMs: input.sealTimeBudgetMs,
 			})
 			manifestWritten = true
-			nightSealed = complete
+			nightSealed = true
 			return {
-				timeBudgetExhausted: !complete,
+				timeBudgetExhausted: false,
 				tablesCompleted,
 				manifestWritten,
 				nightSealed,
-				sealProgress,
+				sealProgress: {
+					binding: input.source.binding,
+					table: null,
+					nextPart: null,
+					partsValidated: sealProgress?.partsValidated ?? 0,
+					partsSealed: sealProgress?.partsSealed ?? 0,
+					tablesSealedThisTick: sealProgress?.tablesSealedThisTick ?? 0,
+					elapsedMs: sealProgress?.elapsedMs ?? 0,
+					phase: 'complete',
+					tablesSealed: sealedTables.size,
+					totalTables: sealedTables.size,
+				},
 			}
 		}
 
 		// Table manifest is the commit point for a finished table. If a prior
 		// tick wrote it and then died before advancing progress, adopt it.
-		const existingTableManifest = await input.s3.head(
+		const existingTableManifest = await input.s3.getText(
 			pacedD1StagingTableManifestKey(input.day, input.source.name, table.name),
 		)
-		if (existingTableManifest.exists) {
-			progress = {
-				...progress,
-				completedTables: [...progress.completedTables, table.name],
-				currentTable: null,
-				lastRowid: null,
-				partialUpserts: 0,
-				partialDeletes: 0,
-				partialCount: 0,
-				partialChecksum: '0000000000000000',
-				partCount: 0,
-				prevIndexPart: 0,
-				revision: progress.revision + 1,
-			}
-			const idx = remainingTables.findIndex(
-				(entry) => entry.name === table.name,
-			)
-			if (idx >= 0) remainingTables.splice(idx, 1)
-			tablesCompleted += 1
-			await persistProgress(input.s3, progress)
-			await persistNightMeta(input.s3, meta)
+		if (existingTableManifest) {
+			if (!(await completeTable(table.name, existingTableManifest.text)))
+				return yieldTick()
 			continue
 		}
 
@@ -1117,35 +1260,18 @@ async function workSourceTick(input: {
 				dataSha256: hashes.dataSha256,
 				indexSha256: hashes.indexSha256,
 			}
+			const stagedTableManifest = `${JSON.stringify(tableManifest)}\n`
 			await input.s3.put(
 				pacedD1StagingTableManifestKey(
 					input.day,
 					input.source.name,
 					table.name,
 				),
-				`${JSON.stringify(tableManifest)}\n`,
+				stagedTableManifest,
 				{ contentType: 'application/json' },
 			)
-			progress = {
-				...progress,
-				completedTables: [...progress.completedTables, table.name],
-				currentTable: null,
-				lastRowid: null,
-				partialUpserts: 0,
-				partialDeletes: 0,
-				partialCount: 0,
-				partialChecksum: '0000000000000000',
-				partCount: 0,
-				prevIndexPart: 0,
-				revision: progress.revision + 1,
-			}
-			const idx = remainingTables.findIndex(
-				(entry) => entry.name === table.name,
-			)
-			if (idx >= 0) remainingTables.splice(idx, 1)
-			tablesCompleted += 1
-			await persistProgress(input.s3, progress)
-			await persistNightMeta(input.s3, meta)
+			if (!(await completeTable(table.name, stagedTableManifest)))
+				return yieldTick()
 			continue
 		}
 
@@ -1255,12 +1381,7 @@ async function workSourceTick(input: {
 			}
 			await persistProgress(input.s3, progress)
 			await persistNightMeta(input.s3, meta)
-			return {
-				timeBudgetExhausted: true,
-				tablesCompleted,
-				manifestWritten,
-				nightSealed,
-			}
+			return yieldTick()
 		}
 
 		const hashes = await finalizeTableParts({
@@ -1275,30 +1396,14 @@ async function workSourceTick(input: {
 			dataSha256: hashes.dataSha256,
 			indexSha256: hashes.indexSha256,
 		}
+		const stagedTableManifest = `${JSON.stringify(tableManifest)}\n`
 		await input.s3.put(
 			pacedD1StagingTableManifestKey(input.day, input.source.name, table.name),
-			`${JSON.stringify(tableManifest)}\n`,
+			stagedTableManifest,
 			{ contentType: 'application/json' },
 		)
-		progress = {
-			...progress,
-			completedTables: [...progress.completedTables, table.name],
-			currentTable: null,
-			lastRowid: null,
-			partialUpserts: 0,
-			partialDeletes: 0,
-			partialCount: 0,
-			partialChecksum: '0000000000000000',
-			partCount: 0,
-			prevIndexPart: 0,
-			revision: progress.revision + 1,
-		}
-		// Drop finished table from the local remaining list.
-		const idx = remainingTables.findIndex((entry) => entry.name === table.name)
-		if (idx >= 0) remainingTables.splice(idx, 1)
-		tablesCompleted += 1
-		await persistProgress(input.s3, progress)
-		await persistNightMeta(input.s3, meta)
+		if (!(await completeTable(table.name, stagedTableManifest)))
+			return yieldTick()
 	}
 }
 

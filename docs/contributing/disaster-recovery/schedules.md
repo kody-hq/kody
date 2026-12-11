@@ -64,17 +64,19 @@ their immutable media stays unchanged until it ages out.
 
 ## Paced D1 seals
 
-Once a paced staging manifest exists, the scheduled lane seals that source
-without walking D1 again. Staging keeps a `seal-progress-v1.json` cursor per
-source and day, tied to the staging manifest digest. A tick checkpoints a
-bounded unit before yielding on time: a validated index part, a copied part
-pair, or a completed table. No part is copied until its table's index has passed
-ordering validation. The sealed night manifest is written last.
+The paced walk seals each finished table before walking the next table. Staging
+keeps a cursor per table tied to the staged table manifest digest. A tick
+checkpoints a bounded unit before yielding on time: a validated index part, a
+copied part pair, or a completed table seal. No part is copied until its table's
+index has passed ordering validation. The sealed night manifest is published
+only after all tables are sealed. Older nights that already have a staging
+manifest resume through their existing source seal cursor
+(`seal-progress-v1.json`) without walking D1 again.
 
-On delta nights, the D1 walk still has a 45 second tick budget, but seal work
-can use the remainder of a 120 second tick budget. Full-base nights retain a 180
-second budget for both. These are soft deadlines checked after bounded units,
-not limits on the number of tables per tick.
+On delta nights, the D1 walk has a 45 second budget excluding time spent in the
+table sealer, and the combined work has a 120 second budget. Full-base nights
+retain a 180 second combined budget. These are soft deadlines checked after
+bounded units, not limits on the number of tables per tick.
 
 In `dr_d1_paced_backup_tick`, use `sealProgress` to compare the frontier across
 ticks for the same day and source `binding`. Its entries report the next

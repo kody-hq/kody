@@ -20,6 +20,11 @@ import {
 } from '@kody-internal/shared/backup-d1-paced.ts'
 import { sha256HexOfText } from '@kody-internal/shared/backup-d1-paced-encode.ts'
 import {
+	loadVerifiedPacedD1NightChain,
+	streamSealedPacedD1TableLines,
+} from '@kody-internal/shared/backup-d1-paced-read.ts'
+import { readSealedPacedNight } from '../../../backup-control-plane/seal-full-backup.ts'
+import {
 	DrBackupPreconditionFailedError,
 	type DrBackupS3Client,
 	type DrBackupS3PutOptions,
@@ -1665,6 +1670,7 @@ async function replaySundayToHealthCheck(input: {
 	rowsPerSource: number
 	pageMs: number
 	budgets?: { timeBudgetMs: number; tickByteBudget: number }
+	nextDay?: boolean
 }) {
 	const { client } = createMemoryS3()
 	const sources = [
@@ -1714,6 +1720,41 @@ async function replaySundayToHealthCheck(input: {
 				}
 			}
 		}
+		if (input.nextDay) {
+			const monday = '2026-10-26'
+			expect(sealedAt.size).toBe(sources.length)
+			sealedAt.clear()
+			for (
+				let mark = Date.parse(`${monday}T00:00:00Z`);
+				mark < Date.parse(`${monday}T06:30:00Z`);
+				mark += 5 * 60_000
+			) {
+				if (Date.now() > mark) continue
+				vi.setSystemTime(mark)
+				await runD1PacedBackupTick({
+					env,
+					now: new Date(mark),
+					s3: client,
+					walkerOpts: {
+						...fastWalker,
+						onPage: () => {
+							vi.setSystemTime(Date.now() + 1_000)
+						},
+					},
+				})
+				for (const source of sources) {
+					const raw = await client.getText(
+						pacedD1SealedManifestKey('daily', source.id, monday),
+					)
+					if (!raw || sealedAt.has(source.name)) continue
+					expect(
+						parsePacedD1NightManifest(JSON.parse(raw.text)).tables.items?.mode,
+					).toBe('delta')
+					sealedAt.set(source.name, new Date().toISOString().slice(11, 16))
+				}
+				if (sealedAt.size === sources.length) break
+			}
+		}
 	} finally {
 		vi.useRealTimers()
 	}
@@ -1742,6 +1783,98 @@ test('a Sunday base too big for 45s ticks still seals all three sources before t
 	// Headroom: done before 04:00, three hours ahead of the health check.
 	for (const time of sealedAt.values()) expect(time < '04:00').toBe(true)
 }, 60_000)
+
+test('Sunday full base and Monday deltas seal all sources at five-minute cadence', async () => {
+	const sealedAt = await replaySundayToHealthCheck({
+		rowsPerSource: 100,
+		pageMs: 4_000,
+		nextDay: true,
+	})
+	expect(sealedAt.size).toBe(3)
+	for (const time of sealedAt.values()) expect(time < '06:30').toBe(true)
+})
+
+test('a walk seals completed tables before publishing and resumes an interrupted table seal', async () => {
+	const { client, objects } = createMemoryS3()
+	const sqlite = seedNarrowItems(1)
+	sqlite.exec(
+		'CREATE TABLE notes (id INTEGER PRIMARY KEY); INSERT INTO notes VALUES (1)',
+	)
+	const env = createEnv({ APP_DB: createAppD1(sqlite) })
+	const tier = pacedD1RetentionTierForDay(day)
+	const manifestKey = pacedD1SealedManifestKey(tier, appId, day)
+	const itemsTip = pacedD1SealedIndexKey(tier, appId, day, 'items')
+	const notesDataPart = pacedD1SealedDataPartKey(tier, appId, day, 'notes', 0)
+	const notesIndexPart = pacedD1SealedIndexPartKey(tier, appId, day, 'notes', 0)
+	const put = client.put.bind(client)
+	let interrupt = true
+	let interruptPublish = true
+	client.put = async (key, body, options) => {
+		if (key === notesIndexPart && interrupt) throw new Error('interrupted seal')
+		if (key === manifestKey && interruptPublish)
+			throw new Error('interrupted publication')
+		if (!interrupt && (key === itemsTip || key === notesDataPart))
+			throw new Error('rewrote sealed artifact')
+		return put(key, body, options)
+	}
+	const tick = {
+		env,
+		day,
+		s3: client,
+		now: at('12:00'),
+		walkerOpts: fastWalker,
+	}
+	await expect(runD1PacedBackupTick(tick)).rejects.toThrow('interrupted seal')
+	expect(objects.has(itemsTip)).toBe(true)
+	expect(objects.has(notesDataPart)).toBe(true)
+	expect(objects.has(manifestKey)).toBe(false)
+	interrupt = false
+	await expect(runD1PacedBackupTick(tick)).rejects.toThrow(
+		'interrupted publication',
+	)
+	expect(objects.has(manifestKey)).toBe(false)
+	interruptPublish = false
+	expect(await runD1PacedBackupTick(tick)).toMatchObject({ nightsSealed: 1 })
+
+	const source = { id: appId, name: 'kody' }
+	const chain = await loadVerifiedPacedD1NightChain({
+		reader: client,
+		source,
+		day,
+	})
+	const verifyTable = () =>
+		streamSealedPacedD1TableLines({
+			reader: client,
+			source,
+			day,
+			table: 'notes',
+			tableManifest: chain.at(-1)!.manifest.tables.notes!,
+			onLine() {},
+		})
+	const bucket = {
+		head: async (key: string) => objects.get(key) ?? null,
+		get: async (key: string) => {
+			const obj = objects.get(key)
+			return (
+				(obj && {
+					text: async () => new TextDecoder().decode(obj.bytes),
+					arrayBuffer: async () => obj.bytes.slice().buffer,
+				}) ||
+				null
+			)
+		},
+	} as unknown as R2Bucket
+	await expect(verifyTable()).resolves.toBeUndefined()
+	await expect(
+		readSealedPacedNight(bucket, source, day),
+	).resolves.toMatchObject({ kind: 'ok' })
+	objects.delete(notesDataPart)
+	await expect(verifyTable()).rejects.toThrow(/missing/i)
+	await expect(readSealedPacedNight(bucket, source, day)).resolves.toEqual({
+		kind: 'incomplete',
+		reason: 'paced-d1-seal-missing',
+	})
+})
 
 test('a large parted table seal stops between parts on budget and resumes without recopying', async () => {
 	const { client, objects } = createMemoryS3()
