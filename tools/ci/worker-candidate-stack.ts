@@ -1,6 +1,16 @@
 import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
+import {
+	closeSync,
+	fstatSync,
+	mkdtempSync,
+	openSync,
+	readSync,
+	rmSync,
+} from 'node:fs'
 import { readFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { resolveLocalBinary } from '../node-runtime.ts'
 import {
@@ -124,8 +134,18 @@ export async function inspectCandidateTopology(stack: CandidateStack) {
 }
 
 const maxCandidateStderrChars = 2_000
+const maxCandidateStderrReadBytes = 8_192
 const sensitiveEnvNamePattern =
 	/(TOKEN|SECRET|KEY|PASSWORD|PASS|AUTH|CREDENTIAL|COOKIE)/i
+
+function readFdTail(fd: number, maxBytes: number) {
+	const { size } = fstatSync(fd)
+	if (size <= 0) return ''
+	const length = Math.min(size, maxBytes)
+	const buffer = Buffer.allocUnsafe(length)
+	const bytesRead = readSync(fd, buffer, 0, length, size - length)
+	return buffer.subarray(0, bytesRead).toString('utf8')
+}
 
 function redactCandidateStderr(stderr: string, env: NodeJS.ProcessEnv) {
 	let redacted = stderr
@@ -155,26 +175,24 @@ export function runCandidateCommand(
 	args: Array<string>,
 	{ env = process.env, captureOutput = false } = {},
 ) {
+	const stderrDir = mkdtempSync(path.join(tmpdir(), 'kody-candidate-stderr-'))
+	const stderrFd = openSync(path.join(stderrDir, 'stderr.log'), 'w+')
 	try {
 		return execFileSync(process.execPath, args, {
 			env,
 			encoding: 'utf8',
-			stdio: ['ignore', captureOutput ? 'pipe' : 'ignore', 'pipe'],
+			stdio: ['ignore', captureOutput ? 'pipe' : 'ignore', stderrFd],
 		})
 	} catch (error) {
 		const summary = args.slice(0, args[1] === 'd1' ? 5 : 2).join(' ')
 		const failed = error as {
 			status?: number | null
 			signal?: string | null
-			stderr?: string | Buffer | null
 		}
-		const rawStderr =
-			typeof failed.stderr === 'string'
-				? failed.stderr
-				: Buffer.isBuffer(failed.stderr)
-					? failed.stderr.toString('utf8')
-					: ''
-		const detail = redactCandidateStderr(rawStderr, env)
+		const detail = redactCandidateStderr(
+			readFdTail(stderrFd, maxCandidateStderrReadBytes),
+			env,
+		)
 		const exitInfo =
 			typeof failed.status === 'number'
 				? `exit ${failed.status}`
@@ -189,6 +207,9 @@ export function runCandidateCommand(
 		throw new Error(
 			`Isolated candidate command failed: ${summary}${exitInfo ? ` (${exitInfo})` : ''}.`,
 		)
+	} finally {
+		closeSync(stderrFd)
+		rmSync(stderrDir, { recursive: true, force: true })
 	}
 }
 

@@ -1077,6 +1077,12 @@ export function storageRunnerRpc(input: {
 				payload: StorageSqlBatchPayload,
 			) => Promise<StorageSqlBatchOutcome>
 		},
+		classifyResult: (resolved) =>
+			resolved != null &&
+			typeof resolved === 'object' &&
+			('storageError' in resolved || 'statementError' in resolved)
+				? 'error'
+				: 'success',
 	})
 
 	// Registration must never run on a path that executes after the owning

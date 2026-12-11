@@ -100,7 +100,7 @@ test('candidate commands can complete without buffering migration output', () =>
 	expect(() =>
 		runCandidateCommand([
 			'-e',
-			'require("node:fs").writeSync(1, "x".repeat(2 ** 21))',
+			'require("node:fs").writeSync(1, "x".repeat(2 ** 21)); require("node:fs").writeSync(2, "y".repeat(2 ** 21))',
 		]),
 	).not.toThrow()
 	expect(
