@@ -127,8 +127,8 @@ HTTP signatures, or opt-in raw RSA.
 
 ## Host approval
 
-See [host approval](../guides/credentials.md#host-approval) for obtaining an
-approval link, link scopes, and host rules.
+See [host approval](../guides/credentials.md#host-approval) for scoped review
+links from fetch errors, `secretSet`, and `secretList`.
 
 ## Package approval
 

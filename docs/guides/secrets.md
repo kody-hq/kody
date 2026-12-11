@@ -48,10 +48,8 @@ long-lived token with `secretSet({ name, scope: 'user', sealed_token })`; see
 
 ## Two approvals, both yours
 
-Review [host approval](./credentials.md#host-approval) for where a Key may go
-and [package approval](./credentials.md#package-approval) for which packages may
-use or mutate it. These are separate: a package allowed to use a Key still needs
-approved hosts.
+See [host approval](./credentials.md#host-approval) for destination review links
+and [package approval](./credentials.md#package-approval) for package access.
 
 ## Scopes
 
