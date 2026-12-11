@@ -235,6 +235,12 @@ test('guide entity detail returns full bodies, a TOC for oversized guides, and f
 			contains: 'packageContext.appBasePath',
 			omits: 'Module.wasmBinary',
 		},
+		{
+			id: 'package_apps',
+			section: 'realtime-hooks-and-topics',
+			contains: "{ type: 'subscribe', topic: 'records' }",
+			omits: 'Caps on public sockets',
+		},
 	]
 	for (const { id, section, contains, omits } of sectionCases) {
 		const sectionDetail = guideDetail(id, section)
