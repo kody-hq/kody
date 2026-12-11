@@ -7,13 +7,13 @@ category: updates
 series: whats-new-in-kody
 ---
 
-> [!WATCH-VERTICAL] https://www.youtube.com/watch?v=YOUTUBE_ID_PENDING Watch:
-> What's new in Kody, Dec 10, 2026
+> [!WATCH-VERTICAL] https://www.youtube.com/watch?v=6R3N7KKSpvU Watch: What's
+> new in Kody, Dec 10, 2026
 
 Hey, it's Kent. I recorded this one in costume, on my way into a rehearsal for A
 Christmas Carol, so you get me in a top hat this time. Here's what's new in Kody
 since the last episode, in the order I cover it in the video. If you want every
-change, the weekly release posts are linked at the bottom.
+change, the weekly release post is linked at the bottom.
 
 ## Files is an office suite now
 
@@ -170,11 +170,9 @@ is something you can turn on yourself yet.
 ## The full list
 
 This episode covers November 28 to December 10, 2026. For every change, read the
-weekly release posts:
+weekly release post:
 
 - [Kody weekly: Merge requests for packages, apps act as publishers](/blog/kody-weekly-2026-12-04)
-- TODO: link the December 5 to December 11 weekly post
-  (`kody-weekly-2026-12-11`) once it ships.
 
 We're working on some other things behind the scenes that will have a big impact
 on Kody, so stay tuned. In the meantime, give Kody a whirl at
