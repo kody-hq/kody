@@ -317,3 +317,22 @@ test('adminDrSealStatus is admin-only and audited', async () => {
 	})
 	expect(auditEventSummaries()).toContain('adminDrSealStatus:success')
 })
+
+test('adminDrSealStatus rejects impossible calendar dates and accepts leap days', async () => {
+	const env = { APP_DB: createAppDb() } as unknown as Env
+	await expect(
+		adminDrSealStatusCapability.handler(
+			{ day: '2026-02-30' },
+			createContext(['admin'], env),
+		),
+	).rejects.toThrow('day must be a valid calendar date')
+	await expect(
+		adminDrSealStatusCapability.handler(
+			{ day: '2024-02-29' },
+			createContext(['admin'], env),
+		),
+	).resolves.toMatchObject({ day: '2024-02-29', configured: false })
+	await expect(
+		adminDrSealStatusCapability.handler({}, createContext(['admin'], env)),
+	).resolves.toMatchObject({ configured: false })
+})

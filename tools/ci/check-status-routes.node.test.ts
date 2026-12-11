@@ -51,6 +51,19 @@ test('findShadowingZoneRoutes allows wildcard route when explicit custom-domain 
 	expect(shadowing).toEqual([])
 })
 
+test('findShadowingZoneRoutes ignores http-only, wrong-case path, and omitted-path routes', () => {
+	const shadowing = findShadowingZoneRoutes({
+		hostname: 'status.kody.codes',
+		workerName: 'kody-status',
+		routes: [
+			{ pattern: 'http://*kody.codes/*', script: 'other-worker' },
+			{ pattern: '*kody.codes/HEALTH', script: 'other-worker' },
+			{ pattern: '*kody.codes', script: 'other-worker' },
+		],
+	})
+	expect(shadowing).toEqual([])
+})
+
 test('checkCustomDomainHealth flags 3xx redirect as redirect-shadowed', async () => {
 	const result = await checkCustomDomainHealth({
 		hostname: 'status.kody.build',

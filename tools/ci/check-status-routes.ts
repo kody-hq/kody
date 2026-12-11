@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import https from 'node:https'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -117,20 +118,32 @@ export function parseStatusCustomDomains(rawJsonc: string): StatusWorkerConfig {
 }
 
 function splitRoutePattern(pattern: string): {
+	scheme: 'http' | 'https' | null
 	hostPattern: string
 	pathPattern: string
 } {
-	const trimmed = pattern
-		.trim()
-		.replace(/^https?:\/\//i, '')
-		.toLowerCase()
-	const slashIndex = trimmed.indexOf('/')
+	const trimmed = pattern.trim()
+	let scheme: 'http' | 'https' | null = null
+	let rest = trimmed
+	if (/^https:\/\//i.test(rest)) {
+		scheme = 'https'
+		rest = rest.slice('https://'.length)
+	} else if (/^http:\/\//i.test(rest)) {
+		scheme = 'http'
+		rest = rest.slice('http://'.length)
+	}
+	const slashIndex = rest.indexOf('/')
 	if (slashIndex === -1) {
-		return { hostPattern: trimmed, pathPattern: '/*' }
+		return {
+			scheme,
+			hostPattern: rest.toLowerCase(),
+			pathPattern: '/',
+		}
 	}
 	return {
-		hostPattern: trimmed.slice(0, slashIndex),
-		pathPattern: trimmed.slice(slashIndex),
+		scheme,
+		hostPattern: rest.slice(0, slashIndex).toLowerCase(),
+		pathPattern: rest.slice(slashIndex),
 	}
 }
 
@@ -173,8 +186,11 @@ export function findShadowingZoneRoutes(input: {
 }): Array<{ pattern: string; script: string | null }> {
 	const hostname = input.hostname.trim().toLowerCase()
 	const hasExactWorkerRoute = input.routes.some((route) => {
-		const { hostPattern, pathPattern } = splitRoutePattern(route.pattern)
+		const { scheme, hostPattern, pathPattern } = splitRoutePattern(
+			route.pattern,
+		)
 		return (
+			scheme !== 'http' &&
 			hostPattern === hostname &&
 			pathPatternCoversHealth(pathPattern) &&
 			route.script === input.workerName
@@ -184,7 +200,10 @@ export function findShadowingZoneRoutes(input: {
 
 	const shadowing: Array<{ pattern: string; script: string | null }> = []
 	for (const route of input.routes) {
-		const { hostPattern, pathPattern } = splitRoutePattern(route.pattern)
+		const { scheme, hostPattern, pathPattern } = splitRoutePattern(
+			route.pattern,
+		)
+		if (scheme === 'http') continue
 		if (!hostPatternMatches(hostPattern, hostname)) continue
 		if (!pathPatternCoversHealth(pathPattern)) continue
 		const script = route.script ?? null
@@ -288,6 +307,49 @@ export async function checkZoneRoutesForDomain(input: {
 	}
 }
 
+type RawHttpResponse = {
+	status: number
+	location: string | null
+	bodyText: string
+}
+
+function httpsGetNoRedirect(
+	url: string,
+	timeoutMs: number,
+): Promise<RawHttpResponse> {
+	return new Promise((resolve, reject) => {
+		const req = https.get(
+			url,
+			{
+				headers: { Accept: 'application/json' },
+				timeout: timeoutMs,
+			},
+			(res) => {
+				const chunks: Array<Buffer> = []
+				res.on('data', (chunk: Buffer | string) => {
+					chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk)
+				})
+				res.on('end', () => {
+					const rawLocation = res.headers.location
+					const location = Array.isArray(rawLocation)
+						? (rawLocation[0] ?? null)
+						: (rawLocation ?? null)
+					resolve({
+						status: res.statusCode ?? 0,
+						location,
+						bodyText: Buffer.concat(chunks).toString('utf8'),
+					})
+				})
+				res.on('error', reject)
+			},
+		)
+		req.on('timeout', () => {
+			req.destroy(new Error(`Request timed out after ${timeoutMs}ms`))
+		})
+		req.on('error', reject)
+	})
+}
+
 export async function checkCustomDomainHealth(input: {
 	hostname: string
 	expectedCommit: string
@@ -295,25 +357,34 @@ export async function checkCustomDomainHealth(input: {
 	fetchFn?: typeof fetch
 	timeoutMs?: number
 }): Promise<CustomDomainHealthResult> {
-	const fetchFn = input.fetchFn ?? fetch
 	const url = `https://${input.hostname}/health`
+	const timeoutMs = input.timeoutMs ?? 10_000
 	try {
-		const response = await fetchFn(url, {
-			method: 'GET',
-			redirect: 'manual',
-			headers: { Accept: 'application/json' },
-			signal: AbortSignal.timeout(input.timeoutMs ?? 10_000),
-		})
-		const location = response.headers.get('location')
+		let status: number
+		let location: string | null
+		let bodyText: string
+		if (input.fetchFn) {
+			const response = await input.fetchFn(url, {
+				method: 'GET',
+				redirect: 'manual',
+				headers: { Accept: 'application/json' },
+				signal: AbortSignal.timeout(timeoutMs),
+			})
+			status = response.status
+			location = response.headers.get('location')
+			bodyText = await response.text()
+		} else {
+			const raw = await httpsGetNoRedirect(url, timeoutMs)
+			status = raw.status
+			location = raw.location
+			bodyText = raw.bodyText
+		}
 		if (input.expectedRedirectTarget) {
-			if (
-				response.status === 308 &&
-				location === input.expectedRedirectTarget
-			) {
+			if (status === 308 && location === input.expectedRedirectTarget) {
 				return {
 					hostname: input.hostname,
 					ok: true,
-					status: response.status,
+					status,
 					location,
 					commit: null,
 					reason: 'ok',
@@ -322,33 +393,30 @@ export async function checkCustomDomainHealth(input: {
 			return {
 				hostname: input.hostname,
 				ok: false,
-				status: response.status,
+				status,
 				location,
 				commit: null,
 				reason:
-					response.status >= 300 && response.status < 400
-						? 'redirect-shadowed'
-						: 'http-status',
-				detail: `Expected HTTP 308 redirect to ${input.expectedRedirectTarget}, got HTTP ${response.status} (Location: ${location ?? 'none'})`,
+					status >= 300 && status < 400 ? 'redirect-shadowed' : 'http-status',
+				detail: `Expected HTTP 308 redirect to ${input.expectedRedirectTarget}, got HTTP ${status} (Location: ${location ?? 'none'})`,
 			}
 		}
-		if (response.status >= 300 && response.status < 400) {
+		if (status >= 300 && status < 400) {
 			return {
 				hostname: input.hostname,
 				ok: false,
-				status: response.status,
+				status,
 				location,
 				commit: null,
 				reason: 'redirect-shadowed',
-				detail: `Received HTTP ${response.status} redirect to ${location ?? '(no Location header)'} instead of status worker /health; check for a wildcard Cloudflare zone route shadowing ${input.hostname}`,
+				detail: `Received HTTP ${status} redirect to ${location ?? '(no Location header)'} instead of status worker /health; check for a wildcard Cloudflare zone route shadowing ${input.hostname}`,
 			}
 		}
-		const bodyText = await response.text()
-		if (response.status !== 200) {
+		if (status !== 200) {
 			return {
 				hostname: input.hostname,
 				ok: false,
-				status: response.status,
+				status,
 				location,
 				commit: null,
 				reason: 'http-status',
@@ -362,7 +430,7 @@ export async function checkCustomDomainHealth(input: {
 			return {
 				hostname: input.hostname,
 				ok: false,
-				status: response.status,
+				status,
 				location: null,
 				commit: null,
 				reason: 'invalid-json',
@@ -378,7 +446,7 @@ export async function checkCustomDomainHealth(input: {
 			return {
 				hostname: input.hostname,
 				ok: false,
-				status: response.status,
+				status,
 				location: null,
 				commit,
 				reason: 'unexpected-body',
@@ -389,7 +457,7 @@ export async function checkCustomDomainHealth(input: {
 			return {
 				hostname: input.hostname,
 				ok: false,
-				status: response.status,
+				status,
 				location: null,
 				commit,
 				reason: 'commit-mismatch',
@@ -399,7 +467,7 @@ export async function checkCustomDomainHealth(input: {
 		return {
 			hostname: input.hostname,
 			ok: true,
-			status: response.status,
+			status,
 			location: null,
 			commit,
 			reason: 'ok',
