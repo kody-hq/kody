@@ -597,16 +597,14 @@ async function stageRelease(
 				if (!wave.result.ok) {
 					step?.recordError(wave.result.message)
 					step?.finish(false)
-					return { failure: renamedBuildFailure(wave.result.message) }
+					return renamedBuildFailure(wave.result.message)
 				}
 				if (input.checkpoint && wave.completed.length !== waveTargets.length) {
 					step?.recordError('The wave did not stage every artifact target.')
 					step?.finish(false)
-					return {
-						failure: renamedBuildFailure(
-							'The wave did not stage every artifact target.',
-						),
-					}
+					return renamedBuildFailure(
+						'The wave did not stage every artifact target.',
+					)
 				}
 				step?.finish(true)
 				return { wave }
@@ -619,7 +617,7 @@ async function stageRelease(
 					if (failed) return null
 					try {
 						const outcome = await buildWave(index, waveTargets)
-						if (outcome.failure) failed = true
+						if ('failure' in outcome) failed = true
 						return outcome
 					} catch (error) {
 						failed = true
@@ -640,7 +638,7 @@ async function stageRelease(
 			for (const built of builtWaves) {
 				if (!built) continue
 				if ('error' in built) throw built.error
-				if (built.failure) return built.failure
+				if ('failure' in built) return built
 				const { wave } = built
 				for (const {
 					sourceId,

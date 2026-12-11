@@ -1,5 +1,6 @@
 import type { PackageTransferTimings } from './timings.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { summarizeInvocationError } from '#worker/package-invocations/invocation-error-summary.ts'
 import { mapWithConcurrency } from '#worker/concurrency.ts'
 import {
 	transferredPackageName,
@@ -217,7 +218,12 @@ export async function reviewTransferReleases(input: {
 								failure: 'staged_credential_needs_unavailable',
 								message: error.message,
 							}
-						: { failure: 'target_review_unavailable' }
+						: {
+								failure: 'target_review_unavailable',
+								message:
+									summarizeInvocationError(error) ??
+									`Could not review staged capabilities for ${dependencyContext.targetName}. Run a fresh dry run.`,
+							}
 			}
 		}
 		if (
@@ -230,7 +236,11 @@ export async function reviewTransferReleases(input: {
 				message: `A staged release for ${dependencyContext.targetName} is required to repoint subscriptions. Fix the release failure and run a fresh dry run.`,
 			}
 		}
-		if ('failure' in release && !release.message) {
+		if (
+			'failure' in release &&
+			!release.message &&
+			release.failure !== 'target_review_unavailable'
+		) {
 			try {
 				if (release.failure === 'published_source_read_failed') {
 					release.message = unstagedDependencyEvidenceUnavailable(
@@ -295,7 +305,8 @@ export async function reviewTransferReleases(input: {
 						: {
 								failure: release.failure,
 								...((release.failure === 'pinned_dependency_stays_in_source' ||
-									release.failure === 'transfer_dependency_cycle') &&
+									release.failure === 'transfer_dependency_cycle' ||
+									release.failure === 'target_review_unavailable') &&
 									release.message && { message: release.message }),
 								...(release.build_diagnostic && {
 									build_diagnostic: release.build_diagnostic,
@@ -308,7 +319,7 @@ export async function reviewTransferReleases(input: {
 	type ReviewedPackage = Awaited<ReturnType<typeof reviewPackage>>
 	const rows = plan.moves.saved_packages
 	const coMoving =
-		input.canStage && !stagingBudgetExceeded && rows.length > 1
+		!stagingBudgetExceeded && rows.length > 1
 			? await readCoMovingImports({
 					env,
 					packages: rows.map((row) => ({

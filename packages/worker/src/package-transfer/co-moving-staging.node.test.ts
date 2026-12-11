@@ -1,6 +1,12 @@
 import { expect, test, vi } from 'vitest'
+import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { OrgTransferPlan } from '#worker/org-transfer/plan.ts'
+import {
+	fingerprintOrgTransferSummary,
+	summarizeOrgTransferPlan,
+} from '#worker/org-transfer/report.ts'
 import type { OrgTransferSnapshot } from '#worker/org-transfer/snapshot.ts'
+import { listPublishedBundleArtifactsBySourceId } from '#worker/repo/published-bundle-artifacts-repo.ts'
 import {
 	loadPackageSourceBySourceId,
 	loadPackageSourceRowForUser,
@@ -11,7 +17,15 @@ import {
 	stagedTransferPackageByName,
 	type StagedTransferPackage,
 } from '#worker/package-runtime/staged-transfer-overlay.ts'
+import {
+	loadStagedTransferPackages,
+	StagedTransferPackageUnavailable,
+} from '#worker/package-runtime/staged-transfer-packages.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
+import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
+import { createIsolatedArtifactRebuildRunner } from '#worker/repo/isolated-artifact-rebuild.ts'
+import { runPackageCheckArtifactBuild } from '#worker/repo/package-check-artifact-build.ts'
+import { readPublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import {
@@ -22,6 +36,7 @@ import { reviewTransferReleases } from './release-plan.ts'
 import { backgroundTransferStagingTtlSeconds } from './planning-windows.ts'
 import { reviewStagedTransferCapabilities } from './review-staged-capabilities.ts'
 import {
+	checkUnstagedTransferDependencies,
 	stageRenamedTransferRelease,
 	type TransferStage,
 } from './stage-release.ts'
@@ -32,8 +47,41 @@ vi.mock('./co-moving-order.ts', async (importOriginal) => ({
 }))
 vi.mock('./stage-release.ts', async (importOriginal) => ({
 	...(await importOriginal<Record<string, unknown>>()),
+	checkUnstagedTransferDependencies: vi.fn(async () => null),
 	stageRenamedTransferRelease: vi.fn(),
 }))
+vi.mock('#worker/repo/entity-sources.ts', async (importOriginal) => ({
+	...(await importOriginal<Record<string, unknown>>()),
+	getEntitySourceById: vi.fn(),
+}))
+vi.mock(
+	'#worker/package-runtime/published-runtime-artifacts.ts',
+	async (importOriginal) => ({
+		...(await importOriginal<Record<string, unknown>>()),
+		readPublishedSourceSnapshot: vi.fn(),
+	}),
+)
+vi.mock(
+	'#worker/repo/published-bundle-artifacts-repo.ts',
+	async (importOriginal) => ({
+		...(await importOriginal<Record<string, unknown>>()),
+		listPublishedBundleArtifactsBySourceId: vi.fn(),
+	}),
+)
+vi.mock(
+	'#worker/repo/isolated-artifact-rebuild.ts',
+	async (importOriginal) => ({
+		...(await importOriginal<Record<string, unknown>>()),
+		createIsolatedArtifactRebuildRunner: vi.fn(),
+	}),
+)
+vi.mock(
+	'#worker/repo/package-check-artifact-build.ts',
+	async (importOriginal) => ({
+		...(await importOriginal<Record<string, unknown>>()),
+		runPackageCheckArtifactBuild: vi.fn(),
+	}),
+)
 vi.mock(
 	'#worker/package-runtime/staged-transfer-packages.ts',
 	async (importOriginal) => ({
@@ -114,8 +162,23 @@ function plan(ids: Array<string>) {
 				source_id: `source-${id}`,
 				is_internet_visible: 0,
 			})),
+			user_repos: [],
+			secret_entries: [],
+			user_integrations: [],
+			user_oauth_apps: [],
+			mcp_server_settings: [],
+			webhook_endpoints: [],
+			enablements: [],
 		},
+		bucketBindings: new Map(),
+		targetMemberIds: new Set(),
+		jobs: [],
+		storageCopies: [],
+		clashes: [],
+		blockers: [],
+		warnings: [],
 		orphans: [],
+		kept: { memories: { count: 0 } },
 	} as unknown as OrgTransferPlan
 }
 
@@ -370,4 +433,241 @@ test('imports and sources of staged co-moving packages resolve in the target org
 			specifier: 'kody:@target/factory',
 		}),
 	).rejects.toThrow('without reading D1')
+})
+
+test('apply preflight reuses staged releases inside the co-moving overlay with an identical fingerprint', async () => {
+	const { kv } = createMemoryKvNamespace()
+	const env = { BUNDLE_ARTIFACTS_KV: kv } as Env
+	const transferPlan = plan(['cards', 'factory'])
+	const imports = new Map([
+		['cards', ['factory']],
+		['factory', []],
+	])
+	const dependencyRewrites = [
+		{
+			from: '@source/shared',
+			to: '@target/shared',
+			package_id: 'pkg-shared',
+			source_id: 'source-shared',
+			serving_commit: 'serving-shared',
+		},
+	]
+	const dryRunJobId = 'package-dry-run-co-moving'
+	vi.mocked(reviewStagedTransferCapabilities).mockImplementation(
+		async ({ stage }) => {
+			if (
+				stage.packageId === 'cards' &&
+				!stagedTransferPackageByName('target-org', '@target/factory')
+			) {
+				throw new Error('Saved package source "source-factory" was not found.')
+			}
+			return { capabilitySet: { fingerprint: 'capabilities' } } as Awaited<
+				ReturnType<typeof reviewStagedTransferCapabilities>
+			>
+		},
+	)
+	vi.mocked(readCoMovingImports).mockResolvedValue({
+		imports,
+		unread: new Set(),
+	})
+	vi.mocked(stageRenamedTransferRelease).mockReset()
+	vi.mocked(stageRenamedTransferRelease).mockImplementation(async (input) =>
+		stageOf(input.packageId),
+	)
+
+	const dryReview = await reviewTransferReleases({
+		env,
+		baseUrl: 'https://example.test',
+		plan: transferPlan,
+		snapshot: { targetMembers: new Map() } as unknown as OrgTransferSnapshot,
+		actorUserId: 'person-admin',
+		canStage: true,
+		dryRunJobId,
+		dependencyRewrites,
+		mappingsMoved: [],
+	})
+	const drySummary = summarizeOrgTransferPlan(transferPlan)
+	drySummary.package_releases = dryReview.reports
+	const dryFingerprint = await fingerprintOrgTransferSummary(drySummary)
+	await dryReview.remember(dryFingerprint)
+
+	vi.mocked(stageRenamedTransferRelease).mockClear()
+	vi.mocked(checkUnstagedTransferDependencies).mockClear()
+
+	const applyReview = await reviewTransferReleases({
+		env,
+		baseUrl: 'https://example.test',
+		plan: transferPlan,
+		snapshot: { targetMembers: new Map() } as unknown as OrgTransferSnapshot,
+		actorUserId: 'person-admin',
+		expectedFingerprint: dryFingerprint,
+		canStage: false,
+		dryRunJobId,
+		dependencyRewrites,
+		mappingsMoved: [],
+	})
+	const applySummary = summarizeOrgTransferPlan(transferPlan)
+	applySummary.package_releases = applyReview.reports
+	const applyFingerprint = await fingerprintOrgTransferSummary(applySummary)
+
+	expect(stageRenamedTransferRelease).not.toHaveBeenCalled()
+	expect(applyReview.hasReviewedPlan).toBe(true)
+	expect(applyReview.reviewed.every((pkg) => 'stage' in pkg.release)).toBe(true)
+	expect(
+		applyReview.reviewed.filter((pkg) => 'failure' in pkg.release),
+	).toEqual([])
+	expect(applyReview.reports).toEqual(dryReview.reports)
+	expect(applyFingerprint).toBe(dryFingerprint)
+})
+
+test('missing co-moving dependency staged files surface target_review_unavailable instead of the rewrite fallback', async () => {
+	const { kv } = createMemoryKvNamespace()
+	const env = { BUNDLE_ARTIFACTS_KV: kv } as Env
+	const transferPlan = plan(['cards', 'factory'])
+	const imports = new Map([
+		['cards', ['factory']],
+		['factory', []],
+	])
+	const dependencyRewrites = [
+		{
+			from: '@source/shared',
+			to: '@target/shared',
+			package_id: 'pkg-shared',
+			source_id: 'source-shared',
+			serving_commit: 'serving-shared',
+		},
+	]
+	const dryRunJobId = 'package-dry-run-missing-dep'
+	vi.mocked(reviewStagedTransferCapabilities).mockResolvedValue({
+		capabilitySet: { fingerprint: 'capabilities' },
+	} as Awaited<ReturnType<typeof reviewStagedTransferCapabilities>>)
+	vi.mocked(readCoMovingImports).mockResolvedValue({
+		imports,
+		unread: new Set(),
+	})
+	vi.mocked(stageRenamedTransferRelease).mockReset()
+	vi.mocked(stageRenamedTransferRelease).mockImplementation(async (input) =>
+		stageOf(input.packageId),
+	)
+
+	const dryReview = await reviewTransferReleases({
+		env,
+		baseUrl: 'https://example.test',
+		plan: transferPlan,
+		snapshot: { targetMembers: new Map() } as unknown as OrgTransferSnapshot,
+		actorUserId: 'person-admin',
+		canStage: true,
+		dryRunJobId,
+		dependencyRewrites,
+		mappingsMoved: [],
+	})
+	const drySummary = summarizeOrgTransferPlan(transferPlan)
+	drySummary.package_releases = dryReview.reports
+	const dryFingerprint = await fingerprintOrgTransferSummary(drySummary)
+	await dryReview.remember(dryFingerprint)
+
+	const missingMessage =
+		'The staged release of co-moving dependency @target/factory expired or changed. Run a fresh dry run.'
+	vi.mocked(loadStagedTransferPackages).mockImplementation(async (input) => {
+		if (input.refs.some((ref) => ref.packageId === 'factory')) {
+			throw new StagedTransferPackageUnavailable(missingMessage)
+		}
+		return []
+	})
+	vi.mocked(checkUnstagedTransferDependencies).mockReset()
+	vi.mocked(checkUnstagedTransferDependencies).mockResolvedValue({
+		failure: 'renamed_build_failed',
+		message:
+			'A staged release for @target/cards is required to rewrite dependencies. Fix the release failure and run a fresh dry run.',
+	})
+
+	const applyReview = await reviewTransferReleases({
+		env,
+		baseUrl: 'https://example.test',
+		plan: transferPlan,
+		snapshot: { targetMembers: new Map() } as unknown as OrgTransferSnapshot,
+		actorUserId: 'person-admin',
+		expectedFingerprint: dryFingerprint,
+		canStage: false,
+		dryRunJobId,
+		dependencyRewrites,
+		mappingsMoved: [],
+	})
+
+	expect(checkUnstagedTransferDependencies).not.toHaveBeenCalled()
+	expect(
+		applyReview.reviewed.find((pkg) => pkg.id === 'factory')?.release,
+	).toHaveProperty('stage')
+	expect(
+		applyReview.reviewed.find((pkg) => pkg.id === 'cards')?.release,
+	).toEqual({
+		failure: 'target_review_unavailable',
+		message: missingMessage,
+	})
+	expect(
+		applyReview.reports.find((report) => report.id === 'cards')?.staging,
+	).toEqual({
+		failure: 'target_review_unavailable',
+		message: missingMessage,
+	})
+})
+
+test('a failed build wave returns an un-nested failure object with build_diagnostic', async () => {
+	const actual = await vi.importActual<{
+		stageRenamedTransferRelease: typeof stageRenamedTransferRelease
+	}>('./stage-release.ts')
+	vi.mocked(getEntitySourceById).mockResolvedValueOnce({
+		id: 'source-cards',
+		user_id: 'source-org',
+		repo_id: 'repo-cards',
+		manifest_path: 'package.json',
+		source_root: '',
+		published_commit: 'commit-1',
+		serving_commit: 'commit-1',
+	} as EntitySourceRow)
+	vi.mocked(readPublishedSourceSnapshot).mockResolvedValueOnce({
+		files: {
+			'package.json': JSON.stringify({
+				name: '@source/cards',
+				exports: { '.': './index.ts' },
+				kody: { id: 'cards', description: 'Test package' },
+			}),
+			'index.ts': 'export const value = 1',
+		},
+		invalidateArtifactsBefore: undefined,
+	} as unknown as Awaited<ReturnType<typeof readPublishedSourceSnapshot>>)
+	vi.mocked(listPublishedBundleArtifactsBySourceId).mockResolvedValueOnce([])
+	vi.mocked(createIsolatedArtifactRebuildRunner).mockReturnValueOnce({
+		stage: vi.fn(async () => 'staging-key'),
+		refresh: vi.fn(async () => undefined),
+		buildCheck: vi.fn(),
+		discard: vi.fn(async () => undefined),
+	} as unknown as ReturnType<typeof createIsolatedArtifactRebuildRunner>)
+	vi.mocked(runPackageCheckArtifactBuild).mockResolvedValueOnce({
+		kind: 'bundle',
+		ok: false,
+		message:
+			'Saved package "@target/missing" was not found in this org. Save it first.',
+	})
+
+	const outcome = await actual.stageRenamedTransferRelease({
+		env: {} as Env,
+		baseUrl: 'https://example.test',
+		packageId: 'cards',
+		sourceId: 'source-cards',
+		from: { id: 'source-org' as OwnerId, slug: 'source' },
+		to: { id: 'target-org' as OwnerId, slug: 'target' },
+		targetName: '@target/cards',
+		renames: new Map([['@source/cards', '@target/cards']]),
+	})
+
+	expect(outcome).toEqual({
+		failure: 'renamed_build_failed',
+		build_diagnostic: {
+			code: 'target_dependency_unavailable',
+			message: expect.stringContaining(
+				'Dependency "@target/missing" could not be resolved in the target organization.',
+			),
+		},
+	})
 })
