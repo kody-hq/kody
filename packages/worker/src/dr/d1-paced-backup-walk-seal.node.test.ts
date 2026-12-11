@@ -6,6 +6,7 @@ import {
 	pacedD1SealedDataPartKey,
 	pacedD1SealedIndexPartKey,
 	pacedD1StagingProgressKey,
+	pacedD1StagingManifestKey,
 	parsePacedD1NightManifest,
 } from '@kody-internal/shared/backup-d1-paced.ts'
 import {
@@ -190,8 +191,18 @@ test('a walk seals completed tables before publishing and resumes an interrupted
 	const put = client.put.bind(client)
 	let interrupt = true
 	let interruptPublish = true
+	let attemptedStaging: string | undefined
+	const stagingKey = pacedD1StagingManifestKey(day, 'kody')
 	client.put = async (key, body, options) => {
 		if (key === notesIndexPart && interrupt) throw new Error('interrupted seal')
+		if (key === stagingKey) {
+			expect(options?.ifNoneMatch).toBe('*')
+			if (attemptedStaging === undefined) {
+				attemptedStaging = String(body)
+				throw new Error('interrupted staging')
+			}
+			expect(body).toBe(attemptedStaging)
+		}
 		if (key === manifestKey && interruptPublish)
 			throw new Error('interrupted publication')
 		if (!interrupt && (key === itemsTip || key === notesDataPart))
@@ -218,7 +229,18 @@ test('a walk seals completed tables before publishing and resumes an interrupted
 		reason: 'seal-pending',
 		sealPendingSources: 1,
 	})
+	sqlite.exec('CREATE TABLE zz_new (id INTEGER PRIMARY KEY)')
+	await expect(runD1PacedBackupTick(tick)).rejects.toThrow('interrupted seal')
+	await expect(
+		runD1PacedBackupWatchdogTick({ env, s3: client, now: at('06:15') }),
+	).rejects.toThrow('staging missing 1')
+	sqlite.exec('DROP TABLE zz_new')
 	interrupt = false
+	await expect(runD1PacedBackupTick(tick)).rejects.toThrow(
+		'interrupted staging',
+	)
+	expect(objects.has(stagingKey)).toBe(false)
+	sqlite.exec('CREATE TABLE late (id INTEGER PRIMARY KEY)')
 	await expect(runD1PacedBackupTick(tick)).rejects.toThrow(
 		'interrupted publication',
 	)

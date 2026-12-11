@@ -44,6 +44,7 @@ import {
 } from '@kody-internal/shared/backup-d1-paced-walker.ts'
 import {
 	createDrBackupS3Client,
+	DrBackupPreconditionFailedError,
 	readDrBackupS3Config,
 	type DrBackupS3Client,
 } from '#worker/dr/backup-s3.ts'
@@ -152,6 +153,7 @@ type LaneProgress = {
 type WalkProgress = PacedD1ProgressCursor & {
 	sealedTables?: Array<string>
 	readyManifestSha256?: string
+	readyManifestText?: string
 	walkComplete?: true
 }
 
@@ -665,6 +667,12 @@ async function loadProgress(
 				))
 		)
 			throw new Error('invalid paced D1 final manifest checkpoint')
+		if (
+			progress.readyManifestText !== undefined &&
+			(typeof progress.readyManifestText !== 'string' ||
+				!progress.readyManifestSha256)
+		)
+			throw new Error('invalid paced D1 final manifest body')
 		return progress
 	} catch {
 		return null
@@ -894,17 +902,13 @@ async function finalizeSourceNight(input: {
 	const { etag } = await input.s3.head(progressKey)
 	await input.s3.put(
 		progressKey,
-		`${JSON.stringify({ ...input.progress, walkComplete: true, readyManifestSha256: sha256 })}\n`,
+		`${JSON.stringify({ ...input.progress, walkComplete: true, readyManifestSha256: sha256, readyManifestText: text })}\n`,
 		{
 			contentType: 'application/json',
 			...(etag ? { ifMatch: etag } : { ifNoneMatch: '*' }),
 		},
 	)
-	await input.s3.put(
-		pacedD1StagingManifestKey(input.day, input.source.name),
-		text,
-		{ contentType: 'application/json' },
-	)
+	await stageCompletedWalkManifest(input.s3, input.day, input.source.name, text)
 	await publishPacedD1NightManifest({
 		s3: input.s3,
 		source: input.source,
@@ -912,6 +916,27 @@ async function finalizeSourceNight(input: {
 		text,
 	})
 	await clearProgress(input.s3, input.day, input.source.name)
+}
+
+async function stageCompletedWalkManifest(
+	s3: DrBackupS3Client,
+	day: string,
+	databaseName: string,
+	text: string,
+) {
+	const key = pacedD1StagingManifestKey(day, databaseName)
+	try {
+		await s3.put(key, text, {
+			contentType: 'application/json',
+			ifNoneMatch: '*',
+		})
+	} catch (error) {
+		if (
+			!(error instanceof DrBackupPreconditionFailedError) ||
+			(await s3.getText(key))?.text !== text
+		)
+			throw error
+	}
 }
 
 async function sourceHasSealedManifest(
@@ -949,25 +974,47 @@ async function workSourceTick(input: {
 	let tablesCompleted = 0
 	let manifestWritten = false
 	let nightSealed = false
-	if (input.hasStagingManifest) {
-		const progress = await loadProgress(input.s3, input.day, input.source.name)
+	const savedProgress = await loadProgress(
+		input.s3,
+		input.day,
+		input.source.name,
+	)
+	if (
+		input.hasStagingManifest ||
+		savedProgress?.readyManifestText !== undefined
+	) {
+		const progress = savedProgress
 		if (progress?.readyManifestSha256) {
-			const raw = await input.s3.getText(
-				pacedD1StagingManifestKey(input.day, input.source.name),
-			)
+			const staged = input.hasStagingManifest
+				? await input.s3.getText(
+						pacedD1StagingManifestKey(input.day, input.source.name),
+					)
+				: null
+			const text = input.hasStagingManifest
+				? staged?.text
+				: progress.readyManifestText
 			if (
-				!raw ||
-				(await sha256HexOfText(raw.text)) !== progress.readyManifestSha256
+				!text ||
+				(await sha256HexOfText(text)) !== progress.readyManifestSha256
 			) {
 				throw new Error(
 					'paced D1 staged manifest does not match completed walk',
 				)
 			}
+			if (!input.hasStagingManifest) {
+				await stageCompletedWalkManifest(
+					input.s3,
+					input.day,
+					input.source.name,
+					text,
+				)
+				manifestWritten = true
+			}
 			await publishPacedD1NightManifest({
 				s3: input.s3,
 				source: input.source,
 				day: input.day,
-				text: raw.text,
+				text,
 			})
 			await clearProgress(input.s3, input.day, input.source.name)
 			return {
@@ -1021,7 +1068,7 @@ async function workSourceTick(input: {
 		schema,
 	})
 	let progress: WalkProgress =
-		(await loadProgress(input.s3, input.day, input.source.name)) ??
+		savedProgress ??
 		createInitialProgress({
 			day: input.day,
 			source: input.source,
@@ -1033,8 +1080,10 @@ async function workSourceTick(input: {
 	const remainingTables = schema.tables.filter(
 		(table) => !progress.completedTables.includes(table.name),
 	)
+	const invalidateWalkComplete =
+		remainingTables.length > 0 && progress.walkComplete
 	delete progress.readyManifestSha256
-	if (remainingTables.length) delete progress.walkComplete
+	if (invalidateWalkComplete) delete progress.walkComplete
 	if (
 		progress.currentTable &&
 		!remainingTables.some((table) => table.name === progress.currentTable)
@@ -1051,6 +1100,8 @@ async function workSourceTick(input: {
 			prevIndexPart: 0,
 			revision: progress.revision + 1,
 		}
+		await persistProgress(input.s3, progress)
+	} else if (invalidateWalkComplete) {
 		await persistProgress(input.s3, progress)
 	}
 	const sealedTables = new Set(progress.sealedTables)
