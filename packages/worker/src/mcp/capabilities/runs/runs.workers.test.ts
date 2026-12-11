@@ -557,3 +557,50 @@ test(
 	},
 	runLogSuiteTimeoutMs,
 )
+
+test(
+	'runList distinguishes the execution-context child from the job run with logs',
+	async () => {
+		const owner = createTenant('job-run-location')
+		const executionContext = { id: 'ec_box', name: 'build-box' }
+		const parent = await owner.finishRun({
+			id: 'run-parent',
+			offsetMs: 0,
+			context: { jobId: 'job-1', metadata: { executionContext } },
+			logs: ['job output'],
+		})
+		const child = await owner.finishRun({
+			id: 'run-child',
+			offsetMs: 1,
+			context: { parentRunId: parent.id, metadata: { executionContext } },
+		})
+
+		const history = await owner.list({ surface: 'job' })
+		const ranOn = {
+			kind: 'context',
+			...executionContext,
+			attempts: [],
+			fellBackToCloud: false,
+		}
+		expect(history.runs).toEqual([
+			expect.objectContaining({
+				id: child.id,
+				parent_run_id: parent.id,
+				job_id: null,
+				metadata: { executionContext, ranOn },
+			}),
+			expect.objectContaining({
+				id: parent.id,
+				parent_run_id: null,
+				job_id: 'job-1',
+				metadata: { executionContext, ranOn },
+			}),
+		])
+		const jobHistory = await owner.list({ job_id: 'job-1' })
+		expect(jobHistory.runs.map((run) => run.id)).toEqual([parent.id])
+		const detail = await owner.get(parent.id)
+		expect(detail.run.metadata.ranOn).toEqual(ranOn)
+		expect(detail.logs.map((log) => log.message)).toEqual(['job output'])
+	},
+	runLogSuiteTimeoutMs,
+)

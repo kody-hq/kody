@@ -151,6 +151,12 @@ export function formatRunRecord(
 		run.surface === 'execute' && run.status === 'error'
 			? readExecuteFailure(run.metadata)
 			: undefined
+	const hasRunLocation =
+		run.surface === 'execute' ||
+		run.surface === 'job' ||
+		run.surface === 'subscription' ||
+		run.surface === 'webhook' ||
+		run.surface === 'workflow'
 	return {
 		id: run.id,
 		surface: run.surface,
@@ -185,13 +191,12 @@ export function formatRunRecord(
 					label: run.startedBy.label,
 				}
 			: null,
-		metadata:
-			run.surface === 'execute'
-				? {
-						...run.metadata,
-						ranOn: historyRanOn(run.metadata['executionContext']),
-					}
-				: run.metadata,
+		metadata: hasRunLocation
+			? {
+					...run.metadata,
+					ranOn: historyRanOn(run.metadata['executionContext']),
+				}
+			: run.metadata,
 		log_count: run.logCount,
 	}
 }

@@ -346,7 +346,13 @@ line says it too: `Ran on my-laptop (your machine), 0 worker units.`
 
 `attempts` lists every entry Kody skipped and why (`offline`, `busy`, …).
 `fellBackToCloud: true` means no context could take the run and it ran on Kody
-cloud. Automation runs record the same `ranOn` on their run records.
+cloud. In `runGet` and `runList`, job, subscription, webhook, and workflow run
+records show where they ran in `metadata.ranOn`.
+
+A job on a machine can appear as two records in `runList`, but it ran only once.
+The execution context owns the child record, which has `parent_run_id` set and
+`job_id: null`. The parent has the job ID and holds the job logs. To list only
+the parent records for a particular job, filter by `job_id`.
 
 ## Cancel a run
 
