@@ -12,8 +12,8 @@ series: whats-new-in-kody
 
 Hey, it's Kent. I recorded this one in costume, on my way into a rehearsal for A
 Christmas Carol, so you get me in a top hat this time. Here's what's new in Kody
-since the last episode, in the order I cover it in the video. If you want every
-change, the weekly release post is linked at the bottom.
+since the last episode, in the order I cover it in the video. Weekly release
+notes for the first part of this window are linked at the bottom.
 
 ## Files is an office suite now
 
@@ -58,21 +58,21 @@ a run actually happened.
 
 ## Merge requests for packages
 
-**What changed:** Published packages now have a protected `main`. Instead of
-pushing straight to `main`, a change lands through a lightweight merge request
-that you open, review, merge, or reject on the website or with
-`kody package mr open|list|show|merge|reject`. Package repos have a **Merge
-requests** tab with an open-count badge. Codemods go through the same door, so
-they can't publish past a package lock anymore. When you merge, it publishes as
-you. And the capability approval page now shows what changed since you last
-approved: added, removed, and changed capabilities, credentials, hosts, and app
-access.
+**What changed:** Lock a package and its `main` is protected. Instead of pushing
+straight to `main`, a change lands through a lightweight merge request that you
+open, review, merge, or reject on the website or with
+`kody package mr open|list|show|merge|reject`. Unlocked packages can still push
+to `main` and publish as before. Package repos have a **Merge requests** tab
+with an open-count badge. Codemods go through the same door, so they can't
+publish past a package lock anymore. When you merge, it publishes as you. And
+the capability approval page now shows what changed since you last approved:
+added, removed, and changed capabilities, credentials, hosts, and app access.
 
 **Why it matters:** Most of the time you don't need to look closely at the code
 in your packages; the models are getting really good at this. For a long time
-you've been able to lock a package so an agent can't change it. Protecting
-`main` is a simpler version of the same idea: your agent can still propose any
-change it wants, and you decide what merges.
+you've been able to lock a package so an agent can't change it. Now locking also
+protects `main`: your agent can still propose any change it wants, and you
+decide what merges.
 
 **Try it:** The
 [package lifecycle docs](https://kody.codes/docs/package-lifecycle) cover
@@ -169,8 +169,8 @@ is something you can turn on yourself yet.
 
 ## The full list
 
-This episode covers November 28 to December 10, 2026. For every change, read the
-weekly release post:
+This episode covers November 28 to December 10, 2026. The weekly release post
+for November 28 to December 4 is up; the next weekly post isn't out yet:
 
 - [Kody weekly: Merge requests for packages, apps act as publishers](/blog/kody-weekly-2026-12-04)
 
