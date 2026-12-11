@@ -179,7 +179,7 @@ async function readPointer(s3: DrBackupS3Client, key: string) {
 
 export type PacedD1SealTickProgress = {
 	binding: PacedD1SourceConfig['binding']
-	phase: SealCursor['phase'] | 'manifest' | 'complete'
+	phase: SealCursor['phase'] | 'walk' | 'manifest' | 'complete'
 	table: string | null
 	nextPart: number | null
 	partsValidated: number
