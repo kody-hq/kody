@@ -240,6 +240,14 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 			)
 		`)
 		this.ensureIncidentRetrospectiveColumn()
+		this.ctx.storage.sql.exec(`
+			CREATE TABLE IF NOT EXISTS incident_daily_failures (
+				incident_id INTEGER NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
+				day TEXT NOT NULL,
+				failed INTEGER NOT NULL,
+				PRIMARY KEY (incident_id, day)
+			)
+		`)
 		this.ctx.storage.sql
 			.exec(`CREATE TABLE IF NOT EXISTS probe_incident_exclusions (
 			incident_id INTEGER PRIMARY KEY, component TEXT NOT NULL, reason TEXT NOT NULL,
@@ -555,6 +563,19 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 				}),
 			)
 			this.enqueueProbePage(outcome.component, now, 'incident_opened')
+		}
+		if (uptimeFailed) {
+			this.ctx.storage.sql.exec(
+				`INSERT INTO incident_daily_failures (incident_id, day, failed)
+				SELECT id, ?, 1 FROM incidents
+				WHERE component = ? AND resolved_at IS NULL AND (
+					? OR EXISTS (SELECT 1 FROM incident_daily_failures WHERE incident_id = incidents.id)
+				)
+				ON CONFLICT(incident_id, day) DO UPDATE SET failed = failed + 1`,
+				toDay(now),
+				outcome.component,
+				transition === 'opened' ? 1 : 0,
+			)
 		}
 		if (transition === 'resolved') {
 			const open = this.loadOpenIncident(outcome.component)
@@ -1224,6 +1245,12 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 		const resolvedAt = row.resolved_at
 		const now = Date.now()
 		this.ctx.storage.transactionSync(() => {
+			const retainedFailures = this.ctx.storage.sql
+				.exec<{ day: string; failed: number }>(
+					`SELECT day, failed FROM incident_daily_failures WHERE incident_id = ?`,
+					id,
+				)
+				.toArray()
 			this.ctx.storage.sql.exec(`DELETE FROM incidents WHERE id = ?`, id)
 			const days = utcDaysInSpan(row.started_at, resolvedAt)
 			const placeholders = days.map(() => '?').join(', ')
@@ -1244,8 +1271,9 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 					.toArray(),
 			)
 			const deletedSpan = { startedAt: row.started_at, resolvedAt }
-			const removedFailedSamplesByDay =
-				row.started_at >= now - sampleRetentionMs
+			const removedFailedSamplesByDay = retainedFailures.length
+				? new Map(retainedFailures.map(({ day, failed }) => [day, failed]))
+				: row.started_at >= now - sampleRetentionMs
 					? this.countFailedSamplesByDay(row.component, deletedSpan)
 					: null
 			const remainingSpans =

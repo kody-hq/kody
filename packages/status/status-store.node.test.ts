@@ -967,3 +967,44 @@ test.each(['rejected execution', 'transport outage'])(
 		expect(canary.failed()).toBe(1)
 	},
 )
+
+test('deleting a package incident after sample expiry removes its exact failures on a shared UTC day', async () => {
+	vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+	const { db, execute, store } = setupPackageCanary()
+	for (const start of ['2026-10-12T15:00:00Z', '2026-10-12T23:56:00Z']) {
+		const startedAt = Date.parse(start)
+		execute.mockImplementation(async () => Response.json({ isError: true }))
+		for (let tick = 0; tick < 4; tick++) {
+			vi.setSystemTime(startedAt + tick * 60_000)
+			await runThroughCallbackWindow(store)
+		}
+		execute.mockImplementation(async (verify) => {
+			await verify()
+			throw new DOMException('fixture timeout', 'TimeoutError')
+		})
+		for (let tick = 4; tick < 6; tick++) {
+			vi.setSystemTime(startedAt + tick * 60_000)
+			await store.runProbes()
+		}
+	}
+	const incidents = db
+		.prepare(
+			"SELECT id FROM incidents WHERE component = 'package_execution' ORDER BY started_at",
+		)
+		.all() as Array<{ id: number }>
+	expect(incidents).toHaveLength(2)
+	expect(dailyFailed(db, 'package_execution', '2026-10-12')).toBe(4)
+
+	vi.setSystemTime(Date.parse('2026-10-14T02:00:00Z'))
+	await store.runProbes()
+	expect(
+		db
+			.prepare(
+				"SELECT COUNT(*) AS n FROM samples WHERE component = 'package_execution'",
+			)
+			.get(),
+	).toEqual({ n: 1 })
+
+	expect((await store.deleteIncident(incidents[1]!.id)).ok).toBe(true)
+	expect(dailyFailed(db, 'package_execution', '2026-10-12')).toBe(2)
+})
