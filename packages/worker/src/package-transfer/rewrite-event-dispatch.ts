@@ -78,7 +78,9 @@ export async function collectEventDispatchEdits(
 		}
 		if (
 			decoded.includes('kody:runtime') ||
-			/\bevents\s*(?:(?:\?\.|\.)\s*dispatch\b|(?:\?\.\s*)?\[)/u.test(decoded)
+			/\bevents\s*(?:(?:\?\.|\.)\s*dispatch\b|(?:\?\.\s*)?\[\s*(['"`])dispatch\1\s*\])/u.test(
+				decoded,
+			)
 		)
 			throw new UnverifiedTransferEventDispatch(
 				`Generated output "${filePath}" may dispatch an unverifiable topic. Remove or regenerate it before transferring.`,

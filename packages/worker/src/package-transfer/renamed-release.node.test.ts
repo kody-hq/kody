@@ -5,7 +5,8 @@ test('verifies real emitters without parsing generated bundles and refuses retai
 	const dist = 'dist/dashboard.js'
 	const hashChunk = 'dashboard-CWGAZK3J.js'
 	const emitter = 'handlers.handleUpdate.js'
-	const largeBundle = '0;'.repeat(70_000)
+	const largeBundle =
+		'0;'.repeat(70_000) + "const events = ['click']; console.log(events[0]);"
 	const input = {
 		files: {
 			'package.json': JSON.stringify({
