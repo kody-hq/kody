@@ -1,6 +1,16 @@
 import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
+import {
+	closeSync,
+	fstatSync,
+	mkdtempSync,
+	openSync,
+	readSync,
+	rmSync,
+} from 'node:fs'
 import { readFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { resolveLocalBinary } from '../node-runtime.ts'
 import {
@@ -123,20 +133,87 @@ export async function inspectCandidateTopology(stack: CandidateStack) {
 	return `${state.mode}: ${reason}`
 }
 
+const maxCandidateStderrChars = 2_000
+const maxCandidateStderrReadBytes = 8_192
+const sensitiveEnvNamePattern =
+	/(TOKEN|SECRET|KEY|PASSWORD|PASS|AUTH|CREDENTIAL|COOKIE)/i
+
+function readFdTail(fd: number, maxBytes: number) {
+	const { size } = fstatSync(fd)
+	if (size <= 0) return ''
+	const length = Math.min(size, maxBytes)
+	const offset = size - length
+	const buffer = Buffer.allocUnsafe(length)
+	const bytesRead = readSync(fd, buffer, 0, length, offset)
+	const text = buffer.subarray(0, bytesRead).toString('utf8')
+	if (offset === 0) return text
+	const firstNewline = text.indexOf('\n')
+	return firstNewline === -1 ? '' : text.slice(firstNewline + 1)
+}
+
+function redactCandidateStderr(stderr: string, env: NodeJS.ProcessEnv) {
+	let redacted = stderr
+		.replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}/gi, '$1 [REDACTED]')
+		.replace(
+			/\b(authorization|x-api-key|api[_-]?key|token|secret|password)\s*[:=]\s*["']?[^\s"',;]{6,}["']?/gi,
+			'$1=[REDACTED]',
+		)
+	const secretValues = Object.entries(env)
+		.filter(
+			([name, value]) =>
+				sensitiveEnvNamePattern.test(name) &&
+				typeof value === 'string' &&
+				value.length >= 6,
+		)
+		.map(([, value]) => value!)
+		.sort((left, right) => right.length - left.length)
+	for (const value of secretValues) {
+		redacted = redacted.replaceAll(value, '[REDACTED]')
+	}
+	const trimmed = redacted.trim()
+	if (trimmed.length <= maxCandidateStderrChars) return trimmed
+	return `...\n${trimmed.slice(-maxCandidateStderrChars)}`
+}
+
 export function runCandidateCommand(
 	args: Array<string>,
 	{ env = process.env, captureOutput = false } = {},
 ) {
+	const stderrDir = mkdtempSync(path.join(tmpdir(), 'kody-candidate-stderr-'))
+	const stderrFd = openSync(path.join(stderrDir, 'stderr.log'), 'w+')
 	try {
 		return execFileSync(process.execPath, args, {
 			env,
 			encoding: 'utf8',
-			stdio: ['ignore', captureOutput ? 'pipe' : 'ignore', 'ignore'],
+			stdio: ['ignore', captureOutput ? 'pipe' : 'ignore', stderrFd],
 		})
-	} catch {
-		throw new Error(
-			`Isolated candidate command failed: ${args.slice(0, args[1] === 'd1' ? 5 : 2).join(' ')}.`,
+	} catch (error) {
+		const summary = args.slice(0, args[1] === 'd1' ? 5 : 2).join(' ')
+		const failed = error as {
+			status?: number | null
+			signal?: string | null
+		}
+		const detail = redactCandidateStderr(
+			readFdTail(stderrFd, maxCandidateStderrReadBytes),
+			env,
 		)
+		const exitInfo =
+			typeof failed.status === 'number'
+				? `exit ${failed.status}`
+				: failed.signal
+					? `signal ${failed.signal}`
+					: ''
+		if (detail) {
+			throw new Error(
+				`Isolated candidate command failed: ${summary}${exitInfo ? ` (${exitInfo})` : ''}:\n${detail}`,
+			)
+		}
+		throw new Error(
+			`Isolated candidate command failed: ${summary}${exitInfo ? ` (${exitInfo})` : ''}.`,
+		)
+	} finally {
+		closeSync(stderrFd)
+		rmSync(stderrDir, { recursive: true, force: true })
 	}
 }
 

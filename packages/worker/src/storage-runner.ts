@@ -180,6 +180,12 @@ type LimitedSetPayload = {
 type LimitedSetResult = StorageWriteWithinLimitResult<StorageSetResult> & {
 	writeTiming?: { enteredAt: number; sqliteMs: number }
 }
+type StorageRpcErrorOutcome = { storageError: string }
+type LimitedSetOutcome = LimitedSetResult | StorageRpcErrorOutcome
+type StorageSqlQueryOutcome = StorageSqlReadCollection | StorageRpcErrorOutcome
+type StorageSqlQueryWithinLimitOutcome =
+	| StorageWriteWithinLimitResult<StorageSqlReadCollection>
+	| StorageRpcErrorOutcome
 type StorageSqlBatchOutcome = (
 	| StorageWriteWithinLimitResult<Array<StorageSqlReadResult>>
 	| { statementError: string }
@@ -637,24 +643,31 @@ class StorageRunnerBase extends DurableObject<Env> {
 
 	async setValueWithinLimit(
 		input: LimitedSetPayload & { recordWriteTiming?: boolean },
-	): Promise<LimitedSetResult> {
+	): Promise<LimitedSetOutcome> {
 		const enteredAt = input.recordWriteTiming ? Date.now() : undefined
 		this.#assertNotFrozenForTransfer()
 		const key = normalizeStorageKey(input.key)
 		assertCloneableStorageValue(input.value)
 		const sqliteStartedAt = enteredAt === undefined ? undefined : Date.now()
-		const result = runWithinDatabaseLimit(
-			this.ctx.storage,
-			input.maxDatabaseBytes,
-			() => {
-				try {
-					this.ctx.storage.kv.put(key, input.value)
-				} catch (error) {
-					throw explainStorageLimitError(error)
-				}
-				return { ok: true as const, key }
-			},
-		)
+		let result: StorageWriteWithinLimitResult<StorageSetResult>
+		try {
+			result = runWithinDatabaseLimit(
+				this.ctx.storage,
+				input.maxDatabaseBytes,
+				() => {
+					try {
+						this.ctx.storage.kv.put(key, input.value)
+					} catch (error) {
+						throw explainStorageLimitError(error)
+					}
+					return { ok: true as const, key }
+				},
+			)
+		} catch (error) {
+			return {
+				storageError: error instanceof Error ? error.message : String(error),
+			}
+		}
 		if (enteredAt !== undefined && sqliteStartedAt !== undefined) {
 			return {
 				...result,
@@ -865,27 +878,39 @@ class StorageRunnerBase extends DurableObject<Env> {
 		query: string
 		params?: Array<unknown>
 		writable?: boolean
-	}): Promise<StorageSqlReadCollection> {
+	}): Promise<StorageSqlQueryOutcome> {
 		this.#assertNotFrozenForTransfer()
-		return execStorageSqlQuery(this.ctx.storage, input)
+		try {
+			return execStorageSqlQuery(this.ctx.storage, input)
+		} catch (error) {
+			return {
+				storageError: error instanceof Error ? error.message : String(error),
+			}
+		}
 	}
 
 	async sqlQueryWithinLimit(input: {
 		query: string
 		params?: Array<unknown>
 		maxDatabaseBytes: number
-	}): Promise<StorageWriteWithinLimitResult<StorageSqlReadCollection>> {
+	}): Promise<StorageSqlQueryWithinLimitOutcome> {
 		this.#assertNotFrozenForTransfer()
-		return runWithinDatabaseLimit(
-			this.ctx.storage,
-			input.maxDatabaseBytes,
-			() =>
-				execStorageSqlQuery(this.ctx.storage, {
-					query: input.query,
-					params: input.params,
-					writable: true,
-				}),
-		)
+		try {
+			return runWithinDatabaseLimit(
+				this.ctx.storage,
+				input.maxDatabaseBytes,
+				() =>
+					execStorageSqlQuery(this.ctx.storage, {
+						query: input.query,
+						params: input.params,
+						writable: true,
+					}),
+			)
+		} catch (error) {
+			return {
+				storageError: error instanceof Error ? error.message : String(error),
+			}
+		}
 	}
 
 	async sqlBatchWithinLimit(
@@ -1019,7 +1044,7 @@ export function storageRunnerRpc(input: {
 			}) => Promise<StorageSetResult>
 			setValueWithinLimit: (
 				payload: LimitedSetPayload & { recordWriteTiming?: boolean },
-			) => Promise<LimitedSetResult>
+			) => Promise<LimitedSetOutcome>
 			deleteValue: (payload: { key: string }) => Promise<StorageDeleteResult>
 			clearStorage: () => Promise<StorageClearResult>
 			getEstimatedBytes: () => Promise<StorageEstimateResult>
@@ -1042,16 +1067,22 @@ export function storageRunnerRpc(input: {
 				query: string
 				params?: Array<unknown>
 				writable?: boolean
-			}) => Promise<StorageSqlReadCollection>
+			}) => Promise<StorageSqlQueryOutcome>
 			sqlQueryWithinLimit: (payload: {
 				query: string
 				params?: Array<unknown>
 				maxDatabaseBytes: number
-			}) => Promise<StorageWriteWithinLimitResult<StorageSqlReadCollection>>
+			}) => Promise<StorageSqlQueryWithinLimitOutcome>
 			sqlBatchWithinLimit: (
 				payload: StorageSqlBatchPayload,
 			) => Promise<StorageSqlBatchOutcome>
 		},
+		classifyResult: (resolved) =>
+			resolved != null &&
+			typeof resolved === 'object' &&
+			('storageError' in resolved || 'statementError' in resolved)
+				? 'error'
+				: 'success',
 	})
 
 	// Registration must never run on a path that executes after the owning
@@ -1211,6 +1242,9 @@ export function storageRunnerRpc(input: {
 						timing ? { ...payload, recordWriteTiming: true } : payload,
 					),
 			)
+			if ('storageError' in result) {
+				throw new Error(result.storageError)
+			}
 			const receivedAt = timing ? Date.now() : 0
 			if (result.withinLimit) recordMeasuredBucketEstimate(result.databaseBytes)
 			if (timing) {
@@ -1331,6 +1365,9 @@ export function storageRunnerRpc(input: {
 				},
 				() => runner.sqlQuery(payload),
 			)
+			if ('storageError' in result) {
+				throw new Error(result.storageError)
+			}
 			if (mutating) {
 				refreshOwnedBucketEstimate()
 			}
@@ -1350,6 +1387,9 @@ export function storageRunnerRpc(input: {
 				},
 				() => runner.sqlQueryWithinLimit(payload),
 			)
+			if ('storageError' in limited) {
+				throw new Error(limited.storageError)
+			}
 			if (!limited.withinLimit) return limited
 			if (mutating) recordMeasuredBucketEstimate(limited.databaseBytes)
 			return { ...limited, result: finishSqlQuery(limited.result) }

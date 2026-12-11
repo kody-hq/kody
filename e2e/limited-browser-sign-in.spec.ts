@@ -1,6 +1,9 @@
 import type { Browser, BrowserContext, Page } from '@playwright/test'
 import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
-import { executeE2eD1Command } from './d1-utils.ts'
+import {
+	clearAuthRateLimitsInE2eDatabase,
+	executeE2eD1Command,
+} from './d1-utils.ts'
 import { expect, test } from './playwright-utils.ts'
 
 /**
@@ -113,12 +116,20 @@ async function signInPhone(
 	context: BrowserContext,
 	visitor: { email: string; password: string },
 ) {
+	clearAuthRateLimitsInE2eDatabase()
 	const response = await context.request.post('/auth', {
 		data: { email: visitor.email, password: visitor.password, mode: 'login' },
 		headers: { 'Content-Type': 'application/json' },
 	})
-	expect(response.ok()).toBe(true)
+	expect(
+		response.ok(),
+		`phone sign-in failed with ${response.status()}: ${await response.text()}`,
+	).toBe(true)
 }
+
+test.beforeEach(() => {
+	clearAuthRateLimitsInE2eDatabase()
+})
 
 test('with JavaScript off, a visitor signs in with email and password and allows the app', async ({
 	browser,
