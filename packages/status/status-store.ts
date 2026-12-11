@@ -196,9 +196,11 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 				checked_at INTEGER NOT NULL,
 				ok INTEGER NOT NULL,
 				latency_ms INTEGER,
-				detail TEXT
+				detail TEXT,
+				uptime_failed INTEGER
 			)
 		`)
+		this.ensureSampleUptimeColumn()
 		this.ctx.storage.sql.exec(
 			`CREATE INDEX IF NOT EXISTS idx_samples_component_time
 			ON samples(component, checked_at DESC)`,
@@ -210,6 +212,13 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 				total INTEGER NOT NULL,
 				failed INTEGER NOT NULL,
 				PRIMARY KEY (component, day)
+			)
+		`)
+		this.ctx.storage.sql.exec(`
+			CREATE TABLE IF NOT EXISTS package_canary_attempts (
+				nonce TEXT PRIMARY KEY,
+				expires_at INTEGER NOT NULL,
+				verified INTEGER NOT NULL DEFAULT 0
 			)
 		`)
 		this.ctx.storage.sql.exec(`
@@ -231,6 +240,14 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 			)
 		`)
 		this.ensureIncidentRetrospectiveColumn()
+		this.ctx.storage.sql.exec(`
+			CREATE TABLE IF NOT EXISTS incident_daily_failures (
+				incident_id INTEGER NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
+				day TEXT NOT NULL,
+				failed INTEGER NOT NULL,
+				PRIMARY KEY (incident_id, day)
+			)
+		`)
 		this.ctx.storage.sql
 			.exec(`CREATE TABLE IF NOT EXISTS probe_incident_exclusions (
 			incident_id INTEGER PRIMARY KEY, component TEXT NOT NULL, reason TEXT NOT NULL,
@@ -268,6 +285,7 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 				value TEXT NOT NULL
 			)
 		`)
+		this.maybeResetUnverifiedPackageFailures()
 		this.maybeRetirePublicAuditDb()
 		this.maybeClearNonIncidentFailures()
 	}
@@ -278,6 +296,26 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 			.toArray()
 		if (incidentsTableHasRetrospectiveColumn(columns)) return
 		this.ctx.storage.sql.exec(addIncidentRetrospectiveColumnSql)
+	}
+
+	private ensureSampleUptimeColumn() {
+		const sql = this.ctx.storage.sql
+		const columns = sql
+			.exec<{ name: string }>('PRAGMA table_info(samples)')
+			.toArray()
+		if (!columns.some(({ name }) => name === 'uptime_failed')) {
+			sql.exec('ALTER TABLE samples ADD COLUMN uptime_failed INTEGER')
+		}
+	}
+
+	private maybeResetUnverifiedPackageFailures() {
+		const key = 'package_canary_verification_enabled'
+		if (this.getMeta(key)) return
+		this.ctx.storage.sql.exec(
+			`UPDATE component_state SET consecutive_failures = 0
+			WHERE component = 'package_execution' AND status = 'operational'`,
+		)
+		this.setMeta(key, '1')
 	}
 
 	private maybeRetirePublicAuditDb() {
@@ -476,17 +514,20 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 
 	private recordOutcome(outcome: ProbeOutcome, now: number) {
 		if (outcome.skip) return
+		const verifiedOk = outcome.ok || outcome.verifiedSuccess === true
+		const previous = this.loadComponentState(outcome.component)
+		const { state, transition } = applyProbeResult(previous, verifiedOk)
+		const uptimeFailed = dailyFailedIncrement(verifiedOk, state.status)
 		this.ctx.storage.sql.exec(
-			`INSERT INTO samples (component, checked_at, ok, latency_ms, detail)
-			VALUES (?, ?, ?, ?, ?)`,
+			`INSERT INTO samples (component, checked_at, ok, latency_ms, detail, uptime_failed)
+			VALUES (?, ?, ?, ?, ?, ?)`,
 			outcome.component,
 			now,
 			outcome.ok ? 1 : 0,
 			outcome.latencyMs,
 			outcome.detail,
+			uptimeFailed,
 		)
-		const previous = this.loadComponentState(outcome.component)
-		const { state, transition } = applyProbeResult(previous, outcome.ok)
 		this.saveComponentState(outcome.component, state)
 		this.ctx.storage.sql.exec(
 			`INSERT INTO daily_stats (component, day, total, failed)
@@ -496,7 +537,7 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 				failed = failed + excluded.failed`,
 			outcome.component,
 			toDay(now),
-			dailyFailedIncrement(outcome.ok, state.status),
+			uptimeFailed,
 		)
 		if (transition === 'opened') {
 			this.ctx.storage.sql.exec(
@@ -522,6 +563,19 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 				}),
 			)
 			this.enqueueProbePage(outcome.component, now, 'incident_opened')
+		}
+		if (uptimeFailed) {
+			this.ctx.storage.sql.exec(
+				`INSERT INTO incident_daily_failures (incident_id, day, failed)
+				SELECT id, ?, 1 FROM incidents
+				WHERE component = ? AND resolved_at IS NULL AND (
+					? OR EXISTS (SELECT 1 FROM incident_daily_failures WHERE incident_id = incidents.id)
+				)
+				ON CONFLICT(incident_id, day) DO UPDATE SET failed = failed + 1`,
+				toDay(now),
+				outcome.component,
+				transition === 'opened' ? 1 : 0,
+			)
 		}
 		if (transition === 'resolved') {
 			const open = this.loadOpenIncident(outcome.component)
@@ -700,7 +754,7 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 		const counts = sql
 			.exec<ExcludedDay>(
 				`SELECT strftime('%Y-%m-%d', checked_at / 1000, 'unixepoch') AS day,
-			        COUNT(*) AS total, SUM(CASE WHEN ok = 0 THEN 1 ELSE 0 END) AS failed
+			        COUNT(*) AS total, SUM(COALESCE(uptime_failed, 1 - ok)) AS failed
 			   FROM samples WHERE component = ? AND checked_at >= ? AND checked_at < ?
 			   GROUP BY day ORDER BY day`,
 				incident.component,
@@ -1003,6 +1057,10 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 			now - sampleRetentionMs,
 		)
 		this.ctx.storage.sql.exec(
+			`DELETE FROM package_canary_attempts WHERE expires_at < ?`,
+			now,
+		)
+		this.ctx.storage.sql.exec(
 			`DELETE FROM daily_stats WHERE day < ?`,
 			toDay(now - dailyStatRetentionDays * 24 * 60 * 60 * 1000),
 		)
@@ -1049,7 +1107,17 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 		)
 	}
 
+	async recordPackageCanaryVerification(nonce: string): Promise<void> {
+		this.ctx.storage.sql.exec(
+			`UPDATE package_canary_attempts SET verified = 1
+			WHERE nonce = ? AND expires_at >= ?`,
+			nonce,
+			Date.now(),
+		)
+	}
+
 	async runProbes(): Promise<void> {
+		const sql = this.ctx.storage.sql
 		const jobsFetcher = this.env.JOBS
 			? (this.env.JOBS.fetch.bind(this.env.JOBS) as typeof fetch)
 			: undefined
@@ -1072,6 +1140,28 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 				token: this.env.STATUS_PACKAGE_EXECUTE_CANARY_TOKEN,
 				credential: this.env.STATUS_PACKAGE_CANARY_CREDENTIAL,
 				packageExport: this.env.STATUS_PACKAGE_EXECUTE_CANARY_EXPORT,
+				verification: {
+					begin: (nonce, expiresAt) => {
+						sql.exec(
+							'INSERT INTO package_canary_attempts (nonce, expires_at) VALUES (?, ?)',
+							nonce,
+							expiresAt,
+						)
+					},
+					succeeded: (nonce) =>
+						sql
+							.exec(
+								'SELECT 1 FROM package_canary_attempts WHERE nonce = ? AND verified = 1',
+								nonce,
+							)
+							.toArray().length > 0,
+					end: (nonce) => {
+						sql.exec(
+							'DELETE FROM package_canary_attempts WHERE nonce = ?',
+							nonce,
+						)
+					},
+				},
 			},
 		})
 		const now = Date.now()
@@ -1155,6 +1245,12 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 		const resolvedAt = row.resolved_at
 		const now = Date.now()
 		this.ctx.storage.transactionSync(() => {
+			const retainedFailures = this.ctx.storage.sql
+				.exec<{ day: string; failed: number }>(
+					`SELECT day, failed FROM incident_daily_failures WHERE incident_id = ?`,
+					id,
+				)
+				.toArray()
 			this.ctx.storage.sql.exec(`DELETE FROM incidents WHERE id = ?`, id)
 			const days = utcDaysInSpan(row.started_at, resolvedAt)
 			const placeholders = days.map(() => '?').join(', ')
@@ -1175,8 +1271,9 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 					.toArray(),
 			)
 			const deletedSpan = { startedAt: row.started_at, resolvedAt }
-			const removedFailedSamplesByDay =
-				row.started_at >= now - sampleRetentionMs
+			const removedFailedSamplesByDay = retainedFailures.length
+				? new Map(retainedFailures.map(({ day, failed }) => [day, failed]))
+				: row.started_at >= now - sampleRetentionMs
 					? this.countFailedSamplesByDay(row.component, deletedSpan)
 					: null
 			const remainingSpans =
@@ -1214,7 +1311,8 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 		for (const sample of this.ctx.storage.sql
 			.exec<{ checked_at: number }>(
 				`SELECT checked_at FROM samples
-				WHERE component = ? AND ok = 0 AND checked_at >= ? AND checked_at < ?`,
+				WHERE component = ? AND COALESCE(uptime_failed, 1 - ok) = 1
+				AND checked_at >= ? AND checked_at < ?`,
 				component,
 				span.startedAt,
 				span.resolvedAt,

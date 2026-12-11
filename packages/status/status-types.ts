@@ -50,6 +50,8 @@ export type ProbeOutcome = {
 	ok: boolean
 	latencyMs: number | null
 	detail: string | null
+	/** Independent success for this attempt despite a failed probe response. */
+	verifiedSuccess?: boolean
 	/**
 	 * Origin-level `/health/components` failure (unreachable or non-JSON).
 	 * Not per-component evidence — do not record a sample or move incident

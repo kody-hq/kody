@@ -5,7 +5,7 @@ import { StatusStore, type StatusWorkerEnv } from './status-store.ts'
 import { parseManualIncidentAction } from './manual-incidents.ts'
 import worker from './worker.ts'
 
-function createStore() {
+function createStore(overrides?: Partial<StatusWorkerEnv>) {
 	const db = new DatabaseSync(':memory:')
 	const ctx = {
 		storage: {
@@ -38,6 +38,7 @@ function createStore() {
 		STATUS_PAGE_URL: 'https://status.kody.build',
 		ALERT_EMAIL_TO: 'ops@example.com',
 		ALERT_EMAIL_FROM: 'status@example.com',
+		...overrides,
 	} as StatusWorkerEnv
 	const store = new StatusStore(ctx as unknown as DurableObjectState, env)
 	return { db, env, store }
@@ -779,4 +780,231 @@ test('origin HTTP 503 does not open storage incidents', async () => {
 			.prepare(`SELECT COUNT(*) AS n FROM samples WHERE component = 'app_db'`)
 			.get(),
 	).toEqual({ n: 0 })
+})
+
+function setupPackageCanary() {
+	const credential = 'fixture-credential'
+	const { db, env, store } = createStore({
+		STATUS_PACKAGE_EXECUTE_CANARY_TOKEN: 'fixture-token',
+		STATUS_PACKAGE_CANARY_CREDENTIAL: credential,
+		STATUS_PACKAGE_EXECUTE_API_ORIGIN: 'https://api.example.com',
+	})
+	const statusEnv = {
+		...env,
+		ASSETS: { fetch: vi.fn() },
+		STATUS_STORE: {
+			idFromName: () => ({}),
+			get: () => store,
+		} as unknown as StatusWorkerEnv['STATUS_STORE'],
+	}
+	const execute =
+		vi.fn<
+			(verify: (nonce?: string) => Promise<Response>) => Promise<Response>
+		>()
+	vi.stubGlobal(
+		'fetch',
+		vi.fn<typeof fetch>(async (input, init) => {
+			const url = new URL(String(input))
+			switch (url.pathname) {
+				case '/v1/execute': {
+					const { params } = JSON.parse(String(init?.body))
+					return execute((nonce = params.nonce) =>
+						worker.fetch(
+							new Request(params.verifierUrl, {
+								method: 'POST',
+								headers: {
+									Authorization: `Bearer ${credential}`,
+									'X-Canary-Nonce': nonce,
+								},
+							}) as Parameters<typeof worker.fetch>[0],
+							statusEnv,
+						),
+					)
+				}
+				case '/health':
+					return Response.json({ ok: true })
+				case '/health/components':
+					return Response.json({
+						ok: true,
+						components: ['app_db', 'kv', 'assets'].map((id) => ({
+							id,
+							ok: true,
+						})),
+					})
+				case '/mcp':
+					return new Response(null, {
+						status: 401,
+						headers: { 'WWW-Authenticate': 'Bearer' },
+					})
+				case '/__runtime/health':
+					return Response.json({ status: 'ok' })
+				default:
+					return new Response(null, { status: 503 })
+			}
+		}),
+	)
+	return {
+		db,
+		execute,
+		store,
+		incidents: () =>
+			db
+				.prepare(
+					"SELECT component FROM incidents WHERE component = 'package_execution'",
+				)
+				.all(),
+		pages: () =>
+			db
+				.prepare(
+					"SELECT DISTINCT id FROM ops_pages WHERE id LIKE 'probe:package_execution:%'",
+				)
+				.all(),
+		samples: () =>
+			db
+				.prepare(
+					"SELECT ok, detail, uptime_failed FROM samples WHERE component = 'package_execution' ORDER BY checked_at",
+				)
+				.all(),
+		failed: () => dailyFailed(db, 'package_execution', '2026-10-12'),
+	}
+}
+
+async function runThroughCallbackWindow(
+	store: StatusStore,
+	callback?: { at: number; response: Promise<Response> },
+) {
+	const scheduled = Promise.withResolvers<void>()
+	const setTimer = globalThis.setTimeout
+	const timer = vi
+		.spyOn(globalThis, 'setTimeout')
+		.mockImplementation((fn, ms, ...args) => {
+			if (ms === 32_000) scheduled.resolve()
+			return setTimer(fn, ms, ...args)
+		})
+	try {
+		const run = store.runProbes()
+		await Promise.race([scheduled.promise, run])
+		if (callback) {
+			await vi.advanceTimersByTimeAsync(callback.at)
+			expect((await callback.response).status).toBe(200)
+		}
+		await vi.advanceTimersByTimeAsync(32_000 - (callback?.at ?? 0))
+		await run
+	} finally {
+		timer.mockRestore()
+	}
+}
+
+test('verified executions survive repeated probe timeouts and cancellation without public downtime', async () => {
+	vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+	vi.setSystemTime(now)
+	const canary = setupPackageCanary()
+	const callbackAt = 14_000
+	const lateCallback = Promise.withResolvers<Response>()
+	canary.execute
+		.mockImplementationOnce(async (verify) => {
+			setTimeout(() => lateCallback.resolve(verify()), callbackAt)
+			throw new DOMException('fixture cancellation', 'AbortError')
+		})
+		.mockImplementation(async (verify) => {
+			expect((await verify()).status).toBe(200)
+			throw new DOMException('fixture timeout', 'TimeoutError')
+		})
+	await runThroughCallbackWindow(canary.store, {
+		at: callbackAt,
+		response: lateCallback.promise,
+	})
+	expect(
+		canary.db
+			.prepare(
+				"SELECT consecutive_failures, consecutive_successes FROM component_state WHERE component = 'package_execution'",
+			)
+			.get(),
+	).toEqual({ consecutive_failures: 0, consecutive_successes: 1 })
+	for (let tick = 1; tick <= 3; tick++) {
+		vi.setSystemTime(now + tick * 60_000)
+		await canary.store.runProbes()
+	}
+	expect(canary.incidents()).toEqual([])
+	expect(canary.pages()).toEqual([])
+	expect(canary.failed()).toBe(0)
+	expect(canary.samples()).toEqual([
+		{
+			ok: 0,
+			detail: 'Package execution probe was canceled.',
+			uptime_failed: 0,
+		},
+		...Array.from({ length: 3 }, () => ({
+			ok: 0,
+			detail: 'Package execution probe timed out.',
+			uptime_failed: 0,
+		})),
+	])
+})
+
+test.each(['rejected execution', 'transport outage'])(
+	'%s opens an incident only after three corroborating checks',
+	async (failure) => {
+		vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+		const canary = setupPackageCanary()
+		canary.execute.mockImplementation(async (verify) => {
+			expect((await verify('a'.repeat(32))).status).toBe(200)
+			if (failure === 'transport outage')
+				throw new TypeError('fixture transport failure')
+			return Response.json({ isError: true })
+		})
+		for (let tick = 0; tick < 3; tick++) {
+			vi.setSystemTime(now + tick * 60_000)
+			await runThroughCallbackWindow(canary.store)
+			if (tick < 2) {
+				expect(canary.incidents()).toEqual([])
+				expect(canary.pages()).toEqual([])
+				expect(canary.failed()).toBe(0)
+			}
+		}
+		expect(canary.incidents()).toEqual([{ component: 'package_execution' }])
+		expect(canary.pages()).toHaveLength(1)
+		expect(canary.failed()).toBe(1)
+	},
+)
+
+test('deleting a package incident after sample expiry removes its exact failures on a shared UTC day', async () => {
+	vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+	const { db, execute, store } = setupPackageCanary()
+	for (const start of ['2026-10-12T15:00:00Z', '2026-10-12T23:56:00Z']) {
+		const startedAt = Date.parse(start)
+		execute.mockImplementation(async () => Response.json({ isError: true }))
+		for (let tick = 0; tick < 4; tick++) {
+			vi.setSystemTime(startedAt + tick * 60_000)
+			await runThroughCallbackWindow(store)
+		}
+		execute.mockImplementation(async (verify) => {
+			await verify()
+			throw new DOMException('fixture timeout', 'TimeoutError')
+		})
+		for (let tick = 4; tick < 6; tick++) {
+			vi.setSystemTime(startedAt + tick * 60_000)
+			await store.runProbes()
+		}
+	}
+	const incidents = db
+		.prepare(
+			"SELECT id FROM incidents WHERE component = 'package_execution' ORDER BY started_at",
+		)
+		.all() as Array<{ id: number }>
+	expect(incidents).toHaveLength(2)
+	expect(dailyFailed(db, 'package_execution', '2026-10-12')).toBe(4)
+
+	vi.setSystemTime(Date.parse('2026-10-14T02:00:00Z'))
+	await store.runProbes()
+	expect(
+		db
+			.prepare(
+				"SELECT COUNT(*) AS n FROM samples WHERE component = 'package_execution'",
+			)
+			.get(),
+	).toEqual({ n: 1 })
+
+	expect((await store.deleteIncident(incidents[1]!.id)).ok).toBe(true)
+	expect(dailyFailed(db, 'package_execution', '2026-10-12')).toBe(2)
 })
