@@ -1041,6 +1041,19 @@ This sends only to sockets subscribed to `records` (see
 [Realtime hooks and topics](#realtime-hooks-and-topics)). Omit `topic` to send
 without a topic filter.
 
+**Browser side.** Open a WebSocket at the page origin plus
+`packageContext.appBasePath` and `/ws` (or `/ws/{facet}`). Use `wss:` for HTTPS
+and `ws:` for HTTP, for example
+`new WebSocket('wss://{username}.kody.run/{leaf}/ws')`. Each delivered broadcast
+is one text frame: object `data` arrives as `JSON.stringify(data)` and string
+`data` arrives unchanged. The same format applies to `send` and `emit` hook
+actions. An opening message comes from your connect hook, not from Kody. For
+example, the `{ type: 'connected' }` frame in the
+[realtime test](../../packages/worker/src/mcp/package-app-realtime.mcp-e2e.test.ts)
+comes from the test app's hook. Reconnect after a close when the page still
+needs the socket; for `1008`, see
+[Realtime access ends with the visit](#realtime-access-ends-with-the-visit).
+
 The same helper supports `broadcast({ data, topic?, facet? })`,
 `emit(sessionId, data)`, `listSessions({ topic?, facet? })`, and
 `disconnect(sessionId, { code?, reason? })`. There is no package ID argument.
