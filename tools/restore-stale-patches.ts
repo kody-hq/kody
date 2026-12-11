@@ -1,10 +1,11 @@
-import { execFile, type ExecFileException } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, readdir, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { extract } from 'tar'
+import { canApplyDependencyPatch } from './check-dependency-patch.ts'
 import { isExecutedDirectly } from './node-runtime.ts'
 
 const exec = promisify(execFile)
@@ -28,22 +29,6 @@ async function packFromNpm(resolved: string, destination: string) {
 	const [archive] = JSON.parse(stdout) as Array<{ filename: string }>
 	if (!archive?.filename) throw new Error('npm pack did not return a tarball.')
 	return path.join(destination, archive.filename)
-}
-
-async function canApply(cwd: string, patch: string, reverse: boolean) {
-	try {
-		await exec(
-			'git',
-			['apply', '--check', ...(reverse ? ['--reverse'] : []), patch],
-			{
-				cwd,
-			},
-		)
-		return true
-	} catch (error) {
-		if ((error as ExecFileException).code === 1) return false
-		throw error
-	}
 }
 
 async function restorePackage(
@@ -114,8 +99,8 @@ export async function restoreStalePatches(
 		.sort()) {
 		const patchPath = path.join(cwd, 'patches', patch)
 		if (
-			(await canApply(cwd, patchPath, true)) ||
-			(await canApply(cwd, patchPath, false))
+			(await canApplyDependencyPatch(patchPath, { cwd, reverse: true })) ||
+			(await canApplyDependencyPatch(patchPath, { cwd, reverse: false }))
 		) {
 			continue
 		}
