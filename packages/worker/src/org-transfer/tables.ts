@@ -236,7 +236,10 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 		'Publish build chunk rows count one upload job toward its limits and go away with the build.',
 	),
 	publish_builds: keep(
-		'Publish builds are short-lived upload jobs for one commit; they expire on their own and are not resources a transfer moves.',
+		'Publish builds are short-lived uploads for a commit or a preview. They expire on their own and do not transfer.',
+	),
+	package_previews: keep(
+		'Previews belong to the issuing org. Moving the source package revokes its previews and their passes.',
 	),
 	profiles: move(
 		'Only hidden profiles tied to moved package apps are re-pointed. Personal profiles stay in their original org.',
