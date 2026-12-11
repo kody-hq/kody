@@ -27,13 +27,24 @@ export default {
 test('imported waitUntil keeps a completed response visit live until its work settles', async () => {
 	const t = await setupServedPackageApp({
 		appSource: `import { waitUntil } from 'cloudflare:workers'
-			const work = Promise.withResolvers()
+			let releaseWork = null
 			export default {
 				fetch(request) {
 					if (request.headers.has('x-test-release-work')) {
-						work.resolve()
+						releaseWork?.()
 					} else {
-						waitUntil(work.promise)
+						// Keep a live timer in this request's IoContext until the release
+						// request arrives so workerd does not abort waitUntil with
+						// "Promise will never complete."
+						waitUntil(
+							new Promise((resolve) => {
+								const fallback = setTimeout(resolve, 30_000)
+								releaseWork = () => {
+									clearTimeout(fallback)
+									resolve()
+								}
+							}),
+						)
 					}
 					return new Response(null, { status: 204 })
 				},

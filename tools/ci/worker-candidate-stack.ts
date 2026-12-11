@@ -123,6 +123,34 @@ export async function inspectCandidateTopology(stack: CandidateStack) {
 	return `${state.mode}: ${reason}`
 }
 
+const maxCandidateStderrChars = 2_000
+const sensitiveEnvNamePattern =
+	/(TOKEN|SECRET|KEY|PASSWORD|PASS|AUTH|CREDENTIAL|COOKIE)/i
+
+function redactCandidateStderr(stderr: string, env: NodeJS.ProcessEnv) {
+	let redacted = stderr
+		.replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}/gi, '$1 [REDACTED]')
+		.replace(
+			/\b(authorization|x-api-key|api[_-]?key|token|secret|password)\s*[:=]\s*["']?[^\s"',;]{6,}["']?/gi,
+			'$1=[REDACTED]',
+		)
+	const secretValues = Object.entries(env)
+		.filter(
+			([name, value]) =>
+				sensitiveEnvNamePattern.test(name) &&
+				typeof value === 'string' &&
+				value.length >= 6,
+		)
+		.map(([, value]) => value!)
+		.sort((left, right) => right.length - left.length)
+	for (const value of secretValues) {
+		redacted = redacted.replaceAll(value, '[REDACTED]')
+	}
+	const trimmed = redacted.trim()
+	if (trimmed.length <= maxCandidateStderrChars) return trimmed
+	return `...\n${trimmed.slice(-maxCandidateStderrChars)}`
+}
+
 export function runCandidateCommand(
 	args: Array<string>,
 	{ env = process.env, captureOutput = false } = {},
@@ -131,11 +159,35 @@ export function runCandidateCommand(
 		return execFileSync(process.execPath, args, {
 			env,
 			encoding: 'utf8',
-			stdio: ['ignore', captureOutput ? 'pipe' : 'ignore', 'ignore'],
+			stdio: ['ignore', captureOutput ? 'pipe' : 'ignore', 'pipe'],
 		})
-	} catch {
+	} catch (error) {
+		const summary = args.slice(0, args[1] === 'd1' ? 5 : 2).join(' ')
+		const failed = error as {
+			status?: number | null
+			signal?: string | null
+			stderr?: string | Buffer | null
+		}
+		const rawStderr =
+			typeof failed.stderr === 'string'
+				? failed.stderr
+				: Buffer.isBuffer(failed.stderr)
+					? failed.stderr.toString('utf8')
+					: ''
+		const detail = redactCandidateStderr(rawStderr, env)
+		const exitInfo =
+			typeof failed.status === 'number'
+				? `exit ${failed.status}`
+				: failed.signal
+					? `signal ${failed.signal}`
+					: ''
+		if (detail) {
+			throw new Error(
+				`Isolated candidate command failed: ${summary}${exitInfo ? ` (${exitInfo})` : ''}:\n${detail}`,
+			)
+		}
 		throw new Error(
-			`Isolated candidate command failed: ${args.slice(0, args[1] === 'd1' ? 5 : 2).join(' ')}.`,
+			`Isolated candidate command failed: ${summary}${exitInfo ? ` (${exitInfo})` : ''}.`,
 		)
 	}
 }
