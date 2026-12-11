@@ -434,7 +434,7 @@ export default async function notify() {
 	return runtime.realtime.broadcast({ data: await forecastHasWakeToken() })
 }`
 		for (const pkg of [forecastPackage, shadesPackage]) {
-			const source = sourceFilesFor(pkg)
+			const source: Record<string, string> = sourceFilesFor(pkg)
 			if (pkg === shadesPackage) source[pkg.entryPoint] = jobSource
 			const buildBundle =
 				pkg === shadesPackage
