@@ -142,12 +142,12 @@ test('expired builds lose their chunks; committed rows stay for build origin', a
 	expect(
 		writes.map((write) => write.sql.trim().split(/\s+/).slice(0, 3).join(' ')),
 	).toEqual([
+		'DELETE FROM publish_build_chunks',
 		'DELETE FROM publish_builds',
 		'DELETE FROM publish_build_chunks',
 		'UPDATE publish_builds SET',
-		'DELETE FROM publish_build_chunks',
 	])
-	expect(writes[2]!.sql).toContain('document_sha256 = NULL')
+	expect(writes[3]!.sql).toContain('document_sha256 = NULL')
 })
 
 test('a sealed document too large for a D1 import statement stays in R2', async () => {

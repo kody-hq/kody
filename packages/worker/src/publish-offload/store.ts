@@ -452,6 +452,7 @@ export async function purgeExpiredPublishBuilds(input: {
 	)
 	for (const row of results) {
 		await deletePublishBuildBlobs(input.bucket, row.id)
+		await deletePublishBuildChunks(input.db, row.id)
 		if (row.status === 'committed') {
 			await withDeadline(
 				{
@@ -482,7 +483,6 @@ export async function purgeExpiredPublishBuilds(input: {
 						.run(),
 			)
 		}
-		await deletePublishBuildChunks(input.db, row.id)
 	}
 	return results.length
 }

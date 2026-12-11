@@ -105,6 +105,40 @@ test('only the creator can attach the sealed direct build, and its bytes remain 
 	}
 })
 
+test('scheduled cleanup retries chunk deletion without losing the expired build', async () => {
+	const { db, sqlite } = setup()
+	try {
+		sqlite.exec(`
+			INSERT INTO publish_builds (id, status, expires_at, purpose)
+			VALUES ('expired-build', 'sealed', '2026-12-01T00:30:00Z', 'direct_assets');
+			INSERT INTO publish_build_chunks (build_id) VALUES ('expired-build');
+			CREATE TRIGGER refuse_chunk_delete BEFORE DELETE ON publish_build_chunks
+			BEGIN SELECT RAISE(ABORT, 'chunk deletion failed'); END;
+		`)
+		const bucket = {
+			list: async () => ({ objects: [], truncated: false }),
+		} as unknown as R2Bucket
+		const sweep = () =>
+			cleanupPackagePreviews({
+				env: { APP_DB: db, REPO_SESSION_BLOBS: bucket },
+				now: new Date(now + 2 * 86400_000),
+			})
+		await expect(sweep()).rejects.toThrow('chunk deletion failed')
+		expect(sqlite.prepare('SELECT id FROM publish_builds').all()).toEqual([
+			{ id: 'expired-build' },
+		])
+
+		sqlite.exec('DROP TRIGGER refuse_chunk_delete')
+		expect(await sweep()).toEqual({ previews: 0, builds: 1 })
+		expect(sqlite.prepare('SELECT id FROM publish_builds').all()).toEqual([])
+		expect(
+			sqlite.prepare('SELECT build_id FROM publish_build_chunks').all(),
+		).toEqual([])
+	} finally {
+		sqlite.close()
+	}
+})
+
 test('a static preview pass is bound to one exact origin and preview, read-only, and revoked on source transfer', async () => {
 	const { db, sqlite, create } = setup()
 	try {
