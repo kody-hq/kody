@@ -114,7 +114,7 @@
     "test:mcp": "node tools/run-nx.ts run worker:test-mcp",
     "hooks:ensure": "node tools/ensure-cloud-agent-hooks.ts",
     "prepare": "husky && node tools/ensure-cloud-agent-hooks.ts",
-    "postinstall": "patch-package",
+    "postinstall": "node tools/restore-stale-patches.ts && patch-package --error-on-fail",
     "nx:graph": "nx graph",
     "nx:show-projects": "nx show projects",
     "audit:prod": "node tools/ci/audit-gate.ts",
@@ -250,10 +250,12 @@
   "allowScripts": {
     "@sentry/cli": true,
     "core-js-pure": true,
+    "electron-winstaller": false,
     "esbuild": true,
     "fsevents": true,
     "msw": true,
     "nx": true,
+    "protobufjs": false,
     "sharp": true,
     "unrs-resolver": true,
     "workerd": true

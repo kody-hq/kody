@@ -147,7 +147,7 @@ async function isPatchAppliedInTree(patchPath: string) {
 }
 
 export function formatUnappliedPatchesError(unapplied: ReadonlyArray<string>) {
-	return `Installed dependencies are missing patch-package patches: ${unapplied.join(', ')}. Run \`npx patch-package\` (or \`npm ci\`).`
+	return `Installed dependencies are missing patch-package patches: ${unapplied.join(', ')}. Run \`npm install\` (or \`npm ci\`).`
 }
 
 export async function checkInstalledLockfile(
