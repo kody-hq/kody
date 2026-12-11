@@ -39,9 +39,9 @@ export function moduleSourceHasInlinedKodyRuntime(source: string) {
 }
 
 function repairLegacyPackageRuntimeProxyTargets(source: string) {
-	// Stored facades can inline the Proxy while importing the frozen local shim.
+	// Esbuild emits either a declaration or an assignment in a lazy initializer.
 	return source.replace(
-		/^([ \t]*(?:var|const) __kodyPackageRuntimeDefault\d* = new Proxy\()(__kodyBaseRuntimeDefault\d*)(, \{)/gm,
+		/^([ \t]*(?:(?:var|const) )?__kodyPackageRuntimeDefault\d* = new Proxy\()(__kodyBaseRuntimeDefault\d*)(, \{)/gm,
 		'$1{ ...$2 }$3',
 	)
 }

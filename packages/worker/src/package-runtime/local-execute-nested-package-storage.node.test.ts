@@ -419,12 +419,13 @@ export async function run(params) {
 }
 
 test.each([
-	{ kind: 'job', legacy: true },
-	{ kind: 'subscription', legacy: true },
-	{ kind: 'job', legacy: false },
+	{ kind: 'job', legacy: true, lazy: false },
+	{ kind: 'subscription', legacy: true, lazy: false },
+	{ kind: 'job', legacy: false, lazy: false },
+	{ kind: 'job', legacy: true, lazy: true },
 ] as const)(
-	'a published EC $kind broadcasts through its own runtime facade (legacy: $legacy)',
-	async ({ kind, legacy }) => {
+	'a published EC $kind broadcasts through its own runtime facade (legacy: $legacy, lazy: $lazy)',
+	async ({ kind, legacy, lazy }) => {
 		const artifacts = new Map<string, ReturnType<typeof artifactHit>>()
 		installRegistry(artifacts)
 		const jobName = 'notify'
@@ -435,7 +436,12 @@ export default async function notify() {
 }`
 		for (const pkg of [forecastPackage, shadesPackage]) {
 			const source: Record<string, string> = sourceFilesFor(pkg)
-			if (pkg === shadesPackage) source[pkg.entryPoint] = jobSource
+			if (pkg === shadesPackage) {
+				source[pkg.entryPoint] = lazy
+					? `export default async () => (await import('./notify.js')).default()`
+					: jobSource
+				if (lazy) source['src/notify.js'] = jobSource
+			}
 			const buildBundle =
 				pkg === shadesPackage
 					? buildKodyModuleBundle
@@ -451,7 +457,9 @@ export default async function notify() {
 			if (legacy) {
 				const bundled = bundle.modules[bundle.mainModule] as string
 				const legacyProxyTarget =
-					/^(var __kodyPackageRuntimeDefault\d* = new Proxy\()Object\.create\((__kodyBaseRuntimeDefault\d*)\)(, \{)/gm
+					pkg === shadesPackage && lazy
+						? /^([ \t]+__kodyPackageRuntimeDefault\d* = new Proxy\()Object\.create\((__kodyBaseRuntimeDefault\d*)\)(, \{)/gm
+						: /^(var __kodyPackageRuntimeDefault\d* = new Proxy\()Object\.create\((__kodyBaseRuntimeDefault\d*)\)(, \{)/gm
 				expect(bundled).toMatch(legacyProxyTarget)
 				bundle.modules[bundle.mainModule] = bundled.replace(
 					legacyProxyTarget,
