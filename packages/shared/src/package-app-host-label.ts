@@ -10,6 +10,35 @@ export const packageAppHostLabelSeparator = '--'
 /** DNS label limit (RFC 1035). */
 export const packageAppHostLabelMaxLength = 63
 
+export const packagePreviewIdPattern = /^[0-9a-f]{24}$/
+const previewHostLabelPattern =
+	/^p-([0-9a-f]{24})--[a-z0-9]+(?:-[a-z0-9]+)*--[a-z0-9]+(?:-[a-z0-9]+)*$/
+
+export function parsePackagePreviewHostLabel(label: string) {
+	return label.length <= packageAppHostLabelMaxLength
+		? (previewHostLabelPattern.exec(label)?.[1] ?? null)
+		: null
+}
+
+export async function buildPackagePreviewHostLabel(input: {
+	id: string
+	leaf: string
+	handle: string
+}) {
+	const label = `p-${input.id}--${input.leaf}--${input.handle}`
+	if (parsePackagePreviewHostLabel(label)) return label
+	if (!packagePreviewIdPattern.test(input.id))
+		throw new Error('Invalid preview id.')
+	const digest = await crypto.subtle.digest(
+		'SHA-256',
+		new TextEncoder().encode(label),
+	)
+	const hash = Array.from(new Uint8Array(digest).slice(0, 10), (byte) =>
+		byte.toString(16).padStart(2, '0'),
+	).join('')
+	return `p-${input.id}--h--${hash}`
+}
+
 /**
  * `xn--{handle}` has the shape of a punycode A-label, which browsers and IDNA
  * libraries decode or reject.
@@ -17,11 +46,22 @@ export const packageAppHostLabelMaxLength = 63
 const packageAppHostLabelReservedLeaves: ReadonlySet<string> = new Set(['xn'])
 
 export function isPackageAppHostLabelReservedPackageLeaf(leaf: string) {
-	return packageAppHostLabelReservedLeaves.has(leaf.trim().toLowerCase())
+	const normalized = leaf.trim().toLowerCase()
+	return (
+		packageAppHostLabelReservedLeaves.has(normalized) ||
+		normalized.startsWith('p-')
+	)
+}
+
+export function isLegacyRoutablePackageAppHostLeaf(leaf: string) {
+	return !packageAppHostLabelReservedLeaves.has(leaf)
 }
 
 export function packageAppHostLabelReservedPackageLeafMessage(leaf: string) {
 	const normalized = leaf.trim().toLowerCase() || leaf
+	if (normalized.startsWith('p-')) {
+		return `Cannot create package: ${JSON.stringify(normalized)} uses the reserved "p-" preview prefix. Choose a different package name leaf.`
+	}
 	return `Cannot create package: ${JSON.stringify(normalized)} is reserved because a package app host starting with "xn--" reads as an internationalized domain name. Choose a different package name leaf.`
 }
 

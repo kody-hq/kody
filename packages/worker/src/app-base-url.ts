@@ -1,4 +1,5 @@
 import { getDomain } from 'tldts'
+import { parsePackagePreviewHostLabel } from '@kody-internal/shared/package-app-host-label.ts'
 import {
 	buildPackageAppHostOrigin,
 	buildPackageAppRootOrigin,
@@ -151,6 +152,12 @@ export type PackageAppRequestHost =
 	| { kind: 'apex'; role: PackageAppHostRole }
 	/** One user's package-app subdomain: `{username}.<package-app host>`. */
 	| { kind: 'user-subdomain'; username: string; role: PackageAppHostRole }
+	| {
+			kind: 'preview-subdomain'
+			previewId: string
+			label: string
+			role: 'canonical'
+	  }
 	/** One package app's own host: `{leaf}--{handle}.<package-app host>`. */
 	| {
 			kind: 'app-subdomain'
@@ -224,6 +231,14 @@ function classifyAgainstPackageAppOrigin(input: {
 		return { kind: 'unrecognized-subdomain', role: input.role }
 
 	const label = hostname.slice(0, -(base.hostname.length + 1))
+	const previewId = parsePackagePreviewHostLabel(label)
+	if (previewId) {
+		return input.role === 'canonical' &&
+			input.url.protocol === base.protocol &&
+			input.url.port === base.port
+			? { kind: 'preview-subdomain', previewId, label, role: 'canonical' }
+			: { kind: 'unrecognized-subdomain', role: input.role }
+	}
 	const appLabel = label.includes('.') ? null : parsePackageAppHostLabel(label)
 	if (appLabel) {
 		const expectedAppOrigin = buildPackageAppHostOrigin({

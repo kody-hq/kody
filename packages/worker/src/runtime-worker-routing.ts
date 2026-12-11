@@ -1,5 +1,6 @@
 import { parsePackageAppRequestHost } from '#worker/app-base-url.ts'
 import { isPackageAppRequestPath } from '#worker/package-runtime/package-app-serve.ts'
+import { parseInlinePreviewPath } from '#worker/package-previews/address.ts'
 
 /**
  * Requests owned by the package runtime Worker (`kody-runtime`): everything on
@@ -20,5 +21,8 @@ import { isPackageAppRequestPath } from '#worker/package-runtime/package-app-ser
 export function isRuntimeWorkerOwnedRequest(request: Request, env: Env) {
 	const url = new URL(request.url)
 	if (parsePackageAppRequestHost({ env, url })) return true
-	return isPackageAppRequestPath(url.pathname)
+	return (
+		isPackageAppRequestPath(url.pathname) ||
+		parseInlinePreviewPath(url.pathname) !== null
+	)
 }

@@ -1,6 +1,6 @@
 import {
 	buildPackageAppHostLabel,
-	isPackageAppHostLabelReservedPackageLeaf,
+	isLegacyRoutablePackageAppHostLeaf,
 	packageAppHostLabelMaxLength,
 	packageAppHostLabelSeparator,
 } from './package-app-host-label.ts'
@@ -198,7 +198,7 @@ export function parsePackageAppHostLabel(label: string) {
 		separatorIndex + packageAppHostLabelSeparator.length,
 	)
 	if (!packageAppHostLabelLeafPattern.test(leaf)) return null
-	if (isPackageAppHostLabelReservedPackageLeaf(leaf)) return null
+	if (!isLegacyRoutablePackageAppHostLeaf(leaf)) return null
 	if (!dnsSafeUsernamePattern.test(handle)) return null
 	return { leaf, handle }
 }

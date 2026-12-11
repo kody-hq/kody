@@ -98,6 +98,7 @@ import {
 	resolvePackageAppOrgOwnerByHandle,
 } from '#app/package-app-owner.ts'
 import { readPackageAppAdmission } from '#app/package-app-admission.ts'
+import { servePackagePreviewRequest } from '#worker/package-previews/serve.ts'
 import { viewerCanExecutePackageApp } from '#app/package-viewer-access.ts'
 import {
 	authorizePackageAppVisitorForOrg,
@@ -2345,6 +2346,12 @@ async function dispatchPackageAppOriginRequest(
 	if (configurationError && (packagePath || requestHost)) {
 		return createPackageAppOriginConfigurationErrorResponse(configurationError)
 	}
+	const preview = await servePackagePreviewRequest({
+		env,
+		request,
+		host: requestHost,
+	})
+	if (preview) return preview
 
 	if (!requestHost) {
 		const customHostname = await pushServerTiming(
@@ -2442,6 +2449,7 @@ async function dispatchPackageAppOriginRequest(
 					packageAppOrigin,
 				})
 			}
+			case 'preview-subdomain':
 			case 'unrecognized-subdomain':
 				return createUnmatchedPackageAppPathResponse()
 			default: {

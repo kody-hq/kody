@@ -234,12 +234,12 @@ export async function getPreviewForPass(input: {
 	const now = new Date(input.now).toISOString()
 	return await input.db
 		.prepare(
-			`SELECT p.* FROM package_previews p
+			`SELECT p.*, pass.expires_at AS pass_expires_at FROM package_previews p
 		INNER JOIN package_preview_passes pass ON pass.preview_id = p.id
 		WHERE p.id = ? AND p.kind = 'static' AND p.deployment_digest IS NOT NULL AND ${activePreviewSql}
 			AND pass.token_sha256 = ? AND pass.origin = ?
 			AND pass.revoked_at IS NULL AND pass.expires_at > ?`,
 		)
 		.bind(input.previewId, now, input.tokenSha256, input.origin, now)
-		.first<PackagePreviewRow>()
+		.first<PackagePreviewRow & { pass_expires_at: string }>()
 }
