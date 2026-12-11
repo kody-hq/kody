@@ -19,7 +19,11 @@ import {
 	upsertGrant,
 } from '#worker/orgs/access-writes.ts'
 import { updateOrgMemberCreation } from '#worker/orgs/member-creation.ts'
-import { insertSavedPackage } from '#worker/package-registry/repo.ts'
+import {
+	insertSavedPackage,
+	searchSavedPackagesByUserId,
+} from '#worker/package-registry/repo.ts'
+import { reservePackagePreview } from '#worker/package-previews/repo.ts'
 import { insertEntitySource } from '#worker/repo/entity-sources.ts'
 import { buildPackageStorageId } from '#worker/storage-ids.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -28,8 +32,10 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import { provisionPersonalOrgForSqliteUser } from '#worker/test-support/personal-org-seed.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { getGitRemoteCapability } from './get-git-remote.ts'
+import { listPackagesCapability } from './list-packages.ts'
 import { listPackageSubscriptionsCapability } from './list-package-subscriptions.ts'
 import { packageSubscriptionDispatchCapability } from './package-subscription-dispatch.ts'
+import { packagePreviewListCapability } from './previews.ts'
 
 // Artifacts and the manifest loader are the only fakes: they stand in for the
 // git backing store, not for any access decision. The stub package writer is
@@ -254,6 +260,49 @@ async function rejection(promise: Promise<unknown>) {
 		(thrown: unknown) => thrown,
 	)
 }
+
+test('source app readers can list a preview without exposing it in ordinary package list or search', async () => {
+	const { a, ctx } = await teamMemberWithGrantOnA()
+	const db = ctx.env.APP_DB
+	const orgId = ctx.callerContext.request!.org.id
+	const source = await db
+		.prepare('SELECT source_id FROM saved_packages WHERE id = ?')
+		.bind(a)
+		.first<{ source_id: string }>()
+	await db
+		.prepare('UPDATE saved_packages SET has_app = 1 WHERE id = ?')
+		.bind(a)
+		.run()
+	const id = 'a'.repeat(24)
+	expect(
+		await reservePackagePreview({
+			db,
+			id,
+			orgId,
+			creatorUserId: ctx.callerContext.user!.userId,
+			source: { packageId: a, sourceId: source!.source_id },
+			hostLabel: `p-${id}--preview-only--rocket-co`,
+			destinationLeaf: 'preview-only',
+			kind: 'static',
+		}),
+	).not.toBeNull()
+	expect(
+		await packagePreviewListCapability.handler({ from: a }, ctx),
+	).toMatchObject({
+		previews: [{ preview_id: id }],
+	})
+	expect((await listPackagesCapability.handler({}, ctx)).packages).toEqual([
+		expect.objectContaining({ package_id: a }),
+	])
+	expect(
+		await searchSavedPackagesByUserId(db, {
+			userId: orgId,
+			query: 'preview-only',
+			limit: 10,
+			offset: 0,
+		}),
+	).toEqual({ items: [], total: 0 })
+})
 
 for (const [label, arrange] of [
 	['an org member', teamMemberWithGrantOnA],

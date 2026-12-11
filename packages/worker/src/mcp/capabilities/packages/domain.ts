@@ -22,6 +22,12 @@ import { packageForkCapability } from './package-fork.ts'
 import { packageSubscriptionDispatchCapability } from './package-subscription-dispatch.ts'
 import { packageUpdateCapability } from './package-update.ts'
 import { publishBuildCreateCapability } from './publish-build-create.ts'
+import {
+	packagePreviewCreateCapability,
+	packagePreviewDeleteCapability,
+	packagePreviewListCapability,
+	packagePreviewShareCapability,
+} from './previews.ts'
 import { publishExternalPushCapability } from './publish-external-push.ts'
 import { savePackageCapability } from './save-package.ts'
 import { packageSecurityAuditRecordCapability } from './security-audit-record.ts'
@@ -74,6 +80,10 @@ export const packagesDomain = defineDomain({
 		packageUpdateCapability,
 		publishExternalPushCapability,
 		publishBuildCreateCapability,
+		packagePreviewCreateCapability,
+		packagePreviewListCapability,
+		packagePreviewShareCapability,
+		packagePreviewDeleteCapability,
 		packageCheckCapability,
 		packageCheckUploadCreateCapability,
 		packageRunResultCapability,

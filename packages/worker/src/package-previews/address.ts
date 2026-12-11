@@ -1,6 +1,6 @@
 import { packagePreviewIdPattern } from '@kody-internal/shared/package-app-host-label.ts'
 
-export const previewPathPrefix = '/-/previews/'
+const previewPathPrefix = '/-/previews/'
 export const previewPassQueryParam = '__kody_preview_pass'
 
 export function parseInlinePreviewPath(pathname: string) {

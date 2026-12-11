@@ -79116,6 +79116,349 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type PackagePublishBuildCreateOutput = {\n\tbuild_id: string\n\tpackage_id: string\n\tcommit: string\n\torigin: \"cli\" | \"context\"\n\tstatus: \"uploading\" | \"sealed\"\n\t/** `cli` only. Bearer token for this one build; it cannot publish. */\n\tupload_ticket?: string\n\t/** Upload API path; join it with the Open API host the caller uses. */\n\tupload_path: string\n\t/** Package source root in the repo; the builder applies its `.kodyignore` to the checked-out files after cloning. */\n\tsource_root: string\n\t/** Repo path of the package.json the builder reads. */\n\tmanifest_path: string\n\texpires_at: string\n\tbuilder_version: number\n\tbuilder_digest?: string\n\tchunk_bytes: number\n\tmax_source_bytes: number\n\tmax_target_bytes: number\n\tcontext_name?: string | null\n\tdocs_url: string\n}"
 				},
 				{
+					"name": "packagePreviewCreate",
+					"domain": "packages",
+					"description": "Start a private static preview upload from built files, then finalize the preview with the sealed build ID. No Git commit is needed.",
+					"keywords": [
+						"package",
+						"preview",
+						"deploy",
+						"assets"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": false,
+					"orgPermission": [
+						"package:write",
+						"package:create"
+					],
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"name": {
+								"description": "Destination package name for a standalone preview.",
+								"type": "string",
+								"minLength": 1
+							},
+							"from": {
+								"description": "Existing source app name or ID.",
+								"type": "string",
+								"minLength": 1
+							},
+							"ttl_seconds": {
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 2592000
+							},
+							"preview_id": {
+								"type": "string",
+								"pattern": "^[0-9a-f]{24}$"
+							},
+							"build_id": {
+								"type": "string",
+								"minLength": 1
+							}
+						},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"preview": {
+								"type": "object",
+								"properties": {
+									"preview_id": {
+										"type": "string",
+										"pattern": "^[0-9a-f]{24}$"
+									},
+									"source_package_id": {
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"kind": {
+										"type": "string",
+										"enum": [
+											"static",
+											"full_stack"
+										]
+									},
+									"name": {
+										"type": "string"
+									},
+									"expires_at": {
+										"type": "string"
+									},
+									"url": {
+										"type": "string"
+									},
+									"deployment_digest": {
+										"type": [
+											"string",
+											"null"
+										]
+									}
+								},
+								"required": [
+									"preview_id",
+									"source_package_id",
+									"kind",
+									"name",
+									"expires_at",
+									"url",
+									"deployment_digest"
+								],
+								"additionalProperties": false
+							},
+							"upload": {
+								"type": "object",
+								"properties": {
+									"build_id": {
+										"type": "string"
+									},
+									"upload_path": {
+										"type": "string"
+									},
+									"upload_ticket": {
+										"type": "string"
+									},
+									"expires_at": {
+										"type": "string"
+									},
+									"chunk_bytes": {
+										"type": "number"
+									},
+									"max_upload_bytes": {
+										"type": "number"
+									}
+								},
+								"required": [
+									"build_id",
+									"upload_path",
+									"upload_ticket",
+									"expires_at",
+									"chunk_bytes",
+									"max_upload_bytes"
+								],
+								"additionalProperties": false
+							}
+						},
+						"required": [
+							"preview"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type PackagePreviewCreateInput = {\n\t/** Destination package name for a standalone preview. */\n\tname?: string\n\t/** Existing source app name or ID. */\n\tfrom?: string\n\tttl_seconds?: number\n\tpreview_id?: string\n\tbuild_id?: string\n}",
+					"outputTypeDefinition": "type PackagePreviewCreateOutput = {\n\tpreview: {\n\tpreview_id: string\n\tsource_package_id: string | null\n\tkind: \"static\" | \"full_stack\"\n\tname: string\n\texpires_at: string\n\turl: string\n\tdeployment_digest: string | null\n}\n\tupload?: {\n\tbuild_id: string\n\tupload_path: string\n\tupload_ticket: string\n\texpires_at: string\n\tchunk_bytes: number\n\tmax_upload_bytes: number\n}\n}"
+				},
+				{
+					"name": "packagePreviewList",
+					"domain": "packages",
+					"description": "List active one-off previews you can access, optionally for one source app.",
+					"keywords": [
+						"package",
+						"preview",
+						"list"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": [
+						"package:read",
+						"package:create"
+					],
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"from": {
+								"type": "string",
+								"minLength": 1
+							}
+						},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"previews": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"preview_id": {
+											"type": "string",
+											"pattern": "^[0-9a-f]{24}$"
+										},
+										"source_package_id": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"kind": {
+											"type": "string",
+											"enum": [
+												"static",
+												"full_stack"
+											]
+										},
+										"name": {
+											"type": "string"
+										},
+										"expires_at": {
+											"type": "string"
+										},
+										"url": {
+											"type": "string"
+										},
+										"deployment_digest": {
+											"type": [
+												"string",
+												"null"
+											]
+										}
+									},
+									"required": [
+										"preview_id",
+										"source_package_id",
+										"kind",
+										"name",
+										"expires_at",
+										"url",
+										"deployment_digest"
+									],
+									"additionalProperties": false
+								}
+							}
+						},
+						"required": [
+							"previews"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type PackagePreviewListInput = {\n\tfrom?: string\n}",
+					"outputTypeDefinition": "type PackagePreviewListOutput = {\n\tpreviews: Array<{\n\tpreview_id: string\n\tsource_package_id: string | null\n\tkind: \"static\" | \"full_stack\"\n\tname: string\n\texpires_at: string\n\turl: string\n\tdeployment_digest: string | null\n}>\n}"
+				},
+				{
+					"name": "packagePreviewShare",
+					"domain": "packages",
+					"description": "Issue an expiring read-only friend link for a static preview. Do not share unless the user intends to give someone access.",
+					"keywords": [
+						"package",
+						"preview",
+						"share"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": false,
+					"orgPermission": [
+						"package:write",
+						"package:create"
+					],
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"preview_id": {
+								"type": "string",
+								"pattern": "^[0-9a-f]{24}$"
+							},
+							"ttl_seconds": {
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 2592000
+							}
+						},
+						"required": [
+							"preview_id"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"url": {
+								"type": "string"
+							},
+							"expires_at": {
+								"type": "string"
+							}
+						},
+						"required": [
+							"url",
+							"expires_at"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type PackagePreviewShareInput = {\n\tpreview_id: string\n\tttl_seconds?: number\n}",
+					"outputTypeDefinition": "type PackagePreviewShareOutput = {\n\turl: string\n\texpires_at: string\n}"
+				},
+				{
+					"name": "packagePreviewDelete",
+					"domain": "packages",
+					"description": "Revoke a preview and all its friend links immediately, without deleting or changing the source app.",
+					"keywords": [
+						"package",
+						"preview",
+						"delete",
+						"revoke"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": true,
+					"orgPermission": [
+						"package:write",
+						"package:create"
+					],
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"preview_id": {
+								"type": "string",
+								"pattern": "^[0-9a-f]{24}$"
+							}
+						},
+						"required": [
+							"preview_id"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"deleted": {
+								"type": "boolean"
+							}
+						},
+						"required": [
+							"deleted"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type PackagePreviewDeleteInput = {\n\tpreview_id: string\n}",
+					"outputTypeDefinition": "type PackagePreviewDeleteOutput = {\n\tdeleted: boolean\n}"
+				},
+				{
 					"name": "packageCheck",
 					"domain": "packages",
 					"description": "Dry-run git-push publish without saving, pushing or publishing. Upload first (`POST /v1/packages/check-uploads`, packageCheckUploadCreate), then pass upload_id. Returns { status: \"dispatched\", workflow_id }; poll packageRunResult({ workflow_id }) to terminal status (progress shows phase and chunk counts). Cancel with workflowRunCancel. Checks the tree after .kodyignore, runs publish checks and builds all publish artifacts in throwaway isolates. Does not clone Artifacts: the real publish clone downloads tracked files before ignore rules and has a separate 20 MiB limit. ok: false exposes publish refusals in checks; errored means Kody infrastructure failed. Reusing an active upload returns its existing run. Used by `kody dev check`.",

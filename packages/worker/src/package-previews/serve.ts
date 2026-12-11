@@ -16,7 +16,7 @@ import {
 	readPackageAppSession,
 	remainingCookieMaxAgeSeconds,
 } from '#app/package-app-session.ts'
-import { viewerCanManageSavedPackage } from '#app/package-viewer-access.ts'
+import { viewerCanReadSavedPackage } from '#app/package-viewer-access.ts'
 import {
 	getCanonicalAppBaseUrl,
 	getPackageAppBaseUrl,
@@ -66,7 +66,7 @@ async function canAccess(input: {
 }) {
 	const { env, preview } = input
 	if (preview.source_package_id) {
-		return await viewerCanManageSavedPackage({
+		return await viewerCanReadSavedPackage({
 			env,
 			viewer: {
 				userId: personIdFromStored(input.userId),

@@ -35,9 +35,14 @@ beforeAll(async () => {
 	)
 })
 
-test.each([false, true])(
-	'static preview ACL in the package app origin handler (wildcard: %s)',
-	async (hosted) => {
+test.each([
+	{ hosted: false, revoke: 'delete' as const },
+	{ hosted: true, revoke: 'delete' as const },
+	{ hosted: false, revoke: 'source delete' as const },
+	{ hosted: true, revoke: 'source transfer' as const },
+])(
+	'static preview ACL in the package app origin handler (wildcard: $hosted, revoke: $revoke)',
+	async ({ hosted, revoke }) => {
 		const previewId = crypto.randomUUID().replaceAll('-', '').slice(0, 24)
 		const hostLabel = await buildPackagePreviewHostLabel({
 			id: previewId,
@@ -65,6 +70,17 @@ test.each([false, true])(
 		)
 			.bind(orgId, orgId, '2026-01-01', '2026-01-01')
 			.run()
+		const source =
+			revoke === 'delete'
+				? null
+				: { packageId: `app-${previewId}`, sourceId: `source-${previewId}` }
+		if (source) {
+			await env.APP_DB.prepare(
+				'INSERT INTO saved_packages(id, user_id, source_id) VALUES (?, ?, ?)',
+			)
+				.bind(source.packageId, orgId, source.sourceId)
+				.run()
+		}
 		await reservePackagePreview({
 			db: env.APP_DB,
 			id: previewId,
@@ -73,7 +89,7 @@ test.each([false, true])(
 			kind: 'static',
 			creatorUserId: 'creator',
 			destinationLeaf: 'site',
-			source: null,
+			source,
 		})
 		const content = '<html><body>Built preview</body></html>'
 		const hash = await sha256Hex(content)
@@ -163,7 +179,20 @@ test.each([false, true])(
 		)
 			.bind(pass.expiresAt, previewId)
 			.run()
-		await revokePackagePreview({ db: env.APP_DB, orgId, previewId })
+		expect((await send(url, { headers })).status).toBe(200)
+		if (revoke === 'source delete' && source) {
+			await env.APP_DB.prepare('DELETE FROM saved_packages WHERE id = ?')
+				.bind(source.packageId)
+				.run()
+		} else if (revoke === 'source transfer' && source) {
+			await env.APP_DB.prepare(
+				'UPDATE saved_packages SET user_id = ? WHERE id = ?',
+			)
+				.bind('new-owner', source.packageId)
+				.run()
+		} else {
+			await revokePackagePreview({ db: env.APP_DB, orgId, previewId })
+		}
 		expect((await send(url, { headers })).status).toBe(404)
 	},
 )
