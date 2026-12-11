@@ -149,17 +149,6 @@ export const featureFlagDefinitions = [
 		// admin notice), not to move a product metric.
 	},
 	{
-		key: 'package-wasm-modules',
-		removeWhen:
-			'Direct WebAssembly imports in packages ship to every org; delete the flag and the publish gate.',
-		reviewBy: '2027-03-01',
-		defaultEnabled: false,
-		description:
-			'Lets packages owned by an org publish `.wasm` imports (server bundles). Enable per org with an org override on the owning org; readers in every Worker hydrate stored Wasm, so turning it off never strands a published package.',
-		// Intentionally no successMetric yet: the production probe decides
-		// whether the flag widens past the first org.
-	},
-	{
 		key: 'mcp-events-extension',
 		removeWhen:
 			'The MCP Events experiment ends; delete the flag and gate sites.',
@@ -290,8 +279,6 @@ export const executionContextsFlagKey =
 	'execution-contexts' satisfies FeatureFlagKey
 
 export const publishOffloadFlagKey = 'publish-offload' satisfies FeatureFlagKey
-export const packageWasmModulesFlagKey =
-	'package-wasm-modules' satisfies FeatureFlagKey
 
 export const ciOidcExchangeFlagKey = 'ci-oidc-exchange' satisfies FeatureFlagKey
 

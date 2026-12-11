@@ -229,7 +229,8 @@ A saved package is a repo with the package extension activated. Four concepts:
   re-exports are skipped. When a TypeScript import has only a matching
   declaration file, the preflight still reports it if esbuild retains the import
   at runtime or the probe fails. Literal Wasm specifiers go to the
-  [separate Wasm gate](../../packages/worker/src/repo/checks.ts).
+  [separate Wasm checks](../../packages/worker/src/repo/checks.ts) (provenance,
+  `kody.wasm`, denylist and size caps), which accept `.wasm` for every org.
 - `kody:runtime` is a reserved host-external virtual module. The bundler may add
   a placeholder so author code can keep `import { kody } from "kody:runtime"`,
   but published bundle artifacts must not persist the host runtime

@@ -13,7 +13,6 @@ import {
 	createPackageAppJsxBundleOptions,
 	packageTypeScriptLoaderOverrides,
 } from '#worker/package-runtime/package-app-tsconfig.ts'
-import { unsupportedWasmImportMessage } from '#worker/package-runtime/package-bundle-unsupported-imports.ts'
 import { isTypeDeclarationFilePath } from '#worker/package-runtime/static-kody-imports.ts'
 import { importWorkerBundler } from '#worker/worker-bundler-modules.ts'
 
@@ -167,18 +166,6 @@ export async function collectUnbundleableImports(input: {
 		}
 	}
 	return { unresolved, wasm }
-}
-
-export function formatWasmImportsMessage(
-	wasm: ReadonlyArray<UnresolvedRelativeImport>,
-) {
-	const [first] = wasm
-	if (!first) return ''
-	const others = wasm
-		.slice(1, 10)
-		.map((entry) => `"${entry.specifier}" in "${entry.importer}"`)
-	const more = others.length > 0 ? ` Also: ${others.join(', ')}.` : ''
-	return `${unsupportedWasmImportMessage({ specifier: first.specifier, side: 'any' })} Imported from "${first.importer}".${more}`
 }
 
 function escapesPackageRoot(entry: UnresolvedRelativeImport) {

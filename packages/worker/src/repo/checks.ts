@@ -14,7 +14,6 @@ import {
 	readPackageWasmProvenance,
 	storePackageWasmExternals,
 } from '#worker/package-runtime/package-wasm-externals.ts'
-import { packageWasmNotEnabledMessage } from '#worker/package-runtime/package-bundle-unsupported-imports.ts'
 import {
 	getPackageAppAssetsDirectory,
 	getPackageAppClientEntryPath,
@@ -57,9 +56,7 @@ import { validateBarePackageImportDeclarations } from '#worker/package-runtime/b
 import {
 	collectUnbundleableImports,
 	formatUnresolvedRelativeImportsMessage,
-	formatWasmImportsMessage,
 } from './unresolved-relative-imports.ts'
-import { isPackageWasmModulesEnabledForOwner } from '#worker/package-runtime/package-wasm-flag.ts'
 import { loadPackageWasmDeniedSha256s } from '#worker/package-runtime/package-wasm-denylist.ts'
 import { packageWasmPackageMaxBytes } from '@kody-internal/shared/wasm-bundle-plugin.ts'
 import { resolveRelativeModulePath } from '#worker/package-runtime/module-graph-paths.ts'
@@ -2619,8 +2616,6 @@ export async function runRepoChecks(input: {
 			return value
 		}
 
-		// Package Wasm is an org-scoped flag on the package owner. Fails
-		// closed: no owner, or a flag read error, keeps `.wasm` rejected.
 		let unbundleableImports:
 			| ReturnType<typeof collectUnbundleableImports>
 			| undefined
@@ -2634,30 +2629,6 @@ export async function runRepoChecks(input: {
 		const wasmImportsGateResult = async () => {
 			if (bundleTargets.length === 0) return null
 			const { wasm } = await getUnbundleableImports()
-			if (wasm.length === 0 && wasmExternals.length === 0) {
-				const problems = findPackageWasmProvenanceProblems({
-					manifest,
-					sourceFiles,
-				})
-				return problems.length > 0
-					? { ok: false, message: problems.join('\n') }
-					: null
-			}
-			if (
-				!bundleContext ||
-				!(await isPackageWasmModulesEnabledForOwner(
-					bundleContext.env.APP_DB,
-					bundleContext.userId,
-				))
-			) {
-				return {
-					ok: false,
-					message:
-						wasm.length > 0
-							? formatWasmImportsMessage(wasm)
-							: packageWasmNotEnabledMessage('kody.wasm'),
-				}
-			}
 			const problems = [
 				...findPackageWasmExternalProblems({
 					externals: wasmExternals,
@@ -2668,7 +2639,13 @@ export async function runRepoChecks(input: {
 			if (problems.length > 0) {
 				return { ok: false, message: problems.join('\n') }
 			}
-			const denied = await loadPackageWasmDeniedSha256s(bundleContext.env)
+			if (wasm.length === 0 && wasmExternals.length === 0) return null
+			// Without an env (unit tests, minimal callers) the denylist and the
+			// kody.wasm fetch are skipped, like the cheap bundle check below;
+			// repo files are still hashed, labeled and capped.
+			const denied = bundleContext
+				? await loadPackageWasmDeniedSha256s(bundleContext.env)
+				: new Set<string>()
 			const blockedMessage = (origin: string, sha256: string) =>
 				`${origin}: Package Wasm module ${sha256} is blocked.`
 			const blockedExternal = wasmExternals.find((external) =>
@@ -2684,7 +2661,7 @@ export async function runRepoChecks(input: {
 				}
 			}
 			let binaries = new Map<string, PackageWasmBinaryLabelInfo>()
-			if (wasmExternals.length > 0) {
+			if (bundleContext && wasmExternals.length > 0) {
 				try {
 					binaries = await storePackageWasmExternals({
 						env: bundleContext.env,
@@ -2698,7 +2675,8 @@ export async function runRepoChecks(input: {
 				}
 			}
 			const labels = wasmExternals.flatMap((external) => {
-				const info = binaries.get(external.sha256)!
+				const info = binaries.get(external.sha256)
+				if (!info) return []
 				return [
 					...(external.target !== 'server' &&
 					info.byteSize > clientWasmWarningBytes

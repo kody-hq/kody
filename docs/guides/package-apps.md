@@ -1747,9 +1747,8 @@ look back.
 
 ## WebAssembly
 
-Server `.wasm` imports are early access per org. The Worker graph (entry,
-exports, jobs) imports a package `.wasm` file as a compiled
-`WebAssembly.Module`:
+Packages in every org can import WebAssembly. The Worker graph (entry, exports,
+jobs) imports a package `.wasm` file as a compiled `WebAssembly.Module`:
 
 ```ts
 import engine from './engine.wasm'
@@ -1776,8 +1775,6 @@ Types:
   [block a hash](../../packages/worker/src/mcp/capabilities/admin/admin-package-wasm-denylist.node.test.ts):
   publish and checks fail, and within about a minute loads fail with
   `Package Wasm module <sha256> is blocked.` (apps show an error page).
-- Without the flag:
-  `Cannot import "./x.wasm": A server .wasm import needs WebAssembly support, which is in early access ...`.
 
 The browser client imports Wasm as a URL:
 
