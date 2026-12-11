@@ -544,9 +544,9 @@ export function publishBuildUploadUrl(apiUrl: string, path: string) {
 	return new URL(path, apiUrl.endsWith('/') ? apiUrl : `${apiUrl}/`).toString()
 }
 
-async function ticketFetch(
+export async function ticketFetch(
 	fetchFn: typeof fetch,
-	ticket: PublishBuildTicket,
+	ticket: Pick<PublishBuildTicket, 'uploadUrl' | 'ticket'>,
 	suffix: string,
 	init: RequestInit = {},
 ) {

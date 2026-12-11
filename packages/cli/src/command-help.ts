@@ -333,6 +333,67 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 		],
 	},
 	{
+		name: 'preview',
+		summary: 'Deploy a private one-off preview from built assets',
+		usage: [
+			'kody preview [dir] [--from <app> | --name <name>] [--ttl <duration>] [--open] [--json]',
+		],
+		flags: [
+			['--from <app>', 'Attach the preview to an existing app'],
+			[
+				'--name <name>',
+				'Choose the standalone package name (defaults to the directory name)',
+			],
+			[
+				'--ttl <duration>',
+				'Set the expiry, for example 7d (default) or 12h, up to 30 days',
+			],
+			['--open', 'Open the preview URL in your browser'],
+			['--json', 'Print the result as JSON'],
+			orgFlag,
+			tokenFlag,
+			apiUrlFlag,
+		],
+		subcommands: [
+			{
+				name: 'list',
+				summary: 'List active previews',
+				usage: ['kody preview list [--from <app>] [--json]'],
+				flags: [
+					['--from <app>', 'List previews for one source app'],
+					['--json', 'Print the result as JSON'],
+				],
+			},
+			{
+				name: 'share',
+				summary: 'Create an expiring friend link for a static preview',
+				usage: [
+					'kody preview share <preview_id> [--ttl <duration>] [--open] [--json]',
+				],
+				flags: [
+					['--ttl <duration>', 'Expire the link sooner than the preview'],
+					['--open', 'Open the friend link in your browser'],
+					['--json', 'Print the result as JSON'],
+				],
+			},
+			{
+				name: 'promote',
+				summary: 'Publish the exact preview build',
+				usage: ['kody preview promote <preview_id> [--open] [--json]'],
+				flags: [
+					['--open', 'Open the live URL in your browser'],
+					['--json', 'Print the result as JSON'],
+				],
+			},
+			{
+				name: 'delete',
+				summary: 'Revoke the preview and all friend links',
+				usage: ['kody preview delete <preview_id> [--json]'],
+				flags: [['--json', 'Print the result as JSON']],
+			},
+		],
+	},
+	{
 		name: 'package',
 		summary: 'Publish packages and manage who can use them',
 		usage: ['kody package <command> [flags]'],

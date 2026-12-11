@@ -119,6 +119,7 @@ export type CommandName =
 	| 'search'
 	| 'api'
 	| 'package'
+	| 'preview'
 	| 'execute'
 	| 'dev'
 	| 'app'
@@ -146,6 +147,7 @@ const orgScopedCommands = new Set<CommandName>([
 	'search',
 	'api',
 	'package',
+	'preview',
 	'execute',
 	'dev',
 	'app',
@@ -198,6 +200,7 @@ function commandUsesStoredActiveOrg(input: {
 		case 'search':
 		case 'api':
 		case 'package':
+		case 'preview':
 		case 'execute':
 		case 'dev':
 		case 'app':
@@ -249,6 +252,9 @@ const cliFlagOptions = {
 	params: { type: 'string' },
 	'params-file': { type: 'string' },
 	build: { type: 'string' },
+	from: { type: 'string' },
+	ttl: { type: 'string' },
+	open: { type: 'boolean' },
 	'conversation-id': { type: 'string' },
 	local: { type: 'boolean' },
 	'allow-private-network': { type: 'boolean' },
@@ -370,6 +376,7 @@ export function resolveCommand(argv: Array<string>): {
 		case 'search':
 		case 'api':
 		case 'package':
+		case 'preview':
 		case 'execute':
 		case 'dev':
 		case 'app':
@@ -2492,6 +2499,39 @@ async function dispatch(
 			})
 			// Always JSON: mirrors MCP `api` structured results for agents/scripts.
 			write(`${JSON.stringify(result, null, 2)}\n`)
+			return 0
+		}
+		case 'preview': {
+			const { callOpenApiOperation } = await import('./open-api-client.js')
+			const { runPreview } = await import('./preview.js')
+			const { from, name, ttl, open, json } = parsed.values
+			await runPreview({
+				positionals: parsed.positionals,
+				flags: {
+					...(typeof from === 'string' ? { from } : {}),
+					...(typeof name === 'string' ? { name } : {}),
+					...(typeof ttl === 'string' ? { ttl } : {}),
+					open: open === true,
+					json: json === true,
+				},
+				cwd: process.cwd(),
+				apiUrl: earlyApiUrl,
+				call: async (operationId, params) =>
+					callOpenApiOperation({
+						operationId,
+						params,
+						token: await accessTokenForOpenApi({
+							tokenValues: tokenFlagValues(parsed.values),
+							apiUrl: earlyApiUrl,
+							mcpUrl,
+							org,
+						}),
+						apiUrl: earlyApiUrl,
+						...(org ? { org } : {}),
+					}),
+				write,
+				writeErr,
+			})
 			return 0
 		}
 		case 'package': {
