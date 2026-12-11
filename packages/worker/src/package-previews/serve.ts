@@ -310,13 +310,21 @@ export async function servePackagePreviewRequest(input: {
 	const isHtml = asset.contentType.startsWith(html)
 	if (!isHtml) responseHeaders.set('Content-Length', String(asset.size))
 	const response = new Response(asset.body, { headers: responseHeaders })
-	return isHtml && request.method !== 'HEAD'
-		? new HTMLRewriter()
-				.on('body', {
-					element(element) {
-						element.prepend('<aside>Preview</aside>', { html: true })
-					},
-				})
-				.transform(response)
-		: response
+	if (!isHtml || request.method === 'HEAD') return response
+	const banner = '<aside>Preview</aside>'
+	let hasBody = false
+	return new HTMLRewriter()
+		.on('body', {
+			element(element) {
+				if (hasBody) return
+				hasBody = true
+				element.prepend(banner, { html: true })
+			},
+		})
+		.onDocument({
+			end(document) {
+				if (!hasBody) document.append(banner, { html: true })
+			},
+		})
+		.transform(response)
 }

@@ -92,7 +92,10 @@ test.each([
 			destinationLeaf: 'site',
 			source,
 		})
-		const content = '<html><body>Built preview</body></html>'
+		const content =
+			revoke === 'source delete'
+				? '<h1>Built preview</h1>'
+				: '<html><body>Built preview</body></html>'
 		const hash = await sha256Hex(content)
 		const buildId = crypto.randomUUID()
 		const document = JSON.stringify({
@@ -155,7 +158,11 @@ test.each([
 		const headers = { Cookie: cookie }
 		const served = await send(url, { headers })
 		expect(served.status).toBe(200)
-		expect(await served.text()).toContain('<aside>Preview</aside>Built preview')
+		expect(await served.text()).toBe(
+			revoke === 'source delete'
+				? '<h1>Built preview</h1><aside>Preview</aside>'
+				: '<html><body><aside>Preview</aside>Built preview</body></html>',
+		)
 		expect(served.headers.get('X-Robots-Tag')).toContain('noindex')
 		expect(served.headers.get('Cache-Control')).toContain('no-store')
 		expect(served.headers.get('Referrer-Policy')).toBe('no-referrer')
