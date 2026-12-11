@@ -3,7 +3,6 @@ import { base64ToBytes, bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { repoRelativeSourceFiles } from '#worker/repo/published-source-files.ts'
-import { shouldStoreArtifactBlobAsLatin1 } from '#universal/package-file-media.ts'
 import { deleteKvKeysByPrefix } from '#worker/kv-delete.ts'
 import {
 	hydrateWasmModuleRecords,
@@ -550,31 +549,17 @@ export function hasPublishedRuntimeArtifacts(env: Env) {
 }
 
 const snapshotChunkChars = 64 * 1024
-const snapshotBase64ChunkChars = snapshotChunkChars - (snapshotChunkChars % 3)
 
 function* snapshotJsonChunks(
-	snapshot: Omit<PublishedSourceSnapshot, 'files'> & {
-		base64Files?: Array<string>
-	},
+	snapshot: Omit<PublishedSourceSnapshot, 'files'>,
 	files: Record<string, string>,
 ) {
-	const base64Files = new Set(snapshot.base64Files)
 	yield JSON.stringify(snapshot).slice(0, -1) + ',"files":{'
 	let separator = ''
 	for (const path of Object.keys(files)) {
 		yield separator + JSON.stringify(path) + ':"'
 		separator = ','
 		const content = files[path]!
-		if (base64Files.has(path)) {
-			for (
-				let start = 0;
-				start < content.length;
-				start += snapshotBase64ChunkChars
-			)
-				yield btoa(content.slice(start, start + snapshotBase64ChunkChars))
-			yield '"'
-			continue
-		}
 		for (let start = 0; start < content.length;) {
 			let end = Math.min(start + snapshotChunkChars, content.length)
 			const last = content.charCodeAt(end - 1)
@@ -588,27 +573,15 @@ function* snapshotJsonChunks(
 }
 
 function snapshotKvValue(snapshot: PublishedSourceSnapshot) {
-	const base64Files = Object.keys(snapshot.files).filter((path) => {
-		const content = snapshot.files[path]!
-		return (
-			(shouldStoreArtifactBlobAsLatin1(path) || content.includes('\0')) &&
-			!/[\u0100-\uffff]/u.test(content)
-		)
-	})
-	const { files, ...metadata } = snapshot
-	const chunks = () =>
-		snapshotJsonChunks(
-			base64Files.length ? { ...metadata, base64Files } : metadata,
-			files,
-		)
 	let chars = 0
-	for (const path of Object.keys(files)) {
-		chars += path.length + files[path]!.length + 6
+	for (const path of Object.keys(snapshot.files)) {
+		chars += path.length + snapshot.files[path]!.length + 6
 		if (chars <= 4 * snapshotChunkChars) continue
+		const { files, ...metadata } = snapshot
 		const encoder = new TextEncoder()
 		return function* () {
 			let text = ''
-			for (const part of chunks()) {
+			for (const part of snapshotJsonChunks(metadata, files)) {
 				text += part
 				if (text.length >= snapshotChunkChars) {
 					yield encoder.encode(text)
@@ -618,7 +591,7 @@ function snapshotKvValue(snapshot: PublishedSourceSnapshot) {
 			if (text) yield encoder.encode(text)
 		}
 	}
-	return base64Files.length ? [...chunks()].join('') : JSON.stringify(snapshot)
+	return JSON.stringify(snapshot)
 }
 
 export async function writePublishedSourceSnapshot(input: {
@@ -723,9 +696,7 @@ export async function readPublishedSourceSnapshot(input: {
 		input.maxBytes,
 	)
 	if (!stored || typeof stored !== 'object') return null
-	const snapshot = stored as PublishedSourceSnapshot & {
-		base64Files?: Array<string>
-	}
+	const snapshot = stored as PublishedSourceSnapshot
 	if (
 		snapshot.version !== sourceSnapshotVersion ||
 		snapshot.sourceId !== input.sourceId ||
@@ -733,12 +704,7 @@ export async function readPublishedSourceSnapshot(input: {
 	) {
 		return null
 	}
-	const { base64Files, ...decoded } = snapshot
-	for (const path of base64Files ?? []) {
-		if (!Object.hasOwn(decoded.files, path)) return null
-		decoded.files[path] = atob(decoded.files[path]!)
-	}
-	return decoded
+	return snapshot
 }
 
 export async function loadPublishedSourceSnapshot(input: {

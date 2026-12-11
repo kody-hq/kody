@@ -1,8 +1,13 @@
 import { expect, test, vi } from 'vitest'
 import {
+	buildPublishedSourceSnapshotKvKey,
 	readPublishedSourceSnapshot,
 	writePublishedSourceSnapshot,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import {
+	PublishedPayloadLimitError,
+	readPublishedPayloadJson,
+} from '#worker/package-runtime/published-payload-kv.ts'
 import { getStagedJson } from '#worker/repo/chunked-kv-staging.ts'
 import {
 	bytesToSnapshotString,
@@ -231,9 +236,9 @@ test('stages the tree, files, and release record for the background TTL', async 
 	).toEqual({ expires_at: expiresAt })
 })
 
-test.each(['compact', 'legacy'])(
-	'stages exact binary bytes from a %s snapshot',
-	async (format) => {
+test.each(['new publish', 'pre-existing snapshot'])(
+	'stages exact binary bytes over the old read budget from a %s',
+	async (origin) => {
 		const { input, kv } = await setup()
 		const { env, sourceId } = input
 		const source = (await getEntitySourceById(env.APP_DB, sourceId))!
@@ -249,16 +254,28 @@ test.each(['compact', 'legacy'])(
 		expect(new TextEncoder().encode(legacy).byteLength).toBeGreaterThan(
 			oldBudget,
 		)
-		const key = (await writePublishedSourceSnapshot({
-			env,
-			source,
-			files: snapshot.files,
-		}))!
-		if (format === 'legacy') await kv.put(key, legacy)
-		else
+		const key = buildPublishedSourceSnapshotKvKey({
+			sourceId,
+			publishedCommit: source.published_commit!,
+		})
+		if (origin === 'new publish') {
 			expect(
-				await readPublishedSourceSnapshot({ ...identity, maxBytes: oldBudget }),
-			).not.toBeNull()
+				await writePublishedSourceSnapshot({
+					env,
+					source,
+					files: snapshot.files,
+				}),
+			).toBe(key)
+		} else {
+			await kv.put(key, legacy)
+		}
+		const stored = await readPublishedPayloadJson<typeof snapshot>(kv, key)
+		expect(stored?.version).toBe(1)
+		expect(stored).not.toHaveProperty('base64Files')
+		expect(stored?.files[path] === snapshot.files[path]).toBe(true)
+		await expect(
+			readPublishedSourceSnapshot({ ...identity, maxBytes: oldBudget }),
+		).rejects.toBeInstanceOf(PublishedPayloadLimitError)
 		const result = await stageRenamedTransferRelease({
 			...input,
 			checkpoint: async (_name, work) => await work(),
