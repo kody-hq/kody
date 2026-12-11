@@ -3,20 +3,16 @@
 Runbook for a bad production deploy. Wrong D1 or Durable Object **data** is
 [disaster recovery](./disaster-recovery.md) instead.
 
-- Five interdependent scripts: `kody-production`, `kody-platform`,
-  `kody-runtime`, `kody-jobs`, `kody-highlight`. Origin owns **zero** Durable
-  Object classes
-  ([ADR 0034](./decisions/0034-origin-owns-no-durable-objects.md)) and binds
-  platform and runtime classes cross-script. D1 migrations are forward-only.
-  "Revert the commit and let deploy.yml run" is not the fast path.
-- `deploy.yml` order: jobs and highlight (parallel), then `APP_DB` / `AUDIT_DB`
-  migrations, platform, runtime, origin, health checks, origin-only execute
-  smoke. Group `deploy-production` queues (`cancel-in-progress: false`); GitHub
-  keeps one pending run and replaces it with newer ones.
-- **Never cancel a Deploy run**, queued or running: a mid-sequence cancel leaves
-  new schema with old code or mismatched DO bindings. Wait, then roll back from
-  the resulting live versions, after you
-  [freeze the deploy queue](#freeze-the-deploy-queue).
+1. [Identify the bad SHA and affected Workers](#1-decide-fast). If Deploy
+   attempted [automatic recovery](#ci-only-production-deploys), check whether it
+   restored service before rolling back manually.
+2. Use
+   [Path A: version rollback](#2-path-a--cloudflare-version-rollback-minutes) if
+   the live schema, bindings, and secrets are compatible with the rollback
+   versions. [Freeze the deploy queue](#freeze-the-deploy-queue) and wait for
+   queued or running Deploy runs; do not cancel them.
+3. If [Path A is unsafe](#3-when-path-a-is-not-safe), use
+   [Path B: forward fix](#4-path-b--forward-fix-via-main).
 
 ## 1. Decide fast
 
@@ -472,6 +468,13 @@ and local shells never run `wrangler deploy`, `wrangler versions upload`,
 `wrangler versions secret bulk` against them. Read-only `versions list`,
 `versions view` and `deployments status` are fine; the rollback commands above
 are an incident-only exception for a human operator.
+
+The [production Worker fleet](./architecture/index.md#production-worker-fleet)
+shares cross-script bindings. [Deploy](../../.github/workflows/deploy.yml)
+orders jobs and highlight (parallel), then `APP_DB` / `AUDIT_DB` migrations,
+platform, runtime, origin, health checks, and the origin-only execute smoke.
+Group `deploy-production` queues (`cancel-in-progress: false`); GitHub keeps one
+pending run and replaces it with newer ones. D1 migrations are forward-only.
 
 **Multi-region check:** after origin health, `tools/ci/regional-health-check.ts`
 GETs `/health` from Globalping probes in Paris, London, Amsterdam, Frankfurt,

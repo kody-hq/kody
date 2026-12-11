@@ -82,10 +82,19 @@ const approvalUrl = secrets.find(
 )?.host_approval_url
 ```
 
-`secretSet` accepts the same `requested_hosts` input while saving a Key. Neither
-call approves hosts or changes `allowed_hosts` when `requested_hosts` is used.
-Give the user the matching URL unchanged and wait for approval. Use exact
+`secretSet` accepts the same `requested_hosts` input while saving a Key.
+[`secretSet`](../../packages/worker/src/mcp/capabilities/secrets/secret-set-package-target.node.test.ts)
+and
+[`secretList`](../../packages/worker/src/mcp/capabilities/secrets/secret-list.ts)
+use it to build the link, not to change `allowed_hosts`. Give the user the
+matching URL unchanged and wait for approval before retrying. Use exact
 hostnames, not wildcards, ports, or paths.
+
+If the denial has no link, use `secretList` with the denied hostname as shown
+above. If the result has no `host_approval_url`, follow the
+`host_approval_hint`. For
+[URL credentials](../../packages/worker/src/mcp/capabilities/secrets/opt-in-credential-fields.node.test.ts),
+the result includes a hint about the stored URL instead of an approval link.
 
 `/@<org-slug>/-/connect/secrets?name=exampleKey&hosts=api.example.com` is the
 user-scope form. A package-owned Key needs

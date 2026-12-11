@@ -7,8 +7,21 @@ they stay with their owning user and are never moved to another org, including
 when the source is a personal org. Use it when an owner approves consolidating a
 personal org into a team org, or the reverse.
 
-It is an admin capability. It is destructive, audited on both orgs, and runs
-only through `execute`; never call it from package or user code.
+Choose the operation by what should happen to the source:
+
+| Goal                                                      | Procedure                                                                                                                                                               |
+| --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Consolidate two orgs by moving the source org's resources | [Review a transfer dry-run](#dry-run), then [apply the transfer](#apply).                                                                                               |
+| Copy selected credentials to another org                  | [Review a credential copy](#copy-credentials-without-transferring-them). For OAuth, [stage and verify the copy before finalizing](#stage-and-finalize-oauth-transfers). |
+| Make a new draft from one published package               | [Copy a package](#copy-a-package-without-transferring-it). To move selected packages instead, use [package transfer](./package-transfer.md).                            |
+
+## Transfer an org's resources
+
+The transfer is an admin capability. It is destructive,
+[audited on both orgs](../../packages/worker/src/org-transfer/apply.node.test.ts),
+and runs only through
+[`execute`](../../packages/worker/src/mcp/capabilities/admin/admin-org-resource-transfer.ts);
+never call it from package or user code.
 
 ```ts
 await kody.adminOrgResourceTransfer({
@@ -25,11 +38,16 @@ The engine lives in `packages/worker/src/org-transfer/`.
 
 ## Copy credentials without transferring them
 
-`adminCredentialCopy` is execute-only. Use a signed-in session or a user-owned
-device token from `kody login`. The caller must be a site admin and an owner or
-admin of the source org, and must be able to create credentials in the target
-org. Only the owner can copy credentials from their private vault. Switch the
-source gate to unified Reveal when #5916 lands.
+`adminCredentialCopy` is
+[execute-only](../../packages/worker/src/mcp/capabilities/admin/admin-credential-copy.ts).
+Use a signed-in session or a
+[user-owned device token from `kody login`](../../packages/worker/src/org-copy/credential-copy.node.test.ts).
+The
+[copy permission checks](../../packages/worker/src/org-copy/credential-copy.ts)
+require an active site admin who is also an owner or admin of the source org,
+without a delegated profile. The caller needs Create on secrets or integrations
+in the target, depending on what they copy.
+[Only the vault owner can copy from their private vault](../../packages/worker/src/org-copy/credential-copy.node.test.ts).
 
 ```ts
 const selection = {
