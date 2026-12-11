@@ -438,9 +438,8 @@ function orphanSeenRecord(value: unknown): { firstSeenAt: number } | null {
  * manifest key (failed pointer writes, concurrent write races, overwrites, or
  * incomplete deletes) once past the orphan grace window.
  *
- * Uses a two-phase retirement grace window (mark first-seen-unreferenced time
- * on one sweep, delete only once `graceMs` has elapsed since retirement) so
- * in-flight lazy readers of a recently superseded generation are not broken.
+ * Defer deletion until `graceMs` after the first unreferenced observation,
+ * giving lazy readers time to finish reading a superseded generation.
  * When `persistCursor` is enabled, stores the KV list cursor so multi-page
  * sweeps resume across scheduled retention runs.
  */

@@ -89,12 +89,17 @@ reconnected, the pending copy cannot pick up a replacement grant.
 
 Wire up and verify the target before finalizing. Use the same org and source
 credential IDs for `finalize-dry-run`, then pass that fingerprint to
-`finalize-apply`. Source usage does not block staging a copy. It blocks
-finalization with `credential_used_in_source`, and an incomplete usage scan also
-blocks finalization. Successful finalization seals the original's latest tokens
-for the target, hands over refresh, and deletes the original locally without
-revoking the upstream grant. It records an audit event in both orgs. The source
-bring-your-own app stays in place.
+`finalize-apply`. The
+[`reviewCredentialRemoval` check](../../packages/worker/src/package-transfer/credentials.ts)
+treats the original as a source removal, not a move: a personal grant to the
+target org counts as a dependency, just like a grant to any other org. Source
+usage does not block staging a copy. The
+[finalization check](../../packages/worker/src/org-copy/credential-copy.ts)
+refuses known use with `credential_used_in_source` and also refuses an
+incomplete usage scan. Successful finalization seals the original's latest
+tokens for the target, hands over refresh, and deletes the original locally
+without revoking the upstream grant. It records an audit event in both orgs. The
+source bring-your-own app stays in place.
 
 MCP servers, vault-backed credentials, package-scoped keys, rotating
 refresh-token logins, and compositions still require separate setup.
