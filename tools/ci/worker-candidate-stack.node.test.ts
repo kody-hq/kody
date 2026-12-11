@@ -125,6 +125,26 @@ test('candidate commands can complete without buffering migration output', () =>
 	).toThrow(
 		/Cloudflare API 503 with token \[REDACTED\] and Bearer \[REDACTED\]/,
 	)
+	const longSecret = 'cf-boundary-secret-'.padEnd(64, 'x')
+	try {
+		runCandidateCommand(
+			[
+				'-e',
+				'process.stderr.write(process.env.CLOUDFLARE_API_TOKEN + "\\n".repeat(8160)); process.exit(1)',
+			],
+			{
+				env: {
+					...process.env,
+					CLOUDFLARE_API_TOKEN: longSecret,
+				},
+			},
+		)
+		expect.unreachable('expected runCandidateCommand to throw')
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error)
+		expect(message).toContain('Isolated candidate command failed')
+		expect(message).not.toContain(longSecret.slice(-16))
+	}
 })
 
 test('a migration PR cannot leave its tag or D1 state for an unrelated rehearsal', async () => {

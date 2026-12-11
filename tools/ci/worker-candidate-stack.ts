@@ -142,9 +142,13 @@ function readFdTail(fd: number, maxBytes: number) {
 	const { size } = fstatSync(fd)
 	if (size <= 0) return ''
 	const length = Math.min(size, maxBytes)
+	const offset = size - length
 	const buffer = Buffer.allocUnsafe(length)
-	const bytesRead = readSync(fd, buffer, 0, length, size - length)
-	return buffer.subarray(0, bytesRead).toString('utf8')
+	const bytesRead = readSync(fd, buffer, 0, length, offset)
+	const text = buffer.subarray(0, bytesRead).toString('utf8')
+	if (offset === 0) return text
+	const firstNewline = text.indexOf('\n')
+	return firstNewline === -1 ? '' : text.slice(firstNewline + 1)
 }
 
 function redactCandidateStderr(stderr: string, env: NodeJS.ProcessEnv) {
