@@ -4,6 +4,7 @@ date: 2026-11-14
 description: The video roundup for October 30 to November 12, 2026: collaborative workspace Files, agent profiles, execution contexts on Windows, an experimental desktop app, and more.
 order: 1
 category: updates
+series: whats-new-in-kody
 ---
 
 > [!WATCH-VERTICAL] https://www.youtube.com/watch?v=2EgRK_49024 Watch: What's

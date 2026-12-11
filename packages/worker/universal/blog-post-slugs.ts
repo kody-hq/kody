@@ -78,6 +78,7 @@ export const blogPostSlugs = [
 	'the-automations-you-never-built',
 	'three-ways-to-share-an-ai-built-app',
 	'whats-new-in-kody-2026-11-12',
+	'whats-new-in-kody-2026-12-10',
 	'where-to-store-api-keys-for-ai-agents',
 	'whose-credentials-does-this-app-use',
 	'why-ai-agent-costs-keep-growing',
