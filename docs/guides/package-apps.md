@@ -1024,9 +1024,12 @@ Handle close code `1008` with reason `session-expired`, `signed-out` or
 
 ### Realtime from package runs
 
-Hosted saved-package exports, declared `kody.jobs` jobs, and subscription
-handlers can notify open tabs for their own app. This also works with the local
-Workers runtime in `kody dev`.
+Hosted saved-package exports, declared `kody.jobs` jobs, and subscription and
+webhook handlers can notify open tabs for their own app. Jobs, handlers, and
+workflow-invoked exports on an
+[execution context](./execution-contexts.md#what-changes-on-a-machine) can also
+notify tabs through Kody cloud. This works with the local Workers runtime in
+`kody dev` too.
 
 ```ts
 import runtime from 'kody:runtime'
@@ -1044,10 +1047,9 @@ The host binds the helper to the saved package's app. Listing requires
 run's profile and credential scopes still apply.
 
 If the saved package has no `kody.app.entry`, the call fails. Ad hoc execute,
-standalone static imports of another package's export, and local workerd or
-execution-context runs without a server-verified package app binding fail with a
-verified package app context error. To send a notification, invoke the saved
-export, job, or subscription in a supported runtime.
+plain `kody execute --local`, and imported dependencies do not get the
+automation's app binding. If Kody cannot verify the entry package on an
+execution context, pin the automation with `execution: { context: "cloud" }`.
 
 ### Anonymous realtime
 

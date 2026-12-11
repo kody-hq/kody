@@ -25,13 +25,20 @@ import {
 } from './package-app-authority.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { createPackageRunRealtimeTool } from './package-run-realtime.ts'
+import { signLocalExecutePackageBinding } from './local-execute-package-binding.ts'
+import { packageRunRealtimeToolName } from '@kody-internal/shared/package-realtime-runtime-source.ts'
+import {
+	createApiInvocationContext,
+	type ApiPrincipal,
+} from '#worker/open-api/context.ts'
+import { runCapabilityProxyCall } from '#worker/open-api/capability-proxy.ts'
 
 import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 
-test('package run realtime honors app grants and credential scopes', async () => {
+async function seedRealtimePackage() {
 	const db = env.APP_DB
 	const id = crypto.randomUUID()
 	const email = `realtime-${id}@example.com`
@@ -46,22 +53,20 @@ test('package run realtime honors app grants and credential scopes', async () =>
 	await ensurePackageSubscriptionTestSchema(db)
 	await ensureSecretBucketsTestSchema(db)
 	const packageId = `package-${id}`
+	const packageName = `@realtime/${packageId}`
 	const now = new Date().toISOString()
 	await db
 		.prepare(
 			`INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id, has_app, created_at, updated_at)
 		 VALUES (?, ?, ?, ?, 'Realtime test', ?, 1, ?, ?)`,
 		)
-		.bind(
-			packageId,
-			personId,
-			`@realtime/${packageId}`,
-			packageId,
-			`source-${id}`,
-			now,
-			now,
-		)
+		.bind(packageId, personId, packageName, packageId, `source-${id}`, now, now)
 		.run()
+	return { db, personId, email, packageId, packageName }
+}
+
+test('package run realtime honors app grants and credential scopes', async () => {
+	const { db, personId, email, packageId } = await seedRealtimePackage()
 	const profileInput = { db, orgId: personId, packageId, publisherId: personId }
 	const profile = await seedPackageAppPublisherProfile(profileInput)
 	await grantPackageAppProfile({
@@ -124,6 +129,152 @@ test('package run realtime honors app grants and credential scopes', async () =>
 	await expect(withProfile(write)).rejects.toThrow(
 		/verified package app context/,
 	)
+})
+
+test('EC package job and workflow export can broadcast only as their verified entry package', async () => {
+	const { db, personId, email, packageId, packageName } =
+		await seedRealtimePackage()
+	const user = {
+		userId: personIdFromStored(personId),
+		email,
+		displayName: 'Realtime test',
+	}
+	const ecid = 'ec-realtime'
+	const runId = 'run-realtime'
+	const callerContext = createMcpCallerContext({
+		baseUrl: 'https://example.com',
+		user,
+		source: { kind: 'execution-context-run', ecid, runId, enablementId: null },
+		contextRunByOperator: true,
+	})
+	const dependencyId = `dep-${packageId}`
+	await db
+		.prepare(
+			`INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id, has_app, created_at, updated_at)
+		 SELECT ?, user_id, ?, ?, description, ?, has_app, created_at, updated_at
+		 FROM saved_packages WHERE user_id = ? AND id = ?`,
+		)
+		.bind(
+			dependencyId,
+			`@realtime/${dependencyId}`,
+			dependencyId,
+			`source-${dependencyId}`,
+			personId,
+			packageId,
+		)
+		.run()
+	const principal: Extract<ApiPrincipal, { kind: 'execution-context-run' }> = {
+		kind: 'execution-context-run',
+		ecid,
+		runId,
+		deadline: Date.now() + 60_000,
+		scopes: null,
+		runtime: { mode: 'all' },
+		byOperator: true,
+		automationPackageName: packageName,
+		packages: { entries: [packageId], all: [packageId, dependencyId] },
+	}
+	const createBindingFor = (pkg: string, actor = personId, org = personId) =>
+		signLocalExecutePackageBinding({
+			env,
+			packageId: pkg,
+			subject: { org, actor },
+		})
+	const [binding, dependencyBinding, wrongActor, wrongOrg] = await Promise.all([
+		createBindingFor(packageId),
+		createBindingFor(dependencyId),
+		createBindingFor(packageId, 'another-person'),
+		createBindingFor(packageId, personId, 'another-org'),
+	])
+	const invoke = (
+		input: ApiPrincipal,
+		stamp: unknown,
+		operation = 'broadcast',
+		context = callerContext,
+	) =>
+		runCapabilityProxyCall({
+			ctx: createApiInvocationContext({
+				env,
+				callerContext: { ...context, user },
+				principal: input,
+			}),
+			call: {
+				path: ['kody', packageRunRealtimeToolName],
+				args: [
+					{ operation, data: { type: 'update' } },
+					...(stamp === undefined ? [] : [stamp]),
+				],
+			},
+		})
+
+	const jobPrincipal = {
+		...principal,
+		automationHandler: {
+			packageName,
+			kind: 'job' as const,
+			name: 'poll',
+			modulePath: './job.ts',
+			specifier: 'kody:job-handler',
+		},
+	}
+	await expect(invoke(jobPrincipal, binding)).resolves.toEqual({
+		result: { deliveredCount: 0, sessionIds: [] },
+	})
+	await expect(invoke(principal, binding)).resolves.toEqual({
+		result: { deliveredCount: 0, sessionIds: [] },
+	})
+	await expect(
+		invoke({ kind: 'mcp-oauth', expiresAtUnix: 0, grantScopes: [] }, binding),
+	).rejects.toThrow(/unavailable in local execute/)
+	await expect(invoke({ ...principal, deadline: 0 }, binding)).rejects.toThrow(
+		/requires an active saved-package automation/,
+	)
+	await expect(
+		invoke({ ...principal, automationPackageName: null }, binding),
+	).rejects.toThrow(/Ad hoc execute/)
+	await expect(
+		invoke({ ...principal, automationPackageName: '@realtime/other' }, binding),
+	).rejects.toThrow(/verified entry package/)
+	await expect(
+		invoke(
+			{
+				...principal,
+				packages: { entries: [dependencyId], all: [packageId, dependencyId] },
+			},
+			binding,
+		),
+	).rejects.toThrow(/verified entry package/)
+	await expect(invoke(jobPrincipal, dependencyBinding)).rejects.toThrow(
+		/verified entry package/,
+	)
+	for (const invalid of [
+		undefined,
+		packageId,
+		'kpb1.bad',
+		wrongActor,
+		wrongOrg,
+	]) {
+		await expect(invoke(jobPrincipal, invalid)).rejects.toThrow(
+			/execution: \{ context: "cloud" \}/,
+		)
+	}
+	const scoped = createMcpCallerContext({
+		baseUrl: callerContext.baseUrl,
+		user,
+		source: { kind: 'execution-context-run', ecid, runId, enablementId: null },
+		contextRunByOperator: true,
+		scopes: ['package:execute', 'app:read'],
+	})
+	await expect(
+		invoke(jobPrincipal, binding, 'listSessions', scoped),
+	).resolves.toEqual({
+		result: { sessions: [] },
+	})
+	await expect(
+		invoke(jobPrincipal, binding, 'broadcast', scoped),
+	).rejects.toMatchObject({
+		status: 403,
+	})
 })
 
 const memberConnect = {
