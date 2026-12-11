@@ -724,7 +724,7 @@ test('an over-budget published snapshot refuses staging before starting a build'
 			sourceId,
 			publishedCommit: source.published_commit!,
 		}),
-		JSON.stringify({ large: 'x'.repeat(8 * 1024 * 1024) }),
+		JSON.stringify({ large: 'x'.repeat(16 * 1024 * 1024) }),
 	)
 	const builds = buildCheck.mock.calls.length
 	expect(
@@ -741,7 +741,7 @@ test('an over-budget published snapshot refuses staging before starting a build'
 	).toEqual({
 		failure: 'published_source_read_failed',
 		message:
-			'Could not verify retained bundle dependencies for @haveman/alpha: the published release exceeds the 8 MiB transfer staging budget.',
+			'Could not verify retained bundle dependencies for @haveman/alpha: the published release exceeds the 16 MiB transfer staging budget.',
 	})
 	expect(buildCheck.mock.calls).toHaveLength(builds)
 })

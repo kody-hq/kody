@@ -156,10 +156,12 @@ source org. Like a GitHub repo transfer:
 - `old_org_source_reference` (warning): code in a package that stays names a
   moved package's `kody:` specifier, including a dynamic `import()`. The scan
   reads published code, so it cannot catch specifiers built at runtime. It is
-  paged (`packageTransferSourceScanBudget`): each dry run reads at most one
-  bounded batch of old-org bundles and returns
-  `source_reference_scan.next_cursor`. Pass it back as `sourceReferenceCursor`
-  to scan the next batch. The scan is advisory and not part of the fingerprint.
+  paged (`packageTransferSourceScanBudget`): synchronous dry runs read one
+  bounded batch and return `source_reference_scan.next_cursor`. Background dry
+  runs page automatically in durable steps. If a background scan cannot finish,
+  the job reports a refusal with an incomplete-scan reason. Pass the remaining
+  cursor as `sourceReferenceCursor` to continue. The scan is advisory and not
+  part of the fingerprint.
 - `event_edge_broken`: a subscriber and its emitter would end up in different
   orgs, or a platform-topic subscriber would leave a first-party org for one
   that is not. Move emitters with their subscribers, or use

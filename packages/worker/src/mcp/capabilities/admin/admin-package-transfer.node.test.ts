@@ -8,6 +8,7 @@ import { orgTransferMemoriesStayNote } from '#worker/org-transfer/report.ts'
 import {
 	adminPackageTransferCapability,
 	adminPackageTransferDryRunJobCapability,
+	verifyCompletedDryRunJob,
 } from './admin-package-transfer.ts'
 
 vi.mock('#worker/package-transfer/run.ts', () => ({
@@ -70,6 +71,27 @@ async function dryRunFixture() {
 	return { ctx, instanceId, poll, owned, result, get, create }
 }
 
+test.each([undefined, []])(
+	'credential transfer routes a package-only selection to package transfer (%j)',
+	async (credentialIds) => {
+		const { ctx } = await dryRunFixture()
+		await expect(
+			adminCredentialTransferCapability.handler(
+				{
+					fromOrgId: 'from-org',
+					toOrgId: 'to-org',
+					packageIds: ['package'],
+					mode: 'dry-run',
+					...(credentialIds === undefined ? {} : { credentialIds }),
+				},
+				ctx,
+			),
+		).rejects.toThrow(
+			'use adminPackageTransfer or adminPackageTransferDryRunJob',
+		)
+	},
+)
+
 test('dry-run polling requires current ownership of both orgs before exposing a completed report', async () => {
 	const { poll, owned, result } = await dryRunFixture()
 	expect(await poll()).toMatchObject({ status: 'complete', result })
@@ -78,6 +100,29 @@ test('dry-run polling requires current ownership of both orgs before exposing a 
 	owned.add('from-org')
 	owned.delete('to-org')
 	await expect(poll()).rejects.toThrow('The acting admin must own both orgs.')
+})
+
+test('apply rejects an older job marked complete with unfinished review evidence', async () => {
+	const { ctx, instanceId, get, result } = await dryRunFixture()
+	get.mockResolvedValueOnce({
+		status: async () => ({
+			status: 'complete',
+			output: {
+				...result,
+				plan: {
+					...result.plan,
+					sourceReferenceScan: { next_cursor: 'cursor' },
+				},
+			} as typeof result,
+		}),
+	})
+	await expect(
+		verifyCompletedDryRunJob(ctx.env, personIdFromStored('actor-1'), {
+			dryRunJobId: instanceId,
+			expectedFingerprint: 'reviewed',
+			enablements: 'leave',
+		}),
+	).rejects.toThrow('with complete scan evidence')
 })
 
 test('dry-run polling reports only missing instances as caller errors', async () => {

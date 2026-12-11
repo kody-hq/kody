@@ -29,6 +29,9 @@ import {
 	verifyCompletedDryRunJob,
 } from './admin-package-transfer.ts'
 
+const packageOnlyTransferHint =
+	'credentialIds must contain at least one ID. For package-only transfers, use adminPackageTransfer or adminPackageTransferDryRunJob.'
+
 export const adminCredentialTransferCapability = defineDomainCapability(
 	capabilityDomainNames.admin,
 	{
@@ -64,8 +67,11 @@ export const adminCredentialTransferCapability = defineDomainCapability(
 			fromOrgId: z.string().min(1).describe('Source org id (orgs.id).'),
 			toOrgId: z.string().min(1).describe('Target org id (orgs.id).'),
 			credentialIds: z
-				.array(z.string().min(1))
-				.min(1)
+				.array(z.string().min(1), {
+					error: (issue) =>
+						issue.input === undefined ? packageOnlyTransferHint : undefined,
+				})
+				.min(1, packageOnlyTransferHint)
 				.max(20)
 				.describe(
 					'Credential ids (secret_entries.id or user_integrations.id) to move together.',

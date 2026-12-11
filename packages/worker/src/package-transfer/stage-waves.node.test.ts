@@ -1,5 +1,19 @@
 import { expect, test, vi } from 'vitest'
-import { writePublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import {
+	buildPublishedSourceSnapshotKvKey,
+	readPublishedSourceSnapshot,
+	writePublishedSourceSnapshot,
+} from '#worker/package-runtime/published-runtime-artifacts.ts'
+import {
+	PublishedPayloadLimitError,
+	readPublishedPayloadJson,
+} from '#worker/package-runtime/published-payload-kv.ts'
+import { getStagedJson } from '#worker/repo/chunked-kv-staging.ts'
+import {
+	bytesToSnapshotString,
+	snapshotStringToBytes,
+} from '#universal/package-file-media.ts'
+import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import type { IsolatedArtifactRebuildRunner } from '#worker/repo/isolated-artifact-rebuild.ts'
 import type { stagePackageTransferCommit } from '#worker/repo/published-source-sync.ts'
@@ -221,3 +235,58 @@ test('stages the tree, files, and release record for the background TTL', async 
 			.get(ref),
 	).toEqual({ expires_at: expiresAt })
 })
+
+test.each(['new publish', 'pre-existing snapshot'])(
+	'stages exact binary bytes over the old read budget from a %s',
+	async (origin) => {
+		const { input, kv } = await setup()
+		const { env, sourceId } = input
+		const source = (await getEntitySourceById(env.APP_DB, sourceId))!
+		const identity = { env, sourceId, publishedCommit: source.published_commit }
+		const snapshot = (await readPublishedSourceSnapshot(identity))!
+		const path = 'static/asset.bin'
+		const bytes = new Uint8Array(5 * 1024 * 1024)
+		for (let index = 0; index < bytes.length; index++)
+			bytes[index] = index % 256
+		snapshot.files[path] = bytesToSnapshotString(bytes, path)
+		const oldBudget = 8 * 1024 * 1024
+		const legacy = JSON.stringify(snapshot)
+		expect(new TextEncoder().encode(legacy).byteLength).toBeGreaterThan(
+			oldBudget,
+		)
+		const key = buildPublishedSourceSnapshotKvKey({
+			sourceId,
+			publishedCommit: source.published_commit!,
+		})
+		if (origin === 'new publish') {
+			expect(
+				await writePublishedSourceSnapshot({
+					env,
+					source,
+					files: snapshot.files,
+				}),
+			).toBe(key)
+		} else {
+			await kv.put(key, legacy)
+		}
+		const stored = await readPublishedPayloadJson<typeof snapshot>(kv, key)
+		expect(stored?.version).toBe(1)
+		expect(stored).not.toHaveProperty('base64Files')
+		expect(stored?.files[path] === snapshot.files[path]).toBe(true)
+		await expect(
+			readPublishedSourceSnapshot({ ...identity, maxBytes: oldBudget }),
+		).rejects.toBeInstanceOf(PublishedPayloadLimitError)
+		const result = await stageRenamedTransferRelease({
+			...input,
+			checkpoint: async (_name, work) => await work(),
+		})
+		if (!('stage' in result)) throw new Error(JSON.stringify(result))
+		const staged = await getStagedJson<Record<string, string>>({
+			kv,
+			key: result.stage.filesKey,
+		})
+		expect(await sha256Hex(snapshotStringToBytes(staged![path]!, path))).toBe(
+			await sha256Hex(bytes),
+		)
+	},
+)

@@ -27,7 +27,13 @@ import {
 	type CredentialSourceUsageScan,
 } from './credentials.ts'
 import type { PackageTransferDetails } from './review.ts'
-import { PackageTransferPlanningDeadline, runPackageTransfer } from './run.ts'
+import {
+	PackageTransferPlanningDeadline,
+	packageTransferSourceScanBudget,
+	runPackageTransfer,
+	scanPackageTransferSourceReferences,
+	type PackageTransferSourceScan,
+} from './run.ts'
 import { reconcileTransferReleases } from './reconcile-releases.ts'
 import type { SubscriptionRepoint } from './subscription-repoints.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -50,6 +56,44 @@ import {
 } from './planning-windows.ts'
 
 const inlineCheckpointMaxBytes = 384 * 1024
+
+type DryRunCheckpoint = { completed: string } | { key: string; digest: string }
+
+async function storeDryRunCheckpoint(
+	env: Env,
+	instanceId: string,
+	value: unknown,
+): Promise<DryRunCheckpoint> {
+	const completed = JSON.stringify(value)
+	if (
+		new TextEncoder().encode(completed).byteLength <= inlineCheckpointMaxBytes
+	)
+		return { completed }
+	const digest = await sha256Hex(completed)
+	const key = `package-transfer:checkpoint:${instanceId}:${crypto.randomUUID()}`
+	await putStagedJson({
+		kv: env.BUNDLE_ARTIFACTS_KV,
+		key,
+		value: completed,
+		expirationTtl: backgroundTransferStagingTtlSeconds,
+	})
+	return { key, digest }
+}
+
+async function readDryRunCheckpoint<T>(
+	env: Env,
+	result: DryRunCheckpoint,
+	onMissing: () => Error,
+): Promise<T> {
+	if ('completed' in result) return JSON.parse(result.completed)
+	const stored = await getStagedJson<string>({
+		kv: env.BUNDLE_ARTIFACTS_KV,
+		key: result.key,
+	})
+	if (stored === null || (await sha256Hex(stored)) !== result.digest)
+		throw onMissing()
+	return JSON.parse(stored)
+}
 
 /** Transfer selection and review metadata; credentials are referenced by ID. */
 export type OrgTransferApplyPayload = {
@@ -199,6 +243,84 @@ export async function packageTransferDryRunIdPrefix(actorId: string) {
 	return `package-dry-run-${(await sha256Hex(actorId)).slice(0, 32)}-`
 }
 
+async function pageDryRunSourceReferences(input: {
+	env: Env
+	instanceId: string
+	step: Pick<WorkflowStep, 'do'>
+	from: { id: string; slug: string }
+	packageIds: ReadonlyArray<string>
+	cursor: string | null
+	deadline: number
+}): Promise<PackageTransferSourceScan> {
+	const references = new Map<
+		string,
+		PackageTransferSourceScan['references'][number]
+	>()
+	const warnings = new Map<string, OrgTransferFinding>()
+	let scanned = 0
+	let cursor = input.cursor
+	for (let index = 1; index <= orgTransferApplyMaxScanPages; index++) {
+		const remaining = input.deadline - Date.now()
+		if (remaining <= 0) break
+		const from = cursor
+		const result = await input.step.do(
+			`source reference page ${index}`,
+			scanStepConfig,
+			async () => {
+				const page = await scanPackageTransferSourceReferences({
+					env: input.env,
+					fromOrgId: input.from.id,
+					fromSlug: input.from.slug,
+					packageIds: input.packageIds,
+					cursor: from,
+					budget: {
+						...packageTransferSourceScanBudget,
+						budgetMs: Math.max(
+							0,
+							Math.min(
+								packageTransferSourceScanBudget.budgetMs,
+								input.deadline - Date.now(),
+							),
+						),
+					},
+				})
+				return await storeDryRunCheckpoint(input.env, input.instanceId, page)
+			},
+		)
+		const page = await readDryRunCheckpoint<PackageTransferSourceScan>(
+			input.env,
+			result,
+			() =>
+				new McpCallerError(
+					'Incomplete scan evidence: a source reference page is missing or changed.',
+				),
+		)
+		scanned += page.scanned
+		for (const reference of page.references)
+			references.set(
+				JSON.stringify([reference.importer_id, reference.package_id]),
+				reference,
+			)
+		for (const warning of page.warnings)
+			warnings.set(warning.subject ?? warning.message, warning)
+		cursor = page.next_cursor
+		if (cursor === null || cursor === from) {
+			return {
+				scanned,
+				next_cursor: cursor,
+				references: [...references.values()],
+				warnings: [...warnings.values()],
+			}
+		}
+	}
+	return {
+		scanned,
+		next_cursor: cursor ?? ':start',
+		references: [...references.values()],
+		warnings: [...warnings.values()],
+	}
+}
+
 async function runPackageTransferDryRunJob(input: {
 	env: Env
 	instanceId: string
@@ -241,13 +363,14 @@ async function runPackageTransferDryRunJob(input: {
 			dryRunJobId: instanceId,
 			stagingTtlSeconds: backgroundTransferStagingTtlSeconds,
 			mode: 'dry-run',
+			deferSourceReferenceScan: true,
 			background: {
 				get deadline() {
 					return windows.deadline
 				},
 				clock: windows.clock,
 				timings,
-				checkpoint: async (name, work) => {
+				checkpoint: async <T>(name: string, work: () => Promise<T>) => {
 					const result = await step.do(
 						name,
 						{
@@ -258,21 +381,11 @@ async function runPackageTransferDryRunJob(input: {
 							const denial = await actorDenied(env, payload)
 							if (denial) return { refused: denial.message }
 							try {
-								const completed = JSON.stringify(await work())
-								if (
-									new TextEncoder().encode(completed).byteLength <=
-									inlineCheckpointMaxBytes
+								return await storeDryRunCheckpoint(
+									env,
+									instanceId,
+									await work(),
 								)
-									return { completed }
-								const digest = await sha256Hex(completed)
-								const key = `package-transfer:checkpoint:${instanceId}:${crypto.randomUUID()}`
-								await putStagedJson({
-									kv: env.BUNDLE_ARTIFACTS_KV,
-									key,
-									value: completed,
-									expirationTtl: backgroundTransferStagingTtlSeconds,
-								})
-								return { key, digest }
 							} catch (error) {
 								if (error instanceof TransferCheckpointRefused)
 									return { refused: error.message }
@@ -280,29 +393,34 @@ async function runPackageTransferDryRunJob(input: {
 							}
 						},
 					)
-					if (result.refused !== undefined)
+					if ('refused' in result)
 						throw new TransferCheckpointRefused(result.refused)
-					let completed: string
-					if (result.completed !== undefined) {
-						completed = result.completed
-					} else {
-						const stored = await getStagedJson<string>({
-							kv: env.BUNDLE_ARTIFACTS_KV,
-							key: result.key,
-						})
-						if (stored === null || (await sha256Hex(stored)) !== result.digest)
-							throw new TransferCheckpointRefused(
+					const value = await readDryRunCheckpoint<T>(
+						env,
+						result,
+						() =>
+							new TransferCheckpointRefused(
 								'Transfer refused: an oversized staging checkpoint is missing or changed. No fingerprint was issued.',
-							)
-						completed = stored
-					}
-					const value = JSON.parse(completed)
+							),
+					)
 					windows.checkpointCompleted()
 					return value
 				},
 			},
 		})
 		const scope = plan.summary.scope as PackageTransferDetails | undefined
+		const sourceReferenceScan =
+			payload.packageIds.length > 0 && plan.refusals.length === 0
+				? await pageDryRunSourceReferences({
+						env,
+						instanceId,
+						step,
+						from: plan.summary.from,
+						packageIds: payload.packageIds,
+						cursor: payload.sourceReferenceCursor ?? null,
+						deadline: windows.deadline,
+					})
+				: null
 		const credentialUseScan = plan.credentialUseScan
 			? await pageDryRunCredentialUse({
 					env,
@@ -317,16 +435,30 @@ async function runPackageTransferDryRunJob(input: {
 					scanUntil: windows.credentialScanCutoff,
 				})
 			: null
+		const incomplete = [
+			sourceReferenceScan?.next_cursor != null &&
+				'source reference scan did not finish',
+			credentialUseScan?.next_cursor != null &&
+				'source credential-use scan did not finish',
+			(Boolean(credentialUseScan?.unknown.length) ||
+				plan.credentialUse?.warnings.some(
+					({ code }) => code === 'credential_use_unknown',
+				)) &&
+				'credential use could not be fully determined',
+		].filter(Boolean)
 		return {
 			...review,
 			outcome:
+				incomplete.length === 0 &&
 				plan.refusals.length === 0 &&
 				(credentialUseScan?.refusals.length ?? 0) === 0
 					? ('complete' as const)
 					: ('refused' as const),
-			reason: null,
+			reason: incomplete.length
+				? `Incomplete scan evidence: ${incomplete.join('; ')}.`
+				: null,
 			// Its pages are folded into credential_use_scan, without digests.
-			plan: { ...plan, credentialUseScan: null },
+			plan: { ...plan, sourceReferenceScan, credentialUseScan: null },
 			credential_use_scan: credentialUseScan,
 		}
 	} catch (error) {

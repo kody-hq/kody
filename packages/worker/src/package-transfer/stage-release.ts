@@ -67,7 +67,8 @@ import {
 import { UnverifiedTransferEventDispatch } from './rewrite-event-dispatch.ts'
 import { StagedTransferCredentialNeedsUnavailable } from './staged-credential-needs.ts'
 
-const transferSnapshotMaxBytes = 8 * 1024 * 1024
+const transferSnapshotMaxMiB = 16
+const transferSnapshotMaxBytes = transferSnapshotMaxMiB * 1024 * 1024
 const transferMaxArtifactTargets = 128
 const backgroundTransferMaxArtifactTargets = 512
 const backgroundTransferWaveBuilds = 8
@@ -863,7 +864,7 @@ async function stageRelease(
 		if (error instanceof PublishedPayloadLimitError)
 			return {
 				failure: 'published_source_read_failed',
-				message: `Could not verify retained bundle dependencies for ${input.targetName}: the published release exceeds the 8 MiB transfer staging budget.`,
+				message: `Could not verify retained bundle dependencies for ${input.targetName}: the published release exceeds the ${transferSnapshotMaxMiB} MiB transfer staging budget.`,
 			}
 		reportHandledError(
 			'stage-renamed-transfer-release',
