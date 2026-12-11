@@ -16291,6 +16291,354 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminAppDbStorageReportOutput = {\n\tmeasuredAt: string\n\t/** D1 database file size in bytes. */\n\ttotalBytes: number | null\n\ttotalSource: \"d1_meta_size_after\" | \"unavailable\"\n\t/** dbstat: page bytes per table including indexes. estimated: row count times average sampled row length, without indexes (D1 refused dbstat). */\n\ttableSizeSource: \"dbstat\" | \"estimated\"\n\tdbstatError: string | null\n\ttableCount: number\n\t/** Largest tables first. */\n\ttables: Array<{\n\tname: string\n\tbytes: number\n\trows: number | null\n}>\n\tthresholds: {\n\twarnBytes: number\n\tactBytes: number\n\tdrRefusalBytes: number\n}\n\tpercentOf: {\n\twarn: number | null\n\tact: number | null\n\tdrRefusal: number | null\n}\n}"
 				},
 				{
+					"name": "adminDrSealStatus",
+					"domain": "admin",
+					"description": "Read-only site-admin DR seal status for one UTC backup day: per-source paced D1 staging/sealed manifest presence, walk and seal cursor frontiers, daily full backup manifest presence and sealedAt timestamp, and latest restore drill run summary. Requires no DR bucket listing or maintenance bearer secret. Writes nothing.",
+					"keywords": [
+						"admin",
+						"dr",
+						"backup",
+						"seal",
+						"status",
+						"d1",
+						"paced"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"day": {
+								"description": "UTC backup day (YYYY-MM-DD) to inspect. Defaults to today UTC.",
+								"type": "string",
+								"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+							}
+						},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"configured": {
+								"type": "boolean"
+							},
+							"day": {
+								"type": "string"
+							},
+							"tier": {
+								"type": "string",
+								"enum": [
+									"daily",
+									"weekly"
+								]
+							},
+							"boundCount": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"stagingPresentCount": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"sealedPresentCount": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"sources": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"binding": {
+											"type": "string"
+										},
+										"name": {
+											"type": "string"
+										},
+										"id": {
+											"type": "string"
+										},
+										"bound": {
+											"type": "boolean"
+										},
+										"stagingPresent": {
+											"type": "boolean"
+										},
+										"sealedPresent": {
+											"type": "boolean"
+										},
+										"stagingKey": {
+											"type": "string"
+										},
+										"sealedKey": {
+											"type": "string"
+										},
+										"walkCursor": {
+											"anyOf": [
+												{
+													"type": "object",
+													"properties": {
+														"startedAt": {
+															"type": "string"
+														},
+														"completedTablesCount": {
+															"type": "integer",
+															"minimum": 0,
+															"maximum": 9007199254740991
+														},
+														"sealedTablesCount": {
+															"type": "integer",
+															"minimum": 0,
+															"maximum": 9007199254740991
+														},
+														"currentTable": {
+															"type": [
+																"string",
+																"null"
+															]
+														},
+														"lastRowid": {
+															"anyOf": [
+																{
+																	"type": "integer",
+																	"minimum": -9007199254740991,
+																	"maximum": 9007199254740991
+																},
+																{
+																	"type": "null"
+																}
+															]
+														},
+														"partCount": {
+															"type": "integer",
+															"minimum": 0,
+															"maximum": 9007199254740991
+														},
+														"revision": {
+															"type": "integer",
+															"minimum": 0,
+															"maximum": 9007199254740991
+														},
+														"walkComplete": {
+															"type": "boolean"
+														}
+													},
+													"required": [
+														"startedAt",
+														"completedTablesCount",
+														"sealedTablesCount",
+														"currentTable",
+														"lastRowid",
+														"partCount",
+														"revision",
+														"walkComplete"
+													],
+													"additionalProperties": false
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"sealCursor": {
+											"anyOf": [
+												{
+													"type": "object",
+													"properties": {
+														"tableIndex": {
+															"type": "integer",
+															"minimum": 0,
+															"maximum": 9007199254740991
+														},
+														"phase": {
+															"type": "string",
+															"enum": [
+																"table",
+																"validate-index",
+																"copy-parts"
+															]
+														},
+														"partIndex": {
+															"type": "integer",
+															"minimum": 0,
+															"maximum": 9007199254740991
+														}
+													},
+													"required": [
+														"tableIndex",
+														"phase",
+														"partIndex"
+													],
+													"additionalProperties": false
+												},
+												{
+													"type": "null"
+												}
+											]
+										}
+									},
+									"required": [
+										"binding",
+										"name",
+										"id",
+										"bound",
+										"stagingPresent",
+										"sealedPresent",
+										"stagingKey",
+										"sealedKey",
+										"walkCursor",
+										"sealCursor"
+									],
+									"additionalProperties": false
+								}
+							},
+							"fullManifest": {
+								"type": "object",
+								"properties": {
+									"key": {
+										"type": "string"
+									},
+									"present": {
+										"type": "boolean"
+									},
+									"valid": {
+										"type": "boolean"
+									},
+									"sealedAt": {
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"buildCommit": {
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"d1PacedSourcesCount": {
+										"anyOf": [
+											{
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											{
+												"type": "null"
+											}
+										]
+									},
+									"error": {
+										"type": [
+											"string",
+											"null"
+										]
+									}
+								},
+								"required": [
+									"key",
+									"present",
+									"valid",
+									"sealedAt",
+									"buildCommit",
+									"d1PacedSourcesCount",
+									"error"
+								],
+								"additionalProperties": false
+							},
+							"restoreDrill": {
+								"anyOf": [
+									{
+										"type": "object",
+										"properties": {
+											"day": {
+												"type": "string"
+											},
+											"status": {
+												"type": "string"
+											},
+											"sourcesTotal": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"sourcesOk": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"reportKey": {
+												"type": [
+													"string",
+													"null"
+												]
+											},
+											"error": {
+												"type": [
+													"string",
+													"null"
+												]
+											},
+											"startedAt": {
+												"type": "string"
+											},
+											"updatedAt": {
+												"type": "string"
+											},
+											"finishedAt": {
+												"type": [
+													"string",
+													"null"
+												]
+											}
+										},
+										"required": [
+											"day",
+											"status",
+											"sourcesTotal",
+											"sourcesOk",
+											"reportKey",
+											"error",
+											"startedAt",
+											"updatedAt",
+											"finishedAt"
+										],
+										"additionalProperties": false
+									},
+									{
+										"type": "null"
+									}
+								]
+							}
+						},
+						"required": [
+							"configured",
+							"day",
+							"tier",
+							"boundCount",
+							"stagingPresentCount",
+							"sealedPresentCount",
+							"sources",
+							"fullManifest",
+							"restoreDrill"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminDrSealStatusInput = {\n\t/** UTC backup day (YYYY-MM-DD) to inspect. Defaults to today UTC. */\n\tday?: string\n}",
+					"outputTypeDefinition": "type AdminDrSealStatusOutput = {\n\tconfigured: boolean\n\tday: string\n\ttier: \"daily\" | \"weekly\"\n\tboundCount: number\n\tstagingPresentCount: number\n\tsealedPresentCount: number\n\tsources: Array<{\n\tbinding: string\n\tname: string\n\tid: string\n\tbound: boolean\n\tstagingPresent: boolean\n\tsealedPresent: boolean\n\tstagingKey: string\n\tsealedKey: string\n\twalkCursor: {\n\tstartedAt: string\n\tcompletedTablesCount: number\n\tsealedTablesCount: number\n\tcurrentTable: string | null\n\tlastRowid: number | null\n\tpartCount: number\n\trevision: number\n\twalkComplete: boolean\n} | null\n\tsealCursor: {\n\ttableIndex: number\n\tphase: \"table\" | \"validate-index\" | \"copy-parts\"\n\tpartIndex: number\n} | null\n}>\n\tfullManifest: {\n\tkey: string\n\tpresent: boolean\n\tvalid: boolean\n\tsealedAt: string | null\n\tbuildCommit: string | null\n\td1PacedSourcesCount: number | null\n\terror: string | null\n}\n\trestoreDrill: {\n\tday: string\n\tstatus: string\n\tsourcesTotal: number\n\tsourcesOk: number\n\treportKey: string | null\n\terror: string | null\n\tstartedAt: string\n\tupdatedAt: string\n\tfinishedAt: string | null\n} | null\n}"
+				},
+				{
 					"name": "adminListedPackageCredentialUseDetail",
 					"domain": "admin",
 					"description": "Read-only detail for one package on a credential's allowed packages list: which credentials list it and whether each has the same owner as the package, and, in the stored bundles that read fetch through the global object, how many refer to a listed credential by placeholder, to any credential by placeholder, or call a credential client. Counts and booleans only: no source text, names or values. Writes nothing. Resume with nextOffset until null and add the counts.",
