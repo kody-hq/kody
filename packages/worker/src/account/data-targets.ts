@@ -471,6 +471,13 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 		table: 'publish_builds',
 		columns: ['owner_user_id', 'requester_user_id'],
 	},
+	{
+		kind: 'replace_user_column',
+		table: 'package_previews',
+		matchColumn: 'creator_user_id',
+		setColumn: 'creator_user_id',
+		value: 'deleted-user',
+	},
 	// Profiles a person acts as (ADR 0092). Their `grants` rows are swept by
 	// the profile purge once the profile row is gone.
 	{
