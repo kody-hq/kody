@@ -4,7 +4,11 @@ import {
 	OrgTransferApplyWorkflow,
 	type PackageTransferDryRunPayload,
 } from './apply-workflow.ts'
-import { PackageTransferPlanningDeadline, runPackageTransfer } from './run.ts'
+import {
+	PackageTransferPlanningDeadline,
+	runPackageTransfer,
+	scanPackageTransferSourceReferences,
+} from './run.ts'
 import { callerScopesDeferredReason } from './credential-use.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import { TransferCheckpointRefused } from './stage-release.ts'
@@ -26,6 +30,12 @@ vi.mock('@sentry/cloudflare', async (importOriginal) => ({
 vi.mock(import('./run.ts'), async (importOriginal) => ({
 	...(await importOriginal()),
 	runPackageTransfer: vi.fn(),
+	scanPackageTransferSourceReferences: vi.fn(async () => ({
+		scanned: 0,
+		next_cursor: null,
+		references: [],
+		warnings: [],
+	})),
 }))
 vi.mock('./credentials.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof import('./credentials.ts')>()),
@@ -350,7 +360,10 @@ function cachingStep() {
 	return { step, steps }
 }
 
-function plannedWith(first: CredentialSourceUsageScan) {
+function plannedWith(
+	first: CredentialSourceUsageScan,
+	movedUseUnknown = false,
+) {
 	vi.mocked(runPackageTransfer).mockImplementation(
 		async (input) =>
 			({
@@ -364,6 +377,9 @@ function plannedWith(first: CredentialSourceUsageScan) {
 				},
 				fingerprint: 'combined',
 				refusals: [],
+				credentialUse: movedUseUnknown
+					? { uses: [], warnings: [{ code: 'credential_use_unknown' }] }
+					: null,
 				credentialUseScan: first,
 			}) as unknown as Awaited<ReturnType<typeof runPackageTransfer>>,
 	)
@@ -453,6 +469,7 @@ test('a combined dry-run job stops paging when the scan stalls and reports it un
 	const entry = new OrgTransferApplyWorkflow({} as ExecutionContext, ownedEnv())
 	expect(await entry.run(combinedDryRun(), cachingStep().step)).toMatchObject({
 		outcome: 'refused',
+		reason: expect.stringContaining('Incomplete scan evidence'),
 		credential_use_scan: {
 			pages: 2,
 			next_cursor: 'package-c',
@@ -465,6 +482,62 @@ test('a combined dry-run job stops paging when the scan stalls and reports it un
 		},
 	})
 	expect(scanCredentialSourceUsage).toHaveBeenCalledOnce()
+})
+
+test('background dry run folds durable source reference pages and refuses a stalled scan', async () => {
+	const scan = vi.mocked(scanPackageTransferSourceReferences)
+	const reference = {
+		importer_id: 'importer',
+		importer: '@source/importer',
+		package_id: 'package',
+		package: '@source/package',
+	}
+	const page = {
+		scanned: 2,
+		next_cursor: 'cursor',
+		references: [reference],
+		warnings: [],
+	}
+	scan.mockClear()
+	scan
+		.mockResolvedValueOnce(page)
+		.mockResolvedValueOnce({ ...page, next_cursor: null })
+	plannedWith(usagePage(null))
+	const entry = new OrgTransferApplyWorkflow({} as ExecutionContext, ownedEnv())
+	const { step, steps } = cachingStep()
+	const result = {
+		outcome: 'complete',
+		plan: {
+			sourceReferenceScan: {
+				scanned: 4,
+				next_cursor: null,
+				references: [reference],
+			},
+		},
+	}
+	expect(await entry.run(combinedDryRun(), step)).toMatchObject(result)
+	expect(await entry.run(combinedDryRun(), step)).toMatchObject(result)
+	expect(scan.mock.calls.map(([input]) => input.cursor)).toEqual([
+		null,
+		'cursor',
+	])
+	expect(steps.has('source reference page 2')).toBe(true)
+	scan.mockResolvedValueOnce(page).mockResolvedValueOnce(page)
+	expect(await entry.run(combinedDryRun(), cachingStep().step)).toMatchObject({
+		outcome: 'refused',
+		reason: 'Incomplete scan evidence: source reference scan did not finish.',
+		plan: { sourceReferenceScan: { next_cursor: 'cursor' } },
+	})
+})
+
+test('a background dry run is incomplete when a moved package has unknown credential use', async () => {
+	plannedWith(usagePage(null), true)
+	const entry = new OrgTransferApplyWorkflow({} as ExecutionContext, ownedEnv())
+	expect(await entry.run(combinedDryRun(), cachingStep().step)).toMatchObject({
+		outcome: 'refused',
+		reason:
+			'Incomplete scan evidence: credential use could not be fully determined.',
+	})
 })
 
 function retryingStep() {

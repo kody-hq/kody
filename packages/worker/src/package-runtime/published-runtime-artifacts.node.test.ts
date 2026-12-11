@@ -70,7 +70,7 @@ test('publishes and deletes a source snapshot larger than one KV value', async (
 	} as unknown as Env
 	const files = {
 		'package.json': '{"name":"demo"}',
-		'static/asset.bin': '\0'.repeat(4 * 1024 * 1024),
+		'notes/legacy-control-data.txt': '\x01'.repeat(4 * 1024 * 1024),
 		'notes/readme.txt': 'é'.repeat(1024 * 1024),
 	}
 	const source = {

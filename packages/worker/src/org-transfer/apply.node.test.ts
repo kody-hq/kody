@@ -90,6 +90,14 @@ beforeEach(() => {
 
 test('dry-run reports the plan as counts and names and writes nothing', async () => {
 	const { sqlite, db } = await seed()
+	sqlite
+		.prepare(`
+		INSERT INTO package_app_custom_hostnames
+			(id, hostname, binding_kind, package_id, org_id, created_at, updated_at)
+		VALUES ('app', 'app.example.test', 'app', ?, NULL, ?, ?),
+		       ('org', 'org.example.test', 'org', NULL, ?, ?, ?)
+	`)
+		.run(pkgA, now, now, src, now, now)
 	jobsMock.jobs = [packageJob(pkgA, 'nightly', 'src-alpha')]
 	insertEnablement(sqlite, { id: 'enablement-1', enabler: 'person-brad' })
 	const calls: Calls = []
@@ -106,6 +114,7 @@ test('dry-run reports the plan as counts and names and writes nothing', async ()
 	expect(dumpOwnedRows(sqlite)).toEqual(before)
 	expect(calls).toEqual([])
 	expect(result.outcome).toBe('planned')
+	expect(result.summary.counts.package_app_custom_hostnames).toBe(1)
 	expect(result.applied).toBe(false)
 	expect(result.failure).toBeNull()
 	expect(result.backupKey).toBeNull()

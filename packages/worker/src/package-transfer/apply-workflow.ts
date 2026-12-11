@@ -27,7 +27,13 @@ import {
 	type CredentialSourceUsageScan,
 } from './credentials.ts'
 import type { PackageTransferDetails } from './review.ts'
-import { PackageTransferPlanningDeadline, runPackageTransfer } from './run.ts'
+import {
+	PackageTransferPlanningDeadline,
+	packageTransferSourceScanBudget,
+	runPackageTransfer,
+	scanPackageTransferSourceReferences,
+	type PackageTransferSourceScan,
+} from './run.ts'
 import { reconcileTransferReleases } from './reconcile-releases.ts'
 import type { SubscriptionRepoint } from './subscription-repoints.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -199,6 +205,73 @@ export async function packageTransferDryRunIdPrefix(actorId: string) {
 	return `package-dry-run-${(await sha256Hex(actorId)).slice(0, 32)}-`
 }
 
+async function pageDryRunSourceReferences(input: {
+	env: Env
+	step: Pick<WorkflowStep, 'do'>
+	from: { id: string; slug: string }
+	packageIds: ReadonlyArray<string>
+	cursor: string | null
+	deadline: number
+}): Promise<PackageTransferSourceScan> {
+	const references = new Map<
+		string,
+		PackageTransferSourceScan['references'][number]
+	>()
+	const warnings = new Map<string, OrgTransferFinding>()
+	let scanned = 0
+	let cursor = input.cursor
+	for (let index = 1; index <= orgTransferApplyMaxScanPages; index++) {
+		const remaining = input.deadline - Date.now()
+		if (remaining <= 0) break
+		const from = cursor
+		const page = await input.step.do(
+			`source reference page ${index}`,
+			scanStepConfig,
+			() =>
+				scanPackageTransferSourceReferences({
+					env: input.env,
+					fromOrgId: input.from.id,
+					fromSlug: input.from.slug,
+					packageIds: input.packageIds,
+					cursor: from,
+					budget: {
+						...packageTransferSourceScanBudget,
+						budgetMs: Math.max(
+							0,
+							Math.min(
+								packageTransferSourceScanBudget.budgetMs,
+								input.deadline - Date.now(),
+							),
+						),
+					},
+				}),
+		)
+		scanned += page.scanned
+		for (const reference of page.references)
+			references.set(
+				JSON.stringify([reference.importer_id, reference.package_id]),
+				reference,
+			)
+		for (const warning of page.warnings)
+			warnings.set(warning.subject ?? warning.message, warning)
+		cursor = page.next_cursor
+		if (cursor === null || cursor === from) {
+			return {
+				scanned,
+				next_cursor: cursor,
+				references: [...references.values()],
+				warnings: [...warnings.values()],
+			}
+		}
+	}
+	return {
+		scanned,
+		next_cursor: cursor ?? ':start',
+		references: [...references.values()],
+		warnings: [...warnings.values()],
+	}
+}
+
 async function runPackageTransferDryRunJob(input: {
 	env: Env
 	instanceId: string
@@ -241,6 +314,7 @@ async function runPackageTransferDryRunJob(input: {
 			dryRunJobId: instanceId,
 			stagingTtlSeconds: backgroundTransferStagingTtlSeconds,
 			mode: 'dry-run',
+			deferSourceReferenceScan: true,
 			background: {
 				get deadline() {
 					return windows.deadline
@@ -303,6 +377,17 @@ async function runPackageTransferDryRunJob(input: {
 			},
 		})
 		const scope = plan.summary.scope as PackageTransferDetails | undefined
+		const sourceReferenceScan =
+			payload.packageIds.length > 0 && plan.refusals.length === 0
+				? await pageDryRunSourceReferences({
+						env,
+						step,
+						from: plan.summary.from,
+						packageIds: payload.packageIds,
+						cursor: payload.sourceReferenceCursor ?? null,
+						deadline: windows.deadline,
+					})
+				: null
 		const credentialUseScan = plan.credentialUseScan
 			? await pageDryRunCredentialUse({
 					env,
@@ -317,16 +402,30 @@ async function runPackageTransferDryRunJob(input: {
 					scanUntil: windows.credentialScanCutoff,
 				})
 			: null
+		const incomplete = [
+			sourceReferenceScan?.next_cursor != null &&
+				'source reference scan did not finish',
+			credentialUseScan?.next_cursor != null &&
+				'source credential-use scan did not finish',
+			(Boolean(credentialUseScan?.unknown.length) ||
+				plan.credentialUse?.warnings.some(
+					({ code }) => code === 'credential_use_unknown',
+				)) &&
+				'credential use could not be fully determined',
+		].filter(Boolean)
 		return {
 			...review,
 			outcome:
+				incomplete.length === 0 &&
 				plan.refusals.length === 0 &&
 				(credentialUseScan?.refusals.length ?? 0) === 0
 					? ('complete' as const)
 					: ('refused' as const),
-			reason: null,
+			reason: incomplete.length
+				? `Incomplete scan evidence: ${incomplete.join('; ')}.`
+				: null,
 			// Its pages are folded into credential_use_scan, without digests.
-			plan: { ...plan, credentialUseScan: null },
+			plan: { ...plan, sourceReferenceScan, credentialUseScan: null },
 			credential_use_scan: credentialUseScan,
 		}
 	} catch (error) {

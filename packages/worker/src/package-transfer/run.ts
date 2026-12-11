@@ -774,6 +774,8 @@ type PackageTransferInput = {
 	credentialUseCursor?: string
 	/** Plan and fingerprint only: skip the advisory dry-run scans. */
 	skipScans?: boolean
+	/** The dry-run workflow runs the source reference scan in durable pages. */
+	deferSourceReferenceScan?: boolean
 	applyGate?: () => Promise<Array<OrgTransferFinding>>
 	/** The package_transfers record id; the apply workflow passes its instance id. */
 	transferId?: string
@@ -927,7 +929,7 @@ async function runPackageTransferPlan(
 			: null
 	signal?.throwIfAborted()
 	const sourceReferenceScan =
-		dryRun && input.packageIds.length > 0
+		dryRun && !input.deferSourceReferenceScan && input.packageIds.length > 0
 			? await measure('source_reference_scan', () =>
 					scanPackageTransferSourceReferences({
 						env: input.env,

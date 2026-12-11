@@ -352,7 +352,15 @@ async function planWithFingerprint(input: {
 		plan.warnings.push(...reviewed.warnings)
 		details = reviewed.details
 	}
-	const summary = summarizeOrgTransferPlan(plan)
+	const packageIds = plan.moves.saved_packages.map((row) => String(row['id']))
+	const appHostnames = packageIds.length
+		? await input.db
+				.prepare(`SELECT COUNT(*) AS count FROM package_app_custom_hostnames
+					WHERE binding_kind = 'app' AND package_id IN (SELECT value FROM json_each(?))`)
+				.bind(JSON.stringify(packageIds))
+				.first<{ count: number }>()
+		: null
+	const summary = summarizeOrgTransferPlan(plan, appHostnames?.count ?? 0)
 	if (input.scope) summary.scope = details
 	input.finishGraph?.()
 	const review =

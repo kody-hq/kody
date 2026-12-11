@@ -461,8 +461,27 @@ export async function verifyCompletedDryRunJob(
 	const plan = job.output as {
 		outcome?: string
 		enablements?: unknown
-		plan?: { fingerprint?: string }
+		plan?: {
+			fingerprint?: string
+			sourceReferenceScan?: { next_cursor?: string | null } | null
+			credentialUse?: { warnings?: Array<{ code?: string }> } | null
+		}
+		credential_use_scan?: {
+			next_cursor?: string | null
+			unknown?: Array<unknown>
+		} | null
 	} | null
+	if (
+		plan?.plan?.sourceReferenceScan?.next_cursor != null ||
+		plan?.credential_use_scan?.next_cursor != null ||
+		plan?.credential_use_scan?.unknown?.length ||
+		plan?.plan?.credentialUse?.warnings?.some(
+			({ code }) => code === 'credential_use_unknown',
+		)
+	)
+		throw new McpCallerError(
+			'Apply needs a completed dry-run job with complete scan evidence. Run a fresh dry run.',
+		)
 	if (
 		job.status !== 'complete' ||
 		plan?.outcome !== 'complete' ||

@@ -5,6 +5,21 @@ type TopicEdit = { start: number; end: number; topic: string }
 
 const maxDispatchSourceLength = 128 * 1024
 const maxDispatchAstNodes = 20_000
+const buildOutputFolder = /(?:^|\/)(?:dist|_assets)\//iu
+const minifiedScript = /\.min\.[cm]?jsx?$/iu
+const bundleHash = /[-.]([a-z\d_]{8,})\.[cm]?jsx?$/iu
+
+function isGeneratedScript(filePath: string) {
+	if (buildOutputFolder.test(filePath) || minifiedScript.test(filePath))
+		return true
+	const hash = bundleHash.exec(filePath)?.[1]
+	return (
+		hash !== undefined &&
+		(/^[A-Z\d_]+$/u.test(hash) ||
+			/\d/u.test(hash) ||
+			/[A-Z].*[a-z]|[a-z].*[A-Z]/u.test(hash))
+	)
+}
 
 export class UnverifiedTransferEventDispatch extends Error {
 	constructor(
@@ -44,6 +59,25 @@ export async function collectEventDispatchEdits(
 	topics: ReadonlyMap<string, string>,
 	verified: Set<string>,
 ): Promise<Array<TopicEdit>> {
+	if (isGeneratedScript(filePath)) {
+		const literalText = source.replace(
+			/\\(?:x([a-f\d]{2})|u([a-f\d]{4})|u\{([a-f\d]{1,6})\}|\r?\n|([^\r\n]))/giu,
+			(escape, hex, unicode, codePoint, char) => {
+				if (char) return char
+				const value = hex ?? unicode ?? codePoint
+				if (value === undefined) return ''
+				const number = Number.parseInt(value, 16)
+				return number <= 0x10ffff ? String.fromCodePoint(number) : escape
+			},
+		)
+		for (const topic of topics.keys()) {
+			if (source.includes(topic) || literalText.includes(topic))
+				throw new UnverifiedTransferEventDispatch(
+					`Generated output "${filePath}" contains a repointed dispatch topic. Remove or regenerate it before transferring.`,
+				)
+		}
+		return []
+	}
 	if (source.length > maxDispatchSourceLength)
 		throw new UnverifiedTransferEventDispatch(
 			'Could not verify dispatch: an emitter source file exceeds the 128 Ki code unit scan limit.',

@@ -1,5 +1,14 @@
 import { expect, test, vi } from 'vitest'
-import { writePublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import {
+	readPublishedSourceSnapshot,
+	writePublishedSourceSnapshot,
+} from '#worker/package-runtime/published-runtime-artifacts.ts'
+import { getStagedJson } from '#worker/repo/chunked-kv-staging.ts'
+import {
+	bytesToSnapshotString,
+	snapshotStringToBytes,
+} from '#universal/package-file-media.ts'
+import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import type { IsolatedArtifactRebuildRunner } from '#worker/repo/isolated-artifact-rebuild.ts'
 import type { stagePackageTransferCommit } from '#worker/repo/published-source-sync.ts'
@@ -221,3 +230,46 @@ test('stages the tree, files, and release record for the background TTL', async 
 			.get(ref),
 	).toEqual({ expires_at: expiresAt })
 })
+
+test.each(['compact', 'legacy'])(
+	'stages exact binary bytes from a %s snapshot',
+	async (format) => {
+		const { input, kv } = await setup()
+		const { env, sourceId } = input
+		const source = (await getEntitySourceById(env.APP_DB, sourceId))!
+		const identity = { env, sourceId, publishedCommit: source.published_commit }
+		const snapshot = (await readPublishedSourceSnapshot(identity))!
+		const path = 'static/asset.bin'
+		const bytes = new Uint8Array(5 * 1024 * 1024)
+		for (let index = 0; index < bytes.length; index++)
+			bytes[index] = index % 256
+		snapshot.files[path] = bytesToSnapshotString(bytes, path)
+		const oldBudget = 8 * 1024 * 1024
+		const legacy = JSON.stringify(snapshot)
+		expect(new TextEncoder().encode(legacy).byteLength).toBeGreaterThan(
+			oldBudget,
+		)
+		const key = (await writePublishedSourceSnapshot({
+			env,
+			source,
+			files: snapshot.files,
+		}))!
+		if (format === 'legacy') await kv.put(key, legacy)
+		else
+			expect(
+				await readPublishedSourceSnapshot({ ...identity, maxBytes: oldBudget }),
+			).not.toBeNull()
+		const result = await stageRenamedTransferRelease({
+			...input,
+			checkpoint: async (_name, work) => await work(),
+		})
+		if (!('stage' in result)) throw new Error(JSON.stringify(result))
+		const staged = await getStagedJson<Record<string, string>>({
+			kv,
+			key: result.stage.filesKey,
+		})
+		expect(await sha256Hex(snapshotStringToBytes(staged![path]!, path))).toBe(
+			await sha256Hex(bytes),
+		)
+	},
+)
