@@ -131,7 +131,7 @@ jobs:
           # Tip-of-main workflow ↔ checkout contract. Bump together with
           # DEPLOY_WORKFLOW_CONTRACT_VERSION in tools/ci/deploy-workflow-contract.ts
           # when this workflow gains a checkout-coupled requirement.
-          EXPECTED_DEPLOY_WORKFLOW_CONTRACT: '11'
+          EXPECTED_DEPLOY_WORKFLOW_CONTRACT: '12'
         run: |
           set -euo pipefail
           DEPLOY_SHA="$WORKFLOW_RUN_SHA"
@@ -1501,34 +1501,14 @@ jobs:
               --config packages/status/wrangler.jsonc
           done
 
-      - name: 🩺 Healthcheck (status worker)
+      - name: 🩺 Healthcheck & custom-domain route check (status worker)
         shell: bash
         env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           EXPECTED_COMMIT_SHA: ${{ needs.deploy.outputs.deploy_sha }}
         run: |
           set -euo pipefail
-          HEALTHCHECK_URL="https://status.kody.build/health"
-
-          attempts=20
-          delay_seconds=3
-          for i in $(seq 1 "$attempts"); do
-            echo "Attempt $i/$attempts"
-            echo "Healthcheck URL: $HEALTHCHECK_URL"
-            if curl --fail --silent --show-error --max-time 10 \
-              --header "Accept: application/json" \
-              "$HEALTHCHECK_URL" > status-health.json && \
-              node -e "const fs = require('node:fs'); const json = JSON.parse(fs.readFileSync('status-health.json','utf8')); const expected = process.env.EXPECTED_COMMIT_SHA; if (json?.ok !== true) { console.error('status-healthcheck-unexpected-response', json); process.exit(1); } if (json?.commit !== expected) { console.error('status-healthcheck-unexpected-commit', { expected, actual: json?.commit }); process.exit(1); } console.log('status-healthcheck-ok', json);"; then
-              exit 0
-            fi
-            sleep "$delay_seconds"
-          done
-
-          echo "Status worker healthcheck failed after ${attempts} attempts." >&2
-          if [ -f status-health.json ]; then
-            echo "Last response body:" >&2
-            cat status-health.json >&2
-          fi
-          exit 1
+          node tools/ci/check-status-routes.ts
 
   deploy-api-worker:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
