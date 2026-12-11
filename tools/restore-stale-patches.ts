@@ -119,10 +119,10 @@ export async function restoreStalePatches(
 		) {
 			continue
 		}
-		const target = /^(?:(@[^+]+)\+)?([^+]+)\+([^+]+)\.patch$/.exec(patch)
-		if (!target)
+		const [, scope, packageName, patchVersion] =
+			/^(?:(@[^+]+)\+)?([^+]+)\+([^+]+)\.patch$/.exec(patch) ?? []
+		if (!packageName || !patchVersion)
 			throw new Error(`Cannot restore unsupported patch target: ${patch}`)
-		const [, scope, packageName, patchVersion] = target
 		const name = scope ? `${scope}/${packageName}` : packageName
 		const installPath = `node_modules/${name}`
 		const locked = lock.packages[installPath]
