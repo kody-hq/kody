@@ -1032,9 +1032,14 @@ Workers runtime in `kody dev`.
 import runtime from 'kody:runtime'
 
 await runtime.realtime.broadcast({
+	topic: 'records',
 	data: { type: 'records-changed' },
 })
 ```
+
+This sends only to sockets subscribed to `records` (see
+[Realtime hooks and topics](#realtime-hooks-and-topics)). Omit `topic` to send
+without a topic filter.
 
 The same helper supports `broadcast({ data, topic?, facet? })`,
 `emit(sessionId, data)`, `listSessions({ topic?, facet? })`, and
@@ -1048,6 +1053,78 @@ standalone static imports of another package's export, and local workerd or
 execution-context runs without a server-verified package app binding fail with a
 verified package app context error. To send a notification, invoke the saved
 export, job, or subscription in a supported runtime.
+
+### Realtime hooks and topics
+
+For member sockets on `/ws` (facet `main`) and `/ws/{facet}`, the app entry's
+`handleRealtimeEvent` export or `onRealtimeEvent` method handles socket events.
+Both receive `(payload, env, ctx)`. Kody looks for a facet class first, then the
+named function, then a method on the default export (or module if there is no
+default). Use a facet to select a handler or group at connection time, and
+topics for subscriptions a socket can add or remove without reconnecting.
+
+Every payload includes `facet`, `visitor`, `session`, `userId`, `packageId`,
+`kodyId`, and `baseUrl`. The session is
+`{ id, facet, topics, connectedAt, lastSeenAt, anonymous, visitor }`. `topics`
+is an array of strings, the timestamps are ISO strings, and `anonymous` is a
+boolean. `visitor` is `{ userId, username, role, profile? }` or `null` if not
+signed in. `role` is `null` for signed-in visitors outside the owning org;
+`profile`, if present, is `{ id, name }` or `null`.
+
+The payload's `event` identifies the additional field:
+
+- `'connect'`:
+  `request: { url: string, method: string, headers: Record<string, string> }`
+  describes the upgrade request.
+- `'message'`:
+  `message: { kind: 'text' | 'binary', text: string | null, json: unknown }`.
+  Binary frames are decoded as UTF-8 (`text` is `null` if decoding fails), and
+  `json` is `null` if parsing fails. Kody answers `kody:ping` with `kody:pong`
+  without calling the hook.
+- `'disconnect'`: `close: { code: number, reason: string, wasClean: boolean }`.
+
+Return an array of actions, `{ actions: [...] }`, or nothing. Kody applies the
+actions in order:
+
+- `{ type: 'subscribe', topic }` or `{ type: 'unsubscribe', topic }` adds or
+  removes that topic on the current socket. New sockets start with no topics.
+- `{ type: 'send', data }` sends to the current socket;
+  `{ type: 'emit', sessionId, data }` sends to a socket by ID.
+- `{ type: 'broadcast', data, topic?, facet? }` sends to sockets matching the
+  supplied filters, like `runtime.realtime.broadcast()`.
+- `{ type: 'close', code?, reason? }` closes the current socket (defaults to
+  `1000`, `'closed'`).
+
+The session is removed before the disconnect hook runs, so there is no need to
+unsubscribe on disconnect.
+
+In the browser, use the app's mount path (`appBasePath` from the page) and send
+a message when the socket opens. The message is your app's protocol; the hook
+decides whether to subscribe.
+
+```ts
+const appBasePath = document.documentElement.dataset.appBase ?? ''
+const socket = new WebSocket(`${appBasePath}/ws`)
+socket.addEventListener('open', () => socket.send('watch-records'))
+socket.addEventListener('message', () => refreshRecords())
+```
+
+In `kody.app.entry`, handle the message and subscribe the socket to the topic
+used by the [broadcast above](#realtime-from-package-runs):
+
+```ts
+export function handleRealtimeEvent(payload: {
+	event: 'connect' | 'message' | 'disconnect'
+	message?: { text: string | null }
+}) {
+	if (
+		payload.event === 'message' &&
+		payload.message?.text === 'watch-records'
+	) {
+		return [{ type: 'subscribe', topic: 'records' }]
+	}
+}
+```
 
 ### Anonymous realtime
 
@@ -1070,8 +1147,8 @@ that owns it." An internet-visible app can open sockets to them:
   the URL. Inbound frames close with `1008` except text `kody:ping` (answered
   `kody:pong` without waking the app). For tallies and presence pushed from HTTP
   handlers (a vote POST then `realtime.broadcast`).
-- `"two-way"`: visitor messages also reach `handleRealtimeEvent` /
-  `onRealtimeEvent`.
+- `"two-way"`: visitor sockets run the same
+  [realtime hooks](#realtime-hooks-and-topics) as member sockets.
 
 Rules:
 
@@ -1079,8 +1156,7 @@ Rules:
 - Part of the approved capability set: any change needs owner approval.
 - Serves only the owner-approved public commit (ADR 0069), else `403`. Open
   public sockets close with `1012` when the app stops serving that commit.
-- Hooks get `visitor` (`{ userId, username, role }` or `null`), as does
-  `listSessions()` with `anonymous`.
+- `listSessions()` includes `visitor` and `anonymous`.
 - Runs with anonymous HTTP's publisher authority, billed to the owning org (ADR
   0095); one `realtime_session` usage event per closed socket, no extra credits.
 
