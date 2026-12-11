@@ -116,9 +116,11 @@ pushes. See the [setup index](./index.md) for the other setup pages.
   dependency's installed version does not match `package-lock.json`, including
   nested workspace installs (for example `packages/worker/node_modules/satori`).
   The CLI also fails when a `patches/*.patch` file is not applied to
-  `node_modules` (`git apply --reverse --check`), because `patch-package` runs
-  only on install. Cloud Agent snapshots can lag a lockfile bump or a new patch
-  after `git pull`; this is the `run npm ci` hint.
+  `node_modules` (`git apply --reverse --check`), because patches run only on
+  install. Use `npm install` after changing branches: when a patch matches
+  neither the installed files nor their reverse, postinstall restores the
+  package from its locked tarball before applying the patch. `npm ci` also works
+  and replaces the whole dependency tree.
 - `npm run docs:check` (`tools/run-check-group.ts docs`) runs temporal language,
   decision-record numbers, markdown file refs, no hosted-execute fallback, and
   mermaid syntax. It continues after a failure and lists each failed member by

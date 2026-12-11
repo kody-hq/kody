@@ -141,3 +141,33 @@ test('route updates bypass the browser transition API', async () => {
 		f.stop()
 	}
 })
+
+test.each(['throws', 'skips before committing', 'skips after committing'])(
+	'a view transition that %s still commits exactly once',
+	async (behavior) => {
+		const f = fixture()
+		const startViewTransition = vi.fn(
+			(update: ViewTransitionUpdateCallback) => {
+				const skipped = new DOMException('busy', 'InvalidStateError')
+				if (behavior === 'throws') throw skipped
+				if (behavior === 'skips after committing') void update()
+				return {
+					ready: Promise.reject(skipped),
+					finished: Promise.reject(skipped),
+					updateCallbackDone: Promise.reject(skipped),
+				}
+			},
+		)
+		vi.stubGlobal('document', { startViewTransition })
+		try {
+			await f.router.load()
+			await f.router.navigate({ href: '/pricing', viewTransition: true })
+			expect(startViewTransition).toHaveBeenCalledTimes(1)
+			expect(f.router.state.resolvedLocation?.pathname).toBe('/pricing')
+			expect(f.marked()).toBe(1)
+		} finally {
+			vi.unstubAllGlobals()
+			f.stop()
+		}
+	},
+)

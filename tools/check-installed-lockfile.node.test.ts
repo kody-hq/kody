@@ -19,7 +19,7 @@ test('install:check names patch-package patches missing from the installed tree'
 		)
 		expect(unapplied).toEqual(['b+1.0.0.patch'])
 		expect(formatUnappliedPatchesError(unapplied)).toBe(
-			'Installed dependencies are missing patch-package patches: b+1.0.0.patch. Run `npx patch-package` (or `npm ci`).',
+			'Installed dependencies are missing patch-package patches: b+1.0.0.patch. Run `npm install` (or `npm ci`).',
 		)
 		await expect(
 			findUnappliedPatches(path.join(patchesDir, 'missing')),
