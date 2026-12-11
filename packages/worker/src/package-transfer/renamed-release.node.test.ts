@@ -9,6 +9,7 @@ test('verifies real emitters without parsing generated bundles and refuses retai
 		'import { packageStorage as events } from "kody:runtime";' +
 		'const helper = require("kody:runtime").packageStorage; helper.events;' +
 		'import * as rt from "kody:runtime"; rt.packageStorage; helper.rt.events;' +
+		'const { packageStorage: storage } = await import(`kody:runtime`); storage.events;' +
 		'0;'.repeat(70_000) +
 		'console.log(events[0]);'
 	const input = {
@@ -62,6 +63,9 @@ e.dispatch({ topic: '@source/' + 'demo.updated' })`,
 		'import rt from "kody:runtime"; rt?.["events"];',
 		'import { default as rt } from "kody:runtime"; rt.events;',
 		'const rt = await import("kody:runtime"); rt.events;',
+		'const rt = await import(`kody:runtime`); rt.events.dispatch({ topic: "@source/" + "demo.updated" });',
+		'const {events: e} = await import("kody:runtime"); e.dispatch({ topic: "@source/" + "demo.updated" });',
+		'const {packageStorage, "events": e} = require(`kody:runtime`); e.dispatch({ topic: "@source/" + "demo.updated" });',
 		'(await import("kody:runtime")).events;',
 		'import("kody:runtime").then((rt) => rt.events);',
 		'const rt = require("kody:runtime"); rt["events"];',

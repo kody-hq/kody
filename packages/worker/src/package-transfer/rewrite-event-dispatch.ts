@@ -69,6 +69,27 @@ async function generatedScriptReachesRuntimeEvents(source: string) {
 		kind(token) === 'name' && token.value === name
 	const isRuntime = (token: Token) =>
 		kind(token) === 'string' && token.value === 'kody:runtime'
+	const destructuresEvents = (start: number, end: number) => {
+		const lexer = tokenizeJavaScript(source.slice(start, end), {
+			ecmaVersion: 'latest',
+		})
+		let depth = 0
+		let propertyStart = false
+		for (const token of lexer as Iterable<Token>) {
+			const label = kind(token)
+			if (
+				propertyStart &&
+				token.value === 'events' &&
+				(label === 'name' || label === 'string')
+			)
+				return true
+			if (label === '{' || label === '[' || label === '(' || label === '${')
+				depth++
+			else if (label === '}' || label === ']' || label === ')') depth--
+			propertyStart = depth === 1 && (label === '{' || label === ',')
+		}
+		return false
+	}
 	const bindings = new Set<string>()
 	const addBinding = (token: Token) => {
 		if (kind(token) === 'name' && typeof token.value === 'string')
@@ -96,7 +117,9 @@ async function generatedScriptReachesRuntimeEvents(source: string) {
 			return pending[offset]!
 		}
 		let previous: Token | undefined
-		let assignment: Token | undefined
+		let assignment: Token | { start: number; end: number } | undefined
+		const braces: Array<number> = []
+		let closedBrace: number | undefined
 		let token = next()
 		while (kind(token) !== 'eof') {
 			const isProperty = previous && ['.', '?.'].includes(kind(previous))
@@ -122,12 +145,24 @@ async function generatedScriptReachesRuntimeEvents(source: string) {
 				const first = next()
 				if (kind(first) === '(') {
 					const specifier = next()
-					if (isRuntime(specifier)) {
+					const runtimeTemplate =
+						kind(specifier) === '`' &&
+						kind(peek(0)) === 'template' &&
+						peek(0).value === 'kody:runtime' &&
+						kind(peek(1)) === '`'
+					if (isRuntime(specifier) || runtimeTemplate) {
+						if (runtimeTemplate) {
+							next()
+							next()
+						}
 						token = next()
 						while (kind(token) === ')') token = next()
 						if (isEventsAccess(peek, token)) return true
-						if (assignment && !['.', '?.', '[', '('].includes(kind(token)))
-							addBinding(assignment)
+						if (assignment && !['.', '?.', '[', '('].includes(kind(token))) {
+							if ('type' in assignment) addBinding(assignment)
+							else if (destructuresEvents(assignment.start, assignment.end))
+								return true
+						}
 						if (
 							importKeyword &&
 							kind(token) === '.' &&
@@ -200,9 +235,15 @@ async function generatedScriptReachesRuntimeEvents(source: string) {
 			}
 			if (kind(token) === '=')
 				assignment =
-					previous && kind(previous) === 'name' ? previous : undefined
+					previous && kind(previous) === 'name'
+						? previous
+						: previous && closedBrace !== undefined
+							? { start: closedBrace, end: previous.end }
+							: undefined
 			else if (kind(token) !== '(' && !isName(token, 'await'))
 				assignment = undefined
+			closedBrace = kind(token) === '}' ? braces.pop() : undefined
+			if (kind(token) === '{' || kind(token) === '${') braces.push(token.start)
 			previous = token
 			token = next()
 		}
