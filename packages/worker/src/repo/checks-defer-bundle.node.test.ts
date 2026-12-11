@@ -618,7 +618,7 @@ test('kody.wasm counts every external toward the per-package limit', async () =>
 	const bundle = result.results.find((entry) => entry.kind === 'bundle')
 	expect(bundle).toMatchObject({ ok: false })
 	expect(bundle?.message).toContain(
-		`The package's WebAssembly is ${3 * 12 * 1024 * 1024} bytes, over the`,
+		`kody.wasm "src/c.wasm": the package's kody.wasm binaries total over the`,
 	)
 })
 
