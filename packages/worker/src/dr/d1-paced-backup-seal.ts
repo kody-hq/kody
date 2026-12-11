@@ -184,6 +184,9 @@ export type PacedD1SealTickProgress = {
 	partsValidated: number
 	partsSealed: number
 	tablesSealed: number
+	tablesSealedThisTick: number
+	totalTables: number
+	elapsedMs: number
 }
 
 export async function sealPacedD1SourceNight(input: {
@@ -196,7 +199,8 @@ export async function sealPacedD1SourceNight(input: {
 }): Promise<PacedD1SealTickProgress & { complete: boolean }> {
 	const { s3, source, day } = input
 	const tier = pacedD1RetentionTierForDay(day)
-	const startedAtMs = input.startedAtMs ?? Date.now()
+	const sealStartedAtMs = Date.now()
+	const startedAtMs = input.startedAtMs ?? sealStartedAtMs
 	const timeBudgetMs = input.timeBudgetMs
 	const outOfBudget = () =>
 		timeBudgetMs !== undefined && Date.now() - startedAtMs >= timeBudgetMs
@@ -234,6 +238,7 @@ export async function sealPacedD1SourceNight(input: {
 	)
 	let partsValidated = 0
 	let partsSealed = 0
+	const firstTableIndex = cursor.tableIndex
 	const result = (complete: boolean) => ({
 		binding: source.binding,
 		phase: complete
@@ -246,6 +251,9 @@ export async function sealPacedD1SourceNight(input: {
 		partsValidated,
 		partsSealed,
 		tablesSealed: cursor.tableIndex,
+		tablesSealedThisTick: cursor.tableIndex - firstTableIndex,
+		totalTables: tables.length,
+		elapsedMs: Date.now() - sealStartedAtMs,
 		complete,
 	})
 	const checkpoint = async () => {

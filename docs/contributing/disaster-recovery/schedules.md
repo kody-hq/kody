@@ -71,9 +71,15 @@ bounded unit before yielding on time: a validated index part, a copied part
 pair, or a completed table. No part is copied until its table's index has passed
 ordering validation. The sealed night manifest is written last.
 
+On delta nights, the D1 walk still has a 45 second tick budget, but seal work
+can use the remainder of a 120 second tick budget. Full-base nights retain a 180
+second budget for both. These are soft deadlines checked after bounded units,
+not limits on the number of tables per tick.
+
 In `dr_d1_paced_backup_tick`, use `sealProgress` to compare the frontier across
 ticks for the same day and source `binding`. Its entries report the next
-`phase`, `table` and `nextPart`, cumulative `tablesSealed`, and this tick's
-`partsValidated` and `partsSealed`. A tick can make progress even when
-`tablesCompleted` and `manifestsWritten` are zero. If the frontier stops moving,
-check the scheduled lane's failure logs and the staging seal cursor.
+`phase`, `table` and `nextPart`, cumulative `tablesSealed` out of `totalTables`,
+and this tick's `tablesSealedThisTick`, `partsValidated`, `partsSealed` and seal
+`elapsedMs`. The top-level `tablesCompleted` only counts staging work. If the
+frontier stops moving, check the scheduled lane's failure logs and the staging
+seal cursor.

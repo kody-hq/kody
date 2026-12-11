@@ -82,6 +82,7 @@ export {
 
 /** Default wall budget for a paced D1 tick. Full-base nights use a larger budget. */
 export const d1PacedBackupRunTimeBudgetMs = 45_000
+const d1PacedBackupSealTimeBudgetMs = 120_000
 
 /**
  * Flush a staging part when in-tick TSV buffers reach this many UTF-8 bytes
@@ -884,6 +885,7 @@ async function workSourceTick(input: {
 	startedAtMs: number
 	timeBudgetMs: number
 	hasStagingManifest: boolean
+	sealTimeBudgetMs: number
 	walkerOpts?: Partial<PacedD1WalkerOptions>
 	partMaxBytes?: number
 	tickByteBudget: number
@@ -903,7 +905,7 @@ async function workSourceTick(input: {
 			source: input.source,
 			day: input.day,
 			startedAtMs: input.startedAtMs,
-			timeBudgetMs: input.timeBudgetMs,
+			timeBudgetMs: input.sealTimeBudgetMs,
 		})
 		return {
 			timeBudgetExhausted: !complete,
@@ -976,7 +978,7 @@ async function workSourceTick(input: {
 				meta,
 				progress,
 				startedAtMs: input.startedAtMs,
-				timeBudgetMs: input.timeBudgetMs,
+				timeBudgetMs: input.sealTimeBudgetMs,
 			})
 			manifestWritten = true
 			nightSealed = complete
@@ -1381,6 +1383,9 @@ export async function runD1PacedBackupTick(input: {
 			(fullBaseNight
 				? d1PacedBackupFullBaseRunTimeBudgetMs
 				: d1PacedBackupRunTimeBudgetMs)
+		const sealTimeBudgetMs =
+			input.timeBudgetMs ??
+			Math.max(timeBudgetMs, d1PacedBackupSealTimeBudgetMs)
 		const tickByteBudget =
 			input.tickByteBudget ??
 			(fullBaseNight
@@ -1423,6 +1428,7 @@ export async function runD1PacedBackupTick(input: {
 				now,
 				startedAtMs,
 				timeBudgetMs,
+				sealTimeBudgetMs,
 				hasStagingManifest: alreadyManifest,
 				walkerOpts: input.walkerOpts,
 				partMaxBytes: input.partMaxBytes,

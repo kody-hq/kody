@@ -1935,6 +1935,60 @@ test('a slow completed seal prefix advances across ticks without being checked a
 	}
 })
 
+test('a seal tick uses its remaining budget to finish many small tables', async () => {
+	const { client, objects } = createMemoryS3()
+	const sqlite = seedNarrowItems(1)
+	for (let i = 0; i < 7; i += 1) {
+		sqlite.exec(`CREATE TABLE small_${i} (id INTEGER PRIMARY KEY)`)
+	}
+	const env = createEnv({ APP_DB: createAppD1(sqlite) })
+	await runNightToSeal({ env, client, day })
+	for (const key of objects.keys()) {
+		if (!key.startsWith('staging/')) objects.delete(key)
+	}
+	const cursor = pacedD1SealProgressKey(day, 'kody')
+	objects.delete(cursor)
+	const put = client.put.bind(client)
+	client.put = async (key, body, options) => {
+		if (
+			key === cursor &&
+			typeof body === 'string' &&
+			JSON.parse(body).phase === 'table'
+		) {
+			vi.setSystemTime(Date.now() + 8_000)
+		}
+		return put(key, body, options)
+	}
+	vi.useFakeTimers({ toFake: ['Date'] })
+	try {
+		const tick = await runD1PacedBackupTick({
+			env,
+			day,
+			s3: client,
+			now: at('12:00'),
+		})
+		expect(tick).toMatchObject({
+			tablesCompleted: 0,
+			nightsSealed: 1,
+			sealProgress: [
+				{
+					phase: 'complete',
+					tablesSealedThisTick: 9,
+					totalTables: 9,
+					elapsedMs: 72_000,
+				},
+			],
+		})
+		expect(
+			objects.has(
+				pacedD1SealedManifestKey(pacedD1RetentionTierForDay(day), appId, day),
+			),
+		).toBe(true)
+	} finally {
+		vi.useRealTimers()
+	}
+})
+
 test('a recurring seal failure does not block the next staged source', async () => {
 	const { client, objects } = createMemoryS3()
 	const env = createEnv({
