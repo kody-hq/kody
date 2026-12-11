@@ -507,6 +507,10 @@ export const routes = {
 		href: (params: { username: string | number; kodyId: string | number }) =>
 			`/@${segment(params.username)}/${segment(params.kodyId)}/connected-people`,
 	},
+	communityPackagePreviews: {
+		href: (params: { username: string | number; kodyId: string | number }) =>
+			`/@${segment(params.username)}/${segment(params.kodyId)}/previews`,
+	},
 	communityPackageForks: {
 		href: (params: { username: string | number; kodyId: string | number }) =>
 			`/@${segment(params.username)}/${segment(params.kodyId)}/forks`,

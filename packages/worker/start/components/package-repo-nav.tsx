@@ -30,6 +30,7 @@ export type PackageRepoNavActive =
 	| 'settings'
 	| 'collaborators'
 	| 'connected-people'
+	| 'previews'
 	/** Forks has no tab of its own; it is reached from the Forks count. */
 	| 'forks'
 	| PackageCredentialsTab
@@ -142,19 +143,29 @@ function renderPackageRepoNav(input: {
 				</SiteLink>
 			) : null}
 			{input.showConnectedPeopleTab ? (
-				<SiteLink
-					href={routes.communityPackageConnectedPeople.href({
-						username: input.username,
-						kodyId: input.kodyId,
-					})}
-					aria-current={
-						input.active === 'connected-people' ? 'page' : undefined
-					}
-					data-testid="package-repo-nav-connected-people"
-					css={underlineLinkTabCss}
-				>
-					Connected people
-				</SiteLink>
+				<>
+					<SiteLink
+						href={routes.communityPackagePreviews.href(input)}
+						aria-current={input.active === 'previews' ? 'page' : undefined}
+						data-testid="package-repo-nav-previews"
+						css={underlineLinkTabCss}
+					>
+						Previews
+					</SiteLink>
+					<SiteLink
+						href={routes.communityPackageConnectedPeople.href({
+							username: input.username,
+							kodyId: input.kodyId,
+						})}
+						aria-current={
+							input.active === 'connected-people' ? 'page' : undefined
+						}
+						data-testid="package-repo-nav-connected-people"
+						css={underlineLinkTabCss}
+					>
+						Connected people
+					</SiteLink>
+				</>
 			) : null}
 			{input.viewerCanManage ? (
 				<SiteLink

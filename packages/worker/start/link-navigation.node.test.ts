@@ -38,6 +38,7 @@ test.each([
 	['/account/secrets', false],
 	['/account/credentials', true],
 	['/account/credits', true],
+	['/@workspace/site/previews', false],
 	['/connect/credential', true],
 	['/features/integrations', true],
 	['/features/secrets', true],

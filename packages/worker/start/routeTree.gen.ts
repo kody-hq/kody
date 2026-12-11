@@ -239,6 +239,7 @@ import { Route as AppAtChar123usernameChar125KodyIdCredentialsRouteImport } from
 import { Route as AppAtChar123usernameChar125KodyIdForksRouteImport } from './routes/_app.@{$username}_.$kodyId_.forks'
 import { Route as AppAtChar123usernameChar125KodyIdMappingsRouteImport } from './routes/_app.@{$username}_.$kodyId_.mappings'
 import { Route as AppAtChar123usernameChar125KodyIdMergeRequestsRouteImport } from './routes/_app.@{$username}_.$kodyId_.merge-requests'
+import { Route as AppAtChar123usernameChar125KodyIdPreviewsRouteImport } from './routes/_app.@{$username}_.$kodyId_.previews'
 import { Route as AppAtChar123usernameChar125KodyIdSettingsRouteImport } from './routes/_app.@{$username}_.$kodyId_.settings'
 import { Route as AppAtChar123usernameChar125KodyIdTriggersRouteImport } from './routes/_app.@{$username}_.$kodyId_.triggers'
 import { Route as AppAccountActivityRunIdRouteImport } from './routes/_app.account_.activity_.$runId'
@@ -1559,6 +1560,12 @@ const AppAtChar123usernameChar125KodyIdMergeRequestsRoute =
     path: '/@{$username}/$kodyId/merge-requests',
     getParentRoute: () => AppRoute,
   } as any)
+const AppAtChar123usernameChar125KodyIdPreviewsRoute =
+  AppAtChar123usernameChar125KodyIdPreviewsRouteImport.update({
+    id: '/@{$username}_/$kodyId_/previews',
+    path: '/@{$username}/$kodyId/previews',
+    getParentRoute: () => AppRoute,
+  } as any)
 const AppAtChar123usernameChar125KodyIdSettingsRoute =
   AppAtChar123usernameChar125KodyIdSettingsRouteImport.update({
     id: '/@{$username}_/$kodyId_/settings',
@@ -2354,6 +2361,7 @@ export interface FileRoutesByFullPath {
   '/@{$username}/$kodyId/forks': typeof AppAtChar123usernameChar125KodyIdForksRoute
   '/@{$username}/$kodyId/mappings': typeof AppAtChar123usernameChar125KodyIdMappingsRoute
   '/@{$username}/$kodyId/merge-requests': typeof AppAtChar123usernameChar125KodyIdMergeRequestsRoute
+  '/@{$username}/$kodyId/previews': typeof AppAtChar123usernameChar125KodyIdPreviewsRoute
   '/@{$username}/$kodyId/settings': typeof AppAtChar123usernameChar125KodyIdSettingsRoute
   '/@{$username}/$kodyId/triggers': typeof AppAtChar123usernameChar125KodyIdTriggersRoute
   '/account/activity/$runId': typeof AppAccountActivityRunIdRoute
@@ -2678,6 +2686,7 @@ export interface FileRoutesByTo {
   '/@{$username}/$kodyId/forks': typeof AppAtChar123usernameChar125KodyIdForksRoute
   '/@{$username}/$kodyId/mappings': typeof AppAtChar123usernameChar125KodyIdMappingsRoute
   '/@{$username}/$kodyId/merge-requests': typeof AppAtChar123usernameChar125KodyIdMergeRequestsRoute
+  '/@{$username}/$kodyId/previews': typeof AppAtChar123usernameChar125KodyIdPreviewsRoute
   '/@{$username}/$kodyId/settings': typeof AppAtChar123usernameChar125KodyIdSettingsRoute
   '/@{$username}/$kodyId/triggers': typeof AppAtChar123usernameChar125KodyIdTriggersRoute
   '/account/activity/$runId': typeof AppAccountActivityRunIdRoute
@@ -3005,6 +3014,7 @@ export interface FileRoutesById {
   '/_app/@{$username}_/$kodyId_/forks': typeof AppAtChar123usernameChar125KodyIdForksRoute
   '/_app/@{$username}_/$kodyId_/mappings': typeof AppAtChar123usernameChar125KodyIdMappingsRoute
   '/_app/@{$username}_/$kodyId_/merge-requests': typeof AppAtChar123usernameChar125KodyIdMergeRequestsRoute
+  '/_app/@{$username}_/$kodyId_/previews': typeof AppAtChar123usernameChar125KodyIdPreviewsRoute
   '/_app/@{$username}_/$kodyId_/settings': typeof AppAtChar123usernameChar125KodyIdSettingsRoute
   '/_app/@{$username}_/$kodyId_/triggers': typeof AppAtChar123usernameChar125KodyIdTriggersRoute
   '/_app/account_/activity_/$runId': typeof AppAccountActivityRunIdRoute
@@ -3332,6 +3342,7 @@ export interface FileRouteTypes {
     | '/@{$username}/$kodyId/forks'
     | '/@{$username}/$kodyId/mappings'
     | '/@{$username}/$kodyId/merge-requests'
+    | '/@{$username}/$kodyId/previews'
     | '/@{$username}/$kodyId/settings'
     | '/@{$username}/$kodyId/triggers'
     | '/account/activity/$runId'
@@ -3656,6 +3667,7 @@ export interface FileRouteTypes {
     | '/@{$username}/$kodyId/forks'
     | '/@{$username}/$kodyId/mappings'
     | '/@{$username}/$kodyId/merge-requests'
+    | '/@{$username}/$kodyId/previews'
     | '/@{$username}/$kodyId/settings'
     | '/@{$username}/$kodyId/triggers'
     | '/account/activity/$runId'
@@ -3982,6 +3994,7 @@ export interface FileRouteTypes {
     | '/_app/@{$username}_/$kodyId_/forks'
     | '/_app/@{$username}_/$kodyId_/mappings'
     | '/_app/@{$username}_/$kodyId_/merge-requests'
+    | '/_app/@{$username}_/$kodyId_/previews'
     | '/_app/@{$username}_/$kodyId_/settings'
     | '/_app/@{$username}_/$kodyId_/triggers'
     | '/_app/account_/activity_/$runId'
@@ -5846,6 +5859,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAtChar123usernameChar125KodyIdMergeRequestsRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/@{$username}_/$kodyId_/previews': {
+      id: '/_app/@{$username}_/$kodyId_/previews'
+      path: '/@{$username}/$kodyId/previews'
+      fullPath: '/@{$username}/$kodyId/previews'
+      preLoaderRoute: typeof AppAtChar123usernameChar125KodyIdPreviewsRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/@{$username}_/$kodyId_/settings': {
       id: '/_app/@{$username}_/$kodyId_/settings'
       path: '/@{$username}/$kodyId/settings'
@@ -6607,6 +6627,7 @@ interface AppRouteChildren {
   AppAtChar123usernameChar125KodyIdForksRoute: typeof AppAtChar123usernameChar125KodyIdForksRoute
   AppAtChar123usernameChar125KodyIdMappingsRoute: typeof AppAtChar123usernameChar125KodyIdMappingsRoute
   AppAtChar123usernameChar125KodyIdMergeRequestsRoute: typeof AppAtChar123usernameChar125KodyIdMergeRequestsRoute
+  AppAtChar123usernameChar125KodyIdPreviewsRoute: typeof AppAtChar123usernameChar125KodyIdPreviewsRoute
   AppAtChar123usernameChar125KodyIdSettingsRoute: typeof AppAtChar123usernameChar125KodyIdSettingsRoute
   AppAtChar123usernameChar125KodyIdTriggersRoute: typeof AppAtChar123usernameChar125KodyIdTriggersRoute
   AppAccountActivityRunIdRoute: typeof AppAccountActivityRunIdRoute
@@ -6802,6 +6823,8 @@ const AppRouteChildren: AppRouteChildren = {
     AppAtChar123usernameChar125KodyIdMappingsRoute,
   AppAtChar123usernameChar125KodyIdMergeRequestsRoute:
     AppAtChar123usernameChar125KodyIdMergeRequestsRoute,
+  AppAtChar123usernameChar125KodyIdPreviewsRoute:
+    AppAtChar123usernameChar125KodyIdPreviewsRoute,
   AppAtChar123usernameChar125KodyIdSettingsRoute:
     AppAtChar123usernameChar125KodyIdSettingsRoute,
   AppAtChar123usernameChar125KodyIdTriggersRoute:
