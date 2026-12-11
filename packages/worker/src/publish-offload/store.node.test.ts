@@ -209,6 +209,9 @@ test('a sealed document too large for a D1 import statement stays in R2', async 
 test('a committed build that still had a document before 0289 is purged after it', async () => {
 	using sqlite = new DatabaseSync(':memory:')
 	sqlite.exec(
+		`CREATE TABLE package_previews (build_id TEXT, revoked_at TEXT, expires_at TEXT)`,
+	)
+	sqlite.exec(
 		`CREATE TABLE publish_builds (id TEXT PRIMARY KEY, status TEXT, document_json TEXT, updated_at TEXT, expires_at TEXT)`,
 	)
 	sqlite.exec(

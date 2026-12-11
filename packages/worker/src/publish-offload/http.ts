@@ -12,6 +12,10 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 import { readRequestBodyUpTo } from '#worker/read-request-body-up-to.ts'
+import {
+	directAssetsDocumentSchema,
+	hasDirectAssetChunkSizes,
+} from './direct-assets.ts'
 import { publishBuildDocumentSchema } from './document-schema.ts'
 import { sha256Hex } from './module-hashes.ts'
 import { publishOffloadLimits } from './policy.ts'
@@ -181,7 +185,7 @@ async function listUploadedChunks(
 	clock?: DeadlineClock,
 ) {
 	const prefix = publishBuildBlobPrefix(buildId)
-	const chunks: Array<string> = []
+	const chunks = new Map<string, number>()
 	let cursor: string | undefined
 	do {
 		const page = await withDeadline(
@@ -193,7 +197,7 @@ async function listUploadedChunks(
 			() => bucket.list({ prefix, ...(cursor ? { cursor } : {}) }),
 		)
 		for (const object of page.objects)
-			chunks.push(object.key.slice(prefix.length))
+			chunks.set(object.key.slice(prefix.length), object.size)
 		cursor = page.truncated ? page.cursor : undefined
 	} while (cursor)
 	return chunks
@@ -273,7 +277,9 @@ async function runPublishBuildRoute(input: {
 			status: row.status,
 			message: row.message,
 			expires_at: row.expires_at,
-			uploaded_chunks: await listUploadedChunks(bucket, row.id, clock),
+			uploaded_chunks: [
+				...(await listUploadedChunks(bucket, row.id, clock)).keys(),
+			],
 		})
 	}
 	if (route.kind === 'seal') {
@@ -363,10 +369,17 @@ async function sealRoute(input: {
 }): Promise<Response | PublishBuildRouteFailure> {
 	const { row, clock } = input
 	const bucket = input.env.REPO_SESSION_BLOBS
-	const decoded = await decodeJsonRequestBody(input.request, {
-		schema: publishBuildDocumentSchema,
-		maxBytes: publishOffloadLimits.maxSealDocumentBytes,
-	})
+	const decodeOptions = { maxBytes: publishOffloadLimits.maxSealDocumentBytes }
+	const decoded =
+		row.purpose === 'direct_assets'
+			? await decodeJsonRequestBody(input.request, {
+					...decodeOptions,
+					schema: directAssetsDocumentSchema,
+				})
+			: await decodeJsonRequestBody(input.request, {
+					...decodeOptions,
+					schema: publishBuildDocumentSchema,
+				})
 	switch (decoded.kind) {
 		case 'ok':
 			break
@@ -383,26 +396,41 @@ async function sealRoute(input: {
 			return assertNever(decoded, 'seal body decode')
 	}
 	const document = decoded.value
-	const invalid = checkSealedDocument(document, row)
-	if (invalid) return invalid
-	const sealedResponse = json({ ok: true, build_id: row.id, status: 'sealed' })
-	const sealedAs = async (current: PublishBuildRow) =>
-		current.status === 'sealed' &&
-		current.document_sha256 === (await publishBuildDocumentSha256(document))
+	const direct = 'purpose' in document
+	if (!direct) {
+		const invalid = checkSealedDocument(document, row)
+		if (invalid) return invalid
+	}
+	const digest = await publishBuildDocumentSha256(document)
+	const sealedResponse = json({
+		ok: true,
+		build_id: row.id,
+		status: 'sealed',
+		...(direct ? { deployment_digest: digest } : {}),
+	})
+	const sealedAs = (current: PublishBuildRow) =>
+		current.status === 'sealed' && current.document_sha256 === digest
 	if (row.status === 'sealed') {
 		// A retried seal (the response was lost) succeeds again.
-		return (await sealedAs(row))
+		return sealedAs(row)
 			? sealedResponse
 			: { kind: 'sealed_with_other_document' }
 	}
 	if (row.status !== 'uploading') {
 		return { kind: 'not_uploading', status: row.status }
 	}
-	const uploaded = new Set(await listUploadedChunks(bucket, row.id, clock))
-	const missing = [...referencedChunks(document)].filter(
-		(chunk) => !uploaded.has(chunk),
-	)
+	const uploaded = await listUploadedChunks(bucket, row.id, clock)
+	const referenced = direct
+		? new Set(document.files.flatMap(({ chunks }) => chunks))
+		: referencedChunks(document)
+	const missing = [...referenced].filter((chunk) => !uploaded.has(chunk))
 	if (missing.length > 0) return { kind: 'missing_chunks', missing }
+	if (direct && !hasDirectAssetChunkSizes(document, uploaded)) {
+		return {
+			kind: 'invalid_document',
+			message: 'The uploaded chunk sizes do not match the asset manifest.',
+		}
+	}
 	const sealed = await sealPublishBuild({
 		db: input.env.APP_DB,
 		bucket,
@@ -413,6 +441,6 @@ async function sealRoute(input: {
 	if (sealed) return sealedResponse
 	// Another request moved the build out of `uploading` first.
 	const current = await getPublishBuild(input.env.APP_DB, row.id, clock)
-	if (current && (await sealedAs(current))) return sealedResponse
+	if (current && sealedAs(current)) return sealedResponse
 	return { kind: 'seal_lost_race' }
 }

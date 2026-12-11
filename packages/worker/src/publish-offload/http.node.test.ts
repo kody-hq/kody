@@ -57,7 +57,7 @@ function memoryBucket() {
 		list: async ({ prefix }: { prefix: string }) => ({
 			objects: [...objects.keys()]
 				.filter((key) => key.startsWith(prefix))
-				.map((key) => ({ key })),
+				.map((key) => ({ key, size: objects.get(key)!.byteLength })),
 			truncated: false,
 		}),
 	}
@@ -83,6 +83,42 @@ beforeEach(() => {
 	db = createD1FromSqlite(sqlite)
 	sealed.mockReset()
 	sealed.mockImplementation(realStore.sealPublishBuild)
+})
+
+test('only a direct-assets ticket can seal an asset manifest, without Git', async () => {
+	const base = `/v1/publish-builds/${row.id}`
+	const sha = await sha256Hex(chunk)
+	const document = {
+		purpose: 'direct_assets',
+		version: 1,
+		files: [
+			{ path: 'assets/image.png', size: chunk.byteLength, chunks: [sha] },
+		],
+	}
+	const seal = (value: unknown) =>
+		call('POST', `${base}/seal`, JSON.stringify(value))
+	await expect(seal(document)).rejects.toThrow(/malformed/)
+	sqlite.exec(
+		`ALTER TABLE publish_builds ADD COLUMN purpose TEXT NOT NULL DEFAULT 'direct_assets'`,
+	)
+	const missing = await seal(document)
+	expect(missing.status).toBe(409)
+	expect(await missing.json()).toEqual({ ok: false, missing_chunks: [sha] })
+	expect((await call('PUT', `${base}/blobs/${sha}`, chunk)).status).toBe(200)
+	await expect(
+		seal({ ...document, files: [{ ...document.files[0], size: 1 }] }),
+	).rejects.toThrow(/chunk sizes/)
+	await expect(
+		seal({ ...document, files: [{ ...document.files[0], path: '../.env' }] }),
+	).rejects.toThrow(/malformed/)
+	const response = await seal(document)
+	expect(response.status).toBe(200)
+	const receipt = await response.json()
+	expect(receipt).toMatchObject({
+		status: 'sealed',
+		deployment_digest: expect.stringMatching(/^[0-9a-f]{64}$/),
+	})
+	expect(await (await seal(document)).json()).toEqual(receipt)
 })
 
 function buildRow() {

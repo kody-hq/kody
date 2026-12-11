@@ -11,6 +11,7 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 import { isPublishOffloadEnabledFor } from './flag.ts'
+import type { DirectAssetsDocument } from './direct-assets.ts'
 import { sha256Hex } from './module-hashes.ts'
 import { publishBuildState } from './publish-build-state.ts'
 import {
@@ -30,6 +31,7 @@ export type { UploadedPublishBuildRef } from './types.ts'
 
 export type PublishBuildRow = {
 	id: string
+	purpose: 'git' | 'direct_assets'
 	package_id: string
 	source_id: string
 	owner_user_id: string
@@ -84,20 +86,24 @@ function randomToken(bytes = 32) {
 	)
 }
 
-export async function createPublishBuild(input: {
-	db: D1Database
-	packageId: string
-	sourceId: string
-	ownerUserId: string
-	requesterUserId: string
-	orgId: string
-	commit: string
-	origin: Exclude<PublishBuildOrigin, 'cloud'>
-	contextId?: string | null
-	contextName?: string | null
-	now?: number
-	clock?: DeadlineClock
-}) {
+export async function createPublishBuild(
+	input: {
+		db: D1Database
+		packageId: string
+		sourceId: string
+		ownerUserId: string
+		requesterUserId: string
+		orgId: string
+		origin: Exclude<PublishBuildOrigin, 'cloud'>
+		contextId?: string | null
+		contextName?: string | null
+		now?: number
+		clock?: DeadlineClock
+	} & (
+		| { commit: string; purpose?: 'git' }
+		| { purpose: 'direct_assets'; commit?: never }
+	),
+) {
 	const now = input.now ?? Date.now()
 	const id = `pb_${randomToken(12)}`
 	const ticket = `${ticketPrefix}${randomToken()}`
@@ -116,8 +122,8 @@ export async function createPublishBuild(input: {
 					`INSERT INTO publish_builds (
 				id, package_id, source_id, owner_user_id, requester_user_id, org_id,
 				commit_sha, origin, context_id, context_name, ticket_sha256, status,
-				created_at, updated_at, expires_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'uploading', ?, ?, ?)`,
+				created_at, updated_at, expires_at, purpose
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'uploading', ?, ?, ?, ?)`,
 				)
 				.bind(
 					id,
@@ -126,7 +132,7 @@ export async function createPublishBuild(input: {
 					input.ownerUserId,
 					input.requesterUserId,
 					input.orgId,
-					input.commit,
+					input.commit ?? '',
 					input.origin,
 					input.contextId ?? null,
 					input.contextName ?? null,
@@ -134,6 +140,7 @@ export async function createPublishBuild(input: {
 					nowIso,
 					nowIso,
 					expiresAt,
+					input.purpose ?? 'git',
 				)
 				.run(),
 	)
@@ -307,7 +314,7 @@ async function deletePublishBuildChunks(db: D1Database, buildId: string) {
 
 /** The content address of a sealed document; the same document seals to the same sha. */
 export async function publishBuildDocumentSha256(
-	document: PublishBuildDocument,
+	document: PublishBuildDocument | DirectAssetsDocument,
 ) {
 	return await sha256Hex(JSON.stringify(document))
 }
@@ -316,7 +323,7 @@ export async function sealPublishBuild(input: {
 	db: D1Database
 	bucket: R2Bucket
 	buildId: string
-	document: PublishBuildDocument
+	document: PublishBuildDocument | DirectAssetsDocument
 	clock?: DeadlineClock
 }) {
 	const body = JSON.stringify(input.document)
@@ -419,20 +426,21 @@ export async function purgeExpiredPublishBuilds(input: {
 	now?: number
 	limit?: number
 }) {
-	const cutoff = new Date(
-		(input.now ?? Date.now()) - publishBuildRetentionMs,
-	).toISOString()
+	const now = input.now ?? Date.now()
+	const cutoff = new Date(now - publishBuildRetentionMs).toISOString()
 	const { results } = await withDeadline(
 		{ label: 'publish_builds.list_expired', timeoutMs: outboundTimeoutMs.d1 },
 		() =>
 			input.db
 				.prepare(
-					`SELECT id, status FROM publish_builds
-					WHERE expires_at < ?
-						AND (status != 'committed' OR document_sha256 IS NOT NULL)
-					ORDER BY expires_at LIMIT ?`,
+					`SELECT b.id, b.status FROM publish_builds b
+					WHERE b.expires_at < ?
+						AND (b.status != 'committed' OR b.document_sha256 IS NOT NULL)
+						AND NOT EXISTS (SELECT 1 FROM package_previews p
+							WHERE p.build_id = b.id AND p.revoked_at IS NULL AND p.expires_at > ?)
+					ORDER BY b.expires_at LIMIT ?`,
 				)
-				.bind(cutoff, input.limit ?? 10)
+				.bind(cutoff, new Date(now).toISOString(), input.limit ?? 10)
 				.all<{ id: string; status: PublishBuildStatus }>(),
 	)
 	for (const row of results) {
@@ -606,6 +614,7 @@ async function checkUploadedPublishBuild(input: {
 	const row = await getPublishBuild(input.db, input.buildId)
 	if (
 		!row ||
+		row.purpose === 'direct_assets' ||
 		row.package_id !== input.packageId ||
 		row.source_id !== input.sourceId ||
 		row.requester_user_id !== input.requesterUserId

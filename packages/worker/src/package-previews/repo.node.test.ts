@@ -1,0 +1,253 @@
+import { readFileSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
+import { expect, test } from 'vitest'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { purgeExpiredPublishBuilds } from '#worker/publish-offload/store.ts'
+import { authorizeStaticPreviewPass, issueStaticPreviewPass } from './access.ts'
+import {
+	activateStaticPreview,
+	getActivePackagePreview,
+	listActivePackagePreviews,
+	reservePackagePreview,
+	revokePackagePreview,
+} from './repo.ts'
+
+const now = Date.parse('2026-12-01T00:00:00.000Z')
+
+test('only the creator can attach the sealed direct build, and its bytes remain retained', async () => {
+	const { db, sqlite, create } = setup()
+	try {
+		await create('preview', 'app')
+		const insert = sqlite.prepare(
+			`INSERT INTO publish_builds (id, package_id, requester_user_id, org_id, status, expires_at, document_sha256, purpose)
+			VALUES (?, ?, 'person', 'org-a', 'sealed', ?, 'digest', ?)`,
+		)
+		const expiresAt = new Date(now + 60_000).toISOString()
+		insert.run('git', 'preview', expiresAt, 'git')
+		insert.run('wrong-preview', 'other', expiresAt, 'direct_assets')
+		insert.run('direct', 'preview', expiresAt, 'direct_assets')
+		const activate = (buildId: string, requesterUserId = 'person') =>
+			activateStaticPreview({
+				db,
+				orgId: 'org-a',
+				previewId: 'preview',
+				requesterUserId,
+				buildId,
+				now,
+			})
+		expect(await activate('git')).toBeNull()
+		expect(await activate('wrong-preview')).toBeNull()
+		expect(await activate('direct', 'other')).toBeNull()
+		expect(await activate('direct')).toMatchObject({
+			build_id: 'direct',
+			deployment_digest: 'digest',
+		})
+		const bucket = {
+			list: async () => ({ objects: [], truncated: false }),
+			delete: async () => {},
+		} as unknown as R2Bucket
+		expect(
+			await purgeExpiredPublishBuilds({ db, bucket, now: now + 2 * 86400_000 }),
+		).toBe(2)
+		expect(sqlite.prepare('SELECT id FROM publish_builds').all()).toEqual([
+			{ id: 'direct' },
+		])
+	} finally {
+		sqlite.close()
+	}
+})
+
+test('a static preview pass is bound to one exact origin and preview, read-only, and revoked on source transfer', async () => {
+	const { db, sqlite, create } = setup()
+	try {
+		await create('attached', 'app', 60)
+		await create('other', null, 60)
+		const origin = 'https://p-attached--site--owner.example.com'
+		const issue = () =>
+			issueStaticPreviewPass({
+				db,
+				orgId: 'org-a',
+				previewId: 'attached',
+				origin,
+				ttlSeconds: 120,
+				now,
+			})
+		expect(await issue()).toBeNull()
+		sqlite.exec("UPDATE package_previews SET deployment_digest = 'digest'")
+		const pass = await issue()
+		expect(pass?.expiresAt).toBe(new Date(now + 60_000).toISOString())
+		const authorize = (
+			method: string,
+			requestOrigin: string,
+			previewId = 'attached',
+			at = now,
+			token = pass!.token,
+		) =>
+			authorizeStaticPreviewPass({
+				db,
+				previewId,
+				request: new Request(requestOrigin, { method }),
+				token,
+				now: at,
+			})
+		for (const method of ['GET', 'HEAD']) {
+			expect(await authorize(method, origin)).toMatchObject({ id: 'attached' })
+		}
+		expect(await authorize('POST', origin)).toBeNull()
+		expect(await authorize('GET', 'https://wrong.example.com')).toBeNull()
+		expect(await authorize('GET', origin, 'other')).toBeNull()
+		expect(await authorize('GET', origin, 'attached', now, '')).toBeNull()
+		expect(await authorize('GET', origin, 'attached', now + 60_000)).toBeNull()
+		sqlite.exec(
+			"UPDATE package_previews SET kind = 'full_stack' WHERE id = 'attached'",
+		)
+		expect(await issue()).toBeNull()
+		expect(await authorize('GET', origin)).toBeNull()
+		sqlite.exec(
+			"UPDATE package_previews SET kind = 'static' WHERE id = 'attached'",
+		)
+		sqlite.exec("UPDATE saved_packages SET user_id = 'org-b'")
+		expect(await authorize('GET', origin)).toBeNull()
+	} finally {
+		sqlite.close()
+	}
+})
+
+function setup() {
+	const sqlite = new DatabaseSync(':memory:')
+	sqlite.exec(`
+		CREATE TABLE orgs (id TEXT PRIMARY KEY, deleted_at TEXT, suspended_at TEXT);
+		CREATE TABLE saved_packages (
+			id TEXT PRIMARY KEY, user_id TEXT, source_id TEXT, deleting_at TEXT, deleted_at TEXT
+		);
+		CREATE TABLE publish_builds (
+			id TEXT PRIMARY KEY, package_id TEXT, org_id TEXT, requester_user_id TEXT,
+			status TEXT, expires_at TEXT, document_sha256 TEXT
+		);
+		CREATE TABLE publish_build_chunks (build_id TEXT);
+		INSERT INTO orgs (id) VALUES ('org-a'), ('org-b');
+		INSERT INTO saved_packages (id, user_id, source_id) VALUES ('app', 'org-a', 'source');
+	`)
+	sqlite.exec(
+		readFileSync(
+			new URL('../../migrations/0401-package-previews.sql', import.meta.url),
+			'utf8',
+		),
+	)
+	const db = createD1FromSqlite(sqlite)
+	const create = (id: string, source: 'app' | null, ttlSeconds?: number) =>
+		reservePackagePreview({
+			db,
+			id,
+			orgId: 'org-a',
+			creatorUserId: 'person',
+			hostLabel: `p-${id}--site--owner`,
+			destinationLeaf: 'site',
+			kind: 'static',
+			source: source ? { packageId: source, sourceId: 'source' } : null,
+			now,
+			ttlSeconds,
+		})
+	return { db, sqlite, create }
+}
+
+test('reservations cap concurrent pending previews per package and org', async () => {
+	const { db, sqlite, create } = setup()
+	try {
+		const attached = await Promise.all(
+			Array.from({ length: 6 }, (_, i) => create(`attached-${i}`, 'app')),
+		)
+		expect(attached.filter(Boolean)).toHaveLength(5)
+		const standalone = await Promise.all(
+			Array.from({ length: 20 }, (_, i) => create(`standalone-${i}`, null)),
+		)
+		expect(standalone.filter(Boolean)).toHaveLength(15)
+		expect(
+			await listActivePackagePreviews({ db, orgId: 'org-a', now }),
+		).toHaveLength(20)
+		expect(
+			await listActivePackagePreviews({ db, orgId: 'org-b', now }),
+		).toEqual([])
+		expect(sqlite.prepare('SELECT id FROM saved_packages').all()).toEqual([
+			{ id: 'app' },
+		])
+		await expect(create('too-long', null, 30 * 86400 + 1)).rejects.toThrow(
+			/30 days/,
+		)
+	} finally {
+		sqlite.close()
+	}
+})
+
+test.each([
+	[
+		'transfer and transfer back',
+		"UPDATE saved_packages SET user_id = 'org-b'; UPDATE saved_packages SET user_id = 'org-a'",
+	],
+	['hard delete', 'DELETE FROM saved_packages'],
+	[
+		'soft delete and restore',
+		"UPDATE saved_packages SET deleted_at = 'deleted'; UPDATE saved_packages SET deleted_at = NULL",
+	],
+])('%s permanently revokes the attached preview', async (_name, mutation) => {
+	const { db, sqlite, create } = setup()
+	try {
+		const preview = await create('attached', 'app')
+		expect(preview).not.toBeNull()
+		sqlite.exec(mutation)
+		expect(
+			await getActivePackagePreview({ db, target: { id: 'attached' }, now }),
+		).toBeNull()
+		expect(
+			sqlite
+				.prepare('SELECT revoked_at FROM package_previews WHERE id = ?')
+				.get('attached'),
+		).toMatchObject({
+			revoked_at: expect.any(String),
+		})
+	} finally {
+		sqlite.close()
+	}
+})
+
+test('expired previews and previews explicitly revoked by their org are not active', async () => {
+	const { db, sqlite, create } = setup()
+	try {
+		const preview = await create('short-lived', null, 1)
+		expect(
+			await getActivePackagePreview({
+				db,
+				target: { hostLabel: preview!.host_label },
+				now,
+			}),
+		).not.toBeNull()
+		expect(
+			await getActivePackagePreview({
+				db,
+				target: { id: 'short-lived' },
+				now: now + 1000,
+			}),
+		).toBeNull()
+		expect(
+			await revokePackagePreview({
+				db,
+				orgId: 'org-b',
+				previewId: 'short-lived',
+				now,
+			}),
+		).toBe(false)
+		expect(
+			await revokePackagePreview({
+				db,
+				orgId: 'org-a',
+				previewId: 'short-lived',
+				now,
+			}),
+		).toBe(true)
+		expect(
+			await getActivePackagePreview({ db, target: { id: 'short-lived' }, now }),
+		).toBeNull()
+	} finally {
+		sqlite.close()
+	}
+})

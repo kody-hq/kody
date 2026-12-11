@@ -259,6 +259,7 @@ async function loadSealedUpload(input: {
 	const document = decoded?.value
 	if (
 		!row ||
+		row.purpose === 'direct_assets' ||
 		!document ||
 		row.source_id !== input.source.id ||
 		row.commit_sha !== input.publishedCommit ||
