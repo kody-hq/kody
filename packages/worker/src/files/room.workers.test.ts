@@ -3,6 +3,7 @@ import {
 	env,
 	applyD1Migrations,
 	runInDurableObject,
+	runDurableObjectAlarm,
 	type D1Migration,
 } from 'cloudflare:test'
 import { beforeAll, expect, test, vi } from 'vitest'
@@ -141,6 +142,69 @@ test('persists a Page reorder through the live write API', async () => {
 	expect(result.ok).toBe(true)
 	if (result.ok) expect(result.file.content).toBe(reordered)
 })
+test('does not report a trashed write as saved and checkpoints it after restore', async () => {
+	const f = await fixture()
+	const writeId = crypto.randomUUID()
+	const manage = async (action: 'trash' | 'restore') => {
+		const store = fileStoreRpc(env, f.ownerId)
+		const file = await store.metadata(f.ownerId, f.fileId)
+		return store.manage({
+			ownerId: f.ownerId,
+			fileId: f.fileId,
+			operationId: crypto.randomUUID(),
+			expectedVersion: file!.metadataVersion ?? 0,
+			action,
+			allowedIds: [f.fileId],
+			writableParents: [],
+			canCreate: true,
+		})
+	}
+	await runInDurableObject(f.stub, async (instance: FileRoom, { storage }) => {
+		const checkpoint = instance.checkpoint.bind(instance)
+		const intercept = vi
+			.spyOn(instance, 'checkpoint')
+			.mockImplementationOnce(async () => {
+				expect(await storage.get('must-checkpoint')).toBe(writeId)
+				await manage('trash')
+				await checkpoint()
+			})
+		try {
+			await expect(
+				instance.write(
+					f.request,
+					f.fileId,
+					writeId,
+					f.revisionId,
+					'Pending edit',
+				),
+			).rejects.toThrow('This file is in trash. Restore it before editing.')
+		} finally {
+			intercept.mockRestore()
+		}
+	})
+	expect(await runDurableObjectAlarm(f.stub)).toBe(true)
+	await runInDurableObject(f.stub, async (_instance, { storage }) => {
+		expect(await storage.get('must-checkpoint')).toBe(writeId)
+		expect(await storage.get('checkpoint-outbox')).toEqual({
+			revisionId: writeId,
+		})
+		expect(await storage.getAlarm()).not.toBeNull()
+	})
+	expect((await f.store.metadata(f.ownerId, f.fileId))?.revisionId).toBe(
+		f.revisionId,
+	)
+	await manage('restore')
+	expect(await runDurableObjectAlarm(f.stub)).toBe(true)
+	expect(await f.store.read(f.ownerId, f.fileId)).toMatchObject({
+		revisionId: writeId,
+		content: 'Pending edit',
+	})
+	await runInDurableObject(f.stub, async (_instance, { storage }) => {
+		expect(await storage.get('must-checkpoint')).toBeUndefined()
+		expect(await storage.get('checkpoint-outbox')).toBeUndefined()
+	})
+})
+
 test('an open human session stays present without heartbeat messages', async () => {
 	const f = await fixture()
 	const sessionId = crypto.randomUUID()

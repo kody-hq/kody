@@ -1425,10 +1425,10 @@ export class FileRoom extends DurableObject<Env> {
 			return new Response(null, { status: 101, webSocket: client })
 		})
 	}
-	private async schedule() {
+	private async schedule(delayMs = 5000) {
 		const current = await this.ctx.storage.getAlarm()
-		if (current === null || current > Date.now() + 5000) {
-			this.alarmAt = Date.now() + 5000
+		if (current === null || current > Date.now() + delayMs) {
+			this.alarmAt = Date.now() + delayMs
 			await this.ctx.storage.setAlarm(this.alarmAt)
 		} else this.alarmAt = current
 	}
@@ -2601,7 +2601,10 @@ export class FileRoom extends DurableObject<Env> {
 	}
 
 	async checkpoint() {
-		return this.serial(() => this.checkpointNow())
+		return this.serial(async () => {
+			if ((await this.checkpointNow()) === 'trashed')
+				throw new Error('This file is in trash. Restore it before editing.')
+		})
 	}
 	private async checkpointNow() {
 		const scope = await this.roomScope()
@@ -2620,8 +2623,17 @@ export class FileRoom extends DurableObject<Env> {
 						),
 				)
 			)?.trashedAt
-		)
+		) {
+			const state = await this.ctx.storage.get<RoomState>('room')
+			if (
+				state &&
+				(state.checkpointId !== state.revisionId ||
+					(await this.ctx.storage.list({ prefix: roomLogPrefix, limit: 1 }))
+						.size > 0)
+			)
+				return 'trashed' as const
 			return
+		}
 		const state = await this.room()
 		if (!state || state.checkpointId === state.revisionId) return
 		return withAccountWriteLease({
@@ -2872,7 +2884,8 @@ export class FileRoom extends DurableObject<Env> {
 				if (ticket.expiresAt < Date.now()) await this.ctx.storage.delete(key)
 			if (tickets.size) await this.schedule()
 			try {
-				await this.checkpoint()
+				if ((await this.checkpointNow()) === 'trashed')
+					await this.schedule(60_000)
 			} catch (error) {
 				reportConsumerWarning('file-room-alarm-checkpoint-failed', { error })
 				await this.schedule()
