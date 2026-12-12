@@ -41,7 +41,7 @@ export function createCredentialScanD1(db: D1Database) {
 					return (...args: Array<unknown>) => wrap(target.bind(...args))
 				if (key === 'all' || key === 'first' || key === 'raw')
 					return (...args: Array<never>) =>
-						retry<unknown>(() => target[key](...args))
+						retry<unknown>(() => Reflect.apply(target[key], target, args))
 				const value = Reflect.get(target, key)
 				return typeof value === 'function' ? value.bind(target) : value
 			},
