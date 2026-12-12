@@ -188,29 +188,41 @@ export async function loadPublishedPackageAppWorkerTemplate(
 		userId: string
 	},
 ) {
+	// Both payloads are pinned to the same serving commit. Read their index
+	// rows in one owner-scoped snapshot, only if there's a template to verify.
+	const app = {
+		sourceId: input.sourceId,
+		artifactKind: 'app',
+		artifactName: null,
+		entryPoint: normalizeEntryPoint(input.appEntry),
+	}
+	const client = input.clientEntry
+		? {
+				...app,
+				artifactKind: 'app-client',
+				entryPoint: normalizeEntryPoint(input.clientEntry),
+			}
+		: null
+	let index:
+		| ReturnType<typeof listPublishedBundleArtifactsByIdentities>
+		| undefined
+	async function indexed(identity: PublishedBundleArtifactIdentity) {
+		index ??= listPublishedBundleArtifactsByIdentities(input.env.APP_DB, {
+			userId: input.userId,
+			identities: client ? [app, client] : [app],
+		})
+		return (await index).get(publishedBundleArtifactIdentityKey(identity))
+	}
 	const parts = await readPackageAppWorkerTemplate({
 		...input,
 		verify: async (artifact) => {
-			const entryPoint = normalizeEntryPoint(input.appEntry)
-			const row = await getPublishedBundleArtifactByIdentity(input.env.APP_DB, {
-				userId: input.userId,
-				sourceId: input.sourceId,
-				artifactKind: 'app',
-				artifactName: null,
-				entryPoint,
-			})
-			return row !== null && (await matchesIndexedBundle(row, artifact))
+			const row = await indexed(app)
+			return row !== undefined && (await matchesIndexedBundle(row, artifact))
 		},
 	})
-	if (!parts.client || !input.clientEntry) return parts
-	const entryPoint = normalizeEntryPoint(input.clientEntry)
-	const row = await getPublishedBundleArtifactByIdentity(input.env.APP_DB, {
-		userId: input.userId,
-		sourceId: input.sourceId,
-		artifactKind: 'app-client',
-		artifactName: null,
-		entryPoint,
-	})
+	if (!parts.client || !client) return parts
+	const entryPoint = client.entryPoint
+	const row = await indexed(client)
 	if (!row) return { ...parts, client: undefined }
 	if (row.publishedCommit !== input.publishedCommit) return parts
 	// The pointer carries only the module name, not the indexed bundle.

@@ -12,8 +12,8 @@ series: whats-new-in-kody
 
 Hey, it's Kent. I recorded this one in costume, on my way into a rehearsal for A
 Christmas Carol, so you get me in a top hat this time. Here's what's new in Kody
-since the last episode, in the order I cover it in the video. Weekly release
-notes for the first part of this window are linked at the bottom.
+since the last episode, in the order I cover it in the video. If you want every
+change, the weekly release posts are linked at the bottom.
 
 ## Files is an office suite now
 
@@ -170,10 +170,12 @@ is something you can turn on yourself yet.
 
 ## The full list
 
-This episode covers November 28 to December 10, 2026. The weekly release post
-for November 28 to December 4 is up; the next weekly post isn't out yet:
+This episode covers November 28 to December 10, 2026. For every change across
+that window, read the weekly release posts (November 28 to December 4, and
+December 5 to December 11):
 
 - [Kody weekly: Merge requests for packages, apps act as publishers](/blog/kody-weekly-2026-12-04)
+- [Kody weekly: Collaborative office in Files, shared sign-in](/blog/kody-weekly-2026-12-11)
 
 We're working on some other things behind the scenes that will have a big impact
 on Kody, so stay tuned. In the meantime, give Kody a whirl at

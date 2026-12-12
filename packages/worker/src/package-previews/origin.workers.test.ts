@@ -609,7 +609,7 @@ test('preview assets require a live member session scoped to the separate previe
 		export async function handleRealtimeEvent({ event }) {
 			if (event === 'connect') {
 				const visitor = await kody.metaGetCurrentUser()
-				return [{ type: 'subscribe', topic: visitor.user_id }]
+				return [{ type: 'subscribe', topic: visitor.org.slug + ':' + visitor.user_id }]
 			}
 		}
 		let releaseWork
@@ -879,7 +879,13 @@ test('preview assets require a live member session scoped to the separate previe
 	)
 	expect(memberIdentity?.status).toBe(200)
 	expect(await memberIdentity?.json()).toMatchObject({
-		visitor: { user_id: orgId, email: '', scopes: [], profile: null },
+		visitor: {
+			user_id: orgId,
+			email: '',
+			org: { slug: 'preview-owner' },
+			scopes: [],
+			profile: null,
+		},
 		denied: 'This operation is unavailable in mock previews.',
 	})
 	const fetchApp = (path: string) =>
@@ -953,7 +959,7 @@ test('preview assets require a live member session scoped to the separate previe
 		expect((await realtime.listSessions()).sessions).toMatchObject([
 			{
 				anonymous: false,
-				topics: [orgId],
+				topics: [`preview-owner:${orgId}`],
 				visitor: { userId: orgId, role: 'owner' },
 			},
 		])

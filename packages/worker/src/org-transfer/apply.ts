@@ -189,6 +189,7 @@ export type OrgTransferScope = {
 		plan: OrgTransferPlan
 		details: Record<string, unknown>
 	}): Promise<Array<OrgTransferFinding>>
+	beforeCommit?(): Promise<OrgTransferFinding | null>
 	/** Freeze each copied StorageRunner for the copy and commit. */
 	freezeStorage?: {
 		freeze(input: { userId: OwnerId; storageId: string }): Promise<void>
@@ -476,6 +477,7 @@ function notApplied(input: {
 	fingerprint: string
 	refusals: Array<OrgTransferFinding>
 	failure?: OrgTransferFailure
+	backupKey?: string | null
 }): OrgTransferResult {
 	return {
 		mode: input.mode,
@@ -485,7 +487,7 @@ function notApplied(input: {
 		fingerprint: input.fingerprint,
 		refusals: input.refusals,
 		failure: input.failure ?? null,
-		backupKey: input.failure?.backup_key ?? null,
+		backupKey: input.backupKey ?? input.failure?.backup_key ?? null,
 		storage: [],
 		leftovers: {},
 		postCommitWarnings: [],
@@ -603,6 +605,7 @@ async function applyUnderLease(input: {
 	addCutoverStatements?: (now: string) => Array<D1PreparedStatement>
 }): Promise<OrgTransferResult> {
 	const { db, effects, from, to, scope } = input
+	const planStarted = Date.now()
 	logOrgTransferPhase('under-lease plan start')
 	const cleanupOrphans = input.skipOrphans || scope?.cleanupOrphans === true
 	const {
@@ -624,15 +627,23 @@ async function applyUnderLease(input: {
 		scope,
 	})
 	logOrgTransferPhase('under-lease plan complete', {
+		durationMs: Date.now() - planStarted,
 		packages: plan.moves.saved_packages.length,
 		jobs: plan.jobs.length,
 		storageCopies: plan.storageCopies.length,
 		bundleArtifacts: plan.moves.published_bundle_artifacts.length,
 	})
 	if (refusals.length === 0 && scope?.gate) {
+		const started = Date.now()
+		logOrgTransferPhase('under-lease scope gate start')
 		refusals.push(...(await scope.gate({ plan, details: scopeDetails })))
+		logOrgTransferPhase('under-lease scope gate complete', {
+			durationMs: Date.now() - started,
+			refusals: refusals.length,
+		})
 	}
 	if (refusals.length === 0 && input.applyGate) {
+		logOrgTransferPhase('under-lease apply gate start')
 		refusals.push(...(await input.applyGate()))
 	}
 	logOrgTransferPhase('under-lease gates complete', {
@@ -646,6 +657,7 @@ async function applyUnderLease(input: {
 		review?.reviewed.some((pkg) => 'stage' in pkg.release)
 	) {
 		try {
+			const started = Date.now()
 			logOrgTransferPhase('staged cutover start')
 			if (!effects.prepareReleaseCutover)
 				throw new Error('Staged release cutover is unavailable.')
@@ -658,6 +670,7 @@ async function applyUnderLease(input: {
 				transferId: input.transferId ?? fingerprint,
 			})
 			logOrgTransferPhase('staged cutover prepared', {
+				durationMs: Date.now() - started,
 				statements: cutover.statements.length,
 			})
 		} catch (error) {
@@ -686,9 +699,15 @@ async function applyUnderLease(input: {
 	const compensations: Array<Compensation> = []
 	const storage: Array<StorageCopyResult> = []
 	try {
+		const resealStarted = Date.now()
+		logOrgTransferPhase('reseal start')
 		const sealed = await effects.reseal(plan)
+		logOrgTransferPhase('reseal complete', {
+			durationMs: Date.now() - resealStarted,
+		})
 
 		step = 'backup'
+		const backupStarted = Date.now()
 		logOrgTransferPhase('backup start')
 		const startedAt = input.now()
 		const key = orgTransferBackupKey({
@@ -705,6 +724,9 @@ async function applyUnderLease(input: {
 				createdAt: startedAt.toISOString(),
 			}),
 		})
+		logOrgTransferPhase('backup complete', {
+			durationMs: Date.now() - backupStarted,
+		})
 		step = 'logo_copy'
 		for (const copy of plan.logoCopies) {
 			await effects.copyLogo(copy)
@@ -714,10 +736,15 @@ async function applyUnderLease(input: {
 			})
 		}
 		step = 'storage_copy'
+		const storageStarted = Date.now()
 		logOrgTransferPhase('storage copy start', {
 			storageCopies: plan.storageCopies.length,
 		})
 		for (const copy of plan.storageCopies) {
+			const copyStarted = Date.now()
+			logOrgTransferPhase('storage bucket copy start', {
+				index: storage.length + 1,
+			})
 			if (scope?.freezeStorage) {
 				const target = { userId: from.id, storageId: copy.storageId }
 				await scope.freezeStorage.freeze(target)
@@ -735,13 +762,18 @@ async function applyUnderLease(input: {
 					effects.clearStorage({ userId: to.id, storageId: copy.storageId }),
 			}
 			try {
-				storage.push(
-					await effects.copyStorage({
-						fromUserId: from.id,
-						toUserId: to.id,
-						storageId: copy.storageId,
-					}),
-				)
+				const result = await effects.copyStorage({
+					fromUserId: from.id,
+					toUserId: to.id,
+					storageId: copy.storageId,
+				})
+				storage.push(result)
+				logOrgTransferPhase('storage bucket copy complete', {
+					index: storage.length,
+					durationMs: Date.now() - copyStarted,
+					kvEntries: result.kvEntries,
+					sqlRows: Object.values(result.sqlRows).reduce((a, b) => a + b, 0),
+				})
 			} catch (error) {
 				// A copy that fails half way leaves rows to clear; a refused full
 				// target was never written and must keep its data.
@@ -752,6 +784,10 @@ async function applyUnderLease(input: {
 			}
 			compensations.push(clearTarget)
 		}
+		logOrgTransferPhase('storage copy complete', {
+			durationMs: Date.now() - storageStarted,
+			storageCopies: storage.length,
+		})
 		step = 'mcp_import'
 		for (const row of plan.moves.mcp_server_settings) {
 			const serverId = String(row['id'])
@@ -813,6 +849,8 @@ async function applyUnderLease(input: {
 		}
 
 		step = 'commit'
+		const batchBuildStarted = Date.now()
+		logOrgTransferPhase('commit batch build start')
 		const pinnedWipes = await effects.planPinnedMemberWipes({
 			orgId: from.id,
 			appSlugs: plan.moves.user_oauth_apps.map((row) => String(row['slug'])),
@@ -899,8 +937,37 @@ async function applyUnderLease(input: {
 							now: input.now().toISOString(),
 						}),
 		})
-		logOrgTransferPhase('commit batch start', { statements: statements.length })
+		const commitRefusal = await scope?.beforeCommit?.()
+		if (commitRefusal) {
+			const failedUndo = await runCompensations(compensations)
+			return notApplied({
+				mode: 'apply',
+				outcome: 'refused',
+				summary,
+				fingerprint,
+				refusals: [commitRefusal],
+				backupKey,
+				...(failedUndo.length > 0 && {
+					failure: {
+						committed: false,
+						failed_step: step,
+						failed_undo: failedUndo,
+						backup_key: backupKey,
+						message: commitRefusal.message,
+					},
+				}),
+			})
+		}
+		logOrgTransferPhase('commit batch start', {
+			statements: statements.length,
+			buildDurationMs: Date.now() - batchBuildStarted,
+		})
+		const batchStarted = Date.now()
 		await db.batch(statements)
+		logOrgTransferPhase('commit batch complete', {
+			statements: statements.length,
+			durationMs: Date.now() - batchStarted,
+		})
 		await audit
 			.deliver()
 			.catch((error: unknown) =>

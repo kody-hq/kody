@@ -289,7 +289,16 @@ export async function reviewTransferReleases(input: {
 			id,
 			release,
 			approvals,
-			reviewedCapabilities,
+			cutover: reviewedCapabilities && {
+				kodyId: reviewedCapabilities.dependencySnapshot.root.kodyId,
+				approval:
+					approvals.carried.length > 0
+						? {
+								capabilitySet: reviewedCapabilities.capabilitySet,
+								dependencySnapshot: reviewedCapabilities.dependencySnapshot,
+							}
+						: null,
+			},
 			report: {
 				id,
 				staging:
@@ -410,20 +419,34 @@ export async function reviewTransferReleases(input: {
 		reviewed,
 		reports: reviewed.map((pkg) => pkg.report),
 		hasReviewedPlan: prior !== null,
-		async remember(fingerprint: string) {
-			await putStagedJson({
-				kv,
-				key: transferPlanKey(fingerprint, actorUserId, input.dryRunJobId),
-				expirationTtl:
-					input.stagingTtlSeconds ?? isolatedArtifactRebuildStagingTtlSeconds,
-				value: {
-					from: plan.from.id,
-					to: plan.to.id,
-					actor: actorUserId,
-					packages: reviewed.map(({ id, release }) => ({ id, release })),
-				} satisfies StoredPlan,
-			})
-		},
+		remember: rememberTransferPlan({
+			kv,
+			dryRunJobId: input.dryRunJobId,
+			expirationTtl:
+				input.stagingTtlSeconds ?? isolatedArtifactRebuildStagingTtlSeconds,
+			value: {
+				from: plan.from.id,
+				to: plan.to.id,
+				actor: actorUserId,
+				packages: reviewed.map(({ id, release }) => ({ id, release })),
+			},
+		}),
+	}
+}
+
+function rememberTransferPlan(input: {
+	kv: KVNamespace
+	dryRunJobId?: string
+	expirationTtl: number
+	value: StoredPlan
+}) {
+	return async (fingerprint: string) => {
+		await putStagedJson({
+			kv: input.kv,
+			key: transferPlanKey(fingerprint, input.value.actor, input.dryRunJobId),
+			expirationTtl: input.expirationTtl,
+			value: input.value,
+		})
 	}
 }
 
