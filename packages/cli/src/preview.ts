@@ -67,10 +67,19 @@ function statIfPresent(path: string) {
 	})
 }
 
-async function resolveStaticPreviewDirectory(cwd: string, directory?: string) {
-	const root = resolve(cwd, directory ?? '.')
-	if (!(await statIfPresent(root))?.isDirectory())
-		throw new Error('Choose a built assets directory, not a file or symlink.')
+async function resolveStaticPreviewInput(cwd: string, path?: string) {
+	const root = resolve(cwd, path ?? '.')
+	const rootStat = await statIfPresent(root)
+	if (rootStat?.isFile() && basename(root) === 'index.html') {
+		return {
+			kind: 'file' as const,
+			file: { path: 'index.html', local: root, size: rootStat.size },
+		}
+	}
+	if (!rootStat?.isDirectory())
+		throw new Error(
+			'Choose a built assets directory or an index.html file, not a symlink.',
+		)
 	const manifest = join(root, 'package.json')
 	const manifestStat = await statIfPresent(manifest)
 	if (manifestStat?.isSymbolicLink())
@@ -84,12 +93,12 @@ async function resolveStaticPreviewDirectory(cwd: string, directory?: string) {
 				'This directory is a Kody package app. Choose the built static output directory to preview only its assets.',
 			)
 	}
-	if (directory !== undefined) return root
+	if (path !== undefined) return { kind: 'directory' as const, path: root }
 	for (const candidate of [root, join(root, 'dist'), join(root, 'build')]) {
 		const stat = await statIfPresent(candidate)
 		if (!stat?.isDirectory()) continue
 		const index = await statIfPresent(join(candidate, 'index.html'))
-		if (index?.isFile()) return candidate
+		if (index?.isFile()) return { kind: 'directory' as const, path: candidate }
 	}
 	throw new Error(
 		'No index.html found in this directory, dist/, or build/. Specify the built assets directory explicitly.',
@@ -262,11 +271,18 @@ export async function runPreview(input: {
 			throw new Error(
 				'Usage: kody preview [dir] [--from <app> | --name <name>] [--ttl <duration>] [--open] [--json]',
 			)
-		const dir = await resolveStaticPreviewDirectory(input.cwd, first)
-		const files = await listAssets(dir)
+		const source = await resolveStaticPreviewInput(input.cwd, first)
+		const files =
+			source.kind === 'file' ? [source.file] : await listAssets(source.path)
+		const projectPath =
+			source.kind === 'file'
+				? resolve(source.file.local, '..')
+				: first === undefined
+					? resolve(input.cwd)
+					: source.path
 		const name =
 			flags.name ??
-			(basename(first === undefined ? resolve(input.cwd) : dir)
+			(basename(projectPath)
 				.toLowerCase()
 				.replace(/[^a-z0-9]+/g, '-')
 				.replace(/^-|-$/g, '') ||

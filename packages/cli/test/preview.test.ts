@@ -155,3 +155,43 @@ for (const output of ['dist', 'build']) {
 		assert.deepEqual(uploaded, ['index.html'])
 	})
 }
+
+test('preview of an explicit index.html does not upload neighboring files', async (t) => {
+	const dir = await mkdtemp(join(tmpdir(), 'kody-preview-'))
+	t.after(() => rm(dir, { recursive: true, force: true }))
+	await writeFile(join(dir, 'index.html'), '<h1>Test</h1>')
+	await writeFile(join(dir, 'notes.txt'), 'Not part of the preview')
+	const buildId = 'pb_' + 'a'.repeat(24)
+	const preview = { preview_id: 'b'.repeat(24), url: 'https://example.test/' }
+	let uploaded: unknown
+	await runPreview({
+		positionals: ['index.html'],
+		flags: {},
+		cwd: dir,
+		apiUrl: 'https://api.example.test',
+		call: async (_id, args) =>
+			args.preview_id
+				? { preview }
+				: {
+						preview,
+						upload: {
+							build_id: buildId,
+							upload_path: `/v1/publish-builds/${buildId}`,
+							upload_ticket: 'test-ticket',
+							chunk_bytes: 32,
+							max_upload_bytes: 32,
+						},
+					},
+		fetchFn: async (_url, init) => {
+			if (init?.method === 'POST') {
+				uploaded = JSON.parse(String(init.body)).files.map(
+					(file: { path: string }) => file.path,
+				)
+			}
+			return Response.json({ status: 'sealed' })
+		},
+		write() {},
+		writeErr: assert.fail,
+	})
+	assert.deepEqual(uploaded, ['index.html'])
+})
