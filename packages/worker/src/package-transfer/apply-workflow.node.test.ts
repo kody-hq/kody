@@ -718,7 +718,7 @@ test('apply revalidates credential metadata in narrow pages and still refuses a 
 				backupKey: null,
 				postCommitWarnings: [],
 				mcpConnections: [],
-			}) as Awaited<ReturnType<typeof runPackageTransfer>>,
+			}) as unknown as Awaited<ReturnType<typeof runPackageTransfer>>,
 	)
 	expect(
 		await runOrgTransferApply({

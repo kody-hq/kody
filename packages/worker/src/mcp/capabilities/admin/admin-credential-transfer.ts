@@ -249,7 +249,7 @@ export const adminCredentialTransferCapability = defineDomainCapability(
 						const plannedOutput = orgTransferResultOutput(planned)
 						const base = {
 							...plannedOutput,
-							...(reviewedFiles && { fingerprint: args.expectedFingerprint }),
+							fingerprint: expectedFingerprint,
 							timings: planned.timings,
 							mode: 'apply' as const,
 							scope: packageTransferDetailsSchema.parse(plannedOutput.scope),
