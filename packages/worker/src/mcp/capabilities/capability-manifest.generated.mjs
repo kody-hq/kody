@@ -40229,7 +40229,7 @@ export const capabilityManifest = {
 				{
 					"name": "adminPackageTransferDryRunJob",
 					"domain": "admin",
-					"description": "Start a checkpointed package transfer dry run or poll an existing job. Never applies a transfer. Start with both org IDs and package IDs; poll with instanceId. Optional credentialIds plan the combined batch of adminCredentialTransfer: the job pages the credential-use scan of packages that stay in the source in durable steps and reports it as result.credential_use_scan. Apply the completed job with adminCredentialTransfer (or adminPackageTransfer without credentials) in apply mode, passing dryRunJobId, the job fingerprint and the same selection, subscriptionRepoints, dependencyRewrites and enablements.",
+					"description": "Start a checkpointed transfer dry run or poll an existing job. Never applies a transfer. Start with both org IDs and package IDs, a Files selection, or both; poll with instanceId. Optional credentialIds plan the combined batch of adminCredentialTransfer: the job pages the credential-use scan of packages that stay in the source in durable steps and reports it as result.credential_use_scan. Apply a completed package-only job with adminCredentialTransfer (or adminPackageTransfer without credentials), passing dryRunJobId, the job fingerprint and the same selection, subscriptionRepoints, dependencyRewrites and enablements. Files apply is not available yet.",
 					"keywords": [
 						"admin",
 						"package",
@@ -40269,6 +40269,32 @@ export const capabilityManifest = {
 									"type": "string",
 									"minLength": 1
 								}
+							},
+							"files": {
+								"anyOf": [
+									{
+										"type": "string",
+										"const": "all"
+									},
+									{
+										"type": "object",
+										"properties": {
+											"rootIds": {
+												"minItems": 1,
+												"type": "array",
+												"items": {
+													"type": "string",
+													"format": "uuid",
+													"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+												}
+											}
+										},
+										"required": [
+											"rootIds"
+										],
+										"additionalProperties": false
+									}
+								]
 							},
 							"credentialIds": {
 								"description": "Credential ids to move in the same batch (as adminCredentialTransfer).",
@@ -40397,7 +40423,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type AdminPackageTransferDryRunJobInput = {\n\tinstanceId?: string\n\tfromOrgId?: string\n\ttoOrgId?: string\n\tpackageIds?: Array<string>\n\t/** Credential ids to move in the same batch (as adminCredentialTransfer). */\n\tcredentialIds?: Array<string>\n\t/** Repoint declared subscriptions of moving packages to topics published by destination packages or packages moving in this batch. */\n\tsubscriptionRepoints?: Array<{\n\tpackageId: string\n\tfromTopic: string\n\ttoTopic: string\n\temitterPackageId: string\n}>\n\t/** Rewrite static imports of source packages left behind to published, serving packages in the destination. Use the same mappings for dry run and apply. */\n\tdependencyRewrites?: Array<{\n\tfrom: string\n\tto: string\n}>\n\t/** Defaults to move. Use the same enablements mode for dry run and apply. */\n\tenablements?: \"move\" | \"leave\"\n\tsourceReferenceCursor?: string\n\t/** result.credential_use_scan.next_cursor from an earlier job, to scan on from there. The fingerprint does not depend on it. */\n\tcredentialUseCursor?: string\n}",
+					"inputTypeDefinition": "type AdminPackageTransferDryRunJobInput = {\n\tinstanceId?: string\n\tfromOrgId?: string\n\ttoOrgId?: string\n\tpackageIds?: Array<string>\n\tfiles?: \"all\" | {\n\trootIds: Array<string>\n}\n\t/** Credential ids to move in the same batch (as adminCredentialTransfer). */\n\tcredentialIds?: Array<string>\n\t/** Repoint declared subscriptions of moving packages to topics published by destination packages or packages moving in this batch. */\n\tsubscriptionRepoints?: Array<{\n\tpackageId: string\n\tfromTopic: string\n\ttoTopic: string\n\temitterPackageId: string\n}>\n\t/** Rewrite static imports of source packages left behind to published, serving packages in the destination. Use the same mappings for dry run and apply. */\n\tdependencyRewrites?: Array<{\n\tfrom: string\n\tto: string\n}>\n\t/** Defaults to move. Use the same enablements mode for dry run and apply. */\n\tenablements?: \"move\" | \"leave\"\n\tsourceReferenceCursor?: string\n\t/** result.credential_use_scan.next_cursor from an earlier job, to scan on from there. The fingerprint does not depend on it. */\n\tcredentialUseCursor?: string\n}",
 					"outputTypeDefinition": "type AdminPackageTransferDryRunJobOutput = {\n\tinstance_id: string\n\tstatus: string\n\tresult: unknown | null\n\terror: string | null\n}"
 				},
 				{
