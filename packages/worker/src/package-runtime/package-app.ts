@@ -117,6 +117,7 @@ import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
 import {
 	type FetchGatewayProps,
 	outboundFetchTimeoutMs,
+	runKodyGatewayFetch,
 } from '#mcp/fetch-gateway.ts'
 import { buildPackageStorageId } from '#worker/storage-ids.ts'
 import {
@@ -2758,20 +2759,22 @@ export class PackageAppRuntimeBridge {
 			typeof visitTicket === 'string'
 				? withPackageAppVisitTicket(request, visitTicket)
 				: request
-		return await workerExports
-			.KodyFetchGateway({
-				props: {
-					...gatewayProps,
-					boundPackageId,
-					request: visit
-						? ((await this.createCallerContext(null, visitTicket)).request ??
-							null)
-						: null,
-					credentialClientBinding: this.credentialBindingFor(visit),
-					changedIntrinsics: normalizeChangedIntrinsicNames(changedIntrinsics),
-				},
-			})
-			.fetch(forwarded)
+		return await runKodyGatewayFetch({
+			env: this.env,
+			props: {
+				...gatewayProps,
+				boundPackageId,
+				request: visit
+					? ((await this.createCallerContext(null, visitTicket)).request ??
+						null)
+					: null,
+				credentialClientBinding: this.credentialBindingFor(visit),
+				changedIntrinsics: normalizeChangedIntrinsicNames(changedIntrinsics),
+			},
+			request: forwarded,
+			waitUntil: (promise) => this.ctx.waitUntil(promise),
+			changedIntrinsics: normalizeChangedIntrinsicNames(changedIntrinsics),
+		})
 	}
 
 	private async assertPackageBindingCapability(

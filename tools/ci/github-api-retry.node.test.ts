@@ -7,6 +7,7 @@ const require = createRequire(import.meta.url)
 const {
 	githubApiErrorStatus,
 	githubRateLimitWaitMs,
+	isGithubRateLimitError,
 	isRetryableGithubApiError,
 	isRetryableGithubNetworkError,
 	withGithubApiRetry,
@@ -15,13 +16,18 @@ const {
 ) as {
 	githubApiErrorStatus: (error: unknown) => number | undefined
 	githubRateLimitWaitMs: (error: unknown, nowMs?: number) => number | undefined
-	isRetryableGithubApiError: (error: unknown) => boolean
+	isGithubRateLimitError: (error: unknown) => boolean
+	isRetryableGithubApiError: (
+		error: unknown,
+		options?: { maxRateLimitWaitMs?: number },
+	) => boolean
 	isRetryableGithubNetworkError: (error: unknown) => boolean
 	withGithubApiRetry: <T>(
 		run: () => Promise<T>,
 		options?: {
 			maxAttempts?: number
 			baseDelayMs?: number
+			maxRateLimitWaitMs?: number
 			sleep?: (ms: number) => Promise<void>
 			isRetryable?: (error: unknown) => boolean
 			onRetry?: (input: {
@@ -207,6 +213,27 @@ test('a GitHub rate limit that resets too far away fails right away', () => {
 test('a rate-limit message without wait headers fails at once', () => {
 	const error = rateLimitError(403, {})
 	expect(githubRateLimitWaitMs(error)).toBe(Number.POSITIVE_INFINITY)
+	expect(isGithubRateLimitError(error)).toBe(true)
 	expect(isRetryableGithubApiError(error)).toBe(false)
 	expect(githubRateLimitWaitMs(httpError(403, 'Forbidden'))).toBeUndefined()
+	expect(isGithubRateLimitError(httpError(403, 'Forbidden'))).toBe(false)
+})
+
+test('withGithubApiRetry honors a custom maxRateLimitWaitMs budget', async () => {
+	const delays: Array<number> = []
+	let calls = 0
+	await expect(
+		withGithubApiRetry(
+			async () => {
+				calls += 1
+				if (calls === 1) throw rateLimitError(403, { 'retry-after': '120' })
+				return 'ok'
+			},
+			{
+				maxRateLimitWaitMs: 180_000,
+				sleep: async (ms) => void delays.push(ms),
+			},
+		),
+	).resolves.toBe('ok')
+	expect(delays).toEqual([120_000])
 })

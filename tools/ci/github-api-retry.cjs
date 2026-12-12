@@ -83,10 +83,15 @@ function isRetryableGithubNetworkError(error) {
 	)
 }
 
-function isRetryableGithubApiError(error) {
+function isGithubRateLimitError(error) {
+	return githubRateLimitWaitMs(error) !== undefined
+}
+
+function isRetryableGithubApiError(error, options = {}) {
+	const limitWaitMs = options.maxRateLimitWaitMs ?? maxRateLimitWaitMs
 	const rateLimitWaitMs = githubRateLimitWaitMs(error)
 	if (rateLimitWaitMs !== undefined) {
-		return rateLimitWaitMs <= maxRateLimitWaitMs
+		return rateLimitWaitMs <= limitWaitMs
 	}
 	const status = githubApiErrorStatus(error)
 	if (status !== undefined) return isRetryableGithubApiStatus(status)
@@ -99,6 +104,7 @@ function isRetryableGithubApiError(error) {
  * @param {{
  *   maxAttempts?: number
  *   baseDelayMs?: number
+ *   maxRateLimitWaitMs?: number
  *   sleep?: (ms: number) => Promise<void>
  *   isRetryable?: (error: unknown) => boolean
  *   onRetry?: (input: {
@@ -113,9 +119,13 @@ function isRetryableGithubApiError(error) {
 async function withGithubApiRetry(run, options = {}) {
 	const maxAttempts = options.maxAttempts ?? defaultMaxAttempts
 	const baseDelayMs = options.baseDelayMs ?? defaultBaseDelayMs
+	const limitWaitMs = options.maxRateLimitWaitMs ?? maxRateLimitWaitMs
 	const sleep =
 		options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)))
-	const isRetryable = options.isRetryable ?? isRetryableGithubApiError
+	const isRetryable =
+		options.isRetryable ??
+		((error) =>
+			isRetryableGithubApiError(error, { maxRateLimitWaitMs: limitWaitMs }))
 	const onRetry = options.onRetry
 
 	/** @type {unknown} */
@@ -144,6 +154,7 @@ module.exports = {
 	defaultBaseDelayMs,
 	maxRateLimitWaitMs,
 	githubRateLimitWaitMs,
+	isGithubRateLimitError,
 	isRetryableGithubApiStatus,
 	githubApiErrorStatus,
 	isRetryableGithubNetworkError,

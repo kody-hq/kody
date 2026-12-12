@@ -62,6 +62,24 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         with:
           script: |
+            const path = require('node:path')
+            const {
+              githubApiErrorStatus,
+              withGithubApiRetry,
+            } = require(path.join(
+              process.env.GITHUB_WORKSPACE,
+              'tools/ci/github-api-retry.cjs',
+            ))
+            const githubApi = (label, run) =>
+              withGithubApiRetry(run, {
+                maxRateLimitWaitMs: 180_000,
+                onRetry: ({ attempt, maxAttempts, delayMs, error }) => {
+                  const status = githubApiErrorStatus(error)
+                  core.warning(
+                    `GitHub API ${label} returned ${status ?? 'network error'}; retrying in ${delayMs}ms (attempt ${attempt}/${maxAttempts}).`,
+                  )
+                },
+              })
             const pullNumber = Number(process.env.PR_NUMBER)
             const identities = [
               {
@@ -70,14 +88,13 @@ jobs:
                 email: null,
               },
             ]
-            const commits = await github.paginate(
-              github.rest.pulls.listCommits,
-              {
+            const commits = await githubApi('pulls.listCommits', () =>
+              github.paginate(github.rest.pulls.listCommits, {
                 owner: context.repo.owner,
                 repo: context.repo.repo,
                 pull_number: pullNumber,
                 per_page: 100,
-              },
+              }),
             )
             for (const commit of commits) {
               identities.push({
@@ -86,14 +103,13 @@ jobs:
                 email: commit.commit.author?.email ?? null,
               })
             }
-            const comments = await github.paginate(
-              github.rest.issues.listComments,
-              {
+            const comments = await githubApi('issues.listComments', () =>
+              github.paginate(github.rest.issues.listComments, {
                 owner: context.repo.owner,
                 repo: context.repo.repo,
                 issue_number: pullNumber,
                 per_page: 100,
-              },
+              }),
             )
             const signingComments = comments
               .filter((comment) => comment.user?.type === 'User')
@@ -135,6 +151,24 @@ jobs:
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         with:
           script: |
+            const path = require('node:path')
+            const {
+              githubApiErrorStatus,
+              withGithubApiRetry,
+            } = require(path.join(
+              process.env.GITHUB_WORKSPACE,
+              'tools/ci/github-api-retry.cjs',
+            ))
+            const githubApi = (label, run) =>
+              withGithubApiRetry(run, {
+                maxRateLimitWaitMs: 180_000,
+                onRetry: ({ attempt, maxAttempts, delayMs, error }) => {
+                  const status = githubApiErrorStatus(error)
+                  core.warning(
+                    `GitHub API ${label} returned ${status ?? 'network error'}; retrying in ${delayMs}ms (attempt ${attempt}/${maxAttempts}).`,
+                  )
+                },
+              })
             const marker = '<!-- kody-cla-check -->'
             const body = `${marker}
             Unsigned contributions cannot merge.
@@ -144,32 +178,35 @@ jobs:
             3. That signing comment satisfies this check. The signer is recorded on the \`cla-signatures\` branch after this pull request merges. See [Inbound contributions](https://github.com/${{ github.repository }}/blob/main/docs/contributing/inbound-contributions.md).
 
             Adding your own username on this branch does not pass the check.`
-            const comments = await github.paginate(
-              github.rest.issues.listComments,
-              {
+            const comments = await githubApi('issues.listComments', () =>
+              github.paginate(github.rest.issues.listComments, {
                 owner: context.repo.owner,
                 repo: context.repo.repo,
                 issue_number: context.payload.pull_request.number,
                 per_page: 100,
-              },
+              }),
             )
             const existing = comments.find((comment) =>
               comment.body?.includes(marker),
             )
             if (existing) {
-              await github.rest.issues.updateComment({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                comment_id: existing.id,
-                body,
-              })
+              await githubApi('issues.updateComment', () =>
+                github.rest.issues.updateComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  comment_id: existing.id,
+                  body,
+                }),
+              )
             } else {
-              await github.rest.issues.createComment({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                issue_number: context.payload.pull_request.number,
-                body,
-              })
+              await githubApi('issues.createComment', () =>
+                github.rest.issues.createComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: context.payload.pull_request.number,
+                  body,
+                }),
+              )
             }
 
       - name: ❌ Fail when unsigned
