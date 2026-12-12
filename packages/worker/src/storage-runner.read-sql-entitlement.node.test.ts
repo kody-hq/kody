@@ -16,6 +16,7 @@ const mockModule = vi.hoisted(() => ({
 		typeof EntitlementsService.readStorageBytesFromUserMeter
 	>(async () => 0),
 	registerStorageBucket: vi.fn(),
+	recordDurableObjectRowsRead: vi.fn(),
 	recordStorageBucketEstimate: vi.fn(),
 	maybeRefreshStorageBucketEstimate: vi.fn(),
 	getEstimatedBytes: vi.fn(async () => ({ estimatedBytes: 64 })),
@@ -33,6 +34,10 @@ const mockModule = vi.hoisted(() => ({
 			truncated: false,
 		}),
 	),
+}))
+
+vi.mock('#worker/usage/durable-object-rows.ts', () => ({
+	recordDurableObjectRowsRead: mockModule.recordDurableObjectRowsRead,
 }))
 
 vi.mock('#worker/storage-buckets/service.ts', async (importOriginal) => {
@@ -76,6 +81,7 @@ const {
 	createStorageBytesEntitlementRunCache,
 	createStorageKodyTools,
 	isReadOnlyStorageSqlQuery,
+	storageRunnerRpc,
 	writeStorageSqlBatchWithinEntitlement,
 	writeStorageWithinEntitlement,
 	readOnlyStorageSqlDeniedMessage,
@@ -394,6 +400,27 @@ test('preview writes do not read or charge the live storage allowance', async ()
 	expect(mockModule.readStorageBytesFromUserMeter).not.toHaveBeenCalled()
 	await writeWithinLimit({ cache, write })
 	expect(write).toHaveBeenLastCalledWith(0)
+})
+
+test('preview storage reads do not enter the customer row-read meter', async () => {
+	mockModule.recordDurableObjectRowsRead.mockClear()
+	const env = {
+		STORAGE_RUNNER: {
+			idFromName: (name: string) => name,
+			get: () => ({ getValue: async () => ({ key: 'missing', value: null }) }),
+		},
+	} as unknown as Env
+	const userId = ownerIdFromStored('user-1')
+	const read = (storageId: string) =>
+		storageRunnerRpc({ env, userId, storageId }).getValue({ key: 'missing' })
+	await expect(
+		read('preview:preview-id:package%3Askills'),
+	).resolves.toMatchObject({ value: null })
+	expect(mockModule.recordDurableObjectRowsRead).not.toHaveBeenCalled()
+	await read('package:skills')
+	expect(mockModule.recordDurableObjectRowsRead).toHaveBeenCalledWith(
+		expect.objectContaining({ rowsRead: 1 }),
+	)
 })
 
 test('in-write check sends the room left outside the target bucket', async () => {

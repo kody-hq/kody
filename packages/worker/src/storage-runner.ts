@@ -1217,6 +1217,7 @@ export function storageRunnerRpc(input: {
 		rowsRead: number,
 		outcome: 'success' | 'error' = 'success',
 	) => {
+		if (input.storageId.startsWith(previewStoragePrefix)) return
 		recordDurableObjectRowsRead({
 			env: input.env,
 			userId: meterUserId,
