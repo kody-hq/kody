@@ -79,6 +79,7 @@ function setup(kodyId: string) {
 					userId: savedPackage.userId,
 					username: 'demo-user',
 					email: '',
+					displayName: 'Demo User',
 				},
 				visitor: {
 					userId: personIdFromStored('signed-in-visitor'),
@@ -91,9 +92,12 @@ function setup(kodyId: string) {
 					restPath: '/',
 					mount: 'username-path',
 				},
-				resolvedSlug: { savedPackage, retired: false },
+				resolvedSlug: {
+					savedPackage: { ...savedPackage, hasSkills: false, lockedAt: null },
+					retired: false,
+				},
 				resolvedManifestSource: source,
-				dispatch: { agent },
+				...(agent && { dispatch: { agent: true as const } }),
 			}),
 	}
 }
