@@ -1149,6 +1149,10 @@ export class FileRoom extends DurableObject<Env> {
 		})
 	}
 
+	async threadCommentsResult(...args: Parameters<FileRoom['threadComments']>) {
+		return callerResult(() => this.threadComments(...args))
+	}
+
 	async issueTicket(
 		request: RequestContext,
 		fileId: string,
@@ -1984,6 +1988,9 @@ export class FileRoom extends DurableObject<Env> {
 			return { ...result, ...comments }
 		})
 	}
+	async commentResult(...args: Parameters<FileRoom['comment']>) {
+		return callerResult(() => this.comment(...args))
+	}
 	async flushForRead(request: RequestContext, fileId: string) {
 		return this.serial(async () => {
 			await this.bound(request, fileId)
@@ -2594,6 +2601,23 @@ export class FileRoom extends DurableObject<Env> {
 		})
 	}
 }
+async function callerResult<T>(run: () => Promise<T>) {
+	try {
+		return { ok: true as const, value: await run() }
+	} catch (error) {
+		if (!isMcpCallerError(error)) throw error
+		return { ok: false as const, message: error.message }
+	}
+}
+
+async function unwrapCallerResult<T>(
+	result: Promise<{ ok: true; value: T } | { ok: false; message: string }>,
+) {
+	const response = await result
+	if (!response.ok) throw new McpCallerError(response.message)
+	return response.value
+}
+
 export function fileRoomRpc(env: Env, ownerId: OwnerId, fileId: string) {
 	const stub = env.FILE_ROOM.get(
 		env.FILE_ROOM.idFromName(`${ownerId}:file:${fileId}:v1`),
@@ -2609,12 +2633,12 @@ export function fileRoomRpc(env: Env, ownerId: OwnerId, fileId: string) {
 		| 'approvePresentationAudienceData'
 		| 'presentationAudienceData'
 		| 'publicPresentationSession'
-		| 'threadComments'
+		| 'threadCommentsResult'
 		| 'snapshot'
 		| 'issueTicket'
 		| 'update'
 		| 'write'
-		| 'comment'
+		| 'commentResult'
 		| 'flushForRead'
 		| 'exportMetadata'
 		| 'purge'
@@ -2626,7 +2650,7 @@ export function fileRoomRpc(env: Env, ownerId: OwnerId, fileId: string) {
 			rpc.noteActivity(...args),
 		read: (...args: Parameters<FileRoom['read']>) => rpc.read(...args),
 		threadComments: (...args: Parameters<FileRoom['threadComments']>) =>
-			rpc.threadComments(...args),
+			unwrapCallerResult(rpc.threadCommentsResult(...args)),
 		approvePresentationAudienceData: (
 			...args: Parameters<FileRoom['approvePresentationAudienceData']>
 		) => rpc.approvePresentationAudienceData(...args),
@@ -2645,7 +2669,8 @@ export function fileRoomRpc(env: Env, ownerId: OwnerId, fileId: string) {
 			rpc.snapshot(...args),
 		update: (...args: Parameters<FileRoom['update']>) => rpc.update(...args),
 		write: (...args: Parameters<FileRoom['write']>) => rpc.write(...args),
-		comment: (...args: Parameters<FileRoom['comment']>) => rpc.comment(...args),
+		comment: (...args: Parameters<FileRoom['comment']>) =>
+			unwrapCallerResult(rpc.commentResult(...args)),
 		flushForRead: (...args: Parameters<FileRoom['flushForRead']>) =>
 			rpc.flushForRead(...args),
 		exportMetadata: (...args: Parameters<FileRoom['exportMetadata']>) =>

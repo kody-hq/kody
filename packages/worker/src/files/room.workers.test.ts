@@ -297,6 +297,11 @@ test('comment commands persist independently from content revisions and an inval
 		.catch((error: unknown) => error)
 	expect(isMcpCallerError(unknownThread)).toBe(true)
 	expect((unknownThread as Error).message).toBe('Discussion not found.')
+	await expect(
+		(
+			f.stub as unknown as Pick<FileRoom, 'threadCommentsResult'>
+		).threadCommentsResult(f.request, f.fileId, crypto.randomUUID()),
+	).resolves.toEqual({ ok: false, message: 'Discussion not found.' })
 	expect((await f.room.read(f.request, f.fileId)).content).toBe('Hello team')
 })
 test('room bindings cannot be reused for another file or org', async () => {
