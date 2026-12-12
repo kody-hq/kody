@@ -569,6 +569,7 @@ export async function activatePackagePreviewRevision(input: {
 				preview_profile_id = NULL
 			 WHERE p.id = ? AND p.org_id = ? AND p.target = ?
 				AND p.artifact_digest = ? AND ${activePreviewSql}
+				AND p.promotion_commit IS NULL
 				AND EXISTS (SELECT 1 FROM package_preview_revisions r
 					WHERE r.preview_id = p.id AND r.artifact_key = ?)
 			 RETURNING *`,

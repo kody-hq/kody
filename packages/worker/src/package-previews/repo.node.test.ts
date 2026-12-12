@@ -28,6 +28,7 @@ import {
 	listPackagePreviewShares,
 	maxPreviewStorageBuckets,
 	recordPreviewRun,
+	recordPreviewPromotion,
 	registerActivePreviewStorage,
 	reservePackagePreview,
 	reservePackagePreviewRevision,
@@ -346,6 +347,16 @@ test('prod revisions require their own grant review and clear earlier approval',
 		expect(await reservePackagePreviewRevision(update)).toEqual({
 			artifact_key: 'revision-b',
 		})
+		const promotion = {
+			db,
+			id: input.id,
+			orgId: input.orgId,
+			artifactDigest: 'digest-a',
+			commit: 'candidate',
+		}
+		expect(await recordPreviewPromotion(promotion)).toEqual({ id: input.id })
+		expect(await activatePackagePreviewRevision(update)).toBeNull()
+		await settlePreviewPromotion({ ...promotion, completed: false })
 		expect(await activatePackagePreviewRevision(update)).toMatchObject({
 			source_commit: 'commit-b',
 			promotion_base_commit: 'main-at-creation',
