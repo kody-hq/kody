@@ -15,6 +15,7 @@ export default {
 	async fetch(request) {
 		const { pathname } = new URL(request.url);
 		if (pathname === '/redirect') return Response.redirect('https://outside.example/');
+		if (pathname === '/conditional') return new Response(null, { status: 304, headers: { ETag: '"preview"' } });
 		if (pathname === '/network') {
 			try {
 				await fetch('https://outside.example/');
@@ -46,6 +47,12 @@ export default {
 		request: new Request('https://upstream.example/network'),
 	})
 	expect(await network.text()).toBe('network blocked')
+	const conditional = await fetchPackagePreviewMock({
+		...input,
+		request: new Request('https://upstream.example/conditional'),
+	})
+	expect(conditional.status).toBe(304)
+	expect(conditional.headers.get('ETag')).toBe('"preview"')
 	const request = new Request('https://upstream.example/redirect')
 	for (const mocks of [input.mocks, undefined]) {
 		const refused = await fetchPackagePreviewMock({ ...input, mocks, request })

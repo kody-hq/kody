@@ -61,7 +61,7 @@ export async function fetchPackagePreviewMock(input: {
 	} catch (error) {
 		return gatewayErrorResponse(error)
 	}
-	if (response.status >= 300 && response.status < 400) {
+	if ([301, 302, 303, 307, 308].includes(response.status)) {
 		await response.body?.cancel()
 		return rejectUnmocked()
 	}
