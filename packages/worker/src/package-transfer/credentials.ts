@@ -29,6 +29,7 @@ import {
 	scanPackagesCredentialUse,
 	workflowCredentialUsePageSize,
 } from './credential-use.ts'
+import type { CallerScopePaging } from './credential-caller-scopes.ts'
 import {
 	filterTransferMappings,
 	type ScanMappingRow,
@@ -1013,6 +1014,7 @@ export async function scanCredentialSourceUsage(input: {
 	/** Return digests only, reading no bundles. */
 	digestsOnly?: boolean
 	maxPackages?: number
+	callerScopePaging?: CallerScopePaging
 }): Promise<CredentialSourceUsageScan> {
 	const { from } = input
 	const pageSize = input.maxPackages ?? credentialSourcePackagePageSize
@@ -1072,6 +1074,7 @@ export async function scanCredentialSourceUsage(input: {
 		budget: input.budget,
 		nowMs: input.nowMs,
 		digestsOnly: input.digestsOnly,
+		callerScopePaging: input.callerScopePaging,
 	})
 	const deferredIndex = scanned.findIndex((usage) => usage.deferred)
 	const firstDeferred = deferredIndex < 0 ? undefined : scanned[deferredIndex]

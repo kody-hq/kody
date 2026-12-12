@@ -57,6 +57,7 @@ type CachedCallerScopes = {
 
 type ScopeInput = {
 	env: Env
+	cache?: KVNamespace
 	ownerId: string
 	/**
 	 * The packages scanned. With `excludedAppPackageIds` (a source scan), the
@@ -70,6 +71,120 @@ type ScopeInput = {
 	concurrency: number
 	/** Budget for computing the scopes on a cache miss, apart from the page. */
 	timeoutMs: number
+	paging?: CallerScopePaging
+}
+
+const callerScopePageSize = 16
+export const callerScopesDeferredReason =
+	'credential caller scopes not enumerated (scan budget)'
+
+type ScopeRequest = {
+	cacheKey: string
+	input: {
+		ownerId: string
+		keyPackageIds: ReadonlyArray<string>
+		concurrency: number
+		timeoutMs: number
+	}
+	inputs: ScopeInputs
+}
+
+export type CallerScopeEvidence = {
+	cacheKey: string
+	scopes: CachedCallerScopes
+	readAt: string
+}
+
+export type CallerScopePaging =
+	| { mode: 'request' | 'reuse'; evidence?: CallerScopeEvidence }
+	| {
+			mode: 'completed'
+			evidence: CallerScopeEvidence
+			refresh: boolean
+			validated: () => void
+	  }
+
+export type CallerScopeCheckpoint = <T>(
+	name: string,
+	work: () => Promise<T>,
+) => Promise<T>
+
+class CallerScopesNeedPages extends Error {
+	readonly request: ScopeRequest
+
+	constructor(request: ScopeRequest) {
+		super('Caller scopes need durable pages')
+		this.request = request
+	}
+}
+
+export async function withCallerScopePages<T extends object>(input: {
+	env: Env
+	name: string
+	checkpoint: CallerScopeCheckpoint
+	work: (paging: CallerScopePaging) => Promise<T>
+	evidence?: CallerScopeEvidence
+	onEvidence?: (evidence: CallerScopeEvidence) => void
+}): Promise<T> {
+	const { env, name, checkpoint, work } = input
+	const run = <R>(stepName: string, work: () => Promise<R>) =>
+		checkpoint(stepName, async () => {
+			try {
+				return await work()
+			} catch (error) {
+				if (!(error instanceof CallerScopesNeedPages)) throw error
+				return { callerScopeRequest: error.request }
+			}
+		})
+	const first = await run(name, () =>
+		work({ mode: 'request', evidence: input.evidence }),
+	)
+	if (!('callerScopeRequest' in first)) return first
+	let request = first.callerScopeRequest as ScopeRequest
+	for (const refresh of [true, false]) {
+		const { cacheKey, input: scopeInput, inputs } = request
+		const callers = scopeCallers(inputs)
+		const scopes: CachedCallerScopes = {
+			version: callerScopesCacheVersion,
+			callers: [],
+		}
+		const batchName = refresh ? name : `${name} refreshed`
+		for (let start = 0; start < callers.length; start += callerScopePageSize) {
+			const batch = callers.slice(start, start + callerScopePageSize)
+			const computed = await checkpoint(
+				`${batchName} caller scopes ${start / callerScopePageSize + 1}`,
+				async () => {
+					const scopes = await computeScopes(
+						{ ...scopeInput, env },
+						inputs.candidates,
+						batch,
+					)
+					if (!scopes) throw new Error(callerScopesDeferredReason)
+					return scopes
+				},
+			)
+			for (const caller of computed.callers) scopes.callers.push(caller)
+		}
+		const evidence = { cacheKey, scopes, readAt: inputs.now }
+		const result = await run(`${batchName} with caller scopes`, async () => {
+			let validated = false
+			const value = await work({
+				mode: 'completed',
+				evidence,
+				refresh,
+				validated: () => {
+					validated = true
+				},
+			})
+			return { value, validated }
+		})
+		if ('value' in result) {
+			if (result.validated) input.onEvidence?.(evidence)
+			return result.value
+		}
+		request = result.callerScopeRequest
+	}
+	throw new Error(callerScopesDeferredReason)
 }
 
 /**
@@ -93,8 +208,7 @@ export async function readCredentialCallerScopes(
 		reportHandledError('package-transfer-credential-use-caller-scopes', error)
 		return null
 	}
-	const cache = (input.env as Env & { CREDENTIAL_USE_CACHE_KV?: KVNamespace })
-		.CREDENTIAL_USE_CACHE_KV
+	const { cache, ownerId, keyPackageIds, concurrency, timeoutMs } = input
 	const cacheKey = `credential-caller-scopes:v${callerScopesCacheVersion}:${await sha256Hex(
 		JSON.stringify({
 			owner: input.ownerId,
@@ -111,25 +225,62 @@ export async function readCredentialCallerScopes(
 			access: inputs.access,
 		}),
 	)}`
+	const paging = input.paging
+	if (
+		paging?.evidence?.cacheKey === cacheKey &&
+		(paging.mode === 'completed' ||
+			Date.parse(inputs.now) - Date.parse(paging.evidence.readAt) <
+				callerScopesCacheTtlSeconds * 1_000)
+	) {
+		const { scopes } = paging.evidence
+		if (paging.mode === 'completed') {
+			paging.validated()
+			if (cache) await storeCachedScopes(cache, cacheKey, scopes)
+		}
+		return expandScopes(scopes, inputs.candidates, input.packageIds)
+	}
+	const request = () =>
+		new CallerScopesNeedPages({
+			cacheKey,
+			input: { ownerId, keyPackageIds, concurrency, timeoutMs },
+			inputs,
+		})
+	if (paging?.mode === 'completed') {
+		if (paging.refresh) throw request()
+		throw new Error(callerScopesDeferredReason)
+	}
 	const cached = cache ? await readCachedScopes(cache, cacheKey) : null
 	if (cached) return expandScopes(cached, inputs.candidates, input.packageIds)
-	let computed: CachedCallerScopes
+	const callers = scopeCallers(inputs)
+	if (paging?.mode === 'request' && callers.length > callerScopePageSize)
+		throw request()
+	const computed = await computeScopes(input, inputs.candidates, callers)
+	if (!computed) return null
+	if (cache) await storeCachedScopes(cache, cacheKey, computed)
+	return expandScopes(computed, inputs.candidates, input.packageIds)
+}
+
+async function computeScopes(
+	input: ScopeRequest['input'] & { env: Env },
+	candidates: ReadonlyArray<string>,
+	callers: ReadonlyArray<ScopeCaller>,
+) {
 	try {
-		computed = await withDeadline(
+		return await withDeadline(
 			{ label: 'credential_use.caller_scopes', timeoutMs: input.timeoutMs },
 			(signal) =>
 				runWithRequestContext(
 					new Request('https://credential-scan.invalid'),
 					() =>
-						withoutAccessCacheWrites(() => loadScopes(input, inputs, signal)),
+						withoutAccessCacheWrites(() =>
+							loadScopes(input, candidates, callers, signal),
+						),
 				),
 		)
 	} catch (error) {
 		reportHandledError('package-transfer-credential-use-caller-scopes', error)
 		return null
 	}
-	if (cache) await storeCachedScopes(cache, cacheKey, computed)
-	return expandScopes(computed, inputs.candidates, input.packageIds)
 }
 
 async function sha256Hex(text: string) {
@@ -204,6 +355,24 @@ function expandScopes(
 
 type ScopeInputs = Awaited<ReturnType<typeof readScopeInputs>>
 
+const scopePeople = `people AS (
+	SELECT user_id FROM org_memberships WHERE org_id = ?1 AND deleted_at IS NULL
+	UNION
+	SELECT subject_id FROM grants
+	WHERE org_id = ?1 AND subject_type = 'user' AND deleted_at IS NULL
+	  AND (expires_at IS NULL OR expires_at > ?2)
+	UNION
+	SELECT tm.user_id FROM grants g
+	JOIN teams t ON t.id = g.subject_id AND t.org_id = g.org_id AND t.deleted_at IS NULL
+	JOIN team_members tm ON tm.team_id = t.id AND tm.deleted_at IS NULL
+	WHERE g.org_id = ?1 AND g.subject_type = 'team' AND g.deleted_at IS NULL
+	  AND (g.expires_at IS NULL OR g.expires_at > ?2)
+), active_people AS (
+	SELECT u.stable_user_id, u.username FROM people
+	JOIN users u ON u.stable_user_id = people.user_id
+	WHERE u.deleted_at IS NULL AND u.deleting_at IS NULL AND u.suspended_at IS NULL
+)`
+
 /** The rows the scopes are computed from; their digest keys the cache. */
 async function readScopeInputs({
 	env,
@@ -217,30 +386,17 @@ async function readScopeInputs({
 		await Promise.all([
 			db
 				.prepare(
-					`WITH people AS (
-				SELECT user_id FROM org_memberships WHERE org_id = ?1 AND deleted_at IS NULL
-				UNION
-				SELECT subject_id FROM grants
-				WHERE org_id = ?1 AND subject_type = 'user' AND deleted_at IS NULL
-				  AND (expires_at IS NULL OR expires_at > ?2)
-				UNION
-				SELECT tm.user_id FROM grants g
-				JOIN teams t ON t.id = g.subject_id AND t.org_id = g.org_id AND t.deleted_at IS NULL
-				JOIN team_members tm ON tm.team_id = t.id AND tm.deleted_at IS NULL
-				WHERE g.org_id = ?1 AND g.subject_type = 'team' AND g.deleted_at IS NULL
-				  AND (g.expires_at IS NULL OR g.expires_at > ?2)
-			)
-			SELECT u.stable_user_id, u.username FROM people
-			JOIN users u ON u.stable_user_id = people.user_id
-			WHERE u.deleted_at IS NULL AND u.deleting_at IS NULL AND u.suspended_at IS NULL
-			ORDER BY u.stable_user_id`,
+					`WITH ${scopePeople}
+			SELECT stable_user_id, username FROM active_people ORDER BY stable_user_id`,
 				)
 				.bind(ownerId, now)
 				.all<{ stable_user_id: string; username: string | null }>(),
 			db
 				.prepare(
-					`SELECT id, user_id, profile_id, scopes_json FROM api_tokens
+					`WITH ${scopePeople}
+			 SELECT id, user_id, profile_id, scopes_json FROM api_tokens
 			 WHERE (org_id = ?1 OR org_binding = 'user')
+			   AND user_id IN (SELECT stable_user_id FROM active_people)
 			   AND deleted_at IS NULL AND revoked_at IS NULL AND expires_at > ?2
 			 ORDER BY id`,
 				)
@@ -305,11 +461,12 @@ async function readScopeInputs({
 				    WHERE org_id = ?1 AND deleted_at IS NULL AND expires_at > ?2) AS next_grant_expiry,
 				 (SELECT json_array(COUNT(*), MAX(updated_at), MAX(revoked_at))
 				    FROM profiles WHERE org_id = ?1) AS profiles,
-				 (WITH RECURSIVE scoped(id) AS (
+				 (WITH RECURSIVE ${scopePeople}, scoped(id) AS (
 				    SELECT id FROM profiles WHERE org_id = ?1
 				    UNION
 				    SELECT profile_id FROM api_tokens
 				    WHERE (org_id = ?1 OR org_binding = 'user') AND profile_id IS NOT NULL
+				      AND user_id IN (SELECT stable_user_id FROM active_people)
 				      AND deleted_at IS NULL AND revoked_at IS NULL AND expires_at > ?2
 				    UNION
 				    SELECT p.parent_profile_id FROM profiles p JOIN scoped s ON s.id = p.id
@@ -338,98 +495,121 @@ async function readScopeInputs({
 	}
 }
 
-async function loadScopes(
-	{ env, ownerId, keyPackageIds, concurrency }: ScopeInput,
-	{
-		people,
-		tokens,
-		enablements,
-		apps,
-		candidates,
-	}: Pick<
-		ScopeInputs,
-		'people' | 'tokens' | 'enablements' | 'apps' | 'candidates'
-	>,
-	signal: AbortSignal,
-): Promise<CachedCallerScopes> {
-	const db = env.APP_DB
-	const tokensByPerson = new Map<string, typeof tokens>()
-	for (const token of tokens) {
+type ScopeCaller =
+	| {
+			kind: 'interactive'
+			person: ScopeInputs['people'][number]
+			token?: ScopeInputs['tokens'][number]
+	  }
+	| { kind: 'trigger'; enablement: ScopeInputs['enablements'][number] }
+	| { kind: 'app'; packageId: string }
+
+function scopeCallers(inputs: ScopeInputs): Array<ScopeCaller> {
+	const tokensByPerson = new Map<string, ScopeInputs['tokens']>()
+	for (const token of inputs.tokens) {
 		const list = tokensByPerson.get(token.user_id)
 		if (list) list.push(token)
 		else tokensByPerson.set(token.user_id, [token])
 	}
-	const orgId = ownerIdFromStored(ownerId)
-	const interactive = await mapWithConcurrency(
-		people,
-		concurrency,
-		async (person) => {
-			signal.throwIfAborted()
-			const orgBinding = await loadLiveOrgBindingForOrg(
-				db,
-				person.stable_user_id,
-				ownerId,
-			)
-			if (!orgBinding) return []
-			const user = {
-				userId: personIdFromStored(person.stable_user_id),
-				username: person.username ?? undefined,
-			}
-			return [
-				deriveRequestContext({ user, orgBinding, source: { kind: 'session' } }),
-				...(tokensByPerson.get(person.stable_user_id) ?? []).map((token) =>
-					deriveRequestContext({
-						user,
-						orgBinding,
-						source: { kind: 'api-token', tokenId: token.id },
-						profileId: token.profile_id,
-						scopes: readStoredApiTokenScopes(token.scopes_json),
-					}),
-				),
-			]
-		},
-	)
-	const appRequests = await mapWithConcurrency(
-		apps,
-		concurrency,
-		async ({ package_id }) => {
-			signal.throwIfAborted()
-			const app = await readPackageAppRunsAs(db, {
-				orgId,
-				packageId: package_id,
-			})
-			return app.status === 'ready'
-				? { request: app.request, appPackageId: package_id }
-				: null
-		},
-	)
-	const triggers = await mapWithConcurrency(
-		enablements,
-		concurrency,
-		async (enablement) => {
-			signal.throwIfAborted()
-			if (enablement.pause?.reason === 'profile_inactive') return null
-			const identity = await loadEnablementRunIdentity(db, enablement)
-			return identity
-				? { request: identity.request, triggerPackageId: enablement.packageId }
-				: null
-		},
-	)
-	type Caller = {
-		request: RequestContext
-		appPackageId?: string
-		triggerPackageId?: string
-	}
-	const callers: Array<Caller> = [
-		...interactive.flat().map((request) => ({ request })),
-		...triggers.flatMap((trigger) => (trigger ? [trigger] : [])),
-		...appRequests.flatMap((app) => (app ? [app] : [])),
+	return [
+		...inputs.people.flatMap((person): Array<ScopeCaller> => [
+			{ kind: 'interactive', person },
+			...(tokensByPerson.get(person.stable_user_id) ?? []).map(
+				(token): ScopeCaller => ({ kind: 'interactive', person, token }),
+			),
+		]),
+		...inputs.enablements.map((enablement): ScopeCaller => ({
+			kind: 'trigger',
+			enablement,
+		})),
+		...inputs.apps.map((app): ScopeCaller => ({
+			kind: 'app',
+			packageId: app.package_id,
+		})),
 	]
+}
+
+type Caller = {
+	request: RequestContext
+	appPackageId?: string
+	triggerPackageId?: string
+}
+
+async function loadScopes(
+	{
+		env,
+		ownerId,
+		keyPackageIds,
+		concurrency,
+	}: ScopeRequest['input'] & { env: Env },
+	candidates: ReadonlyArray<string>,
+	callers: ReadonlyArray<ScopeCaller>,
+	signal: AbortSignal,
+): Promise<CachedCallerScopes> {
+	const db = env.APP_DB
+	const orgId = ownerIdFromStored(ownerId)
+	const bindings = new Map<
+		string,
+		ReturnType<typeof loadLiveOrgBindingForOrg>
+	>()
+	const loadCaller = async (caller: ScopeCaller): Promise<Caller | null> => {
+		switch (caller.kind) {
+			case 'interactive': {
+				const { person, token } = caller
+				const binding =
+					bindings.get(person.stable_user_id) ??
+					loadLiveOrgBindingForOrg(db, person.stable_user_id, ownerId)
+				bindings.set(person.stable_user_id, binding)
+				const orgBinding = await binding
+				if (!orgBinding) return null
+				const user = {
+					userId: personIdFromStored(person.stable_user_id),
+					username: person.username ?? undefined,
+				}
+				return {
+					request: deriveRequestContext(
+						token
+							? {
+									user,
+									orgBinding,
+									source: { kind: 'api-token', tokenId: token.id },
+									profileId: token.profile_id,
+									scopes: readStoredApiTokenScopes(token.scopes_json),
+								}
+							: { user, orgBinding, source: { kind: 'session' } },
+					),
+				}
+			}
+			case 'app': {
+				const app = await readPackageAppRunsAs(db, {
+					orgId,
+					packageId: caller.packageId,
+				})
+				return app.status === 'ready'
+					? { request: app.request, appPackageId: caller.packageId }
+					: null
+			}
+			case 'trigger': {
+				const { enablement } = caller
+				if (enablement.pause?.reason === 'profile_inactive') return null
+				const identity = await loadEnablementRunIdentity(db, enablement)
+				return identity
+					? {
+							request: identity.request,
+							triggerPackageId: enablement.packageId,
+						}
+					: null
+			}
+		}
+	}
 	const pools = await mapWithConcurrency(
 		callers,
 		concurrency,
-		async ({ request, appPackageId, triggerPackageId }) => {
+		async (caller) => {
 			signal.throwIfAborted()
+			const loaded = await loadCaller(caller)
+			if (!loaded) return null
+			const { request, appPackageId, triggerPackageId } = loaded
 			if (!request.actor) return null
 			const personId = request.actor.userId
 			const enablementId = enablementIdOf(request)
@@ -453,11 +633,13 @@ async function loadScopes(
 					).allowed,
 			)
 			if (runnable.length === 0) return null
-			const byPackage = await listUsableCredentialsByPackage({
-				env,
-				request,
-				packageIds: keyPackageIds,
-			})
+			const byPackage = keyPackageIds.length
+				? await listUsableCredentialsByPackage({
+						env,
+						request,
+						packageIds: keyPackageIds,
+					})
+				: new Map<string, Array<UsableCredential>>()
 			const credentials = liveUsableCredentials(
 				await listUsableCredentials({ env, request }),
 			)

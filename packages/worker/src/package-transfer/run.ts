@@ -53,6 +53,10 @@ import {
 	workflowCredentialUsePageSize,
 } from './credential-use.ts'
 import {
+	withCallerScopePages,
+	type CallerScopePaging,
+} from './credential-caller-scopes.ts'
+import {
 	filterTransferMappings,
 	type ScanMappingRow,
 } from './credential-needs-for-scan.ts'
@@ -908,13 +912,14 @@ async function runPackageTransferPlan(
 	const credentialUseScan =
 		dryRun && (input.credentialIds?.length ?? 0) > 0
 			? await measure('source_credential_scan', () => {
-					const work = () =>
+					const work = (callerScopePaging?: CallerScopePaging) =>
 						scanCredentialSourceUsage({
 							env: input.env,
 							from: result.summary.from,
 							credentialIds: movedIds,
 							packageIds: new Set(input.packageIds),
 							cursor: input.credentialUseCursor ?? null,
+							callerScopePaging,
 							maxPackages: checkpoint
 								? workflowCredentialUsePageSize
 								: undefined,
@@ -939,7 +944,12 @@ async function runPackageTransferPlan(
 									},
 						})
 					return checkpoint
-						? checkpoint('initial credential use page', work)
+						? withCallerScopePages({
+								env: input.env,
+								name: 'initial credential use page',
+								checkpoint,
+								work,
+							})
 						: work()
 				})
 			: null
@@ -1066,9 +1076,9 @@ export async function movedPackagesCredentialUse(input: {
 		input.fromOrgId,
 		input.actorUserId,
 	)
-	const privateIds = new Set(
+	const visibleIds = new Set(
 		credentials
-			.filter((row) => !canReadSource || row.scope === 'personal')
+			.filter((row) => canReadSource && row.scope !== 'personal')
 			.map((row) => row.id),
 	)
 	const candidates = packages.results.map((row) => ({
@@ -1077,12 +1087,16 @@ export async function movedPackagesCredentialUse(input: {
 		sourceId: row.source_id ?? '',
 	}))
 	const callerScopePackageIds = candidates.map(({ id }) => id)
-	const scanPage = async (page: typeof candidates) => {
+	const scanPage = async (
+		page: typeof candidates,
+		callerScopePaging?: CallerScopePaging,
+	) => {
 		const scanned = await scanPackagesCredentialUse({
 			env: input.env,
 			ownerId: input.fromOrgId,
 			packages: page,
 			callerScopePackageIds,
+			callerScopePaging,
 			credentials,
 			budget: input.checkpoint
 				? workflowCredentialUseBudget
@@ -1096,7 +1110,7 @@ export async function movedPackagesCredentialUse(input: {
 		return scanned.map((usage) => ({
 			...usage,
 			uses: usage.uses.map((use) =>
-				privateIds.has(use.credential_id)
+				!visibleIds.has(use.credential_id)
 					? {
 							...use,
 							credential: 'a private credential',
@@ -1113,10 +1127,12 @@ export async function movedPackagesCredentialUse(input: {
 	if (input.checkpoint) {
 		for (const [index, candidate] of candidates.entries()) {
 			uses.push(
-				...(await input.checkpoint(
-					`moved credential use page ${index + 1}`,
-					() => scanPage([candidate]),
-				)),
+				...(await withCallerScopePages({
+					env: input.env,
+					name: `moved credential use page ${index + 1}`,
+					checkpoint: input.checkpoint,
+					work: (paging) => scanPage([candidate], paging),
+				})),
 			)
 		}
 	} else uses.push(...(await scanPage(candidates)))
@@ -1128,7 +1144,7 @@ export async function movedPackagesCredentialUse(input: {
 			if (use.how === 'mapping' || use.how === 'literal') continue
 			if (input.movedCredentialIds.has(use.credential_id)) continue
 			const via = use.via ? ` through ${use.via}` : ''
-			if (privateIds.has(use.credential_id)) {
+			if (!visibleIds.has(use.credential_id)) {
 				warnings.push({
 					code: 'credential_stays_behind',
 					message: `${usage.package} uses a private credential${via}; its owner should set up access in @${input.toSlug}: ${connectUrl}`,
