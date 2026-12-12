@@ -916,6 +916,7 @@ export function WorkspacePageEditor({
 		const document = editor.schema.nodeFromJSON(blocksToDocument(blocks))
 		if (!editor.state.doc.eq(document))
 			editor.commands.setContent(document, { emitUpdate: false })
+		emittedContent.current = content
 	}, [editor, blocks, collaboration, content])
 	useExternalInstanceSync(() => {
 		if (!focus || !editor) return

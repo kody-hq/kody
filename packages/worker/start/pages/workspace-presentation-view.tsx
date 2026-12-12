@@ -588,7 +588,7 @@ export function WorkspacePresentationView({
 		(usesEditablePowerPoint || Boolean(composition && dataFileId))
 	useResourceLifetime(() => {
 		if (!canDownloadPowerPoint) return () => {}
-		void import('./presentation-powerpoint-export.ts')
+		void import('./presentation-powerpoint-export.ts').catch(() => {})
 		return () => {}
 	}, [canDownloadPowerPoint])
 
