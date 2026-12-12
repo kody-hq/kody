@@ -65,7 +65,7 @@ function fixture(createdAt = now) {
 	sqlite.exec(
 		readFileSync(
 			new URL(
-				'../../migrations/0405-package-preview-revisions.sql',
+				'../../migrations/0407-package-preview-revisions.sql',
 				import.meta.url,
 			),
 			'utf8',
