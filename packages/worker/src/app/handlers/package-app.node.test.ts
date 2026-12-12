@@ -229,7 +229,14 @@ vi.mock('#worker/package-runtime/realtime-session.ts', () => ({
 }))
 
 const { handlePackageAppRequest } = await import('./package-app.ts')
-const nonProductionEnv = { SENTRY_ENVIRONMENT: 'test' } as unknown as Env
+const nonProductionEnv = {
+	SENTRY_ENVIRONMENT: 'test',
+	APP_DB: {
+		prepare: () => ({
+			bind: () => ({ first: async () => null, run: async () => ({}) }),
+		}),
+	},
+} as unknown as Env
 
 function servePackageEntrypoint(
 	fetch: (request: Request) => Promise<Response>,
