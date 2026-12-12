@@ -124,6 +124,7 @@ import {
 import { buildPackageStorageId } from '#worker/storage-ids.ts'
 import {
 	getActivePackagePreview,
+	recordPreviewRun,
 	registerActivePreviewStorage,
 } from '#worker/package-previews/repo.ts'
 import {
@@ -392,6 +393,7 @@ const packageAppRuntimeBindingName = 'KODY_RUNTIME'
 
 function createPackageAppWorkerSource(input: {
 	mainModule: string
+	preview?: boolean
 	rewriteNullPackagesInvoke: boolean
 	preloadMcpServerNames: boolean
 	/** Package ids that get a trusted per-package binding (the run grant set). */
@@ -1441,13 +1443,31 @@ function formatConsoleLogArg(value) {
 	return String(value);
 }
 
+${
+	input.preview
+		? `
+const previewLogScope = new AsyncLocalStorage();
+const previewConsole = globalThis.console;
+globalThis.console = Object.create(previewConsole);
+for (const level of ['debug', 'info', 'log', 'warn', 'error']) {
+	globalThis.console[level] = (...args) => {
+		const capture = previewLogScope.getStore();
+		if (capture) capture(level, args);
+		else previewConsole[level](...args);
+	};
+}
+`
+		: ''
+}
+
 function createConsoleLogCapture() {
 	const logs = [];
 	const previousConsole = globalThis.console;
 	const push = (level, args) => {
+		${input.preview ? 'if (logs.length >= 16) return;' : ''}
 		logs.push({
 			level,
-			message: args.map(formatConsoleLogArg).join(' '),
+			message: args.map(formatConsoleLogArg).join(' ')${input.preview ? '.slice(0, 512)' : ''},
 		});
 	};
 	const captureConsole = {
@@ -1482,11 +1502,18 @@ function createConsoleLogCapture() {
 			push('error', args);
 		},
 		install() {
-			globalThis.console = captureConsole;
+			${input.preview ? '' : 'globalThis.console = captureConsole;'}
 		},
 		restore() {
-			globalThis.console = previousConsole;
-		},
+			${input.preview ? '' : 'globalThis.console = previousConsole;'}
+		},${
+			input.preview
+				? `
+		run(fn) {
+			return previewLogScope.run(push, fn);
+		},`
+				: ''
+		}
 	};
 }
 
@@ -1496,6 +1523,19 @@ function collectQueryParamNames(url) {
 
 function isSyntheticPackageAppRequest(request) {
 	return request.headers.get(${JSON.stringify(packageAppSyntheticHeaderName)}) === ${JSON.stringify(packageAppSyntheticHeaderValue)};
+}
+
+${
+	input.preview
+		? `
+function bindPreviewRunBridge(runtimeBridge) {
+	return {
+		packageRuntimeRunStart: (run) => runtimeBridge.packageRuntimeRunStart(run, __kodyPackageBindingToken),
+		packageRuntimeRunFinish: (run) => runtimeBridge.packageRuntimeRunFinish(run, __kodyPackageBindingToken),
+	};
+}
+`
+		: ''
 }
 
 async function startRuntimeRun(runtimeBridge, input) {
@@ -1758,7 +1798,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 		const identityOnlyVisitor = __kodyTicketNamesVisitor(visitTicket)
 			? null
 			: __kodyReadIdentityOnlyVisitor(request);
-		const runtimeRun = startRuntimeRun(runtimeBridge, {
+		const runtimeRun = startRuntimeRun(${input.preview ? 'bindPreviewRunBridge(runtimeBridge)' : 'runtimeBridge'}, {
 			surface: 'app_fetch',
 			name: requestUrl.pathname,
 			visitTicket,
@@ -1780,7 +1820,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 		const finishRun = (finish) => {
 			if (runFinished) return;
 			runFinished = true;
-			finishRuntimeRun(runtimeBridge, this.ctx, {
+			finishRuntimeRun(${input.preview ? 'bindPreviewRunBridge(runtimeBridge)' : 'runtimeBridge'}, this.ctx, {
 				run: runtimeRun,
 				...finish,
 				logs: consoleCapture.logs,
@@ -1812,7 +1852,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 		try {
 			visitWork = await trackVisitWork(runtimeBridge, this.ctx, visitTicket);
 			consoleCapture.install();
-			const response = await __kodyVisitStorage.run({ ticket: visitTicket, waitUntil: visitWork.waitUntil }, async () => await __kodyRuntimeStorage.run(runtime, async () => await __kodyRunUserCode(this.env, async () => {
+			const response = await ${input.preview ? 'consoleCapture.run(() => ' : ''}__kodyVisitStorage.run({ ticket: visitTicket, waitUntil: visitWork.waitUntil }, async () => await __kodyRuntimeStorage.run(runtime, async () => await __kodyRunUserCode(this.env, async () => {
 				const userModule = await __kodyTimeAppPhase('kody.app.user_module', timing, 'userModule', () => import(${JSON.stringify(`./${input.mainModule}`)}));
 				const runtimeEnv = createPackageAppEnv(this.env, userModule, runtimeBridge);
 				const candidate = userModule.default ?? userModule;
@@ -1826,7 +1866,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 					throw new Error('Package apps must default export a fetch handler or an object with fetch().');
 				}
 				return await __kodyTimeAppPhase('kody.app.handler', timing, 'handler', () => fetchHandler(request, runtimeEnv, visitWork.ctx));
-			}, identityOnlyVisitor)));
+			}, identityOnlyVisitor)))${input.preview ? ')' : ''};
 			// Authors (or proxied upstreams) must not set the internal throw
 			// marker; only the catch path below may attach it.
 			let outgoing = withoutAuthorRuntimeErrorHeader(response);
@@ -1867,7 +1907,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 				outgoing = tagPackageAppRuntimeRun(outgoing, runtimeRunId);
 			}
 			finishRun({
-				status: 'success',
+				status: ${input.preview ? "response.status >= 500 ? 'error' : 'success'" : "'success'"},
 				metadata: {
 					httpStatus: response.status,
 				},
@@ -1929,7 +1969,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 				? payload.__kodyVisitTicket
 				: null;
 		const { __kodyVisitTicket: _visitTicket, ...userPayload } = payload ?? {};
-		const runtimeRun = startRuntimeRun(runtimeBridge, {
+		const runtimeRun = startRuntimeRun(${input.preview ? 'bindPreviewRunBridge(runtimeBridge)' : 'runtimeBridge'}, {
 			surface: 'app_realtime',
 			name: buildFacetName(payload?.facet),
 			visitTicket,
@@ -1950,7 +1990,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 		try {
 			visitWork = await trackVisitWork(runtimeBridge, this.ctx, visitTicket);
 			consoleCapture.install();
-			const result = await __kodyVisitStorage.run({ ticket: visitTicket, waitUntil: visitWork.waitUntil }, async () => await __kodyRuntimeStorage.run(runtime, async () => await __kodyRunUserCode(this.env, async () => {
+			const result = await ${input.preview ? 'consoleCapture.run(() => ' : ''}__kodyVisitStorage.run({ ticket: visitTicket, waitUntil: visitWork.waitUntil }, async () => await __kodyRuntimeStorage.run(runtime, async () => await __kodyRunUserCode(this.env, async () => {
 				const userModule = await import(${JSON.stringify(`./${input.mainModule}`)});
 				const runtimeEnv = createPackageAppEnv(this.env, userModule, runtimeBridge);
 				const resolved = resolveRealtimeHandler(userModule, userPayload?.facet);
@@ -1974,8 +2014,8 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 					throw new Error(\`Package app facet "\${buildFacetName(userPayload?.facet)}" must implement onRealtimeEvent().\`);
 				}
 				return await instance.onRealtimeEvent(userPayload, runtimeEnv, visitWork.ctx);
-			})));
-			finishRuntimeRun(runtimeBridge, this.ctx, {
+			})))${input.preview ? ')' : ''};
+			finishRuntimeRun(${input.preview ? 'bindPreviewRunBridge(runtimeBridge)' : 'runtimeBridge'}, this.ctx, {
 				run: runtimeRun,
 				status: 'success',
 				logs: consoleCapture.logs,
@@ -1988,7 +2028,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 				'package-app-runtime-threw',
 				serializedError.name + ': ' + serializedError.message,
 			);
-			finishRuntimeRun(runtimeBridge, this.ctx, {
+			finishRuntimeRun(${input.preview ? 'bindPreviewRunBridge(runtimeBridge)' : 'runtimeBridge'}, this.ctx, {
 				run: runtimeRun,
 				status: 'error',
 				error: serializedError,
@@ -2204,9 +2244,46 @@ export class PackageAppRuntimeBridge {
 			if (preview) {
 				await this.assertPreviewActive(preview)
 				args = Array.isArray(args) ? args : []
-				if (method === 'packageRuntimeRunStart')
-					return { ok: true, value: null }
-				if (method === 'packageRuntimeRunFinish') {
+				if (
+					method === 'packageRuntimeRunStart' ||
+					method === 'packageRuntimeRunFinish'
+				) {
+					if (
+						typeof args[1] !== 'string' ||
+						!(await timingSafeEqualString(
+							args[1],
+							this.ctx.props.packageBindingToken,
+						))
+					)
+						throw new Error('Package binding capability is invalid.')
+					const run = args[0] as {
+						surface?: string
+						run?: { id: string; surface: string }
+						status?: RunTerminalStatus
+						logs?: Array<{ level: string; message: string }>
+					}
+					if (method === 'packageRuntimeRunStart') {
+						return {
+							ok: true,
+							value: { id: crypto.randomUUID(), surface: run.surface },
+						}
+					}
+					if (run.run && run.status) {
+						await recordPreviewRun({
+							db: this.env.APP_DB,
+							id: preview.id,
+							artifactDigest: preview.artifactDigest,
+							runId: run.run.id,
+							surface: run.run.surface,
+							status: run.status,
+							logs: (run.logs ?? []).slice(0, 16).map(({ level, message }) => ({
+								level,
+								message: this.secretRedactor
+									.redactLogMessage(message)
+									.slice(0, 512),
+							})),
+						})
+					}
 					return { ok: true, value: { ok: true } }
 				}
 				if (method === 'packageSecretGet') {
@@ -5320,6 +5397,7 @@ async function buildPackageAppWorkerOptionsUncached(
 	const modules = {
 		...(await withPackageAppWaitUntilModule(hydratedModules, mainModule)),
 		[mainModule]: createPackageAppWorkerSource({
+			preview: Boolean(input.preview),
 			mainModule: bundled.mainModule,
 			packageBindingIds: packageStorageGrantIds,
 			packageBindingToken,

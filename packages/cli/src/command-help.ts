@@ -498,6 +498,7 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 			'kody preview status <preview-id>',
 			'kody preview storage <preview-id> inspect [bucket] [after]',
 			'kody preview fetch <preview-id> <path> [--method GET] [--body file.json]',
+			'kody preview logs <preview-id> [--follow]',
 			'kody preview update <preview-id> [--reset-storage] [--yes]',
 			'kody preview delete <preview-id> [--yes]',
 		],
@@ -508,6 +509,7 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 			['--target <mock|prod>', 'Select the preview target (default: mock)'],
 			['--method <method>', 'HTTP method for preview fetch (default: GET)'],
 			['--body <file>', 'Read the preview fetch request body from a file'],
+			['--follow', 'Poll for newly completed preview runs'],
 			[
 				'--reset-storage',
 				'Replace preview storage with an empty generation on update',

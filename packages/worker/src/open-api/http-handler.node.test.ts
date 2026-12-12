@@ -10,6 +10,7 @@ import {
 	PersonalApiTokenCapError,
 } from '#worker/api-tokens/service.ts'
 import { handleOpenApiRequest } from '#worker/open-api/http-handler.ts'
+import { recordPreviewRun } from '#worker/package-previews/repo.ts'
 import {
 	createOpenApiTestHarness as createApi,
 	openApiTestAppOrigin as appOrigin,
@@ -130,6 +131,10 @@ test('preview deletion revokes under the caller account write lease', async () =
 	const status = await api.call('GET', `/v1/package-previews/${id}`, { token })
 	expect(status.status).toBe(200)
 	expect(status.body).toMatchObject({ id, target: 'mock' })
+	expect(status.body).toMatchObject({
+		build_status: 'building',
+		latest_run: null,
+	})
 	const reset = await api.call('PUT', `/v1/package-previews/${id}`, {
 		token,
 		body: {
@@ -158,11 +163,59 @@ test('preview deletion revokes under the caller account write lease', async () =
 	expect(liveBucket.status).toBe(404)
 	const storageDelete = await api.call('DELETE', storage, { token })
 	expect(storageDelete.status).toBe(405)
+	const logPath = `/v1/package-previews/${id}/logs`
+	const record = (runId: string, artifactDigest = 'a'.repeat(64)) =>
+		recordPreviewRun({
+			db: api.env.APP_DB,
+			id,
+			artifactDigest,
+			runId,
+			surface: 'app_fetch',
+			status: 'success',
+			logs: [{ level: 'log', message: runId }],
+		})
+	await record('stale', 'b'.repeat(64))
+	await record('current')
+	const logs = await api.call('GET', logPath, { token })
+	expect(logs.status).toBe(200)
+	expect(logs.body.runs).toEqual([
+		expect.objectContaining({
+			run_id: 'current',
+			logs: [{ level: 'log', message: 'current' }],
+		}),
+	])
+	expect(
+		await api.call('GET', `${logPath}?after=${logs.body.next_after}`, {
+			token,
+		}),
+	).toMatchObject({
+		status: 200,
+		body: { runs: [], next_after: null },
+	})
+	expect(await api.call('GET', `${logPath}?after=-1`, { token })).toMatchObject(
+		{ status: 400 },
+	)
+	const readToken = await api.mint(['package:read'])
+	expect(await api.call('GET', logPath, { token: readToken })).toMatchObject({
+		status: 403,
+	})
+	expect(
+		await api.call('GET', `/v1/package-previews/${id}`, { token }),
+	).toMatchObject({
+		status: 200,
+		body: {
+			build_status: 'ready',
+			latest_run: { run_id: 'current', status: 'success' },
+		},
+	})
 	const response = await api.call('DELETE', `/v1/package-previews/${id}`, {
 		token,
 	})
 	expect(response.status).toBe(200)
 	expect(holders).toEqual(['api:packagePreviewDelete'])
+	expect(await api.call('GET', logPath, { token })).toMatchObject({
+		status: 404,
+	})
 })
 
 test('revalidates the OpenAPI document by content hash with If-None-Match', async () => {

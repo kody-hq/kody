@@ -77141,6 +77141,128 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type PackagePreviewFetchOutput = {\n\tstatus: number\n\theaders: Record<string, string>\n\tbody: string\n\tbody_encoding: \"text\" | \"base64\"\n\ttruncated: boolean\n\turl: string\n}"
 				},
 				{
+					"name": "packagePreviewLogs",
+					"domain": "packages",
+					"description": "Read recent completed run logs for one hosted package preview.",
+					"keywords": [
+						"preview",
+						"logs",
+						"run"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"id": {
+								"type": "string",
+								"pattern": "^[a-f0-9]{32}$"
+							},
+							"after": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							}
+						},
+						"required": [
+							"id"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"runs": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"sequence": {
+											"type": "integer",
+											"minimum": -9007199254740991,
+											"maximum": 9007199254740991
+										},
+										"run_id": {
+											"type": "string"
+										},
+										"artifact_digest": {
+											"type": "string"
+										},
+										"surface": {
+											"type": "string"
+										},
+										"status": {
+											"type": "string",
+											"enum": [
+												"success",
+												"error"
+											]
+										},
+										"finished_at": {
+											"type": "string"
+										},
+										"logs": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"level": {
+														"type": "string"
+													},
+													"message": {
+														"type": "string"
+													}
+												},
+												"required": [
+													"level",
+													"message"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"sequence",
+										"run_id",
+										"artifact_digest",
+										"surface",
+										"status",
+										"finished_at",
+										"logs"
+									],
+									"additionalProperties": false
+								}
+							},
+							"next_after": {
+								"anyOf": [
+									{
+										"type": "integer",
+										"minimum": -9007199254740991,
+										"maximum": 9007199254740991
+									},
+									{
+										"type": "null"
+									}
+								]
+							}
+						},
+						"required": [
+							"runs",
+							"next_after"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type PackagePreviewLogsInput = {\n\tid: string\n\tafter?: number\n}",
+					"outputTypeDefinition": "type PackagePreviewLogsOutput = {\n\truns: Array<{\n\tsequence: number\n\trun_id: string\n\tartifact_digest: string\n\tsurface: string\n\tstatus: \"success\" | \"error\"\n\tfinished_at: string\n\tlogs: Array<{\n\tlevel: string\n\tmessage: string\n}>\n}>\n\tnext_after: number | null\n}"
+				},
+				{
 					"name": "packagePublishExternalPush",
 					"domain": "packages",
 					"description": "Publish pushed Artifacts HEAD after packageGetGitRemote clone/edit/push. Non-fast-forward requires explicit destructive overwrite confirmation and a verified restorable backup. Bundle validation runs during artifact rebuild; failure returns checks_failed. The durable call returns dispatched with workflow_id; poll packageRunResult({ workflow_id }) to terminal status for the full result. Calls dedupe by caller and complete semantic input (including force/overwrite); active and published runs dedupe, but retrying a terminal failure starts a new workflow. checks_failed, not_fast_forward, locked, approval_required and held_for_approval end errored with last_error. locked and approval_required block before publish; held_for_approval builds but keeps serving_commit live until the owner approves held_commit at approval_url (ADR 0069). already_published means HEAD matched the pre-request tip; missing or stale checker stamps still rerun checks and set checks_rerun. If the tip moved, even on durable retry, status is published and previous_commit is the original tip. Success or hold reports any hosted_app_url and bounded dependent metadata; inspect stale kody:@ snapshots or republish dependents yourself. See packageRunResult and the result schema for artifacts_rebuilt and phase_timings.",

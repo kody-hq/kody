@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { access, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import * as esbuild from 'esbuild'
 import { ensureMsw } from './mock/ensure-msw.js'
@@ -50,6 +51,8 @@ export async function runPreview(input: {
 	target?: string
 	method?: string
 	bodyPath?: string
+	follow?: boolean
+	write?: (line: string) => void
 	yes?: boolean
 	resetStorage?: boolean
 	confirm?: (question: string, defaultYes: boolean) => Promise<boolean>
@@ -61,14 +64,17 @@ export async function runPreview(input: {
 	const valid =
 		(action === 'list' && !id) ||
 		(action === 'fetch' && id && rest.length === 1) ||
+		(action === 'logs' && id && rest.length === 0) ||
 		(action === 'storage' && id && rest[0] === 'inspect' && rest.length <= 3) ||
 		(['create', 'delete', 'status', 'update'].includes(action ?? '') &&
 			id &&
 			rest.length === 0)
 	if (!valid)
 		throw new Error(
-			'Use kody preview create, list, status, storage, fetch, update, or delete.',
+			'Use kody preview create, list, status, storage, fetch, logs, update, or delete.',
 		)
+	if (input.follow && action !== 'logs')
+		throw new Error('--follow is only used with kody preview logs.')
 	if ((input.method || input.bodyPath) && action !== 'fetch')
 		throw new Error(
 			'--method and --body are only used with kody preview fetch.',
@@ -112,6 +118,23 @@ export async function runPreview(input: {
 		throw new Error('Invalid preview ID.')
 	const item = `${collection}/${id}`
 	if (action === 'status') return request('GET', item)
+	if (action === 'logs') {
+		if (!input.follow) return request('GET', `${item}/logs`)
+		if (!input.write)
+			throw new Error('Preview log following needs an output stream.')
+		let after: number | undefined
+		for (;;) {
+			const page = (await request('GET', `${item}/logs`, undefined, {
+				after,
+			})) as {
+				runs: Array<unknown>
+				next_after: number | null
+			}
+			for (const run of page.runs) input.write(`${JSON.stringify(run)}\n`)
+			after = page.next_after ?? after
+			await delay(1000)
+		}
+	}
 	if (action === 'fetch')
 		return request('POST', `${item}/fetch`, {
 			path: rest[0],

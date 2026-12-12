@@ -27,8 +27,10 @@ import {
 } from './artifact.ts'
 import { packagePreviewOpenUrl } from './origin.ts'
 import { fetchPackagePreview, previewFetchSchema } from './fetch.ts'
+import { previewLogsSchema, readPreviewLogs } from './logs.ts'
 import {
 	getActivePackagePreview,
+	getLatestPreviewRun,
 	listActivePackagePreviews,
 	reservePackagePreview,
 	revokePackagePreview,
@@ -39,7 +41,8 @@ import {
 } from './storage-inspect.ts'
 
 const collection = '/v1/package-previews'
-const item = /^\/v1\/package-previews\/([a-f0-9]{32})(?:\/(storage|fetch))?$/
+const item =
+	/^\/v1\/package-previews\/([a-f0-9]{32})(?:\/(storage|fetch|logs))?$/
 const createSchema = z
 	.object({
 		packageId: z.string().min(1),
@@ -90,6 +93,17 @@ export async function handlePackagePreviewApi(
 			status,
 			headers: { 'Cache-Control': 'private, no-store' },
 		})
+	if (id && action === 'logs' && request.method === 'GET') {
+		const after = url.searchParams.get('after')
+		const parsed = previewLogsSchema.safeParse({
+			id,
+			after:
+				after === null ? undefined : /^\d+$/.test(after) ? Number(after) : NaN,
+		})
+		if (!parsed.success)
+			throw invalidRequest('Invalid preview log cursor.', parsed.error.issues)
+		return json(await readPreviewLogs({ env, request: caller }, parsed.data))
+	}
 	if (id && action === 'storage' && request.method === 'GET') {
 		const parsed = previewStorageInspectSchema.safeParse({
 			id,
@@ -134,7 +148,18 @@ export async function handlePackagePreviewApi(
 			{ env, request: caller },
 			{ id: existing.source_package_id, userId: orgId },
 		)
-		return json({ ...existing, url: packagePreviewOpenUrl(env, existing.id) })
+		return json({
+			...existing,
+			url: packagePreviewOpenUrl(env, existing.id),
+			build_status: existing.artifact_digest ? 'ready' : 'building',
+			latest_run: existing.artifact_digest
+				? await getLatestPreviewRun({
+						db,
+						id: existing.id,
+						artifactDigest: existing.artifact_digest,
+					})
+				: null,
+		})
 	}
 	if (existing && request.method === 'DELETE') {
 		await authorizePackageWrite(

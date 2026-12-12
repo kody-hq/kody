@@ -1983,6 +1983,8 @@ async function dispatch(
 			)
 			const result = await runPreview({
 				args: parsed.positionals,
+				follow: parsed.values.follow === true,
+				write,
 				method:
 					typeof parsed.values.method === 'string'
 						? parsed.values.method

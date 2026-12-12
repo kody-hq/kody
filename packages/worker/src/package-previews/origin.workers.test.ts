@@ -20,6 +20,7 @@ import { seedAccount } from '#worker/test-support/workers-seed.ts'
 import { packageRealtimeSessionDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
 import { persistPackagePreviewArtifact } from './artifact.ts'
 import { fetchPackagePreview } from './fetch.ts'
+import { readPreviewLogs } from './logs.ts'
 import { handlePackagePreviewOrigin, packagePreviewOpenUrl } from './origin.ts'
 import { purgePackagePreviews } from './purge.ts'
 import { reservePackagePreview, revokePackagePreview } from './repo.ts'
@@ -79,6 +80,10 @@ test('preview assets require a live member session scoped to the separate previe
 		export default {
 			async fetch(request) {
 				const path = new URL(request.url).pathname
+				if (path === '/preview-log') {
+					console.info('preview log fixture')
+					return new Response(null, { status: 500 })
+				}
 				if (path === '/authenticated-mock') {
 					try {
 						const fetch = await createAuthenticatedFetch('never-configured')
@@ -239,6 +244,24 @@ test('preview assets require a live member session scoped to the separate previe
 			credential: { ...caller.credential, scopes: ['package:read'] },
 		}),
 	).rejects.toThrow('This credential is not scoped for package:write')
+	expect(await controlFetch('/preview-log')).toMatchObject({ status: 500 })
+	await expect
+		.poll(async () => {
+			const { runs } = await readPreviewLogs(
+				{ env: config, request: caller },
+				{ id },
+			)
+			return runs
+		})
+		.toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					status: 'error',
+					surface: 'app_fetch',
+					logs: [{ level: 'info', message: 'preview log fixture' }],
+				}),
+			]),
+		)
 	const app = await handlePackagePreviewOrigin(
 		new Request(origin, {
 			headers: { Cookie: `${cookie}; unrelated=not-visible` },

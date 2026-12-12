@@ -15,6 +15,7 @@ const maxTtlSeconds = 30 * daySeconds
 const maxPreviewsPerApp = 5
 const maxPreviewsPerOrg = 20
 const maxPreviewRevisions = 32
+const maxPreviewRuns = 64
 export const maxPreviewStorageBuckets = 128
 
 type PackagePreviewRow = {
@@ -110,6 +111,98 @@ export async function getActivePackagePreview(input: {
 		)
 		.bind(input.id, new Date(input.now ?? Date.now()).toISOString())
 		.first<PackagePreviewRow>()
+}
+
+export async function recordPreviewRun(input: {
+	db: D1Database
+	id: string
+	artifactDigest: string
+	runId: string
+	surface: string
+	status: 'success' | 'error'
+	logs: Array<{ level: string; message: string }>
+}) {
+	const { db, id, artifactDigest, runId, surface, status, logs } = input
+	const now = new Date().toISOString()
+	await db.batch([
+		db
+			.prepare(
+				`INSERT INTO package_preview_runs
+				 (preview_id, sequence, artifact_digest, run_id, surface, status, finished_at, logs)
+				 SELECT p.id, 1 + coalesce((SELECT max(r.sequence) FROM package_preview_runs r
+				    WHERE r.preview_id = p.id), 0), p.artifact_digest, ?, ?, ?, ?, ?
+				 FROM package_previews p WHERE p.id = ? AND p.artifact_digest = ?
+				 AND ${activePreviewSql}
+				 ON CONFLICT (preview_id, run_id) DO NOTHING`,
+			)
+			.bind(
+				runId,
+				surface,
+				status,
+				now,
+				JSON.stringify(logs),
+				id,
+				artifactDigest,
+				now,
+			),
+		db
+			.prepare(
+				`DELETE FROM package_preview_runs WHERE preview_id = ? AND sequence < (
+				SELECT sequence FROM package_preview_runs WHERE preview_id = ?
+				ORDER BY sequence DESC LIMIT 1 OFFSET ?
+			)`,
+			)
+			.bind(id, id, maxPreviewRuns - 1),
+	])
+}
+
+type PreviewRunSummary = {
+	sequence: number
+	run_id: string
+	artifact_digest: string
+	surface: string
+	status: 'success' | 'error'
+	finished_at: string
+}
+
+export async function getLatestPreviewRun(input: {
+	db: D1Database
+	id: string
+	artifactDigest: string
+}) {
+	const db = input.db.withSession?.('first-primary') ?? input.db
+	return await db
+		.prepare(
+			`SELECT r.sequence, r.run_id, r.artifact_digest, r.surface, r.status, r.finished_at
+		 FROM package_preview_runs r JOIN package_previews p ON p.id = r.preview_id
+		 WHERE p.id = ? AND r.artifact_digest = ? AND p.artifact_digest = r.artifact_digest
+		 AND ${activePreviewSql}
+		 ORDER BY r.sequence DESC LIMIT 1`,
+		)
+		.bind(input.id, input.artifactDigest, new Date().toISOString())
+		.first<PreviewRunSummary>()
+}
+
+export async function listPreviewRuns(input: {
+	db: D1Database
+	id: string
+	orgId: string
+	after?: number
+}) {
+	const db = input.db.withSession?.('first-primary') ?? input.db
+	const { results } = await db
+		.prepare(
+			`SELECT r.sequence, r.run_id, r.artifact_digest, r.surface, r.status, r.finished_at, r.logs
+		 FROM package_preview_runs r JOIN package_previews p ON p.id = r.preview_id
+		 WHERE p.id = ? AND p.org_id = ? AND r.sequence > ? AND ${activePreviewSql}
+		 ORDER BY r.sequence ASC LIMIT 8`,
+		)
+		.bind(input.id, input.orgId, input.after ?? 0, new Date().toISOString())
+		.all<PreviewRunSummary & { logs: string }>()
+	return results.map(({ logs, ...run }) => ({
+		...run,
+		logs: JSON.parse(logs) as Array<{ level: string; message: string }>,
+	}))
 }
 
 export async function isPackagePreviewStoragePurgeable(input: {

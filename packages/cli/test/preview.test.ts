@@ -3,6 +3,32 @@ import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { runPreview } from '../src/preview.js'
 
+test('preview logs follow prints runs and polls using the returned cursor', async (t) => {
+	const id = '1234567890abcdef1234567890abcdef'
+	const stop = new Error('stop polling')
+	const cursors: Array<string | null> = []
+	const run = { sequence: 12, logs: [{ level: 'log', message: 'preview' }] }
+	const lines: Array<string> = []
+	t.mock.method(globalThis, 'fetch', async (url: URL) => {
+		assert.equal(url.pathname, `/v1/package-previews/${id}/logs`)
+		cursors.push(url.searchParams.get('after'))
+		if (cursors.length > 1) throw stop
+		return Response.json({ runs: [run], next_after: 12 })
+	})
+	await assert.rejects(
+		runPreview({
+			args: ['logs', id],
+			follow: true,
+			write: (line) => lines.push(line),
+			apiUrl: 'https://api.kody.codes',
+			token: async () => 'fixture',
+		}),
+		/stop polling/,
+	)
+	assert.deepEqual(cursors, [null, '12'])
+	assert.deepEqual(lines, [`${JSON.stringify(run)}\n`])
+})
+
 test('preview refuses prod before resolving credentials', async () => {
 	await assert.rejects(
 		runPreview({
