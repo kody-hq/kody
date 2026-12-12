@@ -175,12 +175,12 @@ caches come in two tiers with different correctness arguments (see
   writes invalidate eagerly (admin suspend/unsuspend, deletion fence, password
   stamp, username/email change, user hard-delete). Cache misses (unknown user)
   are never retained.
-- **Runtime D1 metadata** — with the `d1-replica-reads` rollout enabled,
-  `kody-runtime` can read package-app admission through a D1 session. Its
-  existing isolate caches still expire after **15 s**; replica lag is separate.
-  A failed replica query retries on primary without replaying app dispatch. The
-  longer-lived build cache (including capability allowances, read-only storage
-  IDs, and root location), live revocation, consent, and writes don't opt in.
+- **Runtime D1 metadata** — package-app admission reads from primary because the
+  same query checks public visibility and selects the approved serving commit. A
+  replica could return pre-revocation data after local invalidation. The build
+  metadata (capability allowances, read-only storage IDs, and root location) is
+  retained in the **5 min** build cache, not the **15 s** metadata cache.
+  Package-app runtime does not opt these reads into replicas.
 
 Rules for touching these paths: publish and rebuild flows must keep using the
 uncached row/manifest loaders (`loadPackageManifestBySourceId`,

@@ -1,15 +1,14 @@
 import { expect, test, vi } from 'vitest'
+import { readPackageAppAdmission } from '#app/package-app-admission.ts'
 import {
 	allowReplicaReads,
 	beginD1ReplicaReads,
 	d1FreshReadSetCookie,
 	d1ReplicaReadsFlagKey,
 	installD1ReplicaReads,
-	readD1Metadata,
 	refreshD1ReplicaReadRollout,
 	renderWithReplicaReads,
 	runOnD1Primary,
-	runWithD1MetadataReplicaReads,
 } from '#worker/d1-replica-reads.ts'
 import { logDocumentErrors } from '#worker/app/document-error-log.ts'
 import { d1RoundTripServerTiming } from '#worker/d1-round-trip-timing.ts'
@@ -37,57 +36,6 @@ async function setup(flag: Flag) {
 	d1.served.length = 0
 	return { ...d1, env, real: d1.db }
 }
-
-test('runtime metadata uses a replica without moving revocation reads or writes off primary', async () => {
-	const { env, served, sessions } = await setup({
-		enabled: 1,
-		rollout_percent: null,
-	})
-	await runWithD1MetadataReplicaReads(
-		new Request('https://app.kody.run/', { method: 'POST' }),
-		env,
-		async () => {
-			await env.APP_DB.prepare('UPDATE revoke').run()
-			await expect(
-				readD1Metadata(env.APP_DB, (db) =>
-					db.prepare('SELECT metadata').first(),
-				),
-			).resolves.toEqual({ member: true })
-			await expect(
-				env.APP_DB.prepare('SELECT live revocation').first(),
-			).resolves.toEqual({ member: false })
-		},
-	)
-	expect(sessions).toEqual(['first-unconstrained'])
-	expect(served).toEqual([
-		'primary:UPDATE revoke',
-		'replica:SELECT metadata',
-		'primary:SELECT live revocation',
-	])
-})
-
-test('runtime metadata retries only the failed read on the primary', async () => {
-	consoleWarn.mockImplementation(() => {})
-	const { env, served, failReplicaReads } = await setup({
-		enabled: 1,
-		rollout_percent: null,
-	})
-	failReplicaReads()
-	const work = vi.fn(() =>
-		readD1Metadata(env.APP_DB, (db) => db.prepare('SELECT metadata').first()),
-	)
-	await runWithD1MetadataReplicaReads(
-		new Request('https://app.kody.run/'),
-		env,
-		work,
-	)
-	expect(work).toHaveBeenCalledTimes(1)
-	expect(consoleWarn).toHaveBeenCalledWith(
-		'Runtime D1 metadata read retried on primary:',
-		expect.objectContaining({ message: 'replica is down' }),
-	)
-	expect(served).toEqual(['replica:SELECT metadata', 'primary:SELECT metadata'])
-})
 
 type Visit = {
 	method?: string
@@ -155,6 +103,26 @@ test('a GET the route did not opt in reads the primary', async () => {
 	await visit(env, 'SELECT role', { page: false })
 	expect(sessions).toEqual([])
 	expect(served).toEqual(['primary:SELECT role', 'primary:SELECT role'])
+})
+
+test('package-app admission stays on primary even in a replica-enabled request', async () => {
+	const { env, served, sessions } = await setup(on)
+	const request = new Request('https://kody.codes/@jane')
+	await runWithRequestContext(request, async () => {
+		beginD1ReplicaReads(request, env)
+		allowReplicaReads(request)
+		await env.APP_DB.prepare('SELECT role').first()
+		await readPackageAppAdmission({
+			db: env.APP_DB,
+			handle: 'jane',
+			slug: 'app',
+		})
+	})
+	expect(sessions).toEqual(['first-unconstrained'])
+	expect(served).toEqual([
+		'replica:SELECT role',
+		expect.stringMatching(/^primary:WITH owner AS /),
+	])
 })
 
 test('a mutation never reads a replica, so a stale grant cannot authorize it', async () => {
