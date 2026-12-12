@@ -254,13 +254,24 @@ export async function readLiveWorkerVersion(input: SplitWorkerDeployInput) {
 		id?: string
 		annotations?: Record<string, string>
 		resources?: {
-			bindings?: Array<{ type: string; name: string; text?: string }>
+			bindings?: Array<{
+				type: string
+				name: string
+				text?: string
+				class_name?: string
+				script_name?: string
+			}>
 		}
 	} | null
 	if (metadata?.id !== versionId || !Array.isArray(listed) || !listed.length)
 		throw new Error(
 			'Cloudflare did not return the expected Worker version metadata.',
 		)
+	const limiter = metadata.resources?.bindings?.find(
+		(binding) =>
+			binding.type === 'durable_object_namespace' &&
+			binding.name === 'PACKAGE_APP_RATE_LIMIT_BUCKET',
+	)
 	return {
 		versionId,
 		message: metadata.annotations?.['workers/message'],
@@ -269,6 +280,12 @@ export async function readLiveWorkerVersion(input: SplitWorkerDeployInput) {
 				binding.type === 'plain_text' && binding.name === 'APP_COMMIT_SHA',
 		)?.text,
 		hasUndeployedVersion: listed.at(-1)?.id !== versionId,
+		...(limiter && {
+			packageAppLimiter: {
+				className: limiter.class_name,
+				scriptName: limiter.script_name,
+			},
+		}),
 	}
 }
 

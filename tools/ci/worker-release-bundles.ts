@@ -85,14 +85,21 @@ export async function hashReleaseWorker(root: string) {
 	return hash.digest('hex')
 }
 
-export async function readReleaseBundles(root: string, tree: string) {
+export async function readReleaseBundles(
+	root: string,
+	tree: string,
+	workers: ReadonlyArray<BundleWorker> = [
+		...releaseWorkers,
+		...packageAppReleaseWorkers,
+	],
+) {
 	const manifest = JSON.parse(
 		await readFile(path.join(root, 'release.json'), 'utf8'),
 	) as ReleaseBundles
 	if (manifest.tree !== tree)
 		throw new Error('Worker artifact was not built from the tested tree.')
 	await Promise.all(
-		[...releaseWorkers, ...packageAppReleaseWorkers].map(async (worker) => {
+		workers.map(async (worker) => {
 			const bundle = manifest.workers[worker]
 			if (
 				bundle?.entry !== entries[worker] ||

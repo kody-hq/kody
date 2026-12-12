@@ -298,16 +298,21 @@ manifest alone does not substitute for it.
 
 The
 [caller-scope reader](../../packages/worker/src/package-transfer/credential-caller-scopes.ts)
-builds credential pools for interactive callers (including token scopes),
-trigger identities, and ready app runs-as profiles. The
+builds credential pools for interactive sessions and their active API tokens,
+trigger identities, and ready app runs-as profiles. Interactive candidates come
+from active org members and active users reached by live user or team grants;
+the reader checks their live org bindings before computing pools. The
 [scanner](../../packages/worker/src/package-transfer/credential-use.ts) resolves
 each need across those pools, including package-scoped Keys and imported need
 aliases. A mapping that applies to one caller does not rule out auto-resolution
 for another.
 
-Scan pages can reuse caller pools from KV while their input digest matches. If
-reading inputs or computing pools fails, the scan defers packages that need
-those pools so another page can retry.
+Scan pages can reuse caller pools from KV while their input digest matches and
+the cache entry has not expired. On a cache miss with more than 16 callers,
+durable scans compute pools in checkpointed batches of 16. They recheck the
+input digest before using the result and recompute once if it changed. If a
+synchronous scan fails to read inputs or compute pools, it defers packages that
+need those pools so a later page can retry.
 
 ## Moving credentials
 

@@ -31,7 +31,6 @@ export async function prepareTransferReleaseCutover(input: {
 	const db = env.APP_DB
 	const statements: PreparedCutover['statements'] = []
 	const audit: PreparedCutover['audit'] = []
-	const prepared: Array<() => Promise<unknown>> = []
 	for (const pkg of review.reviewed) {
 		if (!('stage' in pkg.release)) continue
 		const { stage } = pkg.release
@@ -71,9 +70,9 @@ export async function prepareTransferReleaseCutover(input: {
 			)
 		}
 		const published = { ...source, user_id: to, published_commit: stage.commit }
-		prepared.push(() =>
-			writePublishedSourceSnapshot({ env, source: published, files }),
-		)
+		// These payloads are keyed by the staged commit. The D1 batch makes
+		// them live only after every package's payloads have been written.
+		await writePublishedSourceSnapshot({ env, source: published, files })
 		statements.push(
 			db
 				.prepare(`SELECT CASE WHEN NOT EXISTS (
@@ -132,7 +131,7 @@ export async function prepareTransferReleaseCutover(input: {
 				},
 			})
 			if (!artifact) throw new Error('A staged bundle could not be prepared.')
-			prepared.push(() => writePublishedBundleArtifact(artifact))
+			await writePublishedBundleArtifact(artifact)
 			const row = artifact.rowInput
 			statements.push(
 				db
@@ -201,6 +200,5 @@ export async function prepareTransferReleaseCutover(input: {
 			)
 		}
 	}
-	for (const write of prepared) await write()
 	return { statements, audit }
 }

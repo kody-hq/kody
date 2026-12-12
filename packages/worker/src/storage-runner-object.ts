@@ -693,6 +693,25 @@ class StorageRunnerBase extends DurableObject<Env> {
 		return readStorageSqlSchema(this.sqlExec)
 	}
 
+	async isEmptyForTransfer(): Promise<boolean> {
+		const first = await this.ctx.storage.list({ limit: 1 })
+		return first.size === 0 && readStorageSqlSchema(this.sqlExec).length === 0
+	}
+
+	async countKvEntriesForTransfer(): Promise<number> {
+		let count = 0
+		let startAfter: string | undefined
+		for (;;) {
+			const batch = await this.ctx.storage.list({
+				startAfter,
+				limit: storageExportByteBoundedBatchSize,
+			})
+			count += batch.size
+			if (batch.size < storageExportByteBoundedBatchSize) return count
+			for (const key of batch.keys()) startAfter = key
+		}
+	}
+
 	async exportSqlRows(input: {
 		table: string
 		cursor: number | null

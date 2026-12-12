@@ -4,6 +4,22 @@ For setup, routing, and sharing, see the
 [Execution contexts guide](../guides/execution-contexts.md)
 (`guide:execution_contexts`). This reference covers fields and daemon behavior.
 
+## Realtime from automations
+
+For [`runtime.realtime`](../guides/package-apps.md#realtime-from-package-runs)
+on a machine, the
+[cloud proxy](../../packages/worker/src/open-api/capability-proxy-package-realtime.ts)
+requires an active saved-package automation run and a signed package binding for
+the run's actor and org. The bound package must be a run entry and match the
+automation's package name. The
+[realtime contract test](../../packages/worker/src/package-runtime/realtime-session.workers.test.ts)
+checks rejection of plain local execute, ad hoc execution-context runs, and
+bindings for a dependency or a different actor or org.
+
+The cloud uses the same
+[app authorization and RPC dispatch](../../packages/worker/src/package-runtime/package-run-realtime.ts)
+as hosted runs. Each realtime RPC has a 150-second cloud-side deadline.
+
 ## Fields
 
 - Run inputs: `context` (id or name), `fallback: "chain"`, `chain`, and

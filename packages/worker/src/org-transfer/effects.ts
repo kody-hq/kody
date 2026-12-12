@@ -11,6 +11,7 @@ import {
 import { jobsData } from '#worker/jobs/jobs-data.ts'
 import { mcpClientHubTransferStub } from '#worker/mcp-client/hub-transfer.ts'
 import { orgAuditWriterForPerson } from '#worker/orgs/org-audit.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	commitOrgAuditOutbox,
 	orgAuditOutboxInsertStatement,
@@ -96,13 +97,22 @@ export function defaultOrgTransferEffects(input: {
 			)
 			// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- internal maintenance path with no caller to blame
 			if (!object) throw new Error(`Logo ${copy.fromKey} was not found.`)
-			await withDeadline(
-				{ label: 'community_assets.put', timeoutMs: outboundTimeoutMs.r2 },
-				async () =>
-					env.COMMUNITY_ASSETS.put(copy.toKey, await object.arrayBuffer(), {
-						httpMetadata: object.httpMetadata,
-					}),
-			)
+			try {
+				await withDeadline(
+					{ label: 'community_assets.put', timeoutMs: outboundTimeoutMs.r2 },
+					() =>
+						env.COMMUNITY_ASSETS.put(copy.toKey, object.body, {
+							httpMetadata: object.httpMetadata,
+						}),
+				)
+			} finally {
+				if (!object.body.locked && !object.bodyUsed)
+					await object.body
+						.cancel()
+						.catch((error: unknown) =>
+							reportHandledError('cancel-transfer-logo-copy', error),
+						)
+			}
 		},
 		deleteLogo: (key) =>
 			withDeadline(

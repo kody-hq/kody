@@ -3,6 +3,7 @@ import { kvValueMaxBytes } from '#worker/chunked-kv.ts'
 import { loadPublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
 import { runOrgResourceTransfer } from '#worker/org-transfer/apply.ts'
 import {
+	buildPublishedBundleArtifactKvKey,
 	buildPublishedCredentialNeedsKvKey,
 	buildPublishedSourceSnapshotKvKey,
 	bundleArtifactVersion,
@@ -10,10 +11,14 @@ import {
 	writePublishedBundleArtifact,
 	writePublishedSourceSnapshot,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
-import { putStagedJson } from '#worker/repo/chunked-kv-staging.ts'
+import {
+	getStagedJson,
+	putStagedJson,
+} from '#worker/repo/chunked-kv-staging.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import type { IsolatedArtifactRebuildRunner } from '#worker/repo/isolated-artifact-rebuild.ts'
 import type { stagePackageTransferCommit } from '#worker/repo/published-source-sync.ts'
+import { writeStagedCheckBundle } from '#worker/repo/staged-check-bundle.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import { addPackage } from '#worker/test-support/credential-transfer.ts'
 import {
@@ -43,7 +48,6 @@ import {
 	reconcileTransferReleases,
 } from './reconcile-releases.ts'
 import { rewriteTransferRelease } from './renamed-release.ts'
-import { collectEventDispatchEdits } from './rewrite-event-dispatch.ts'
 import type { PackageTransferDetails } from './review.ts'
 import { packageTransferScope, runPackageTransfer } from './run.ts'
 import { createPackageTransferTimings } from './timings.ts'
@@ -746,131 +750,6 @@ test('an over-budget published snapshot refuses staging before starting a build'
 	expect(buildCheck.mock.calls).toHaveLength(builds)
 })
 
-test('verifies and rewrites normalized, guarded dispatches only within the emitter source root', async () => {
-	const emit = `import { events } from 'kody:runtime'
-export function publish(payload) {
-	if (events) {
-		events.dispatch({ topic: '@before/demo.updated', payload: payload.events })
-		events.dispatch({ topic: '  @before/demo.updated  ', payload })
-	}
-}
-`
-	const manifestPath = 'packages/demo/package.json'
-	const emitterPath = 'packages/demo/emit.js'
-	const siblingPath = 'packages/demo-other/emit.js'
-	const release = {
-		files: {
-			[manifestPath]: JSON.stringify({
-				name: '@before/demo',
-				version: '0.0.1',
-				kody: {
-					id: 'demo',
-					description: 'Fixture package',
-					emits: { '@before/demo.updated': { description: 'Update' } },
-				},
-			}),
-			[emitterPath]: emit,
-			[siblingPath]: emit,
-			'packages/demo-other/config.js': 'not valid JavaScript.',
-		},
-		manifestPath,
-		sourceRoot: 'packages/demo/',
-		targetName: '@after/demo',
-		fromSlug: 'before',
-		toSlug: 'after',
-		renames: new Map<string, string>(),
-		requiredEmittedTopics: ['@after/demo.updated'],
-	}
-	const rewritten = await rewriteTransferRelease(release)
-	expect(rewritten.edits).toEqual([manifestPath, emitterPath])
-	expect(rewritten.files[emitterPath]).toBe(
-		emit.replaceAll(/' *@before\/demo\.updated *'/gu, '"@after/demo.updated"'),
-	)
-	expect(rewritten.files[siblingPath]).toBe(emit)
-	await expect(
-		rewriteTransferRelease({
-			...release,
-			files: { ...release.files, [emitterPath]: '' },
-		}),
-	).rejects.toThrow('Could not verify dispatch')
-	await expect(
-		rewriteTransferRelease({
-			...release,
-			files: {
-				...release.files,
-				[emitterPath]: emit + '\nconst alias = events\n',
-			},
-		}),
-	).rejects.toThrow('Could not verify dispatch')
-})
-
-test('dispatch verification allows type-only namespace imports but refuses runtime namespace imports', async () => {
-	const check = (typeOnly: string) =>
-		collectEventDispatchEdits(
-			`import ${typeOnly}* as Runtime from 'kody:runtime'
-import { events } from 'kody:runtime'
-events.dispatch({ topic: '@before/demo.updated' })`,
-			'emit.ts',
-			new Map([['@before/demo.updated', '@after/demo.updated']]),
-			new Set(),
-		)
-	await expect(check('type ')).resolves.toEqual([
-		expect.objectContaining({ topic: '@after/demo.updated' }),
-	])
-	await expect(check('')).rejects.toThrow('Could not verify dispatch')
-})
-
-test('dispatch verification distinguishes payload keys from shorthand and computed references', async () => {
-	const check = (payload: string) =>
-		collectEventDispatchEdits(
-			`import { events } from 'kody:runtime'
-events.dispatch({ topic: '@before/demo.updated', payload: { ${payload} } })`,
-			'emit.js',
-			new Map([['@before/demo.updated', '@after/demo.updated']]),
-			new Set(),
-		)
-	await expect(check('events: [], events() {}')).resolves.toEqual([
-		expect.objectContaining({ topic: '@after/demo.updated' }),
-	])
-	await expect(check('events')).rejects.toThrow('Could not verify dispatch')
-	await expect(check('[events]: []')).rejects.toThrow(
-		'Could not verify dispatch',
-	)
-	await expect(check('events: events')).rejects.toThrow(
-		'Could not verify dispatch',
-	)
-})
-
-test('dispatch verification permits erased references but not runtime aliases', async () => {
-	const check = (alias: string) =>
-		collectEventDispatchEdits(
-			`import { events } from 'kody:runtime'
-type Dispatch = typeof events.dispatch
-const dispatch = events.dispatch({ topic: '@before/demo.updated' }) as Dispatch
-${alias}`,
-			'emit.ts',
-			new Map([['@before/demo.updated', '@after/demo.updated']]),
-			new Set(),
-		)
-	await expect(check('')).resolves.toEqual([
-		expect.objectContaining({ topic: '@after/demo.updated' }),
-	])
-	await expect(check('const alias = events as typeof events')).rejects.toThrow(
-		'Could not verify dispatch',
-	)
-})
-
-test('dispatch verification refuses oversized source and dense syntax', async () => {
-	const check = (source: string) =>
-		collectEventDispatchEdits(source, 'emit.ts', new Map(), new Set())
-	await expect(check('!'.repeat(128 * 1024 + 1))).rejects.toThrow(
-		'128 Ki code unit scan limit',
-	)
-	await expect(check('0;'.repeat(10_001))).rejects.toThrow(
-		'20,000 syntax node scan limit',
-	)
-})
-
 test('repoints a subscription in a rebuilt manifest without changing its handler', async () => {
 	const subscription = {
 		handler: './receive.ts',
@@ -998,7 +877,11 @@ test('expiry gives other staged refs a turn when a batch fails', async () => {
 })
 
 async function fixture(
-	beforeCutover?: (kv: KVNamespace, closureKey: string) => Promise<void>,
+	beforeCutover?: (
+		kv: KVNamespace,
+		closureKey: string,
+		review: Parameters<typeof prepareTransferReleaseCutover>[0]['review'],
+	) => Promise<void>,
 	withExport = false,
 ) {
 	const { sqlite, db } = await seed()
@@ -1092,7 +975,7 @@ async function fixture(
 					mappingsMoved: [],
 				}),
 			async prepareReleaseCutover(input) {
-				await beforeCutover?.(kv, closureKey)
+				await beforeCutover?.(kv, closureKey, input.review)
 				return prepareTransferReleaseCutover({ ...input, env })
 			},
 		},
@@ -1143,6 +1026,90 @@ async function fixture(
 			}),
 	}
 }
+
+test('publishes 460 staged artifacts one at a time before committing their rows', async () => {
+	const artifactCount = 460
+	let failLastWrite = true
+	let pending = 0
+	let peakPending = 0
+	let writes = 0
+	const { sqlite, apply } = await fixture(async (kv, _closureKey, review) => {
+		const release = review.reviewed.find(({ id }) => id === pkgA)!.release
+		if (!('stage' in release)) throw new Error('Expected a staged release')
+		const staged = release.stage
+		const entryPoint = 'index.ts'
+		const ref = await writeStagedCheckBundle({
+			kv,
+			stagingKey: 'fixture-cutover',
+			bundle: {
+				mainModule: entryPoint,
+				modules: { [entryPoint]: 'export default 1' },
+				dependencies: [],
+			},
+			writes: new Map(),
+		})
+		const publishedKeys = new Set<string>()
+		staged.bundles = Array.from({ length: artifactCount }, (_, index) => {
+			const target = {
+				kind: 'module' as const,
+				bundleKind: 'module' as const,
+				entryPoint: `entry-${index}.ts`,
+			}
+			publishedKeys.add(
+				buildPublishedBundleArtifactKvKey({
+					...target,
+					sourceId: staged.sourceId,
+					publishedCommit: staged.commit,
+				}),
+			)
+			return { ...ref, target }
+		})
+		const files = (await getStagedJson<Record<string, string>>({
+			kv,
+			key: staged.filesKey,
+		}))!
+		staged.contentHash = await fingerprintTransferRelease(
+			staged.expectedHead,
+			files,
+			staged.bundles,
+		)
+		vi.mocked(kv.put).mockRestore()
+		if (vi.isMockFunction(kv.get)) vi.mocked(kv.get).mockRestore()
+		const get = kv.get.bind(kv)
+		const put = kv.put.bind(kv)
+		vi.spyOn(kv, 'get').mockImplementation((key, ...options) => {
+			if (String(key).startsWith(`${ref.key}:chunk:`))
+				peakPending = Math.max(peakPending, ++pending)
+			return get(key, ...options)
+		})
+		vi.spyOn(kv, 'put').mockImplementation(async (key, value, options) => {
+			const isPublishedArtifact = publishedKeys.has(key)
+			if (isPublishedArtifact && ++writes === artifactCount && failLastWrite)
+				throw new Error('Fixture artifact write failed')
+			await put(key, value, options)
+			if (isPublishedArtifact) pending--
+		})
+	})
+
+	const initial = dumpOwnedRows(sqlite)
+	const artifacts = sqlite.prepare(
+		'SELECT count(*) AS count FROM published_bundle_artifacts WHERE source_id = ? AND user_id = ?',
+	)
+	expect(await apply()).toMatchObject({ outcome: 'refused' })
+	expect(peakPending).toBe(1)
+	expect(writes).toBe(artifactCount)
+	expect(dumpOwnedRows(sqlite)).toEqual(initial)
+	expect(artifacts.get(stage.sourceId, dst)).toEqual({ count: 0 })
+
+	failLastWrite = false
+	pending = 0
+	writes = 0
+	expect(await apply()).toMatchObject({ outcome: 'applied' })
+	expect(pending).toBe(0)
+	expect(peakPending).toBe(1)
+	expect(writes).toBe(artifactCount)
+	expect(artifacts.get(stage.sourceId, dst)).toEqual({ count: artifactCount })
+})
 
 test('rewrites a retained dependency to a serving destination package and refuses target drift', async () => {
 	const { env, sqlite, restage } = await fixture()

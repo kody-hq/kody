@@ -101,6 +101,7 @@ export async function deployPackageAppRelease(input: {
 		computeName,
 		canary = false,
 	} = input
+	await readReleaseBundles(root, tree, packageAppReleaseWorkers)
 	const { env, compatibility_date, compatibility_flags } = JSON.parse(
 		await readFile(runtimePath, 'utf8'),
 	) as {
@@ -188,7 +189,6 @@ if (isExecutedDirectly(import.meta.url)) {
 			throw new Error(
 				'Missing tested package-app release tree, commit or runtime config.',
 			)
-		await readReleaseBundles(root, tree)
 		await deployPackageAppRelease({
 			root,
 			tree,

@@ -90,3 +90,24 @@ test('a source read that keeps failing is unread, and one that recovers is read'
 	expect(unread).toEqual(new Set(['alpha']))
 	expect(imports.get('beta')).toEqual(['alpha'])
 })
+
+test('co-moving imports include a static specifier with an escaped prefix', async () => {
+	vi.mocked(getEntitySourceById).mockImplementation(async (_db, id) =>
+		source(id),
+	)
+	vi.mocked(readPublishedSourceSnapshot).mockImplementation(async (input) =>
+		snapshot({
+			'packages/pkg/package.json': '{}',
+			'packages/pkg/index.ts':
+				input.sourceId === 'source-beta'
+					? "export { alpha } from 'kody\\x3a@source/alpha'"
+					: 'export const alpha = 1',
+		}),
+	)
+	const { imports, unread } = await readCoMovingImports({
+		env: {} as Env,
+		packages,
+	})
+	expect(unread.size).toBe(0)
+	expect(imports.get('beta')).toEqual(['alpha'])
+})

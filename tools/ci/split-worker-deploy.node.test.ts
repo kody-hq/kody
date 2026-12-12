@@ -50,6 +50,12 @@ test('reads the 100% live version, not the newest staged secret version', async 
 											name: 'APP_COMMIT_SHA',
 											text: 'deployed-commit',
 										},
+										{
+											type: 'durable_object_namespace',
+											name: 'PACKAGE_APP_RATE_LIMIT_BUCKET',
+											class_name: 'PackageAppRateLimitBucketV2',
+											script_name: 'kody-app-state',
+										},
 									],
 								},
 							}
@@ -62,6 +68,10 @@ test('reads the 100% live version, not the newest staged secret version', async 
 		message: 'release-hash',
 		commit: 'deployed-commit',
 		hasUndeployedVersion: true,
+		packageAppLimiter: {
+			className: 'PackageAppRateLimitBucketV2',
+			scriptName: 'kody-app-state',
+		},
 	})
 	await expect(
 		readLiveWorkerVersion({
