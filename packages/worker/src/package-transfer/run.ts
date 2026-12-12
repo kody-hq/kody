@@ -788,6 +788,7 @@ type PackageTransferInput = {
 	/** The dry-run workflow runs the source reference scan in durable pages. */
 	deferSourceReferenceScan?: boolean
 	applyGate?: () => Promise<Array<OrgTransferFinding>>
+	addCutoverStatements?: (now: string) => Array<D1PreparedStatement>
 	/** The package_transfers record id; the apply workflow passes its instance id. */
 	transferId?: string
 	background?: {
@@ -852,6 +853,7 @@ async function runPackageTransferPlan(
 		skipOrphans: false,
 		expectedFingerprint: input.expectedFingerprint,
 		transferId,
+		addCutoverStatements: input.addCutoverStatements,
 		planningSignal: signal,
 		timings,
 		deferStorageCheck: input.deferStorageCheck,

@@ -1,5 +1,6 @@
 import { setFeatureFlagOrgOverride } from '#worker/feature-flags/service.ts'
-import { resolvePublicFileScope } from './public-links.ts'
+import { changeFilePublicLink, resolvePublicFileScope } from './public-links.ts'
+import { isMcpCallerError } from '#mcp/caller-error.ts'
 import { filesDomain } from '#mcp/capabilities/files/domain.ts'
 import type { FileMetadata } from '#universal/files.ts'
 import {
@@ -556,6 +557,27 @@ test('private range reads authorize once, use the owning namespace, and do not d
 	expect(read).not.toHaveBeenCalled()
 })
 
+test('a public link mutation refused by the store stays a caller error', async () => {
+	const f = await fixture()
+	await setFeatureFlagOrgOverride(f.db, {
+		key: 'files-workspace',
+		orgId: f.owner,
+		enabled: true,
+		updatedByStableUserId: null,
+	})
+	const setPublicLink = vi.fn(async () => ({ ok: false }))
+	Object.assign(f.store, { setPublicLink })
+	const error = await changeFilePublicLink(
+		f.context(f.owner, 'owner'),
+		f.file.id,
+		false,
+	).catch((error: unknown) => error)
+	expect(setPublicLink).toHaveBeenCalledOnce()
+	expect(isMcpCallerError(error)).toBe(true)
+	expect(error).toMatchObject({ message: 'File not found.' })
+	f.sqlite.close()
+})
+
 test('an org opt-out suspends public links without replacing their tokens', async () => {
 	const f = await fixture()
 	Object.assign(f.store, { publicLinkMatches: vi.fn(async () => true) })
@@ -592,6 +614,37 @@ test('an org opt-out suspends public links without replacing their tokens', asyn
 	await setRollout(true)
 	await expect(openLink()).resolves.toMatchObject({ file: { id: f.file.id } })
 	f.sqlite.close()
+})
+
+test('a public root alias checks the destination token and live hierarchy', async () => {
+	const f = await fixture()
+	const matches = vi.fn(async () => true)
+	Object.assign(f.store, { publicLinkMatches: matches })
+	f.env.WRANGLER_IS_LOCAL_DEV = 'true'
+	f.env.FILES_COLLABORATION_ENABLED = 'true'
+	const parent = { ...f.hidden, accessMode: 'restricted' as const }
+	const token = 'a'.repeat(64)
+	const open = (rootId = f.file.id) =>
+		resolvePublicFileScope(f.env, 'old-workspace', rootId, token)
+	await f.db
+		.prepare(
+			'INSERT INTO file_public_root_aliases (source_slug, root_id, target_org_id) VALUES (?, ?, ?)',
+		)
+		.bind('old-workspace', f.file.id, f.owner)
+		.run()
+	await expect(open()).resolves.toMatchObject({ ownerId: f.owner })
+	expect(matches).toHaveBeenCalledWith(
+		f.owner,
+		f.file.id,
+		expect.stringMatching(/^[a-f0-9]{64}$/u),
+	)
+	await expect(open(f.hidden.id)).rejects.toThrow('Shared file unavailable.')
+	expect(matches).toHaveBeenCalledTimes(1)
+	const nested = { ...f.file, parentId: parent.id }
+	f.store.list.mockResolvedValueOnce([nested, parent])
+	await expect(open()).rejects.toThrow('Shared file unavailable.')
+	matches.mockResolvedValueOnce(false)
+	await expect(open()).rejects.toThrow('Shared file unavailable.')
 })
 
 test('folder contributors can create inside their folder without root creation access', async () => {

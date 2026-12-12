@@ -526,6 +526,7 @@ export async function runOrgResourceTransfer(input: {
 	scope?: OrgTransferScope
 	transferId?: string
 	applyGate?: () => Promise<Array<OrgTransferFinding>>
+	addCutoverStatements?: (now: string) => Array<D1PreparedStatement>
 	planningSignal?: AbortSignal
 	timings?: PackageTransferTimings
 	/** Workflow preflight only; apply rechecks every target under the leases. */
@@ -599,6 +600,7 @@ async function applyUnderLease(input: {
 	scope?: OrgTransferScope
 	transferId?: string
 	applyGate?: () => Promise<Array<OrgTransferFinding>>
+	addCutoverStatements?: (now: string) => Array<D1PreparedStatement>
 }): Promise<OrgTransferResult> {
 	const { db, effects, from, to, scope } = input
 	logOrgTransferPhase('under-lease plan start')
@@ -864,7 +866,10 @@ async function applyUnderLease(input: {
 			fenceIntegrationRefresh: scope?.fenceIntegrationRefresh === true,
 			auditStatements: audit.statements,
 			pinnedWipeStatements: pinnedWipes.statements,
-			releaseStatements: cutover?.statements,
+			releaseStatements: [
+				...(cutover?.statements ?? []),
+				...(input.addCutoverStatements?.(input.now().toISOString()) ?? []),
+			],
 			scopeStatements:
 				!scope && input.transferId
 					? [

@@ -15,6 +15,12 @@ import {
 	logOrgTransferPhase,
 	observeOrgTransferStep,
 } from '#worker/org-transfer/diagnostics.ts'
+import { reviewFilesInventory } from '#worker/org-transfer/files-inventory.ts'
+import type { ReviewedFiles } from '#worker/org-transfer/files-apply.ts'
+import {
+	combinedFilesFingerprint,
+	type FilesTransferSelection,
+} from '#worker/org-transfer/files-plan.ts'
 import type { EnablementTransferMode } from '#worker/org-transfer/plan.ts'
 import { isActiveSiteAdmin } from '#worker/identity/permissions-db.ts'
 import { buildSentryOptions } from '#worker/sentry-options.ts'
@@ -154,13 +160,19 @@ export type OrgTransferApplyPayload = {
 	expectedFingerprint: string
 	dryRunJobId?: string
 	wholeOrg?: { skipOrphans: boolean }
+	reviewedFiles?: ReviewedFiles
 }
 
 export type PackageTransferDryRunPayload = Omit<
 	OrgTransferApplyPayload,
-	'credentialIds' | 'expectedFingerprint' | 'wholeOrg' | 'dryRunJobId'
+	| 'credentialIds'
+	| 'expectedFingerprint'
+	| 'wholeOrg'
+	| 'dryRunJobId'
+	| 'reviewedFiles'
 > & {
 	dryRun: true
+	files?: FilesTransferSelection
 	/** Credentials to move in the same batch, as adminCredentialTransfer. */
 	credentialIds?: Array<string>
 	sourceReferenceCursor?: string
@@ -372,7 +384,7 @@ async function pageDryRunSourceReferences(input: {
 	}
 }
 
-async function runPackageTransferDryRunJob(input: {
+export async function runPackageTransferDryRunJob(input: {
 	env: Env
 	instanceId: string
 	payload: PackageTransferDryRunPayload
@@ -493,6 +505,18 @@ async function runPackageTransferDryRunJob(input: {
 					scanUntil: windows.credentialScanCutoff,
 				})
 			: null
+		const files = payload.files
+			? await reviewFilesInventory({
+					env,
+					fromOrgId: payload.fromOrgId,
+					toOrgId: payload.toOrgId,
+					selection: payload.files,
+					otherApplySteps: payload.credentialIds?.length
+						? workflowCredentialUseMaxPages
+						: 0,
+					checkpoint: checkpointWith(scanStepConfig, 'staging'),
+				})
+			: null
 		const incomplete = [
 			sourceReferenceScan?.next_cursor != null &&
 				'source reference scan did not finish',
@@ -504,19 +528,39 @@ async function runPackageTransferDryRunJob(input: {
 				)) &&
 				'credential use could not be fully determined',
 		].filter(Boolean)
+		const complete =
+			incomplete.length === 0 &&
+			plan.refusals.length === 0 &&
+			(credentialUseScan?.refusals.length ?? 0) === 0 &&
+			(!files || files.fingerprint !== null)
+		const fingerprint = files
+			? complete
+				? await combinedFilesFingerprint(plan.fingerprint, files.fingerprint)
+				: ''
+			: plan.fingerprint
 		return {
 			...review,
-			outcome:
-				incomplete.length === 0 &&
-				plan.refusals.length === 0 &&
-				(credentialUseScan?.refusals.length ?? 0) === 0
-					? ('complete' as const)
-					: ('refused' as const),
+			outcome: complete ? ('complete' as const) : ('refused' as const),
 			reason: incomplete.length
 				? `Incomplete scan evidence: ${incomplete.join('; ')}.`
 				: null,
+			...(complete &&
+				files?.fingerprint &&
+				payload.files && {
+					reviewedFiles: {
+						selection: payload.files,
+						fingerprint: files.fingerprint,
+						packageFingerprint: plan.fingerprint,
+					} satisfies ReviewedFiles,
+				}),
 			// Its pages are folded into credential_use_scan, without digests.
-			plan: { ...plan, sourceReferenceScan, credentialUseScan: null },
+			plan: {
+				...plan,
+				fingerprint,
+				sourceReferenceScan,
+				credentialUseScan: null,
+				...(files && { files: files.report }),
+			},
 			credential_use_scan: credentialUseScan,
 		}
 	} catch (error) {
@@ -684,11 +728,37 @@ export async function runOrgTransferApply(input: {
 						expectedFingerprint: args.expectedFingerprint,
 						transferId: args.transferId,
 						applyGate: args.applyGate,
+						addCutoverStatements: args.addCutoverStatements,
 						deferStorageCheck: args.deferStorageCheck,
 					})
 			: runPackageTransfer)
 	const credentialIds = new Set(payload.credentialIds)
 	const packageIds = new Set(payload.packageIds)
+	const filesFingerprint =
+		payload.reviewedFiles?.packageFingerprint ?? payload.expectedFingerprint
+	const files =
+		payload.reviewedFiles &&
+		(await import('#worker/org-transfer/files-apply.ts')).filesTransferApply({
+			env,
+			transferId: input.instanceId,
+			fromOrgId: payload.fromOrgId,
+			toOrgId: payload.toOrgId,
+			review: payload.reviewedFiles,
+			otherApplySteps: credentialIds.size ? workflowCredentialUseMaxPages : 0,
+			checkpoint: async (name, work) => {
+				const stored = await step.do(name, scanStepConfig, async () =>
+					storeDryRunCheckpoint(env, input.instanceId, await work()),
+				)
+				return readDryRunCheckpoint(
+					env,
+					stored,
+					() =>
+						new Error(
+							'Files transfer checkpoint evidence is missing or changed.',
+						),
+				)
+			},
+		})
 	const refused = (
 		refusals: Array<OrgTransferFinding>,
 		fingerprint: string,
@@ -710,7 +780,7 @@ export async function runOrgTransferApply(input: {
 			const denied = await actorDenied(env, payload)
 			return {
 				from,
-				fingerprint: payload.expectedFingerprint,
+				fingerprint: filesFingerprint,
 				refusals: denied ? [denied] : [],
 			}
 		}
@@ -726,7 +796,7 @@ export async function runOrgTransferApply(input: {
 			dependencyRewrites: payload.dependencyRewrites,
 			enablements: payload.enablements,
 			mode: 'dry-run',
-			expectedFingerprint: payload.expectedFingerprint,
+			expectedFingerprint: filesFingerprint,
 			dryRunJobId: payload.dryRunJobId,
 			stagingTtlSeconds: backgroundTransferStagingTtlSeconds,
 			skipScans: true,
@@ -833,15 +903,48 @@ export async function runOrgTransferApply(input: {
 	if (scanned.refusals.length > 0) {
 		return refused(scanned.refusals, planned.fingerprint, scan)
 	}
-	const applyTransfer = async () => {
-		// Steps run at least once: a replay after this instance's commit
-		// finds the package_transfers record the commit batch wrote.
+	let evidence:
+		| Awaited<ReturnType<NonNullable<typeof files>['review']>>
+		| undefined
+	let finalEvidence: typeof evidence
+	const cleanFiles = async () => {
+		try {
+			if (files && evidence) await files.clean(evidence)
+			return true
+		} catch (error) {
+			reportHandledError('files-transfer-cleanup-failed', error)
+			return false
+		}
+	}
+	const finishApply = async (result: OrgTransferApplyOutput) => {
+		const cleaned = await cleanFiles()
+		return reconcileApplyReleases(
+			env,
+			step,
+			input.instanceId,
+			!cleaned && result.applied
+				? {
+						...result,
+						post_commit_warnings: [
+							...(result.post_commit_warnings ?? []),
+							{
+								code: 'post_commit_step_failed',
+								message: 'Files moved, but post-commit cleanup did not finish.',
+							},
+						],
+					}
+				: result,
+		)
+	}
+	const committedResult = async (
+		fingerprint: string,
+	): Promise<OrgTransferApplyOutput | null> => {
 		const committed = await committedTransfer(env, input.instanceId)
-		if (committed) {
-			return {
+		return (
+			committed && {
 				outcome: 'applied',
 				applied: true,
-				fingerprint: planned.fingerprint,
+				fingerprint,
 				refusals: [],
 				failure: null,
 				backup_key: committed.backup_key,
@@ -849,8 +952,53 @@ export async function runOrgTransferApply(input: {
 					? (JSON.parse(committed.completion_json) as TransferCompletion)
 					: { post_commit_warnings: [completionUnavailable] }),
 				scan,
-			} satisfies OrgTransferApplyOutput
+			}
+		)
+	}
+	if (files && payload.reviewedFiles) {
+		try {
+			if (
+				(await combinedFilesFingerprint(
+					planned.fingerprint,
+					payload.reviewedFiles.fingerprint,
+				)) !== payload.expectedFingerprint
+			)
+				throw new Error(
+					'The Files review fingerprint does not match this transfer.',
+				)
+			const denied = await step.do(
+				'Authorize Files apply',
+				scanStepConfig,
+				() => actorDenied(env, payload),
+			)
+			if (denied) return refused([denied], payload.expectedFingerprint, scan)
+			evidence = await files.review()
+			finalEvidence = await files.stage(evidence)
+		} catch (error) {
+			reportHandledError('files-transfer-stage-refused', error)
+			const committed = await committedResult(payload.expectedFingerprint)
+			if (committed) return finishApply(committed)
+			await cleanFiles()
+			return refused(
+				[
+					{
+						code: 'plan_drifted',
+						message: error instanceof Error ? error.message : String(error),
+					},
+				],
+				payload.expectedFingerprint,
+				scan,
+			)
 		}
+	}
+	const applyFingerprint = payload.reviewedFiles
+		? payload.expectedFingerprint
+		: planned.fingerprint
+	const applyTransfer = async () => {
+		// Steps run at least once: a replay after this instance's commit
+		// finds the package_transfers record the commit batch wrote.
+		const committed = await committedResult(applyFingerprint)
+		if (committed) return committed
 		let rechecked = 0
 		const result = await transfer({
 			env,
@@ -864,7 +1012,11 @@ export async function runOrgTransferApply(input: {
 			dependencyRewrites: payload.dependencyRewrites,
 			enablements: payload.enablements,
 			mode: 'apply',
-			expectedFingerprint: payload.expectedFingerprint,
+			expectedFingerprint: filesFingerprint,
+			addCutoverStatements:
+				files && finalEvidence
+					? (now) => files.cutover(finalEvidence!, planned.from.slug, now)
+					: undefined,
 			dryRunJobId: payload.dryRunJobId,
 			stagingTtlSeconds: backgroundTransferStagingTtlSeconds,
 			transferId: input.instanceId,
@@ -968,7 +1120,9 @@ export async function runOrgTransferApply(input: {
 						? 'failed'
 						: 'refused',
 			applied: result.applied,
-			fingerprint: result.fingerprint,
+			fingerprint: payload.reviewedFiles
+				? payload.expectedFingerprint
+				: result.fingerprint,
 			refusals: result.refusals,
 			failure: result.failure && {
 				failed_step: result.failure.failed_step,
@@ -979,11 +1133,31 @@ export async function runOrgTransferApply(input: {
 			scan: { ...scan, rechecked },
 		} satisfies OrgTransferApplyOutput
 	}
-	const result = await step.do(
+	const applied = step.do(
 		'apply',
 		applyStepConfig,
 		observeOrgTransferStep('apply', applyTransfer),
 	)
+	const result = await applied.catch(async (error: unknown) => {
+		const committed = await committedResult(applyFingerprint).catch(
+			(receiptError: unknown) => {
+				reportHandledError('transfer-read-commit-receipt', receiptError)
+				return null
+			},
+		)
+		if (committed) return committed
+		await cleanFiles()
+		throw error
+	})
+	return finishApply(result)
+}
+
+async function reconcileApplyReleases(
+	env: Env,
+	step: Pick<WorkflowStep, 'do'>,
+	instanceId: string,
+	result: OrgTransferApplyOutput,
+): Promise<OrgTransferApplyOutput> {
 	if (!result.applied || !env.BUNDLE_ARTIFACTS_KV || !env.REPO_SESSION)
 		return result
 	try {
@@ -991,7 +1165,7 @@ export async function runOrgTransferApply(input: {
 			'reconcile staged releases',
 			reconcileStepConfig,
 			observeOrgTransferStep('reconcile staged releases', () =>
-				reconcileTransferReleases(env, input.instanceId),
+				reconcileTransferReleases(env, instanceId),
 			),
 		)
 		return parked.length === 0 ? result : { ...result, parked_releases: parked }
@@ -1001,7 +1175,7 @@ export async function runOrgTransferApply(input: {
 			'Could not confirm branch reconciliation after bounded retries; inspect the staged releases before writing.'
 		Sentry.captureMessage('Package transfer reconciliation step exhausted', {
 			level: 'error',
-			extra: { transferId: input.instanceId, reason },
+			extra: { transferId: instanceId, reason },
 		})
 		let parked: Array<{ source_id: string; reason: string }> | undefined
 		try {
@@ -1013,13 +1187,13 @@ export async function runOrgTransferApply(input: {
 						`UPDATE package_transfer_staged_releases SET state = 'parked', reason = ?
 					 WHERE transfer_id = ? AND state = 'pending'`,
 					)
-						.bind(reason, input.instanceId)
+						.bind(reason, instanceId)
 						.run()
 					const rows = await env.APP_DB.prepare(
 						`SELECT source_id, reason FROM package_transfer_staged_releases
 					 WHERE transfer_id = ? AND state = 'parked'`,
 					)
-						.bind(input.instanceId)
+						.bind(instanceId)
 						.all<{ source_id: string; reason: string }>()
 					return rows.results
 				}),

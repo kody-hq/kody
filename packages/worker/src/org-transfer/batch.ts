@@ -19,6 +19,19 @@ import { orgTransferOwnerTables, type OrgTransferRow } from './snapshot.ts'
 
 const rowidChunkSize = 500
 
+export function moveReviewedFileGrantsStatement(
+	db: D1Database,
+	fromId: string,
+	toId: string,
+	reviewedGrants: string,
+) {
+	return db
+		.prepare(`UPDATE grants SET org_id=?
+		WHERE org_id=? AND resource_type='file' AND deleted_at IS NULL
+		AND id IN (SELECT json_extract(value,'$.id') FROM json_each(?))`)
+		.bind(toId, fromId, reviewedGrants)
+}
+
 export const pendingOAuthSourcesSql = `SELECT pending_source_id FROM user_integrations
 	WHERE pending_source_org_id = ? AND deleted_at IS NULL
 		AND pending_source_id IN (SELECT value FROM json_each(?))`
