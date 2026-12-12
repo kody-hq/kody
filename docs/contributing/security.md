@@ -359,7 +359,11 @@ chain. Member sockets close with `1008`:
   on failure a socket can live until cookie expiry.
 - `access-revoked`: the
   [next recheck that sees lost access](../../packages/worker/src/package-runtime/realtime-session-member-access.workers.test.ts)
-  closes it. The one-minute alarm uses
+  closes it. Before a send or inbound frame, a member socket whose access was
+  last verified at an older org `access_epoch` is rechecked (one check per visit
+  session, epoch read cached for one second), so a
+  [removed member gets no broadcast or emit](../../packages/worker/src/package-runtime/realtime-session-member-access.workers.test.ts)
+  on apps and previews alike. The one-minute alarm uses
   [`checkPackageAppVisitSession`](../../packages/worker/src/app/package-app-visit-authorization.ts),
   the same `authorizePackageAppVisitorForOrg` as HTTP.
   [A throwing check](../../packages/worker/src/package-runtime/realtime-session.ts)
