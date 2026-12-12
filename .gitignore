@@ -26,6 +26,7 @@ bun.lock
 *.sln
 *.sw?
 .wrangler
+.cloudflare
 .nx
 .tmp
 .husky/_/

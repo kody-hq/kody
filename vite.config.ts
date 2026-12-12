@@ -7,6 +7,7 @@ import {
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { cloudflare } from '@cloudflare/vite-plugin'
+import { cloudflareChunks } from 'vite-plugin-cloudflare-chunks'
 import { tanstackStart } from '@tanstack/react-start/plugin/vite'
 import { redact } from '@tanstack/redact/vite'
 import react from '@vitejs/plugin-react'
@@ -188,6 +189,9 @@ export default defineConfig(async ({ command }) => {
 			.map((value) => value?.trim().toLowerCase() ?? '')
 			.find((value) => /^[a-f0-9]{40}$/.test(value)) ?? ''
 
+	const cfChunksStrategy = process.env.CF_CHUNKS_STRATEGY?.trim()
+	const cfChunksReportDir = process.env.CF_CHUNKS_REPORT_DIR?.trim()
+
 	return {
 		base: '/',
 		publicDir: 'packages/worker/public',
@@ -308,6 +312,13 @@ export default defineConfig(async ({ command }) => {
 				remoteBindings: false,
 				auxiliaryWorkers,
 			}),
+			...(cfChunksStrategy
+				? [
+						cloudflareChunks(
+							cfChunksReportDir ? { reportDir: cfChunksReportDir } : undefined,
+						),
+					]
+				: []),
 			workerWholeGraphReload(),
 			process.env.KODY_DEV_RUNTIME_BUILD === '1' && portableStartManifest(root),
 			redact(),
