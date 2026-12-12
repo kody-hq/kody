@@ -12,6 +12,8 @@ Object sessions can interleave in Kody.
 - [Guest claim](./model-notes.md#guest-claim): code and social-login claims.
 - [Integration refresh](./model-notes.md#integration-refresh): concurrent token
   refreshes.
+- [Files transfer](./model-notes.md#files-transfer): writer draining, expired
+  attempts, and commit replay.
 
 See [Check a model](./model-notes.md#check-a-model) for the command and how to
 read its results. The [tla-hunt skill](../../.agents/skills/tla-hunt/SKILL.md)
