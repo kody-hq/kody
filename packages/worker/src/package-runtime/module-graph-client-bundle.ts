@@ -47,7 +47,7 @@ import type { RuntimeBundle } from './runtime-bundle-types.ts'
 import { iterateModuleSourceTexts } from './runtime-source-modules.ts'
 import { isTypeDeclarationFilePath } from './static-kody-imports.ts'
 import { readClientBundleFromRpc } from './client-bundle-rpc.ts'
-import { bundleJsonStream } from './bundle-rpc-stream.ts'
+import { streamBundleSnapshot } from './bundle-rpc-stream.ts'
 
 /**
  * Browser-side bundle for `package.json#kody.app.client`.
@@ -314,7 +314,7 @@ export async function buildKodyAppClientBundle(
 			env,
 			await appCompute().client(
 				options,
-				bundleJsonStream(sourceFiles),
+				streamBundleSnapshot({ sourceFiles }),
 				Boolean(env),
 			),
 		)

@@ -1,19 +1,40 @@
 import { expect, test } from 'vitest'
-import { packageWasmModuleMaxBytes } from '@kody-internal/shared/wasm-bundle-plugin.ts'
 import {
-	bundleJsonStream,
+	packageWasmModuleMaxBytes,
+	packageWasmPackageMaxBytes,
+} from '@kody-internal/shared/wasm-bundle-plugin.ts'
+import {
 	readBundleJson,
+	readBundleSnapshot,
 	readWorkerBundle,
+	streamBundleSnapshot,
 	streamWorkerBundle,
 } from './bundle-rpc-stream.ts'
 
-test('server build snapshots and Wasm outputs travel in streams at the package limit', async () => {
-	const source = 'x'.repeat(packageWasmModuleMaxBytes)
-	const snapshot = { files: { 'one.wasm': source, 'two.wasm': source + 'x' } }
-	expect(
-		snapshot.files['one.wasm'].length + snapshot.files['two.wasm'].length,
-	).toBeGreaterThan(32 * 1024 * 1024)
-	expect(await readBundleJson(bundleJsonStream(snapshot))).toEqual(snapshot)
+test('zero-filled Wasm snapshots use raw binary streams at the package limit', async () => {
+	const zeroes = '\0'.repeat(packageWasmModuleMaxBytes - 1)
+	const sourceFiles = {
+		'one.wasm': zeroes + '\x80',
+		'two.wasm': zeroes + '\xff',
+	}
+	expect(sourceFiles['one.wasm'].length + sourceFiles['two.wasm'].length).toBe(
+		packageWasmPackageMaxBytes,
+	)
+	const snapshot = {
+		files: { ...sourceFiles, 'main.js': 'export default 1' },
+		sourceFiles,
+	}
+	const payload = streamBundleSnapshot(snapshot)
+	expect(payload.binary).toHaveLength(2)
+	const [inspect, metadata] = payload.metadata.tee()
+	expect(await readBundleJson(inspect)).toEqual({
+		files: { 'one.wasm': 0, 'two.wasm': 1, 'main.js': 'export default 1' },
+		sourceFiles: { 'one.wasm': 0, 'two.wasm': 1 },
+	})
+	expect(await readBundleSnapshot({ ...payload, metadata })).toEqual(snapshot)
+})
+
+test('server Wasm outputs travel in streams at the package limit', async () => {
 	const modules = {
 		'main.js': 'export default 1',
 		'one.wasm': { wasm: new ArrayBuffer(packageWasmModuleMaxBytes) },
