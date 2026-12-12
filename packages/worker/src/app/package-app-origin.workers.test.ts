@@ -58,14 +58,6 @@ import {
 
 beforeEach(async () => {
 	await ensurePackageAppCustomHostnamesTestSchema()
-	await env.APP_DB.prepare(
-		`CREATE TABLE IF NOT EXISTS package_static_deployments (
-			package_id TEXT PRIMARY KEY NOT NULL,
-			source_id TEXT NOT NULL,
-			build_id TEXT NOT NULL,
-			deployment_digest TEXT NOT NULL
-		)`,
-	).run()
 })
 
 const appOrigin = 'https://app.kody.test:8788'

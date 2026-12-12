@@ -14,4 +14,12 @@ export async function ensurePackageAppVisitTestSchema() {
 				name.endsWith('-package-app-visit-work.sql'),
 		),
 	)
+	await env.APP_DB.prepare(
+		`CREATE TABLE IF NOT EXISTS package_static_deployments (
+			package_id TEXT PRIMARY KEY NOT NULL,
+			source_id TEXT NOT NULL,
+			build_id TEXT NOT NULL,
+			deployment_digest TEXT NOT NULL
+		)`,
+	).run()
 }
