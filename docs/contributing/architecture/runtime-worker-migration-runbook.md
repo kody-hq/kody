@@ -100,6 +100,9 @@ Normal Worker release uploads cannot apply its first SQLite migration.
    fresh and old in-flight invocations can still use the original namespace.
    Keep that namespace available for rollback.
 
+Single-worker migration operations refuse to deploy if any live limiter binding
+disagrees with the flag. Change the target only through a coordinated Deploy.
+
 To revert, clear the variable before the next Deploy. Dispatch the approved
 `rollback` operation if the previous recorded tuple used the platform namespace.
 Otherwise run a manual Deploy with the variable cleared. No data or class

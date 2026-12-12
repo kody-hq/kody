@@ -1,6 +1,6 @@
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { setupServedPackageApp } from '#worker/test-support/served-package-app.ts'
 import { packageAppDispatchTimingHeader } from './package-app-diagnostics.ts'
 import { endPackageAppVisit } from './package-app-visit-ticket.ts'
@@ -125,7 +125,16 @@ test('the Dynamic Worker reports its first fetch as cold and later fetches as wa
 	}
 })
 
-test('the app child reports bound storage and limiter round trips without changing their results', async () => {
+test('the app child reports bound storage and limiter round trips without changing their results', async ({
+	onTestFinished,
+}) => {
+	const hour = 60 * 60 * 1000
+	const nextWindowMidpoint = (Math.floor(Date.now() / hour) + 1.5) * hour
+	vi.useFakeTimers({ toFake: ['Date'] })
+	vi.setSystemTime(nextWindowMidpoint)
+	onTestFinished(() => {
+		vi.useRealTimers()
+	})
 	const t = await setupServedPackageApp({
 		appSource: `import { kody, packageStorage } from 'kody:runtime'
 			export default {
