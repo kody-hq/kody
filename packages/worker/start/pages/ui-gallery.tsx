@@ -8,7 +8,11 @@ import {
 import { AccountMenu, PhoneAccountGroups } from '../components/org-switcher.tsx'
 import { Badge } from '../components/badge.tsx'
 import { Button } from '../components/button.tsx'
-import { NativeAuth, NativeAuthPreview } from '../components/native-auth.tsx'
+import {
+	NativeAuth,
+	NativeAuthPreview,
+	NativeAuthUpdateRequired,
+} from '../components/native-auth.tsx'
 import { Checkbox, Radio, Switch } from '../components/choice-controls.tsx'
 import {
 	Dialog,
@@ -137,6 +141,9 @@ const uiGallerySections: ReadonlyArray<{
 					<NativeAuth mode="login" adding>
 						{null}
 					</NativeAuth>
+				</GalleryRow>
+				<GalleryRow label="Desktop update required">
+					<NativeAuthUpdateRequired />
 				</GalleryRow>
 			</NativeAuthPreview.Provider>
 		),

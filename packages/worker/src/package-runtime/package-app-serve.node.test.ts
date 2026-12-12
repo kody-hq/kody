@@ -1359,6 +1359,19 @@ test.each([
 			{ name: 'appUserModule', durationMs: 0 },
 		],
 	},
+	{
+		marker: '1,1012,30,40;8,35,20,2,12',
+		entries: [
+			{ name: 'appIsolate', durationMs: 12, desc: 'cold' },
+			{ name: 'appUserModule', durationMs: 30 },
+			{ name: 'appHandler', durationMs: 40 },
+			{ name: 'appModuleToFetch', durationMs: 8 },
+			{ name: 'appStorageRpc', durationMs: 35 },
+			{ name: 'appStorageBridgeToDo', durationMs: 20 },
+			{ name: 'appStorageDoRead', durationMs: 2 },
+			{ name: 'appLimiterRpc', durationMs: 12 },
+		],
+	},
 	{ marker: 'invalid', entries: [] },
 	{ marker: null, entries: [] },
 ])(
@@ -1391,7 +1404,16 @@ test.each([
 			expect(timings).toContainEqual({ name: 'entrypoint', durationMs: 100 })
 			expect(
 				timings.filter(({ name }) =>
-					['appIsolate', 'appUserModule', 'appHandler'].includes(name),
+					[
+						'appIsolate',
+						'appUserModule',
+						'appHandler',
+						'appModuleToFetch',
+						'appStorageRpc',
+						'appStorageBridgeToDo',
+						'appStorageDoRead',
+						'appLimiterRpc',
+					].includes(name),
 				),
 			).toEqual(entries)
 			await expect(response.text()).resolves.toBe('body')

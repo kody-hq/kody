@@ -99,10 +99,16 @@ test('preview StorageRunner buckets start empty and cannot be used after revocat
 		} as ExecutionContext,
 		env,
 	)
-	const dependencyCall = (name: string, args: Record<string, unknown>) =>
-		bridge.settle('packageBoundCall', [
-			{ token, packageId: dependencyId, op: 'packageStorage', name, args },
-		])
+	const dependencyCall = (
+		name: string,
+		args: Record<string, unknown>,
+		measureStorage?: boolean,
+	) =>
+		bridge.settle(
+			'packageBoundCall',
+			[{ token, packageId: dependencyId, op: 'packageStorage', name, args }],
+			measureStorage,
+		)
 	const readDependency = () =>
 		dependencyCall('packageStorageGet', { key: 'example' })
 	expect(await readDependency()).toMatchObject({
@@ -118,6 +124,16 @@ test('preview StorageRunner buckets start empty and cannot be used after revocat
 	expect(await readDependency()).toMatchObject({
 		ok: true,
 		value: { value: 'preview dependency' },
+	})
+	expect(
+		await dependencyCall('packageStorageGet', { key: 'example' }, true),
+	).toEqual({
+		ok: true,
+		value: { key: 'example', value: 'preview dependency' },
+		storageTiming: {
+			bridgeToDoMs: expect.any(Number),
+			doReadMs: expect.any(Number),
+		},
 	})
 	expect((await liveDependency.getValue({ key: 'example' })).value).toBe(
 		'live dependency',
@@ -152,4 +168,7 @@ test('preview StorageRunner buckets start empty and cannot be used after revocat
 	await expect(preview.getValue({ key: 'example' })).rejects.toThrow(
 		'Preview runtime is unavailable.',
 	)
+	await expect(
+		preview.getValue({ key: 'example', measureTiming: true }),
+	).rejects.toThrow('Preview runtime is unavailable.')
 })

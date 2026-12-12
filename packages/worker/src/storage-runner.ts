@@ -669,12 +669,21 @@ class StorageRunnerBase extends DurableObject<Env> {
 		})
 	}
 
-	async getValue(input: { key: string }) {
+	async getValue(input: { key: string; measureTiming?: true }) {
+		const enteredAt = input.measureTiming ? Date.now() : undefined
 		await this.#assertPreviewStorageActive()
 		const key = normalizeStorageKey(input.key)
 		return {
 			key,
 			value: readCloneableStorageValue(await this.ctx.storage.get(key)),
+			...(enteredAt === undefined
+				? {}
+				: {
+						timing: {
+							enteredAt,
+							doReadMs: Math.max(0, Date.now() - enteredAt),
+						},
+					}),
 		}
 	}
 
@@ -1095,10 +1104,9 @@ export function storageRunnerRpc(input: {
 				storageRunnerDurableObjectName(input.userId, input.storageId),
 			),
 		) as unknown as {
-			getValue: (payload: { key: string }) => Promise<{
-				key: string
-				value: unknown
-			}>
+			getValue: (
+				payload: Parameters<StorageRunner['getValue']>[0],
+			) => ReturnType<StorageRunner['getValue']>
 			setValue: (payload: {
 				key: string
 				value: unknown
@@ -1258,7 +1266,7 @@ export function storageRunnerRpc(input: {
 	}
 
 	return {
-		getValue: async (payload: { key: string }) => {
+		getValue: async (payload: Parameters<StorageRunner['getValue']>[0]) => {
 			const result = await withDeadline(
 				{
 					label: 'runner.get_value',
