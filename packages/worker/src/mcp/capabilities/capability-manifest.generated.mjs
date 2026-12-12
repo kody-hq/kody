@@ -85305,7 +85305,7 @@ export const capabilityManifest = {
 				{
 					"name": "runList",
 					"domain": "runs",
-					"description": "List recent job, subscription, webhook, app, workflow and execute runs, including ad hoc successes/errors. A job on an execution context can also have a child record with parent_run_id set and job_id null. It is not a second job run; use the parent for job logs. Terminal runs may include bounded metadata.result. error_triage defaults open: pass all/ignored/resolved or triage with runUpdate/runUpdateBulk. For recent work use status success or error_triage all. Retained about 30 days; per-user cap prunes handled errors, then successes, then open errors.",
+					"description": "List recent job, subscription, webhook, app, workflow and execute runs, including ad hoc successes/errors. This lists the parent run, not its execution-context child record, so one automation fire is counted once. Use executionContextRunList for a machine's history or runGet with a known child run id. Child records have parent_run_id set and job_id null; use the parent for job logs. Terminal runs may include bounded metadata.result. error_triage defaults open: pass all/ignored/resolved or triage with runUpdate/runUpdateBulk. For recent work use status success or error_triage all. Retained about 30 days; per-user cap prunes handled errors, then successes, then open errors.",
 					"keywords": [
 						"run",
 						"runs",
