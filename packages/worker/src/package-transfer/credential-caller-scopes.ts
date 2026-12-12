@@ -22,6 +22,7 @@ import {
 	type UsableCredential,
 } from '#worker/credentials/credential-candidates.ts'
 import { listEnablementsForOrg } from '#worker/enablements/repo.ts'
+import { logOrgTransferPhase } from '#worker/org-transfer/diagnostics.ts'
 import { loadEnablementRunIdentity } from '#worker/enablements/run-gate.ts'
 import { loadLiveOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
@@ -251,6 +252,19 @@ export async function readCredentialCallerScopes(
 	}
 	const cached = cache ? await readCachedScopes(cache, cacheKey) : null
 	if (cached) return expandScopes(cached, inputs.candidates, input.packageIds)
+	if (paging?.mode === 'reuse') {
+		const requested = new Set(input.packageIds)
+		const candidates = inputs.candidates.filter((id) => requested.has(id))
+		const scopes = await computeScopes(
+			input,
+			candidates,
+			scopeCallers(inputs),
+			{
+				batchSize: callerScopePageSize,
+			},
+		)
+		return scopes && expandScopes(scopes, candidates, input.packageIds)
+	}
 	const callers = scopeCallers(inputs)
 	if (paging?.mode === 'request' && callers.length > callerScopePageSize)
 		throw request()
@@ -264,18 +278,46 @@ async function computeScopes(
 	input: ScopeRequest['input'] & { env: Env },
 	candidates: ReadonlyArray<string>,
 	callers: ReadonlyArray<ScopeCaller>,
+	options?: { batchSize: number },
 ) {
 	try {
 		return await withDeadline(
 			{ label: 'credential_use.caller_scopes', timeoutMs: input.timeoutMs },
-			(signal) =>
-				runWithRequestContext(
-					new Request('https://credential-scan.invalid'),
-					() =>
-						withoutAccessCacheWrites(() =>
-							loadScopes(input, candidates, callers, signal),
-						),
-				),
+			async (signal) => {
+				const runBatch = (batch: ReadonlyArray<ScopeCaller>) =>
+					runWithRequestContext(
+						new Request('https://credential-scan.invalid'),
+						() =>
+							withoutAccessCacheWrites(() =>
+								loadScopes(input, candidates, batch, signal),
+							),
+					)
+				if (!options) return runBatch(callers)
+				const scopes: CachedCallerScopes = {
+					version: callerScopesCacheVersion,
+					callers: [],
+				}
+				for (
+					let offset = 0;
+					offset < callers.length;
+					offset += options.batchSize
+				) {
+					signal.throwIfAborted()
+					const batch = callers.slice(offset, offset + options.batchSize)
+					const started = Date.now()
+					logOrgTransferPhase('under-lease caller batch start', {
+						callers: batch.length,
+					})
+					const result = await runBatch(batch)
+					logOrgTransferPhase('under-lease caller batch complete', {
+						durationMs: Date.now() - started,
+						callers: batch.length,
+						resolved: result.callers.length,
+					})
+					scopes.callers.push(...result.callers)
+				}
+				return scopes
+			},
 		)
 	} catch (error) {
 		reportHandledError('package-transfer-credential-use-caller-scopes', error)

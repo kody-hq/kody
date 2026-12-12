@@ -13,6 +13,7 @@ import {
 	type OrgTransferScope,
 } from '#worker/org-transfer/apply.ts'
 import { defaultOrgTransferEffects } from '#worker/org-transfer/effects.ts'
+import { logOrgTransferPhase } from '#worker/org-transfer/diagnostics.ts'
 import type { EnablementTransferMode } from '#worker/org-transfer/plan.ts'
 import type { OrgTransferFinding } from '#worker/org-transfer/findings.ts'
 import {
@@ -346,6 +347,7 @@ export function packageTransferScope(input: {
 	nowMs?: () => number
 	/** Replaces the whole-source credential-use gate (the apply workflow's recheck). */
 	applyGate?: () => Promise<Array<OrgTransferFinding>>
+	beforeCommit?: OrgTransferScope['beforeCommit']
 }): OrgTransferScope {
 	const { env } = input
 	const packageIds = new Set(input.packageIds)
@@ -561,6 +563,8 @@ export function packageTransferScope(input: {
 									.map((orphan) => String(orphan.row['id'])),
 							]),
 						]
+						const fenceStarted = Date.now()
+						logOrgTransferPhase('under-lease scope fence start')
 						const [stayingSources, stayingPackages] = await Promise.all([
 							env.APP_DB.prepare(
 								`SELECT rowid AS r, id, published_commit AS p, serving_commit AS s
@@ -588,6 +592,11 @@ export function packageTransferScope(input: {
 							sources: stayingSources.results,
 							stayingPackageCount: Number(stayingPackages?.count ?? 0),
 						}
+						logOrgTransferPhase('under-lease scope fence complete', {
+							durationMs: Date.now() - fenceStarted,
+							stayingSources: stayingSourceFence.sources.length,
+							stayingPackages: stayingSourceFence.stayingPackageCount,
+						})
 						return (
 							input.applyGate?.() ??
 							credentialSourceUsageGate({
@@ -600,6 +609,7 @@ export function packageTransferScope(input: {
 						)
 					},
 		fenceIntegrationRefresh: credentialIds.size > 0,
+		beforeCommit: input.beforeCommit,
 		cleanupOrphans: true,
 		keepInternetVisibility: false,
 		statements: ({
@@ -788,6 +798,7 @@ type PackageTransferInput = {
 	/** The dry-run workflow runs the source reference scan in durable pages. */
 	deferSourceReferenceScan?: boolean
 	applyGate?: () => Promise<Array<OrgTransferFinding>>
+	beforeCommit?: OrgTransferScope['beforeCommit']
 	addCutoverStatements?: (now: string) => Array<D1PreparedStatement>
 	/** The package_transfers record id; the apply workflow passes its instance id. */
 	transferId?: string
@@ -867,6 +878,7 @@ async function runPackageTransferPlan(
 			enablements: input.enablements,
 			transferId,
 			applyGate: input.applyGate,
+			beforeCommit: input.beforeCommit,
 		}),
 	})
 	signal?.throwIfAborted()
