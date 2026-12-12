@@ -14,7 +14,9 @@ const mocks = vi.hoisted(() => ({
 vi.mock('#worker/package-registry/orphan-entity-sources.ts', () => ({
 	cleanupOrphanedPackageEntitySources:
 		mocks.cleanupOrphanedPackageEntitySources,
+	orphanedEntitySourcesDefaultMinAgeMinutes: 60,
 	orphanedEntitySourcesMaxLimit: 100,
+	orphanedEntitySourcesMaxSourceIds: 90,
 }))
 
 function createContext(roles: Array<string>) {
@@ -76,6 +78,7 @@ test('admin orphan entity sources cleanup enforces admin role, previews by defau
 		apply: false,
 		limit: undefined,
 		sourceIds: undefined,
+		minAgeMinutes: undefined,
 	})
 
 	mocks.cleanupOrphanedPackageEntitySources.mockResolvedValueOnce({
@@ -85,7 +88,12 @@ test('admin orphan entity sources cleanup enforces admin role, previews by defau
 		orphans: [orphan],
 	})
 	const result = await adminOrphanEntitySourcesCleanupCapability.handler(
-		{ apply: true, limit: 5, source_ids: ['src-orphan-1'] },
+		{
+			apply: true,
+			limit: 5,
+			source_ids: ['src-orphan-1'],
+			min_age_minutes: 120,
+		},
 		createContext(['admin']),
 	)
 	expect(mocks.cleanupOrphanedPackageEntitySources).toHaveBeenLastCalledWith({
@@ -93,6 +101,7 @@ test('admin orphan entity sources cleanup enforces admin role, previews by defau
 		apply: true,
 		limit: 5,
 		sourceIds: ['src-orphan-1'],
+		minAgeMinutes: 120,
 	})
 	expect(result).toEqual({
 		applied: true,

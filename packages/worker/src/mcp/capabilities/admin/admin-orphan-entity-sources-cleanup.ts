@@ -1,7 +1,9 @@
 import { z } from 'zod'
 import {
 	cleanupOrphanedPackageEntitySources,
+	orphanedEntitySourcesDefaultMinAgeMinutes,
 	orphanedEntitySourcesMaxLimit,
+	orphanedEntitySourcesMaxSourceIds,
 } from '#worker/package-registry/orphan-entity-sources.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -27,8 +29,7 @@ export const adminOrphanEntitySourcesCleanupCapability = defineDomainCapability(
 		...adminMutationCapabilityAccess,
 		name: 'adminOrphanEntitySourcesCleanup',
 		contextRuns: 'deny',
-		description:
-			'Admin-only maintenance for orphaned package entity_sources rows: live `entity_kind = "package"` rows whose package has no saved_packages row (soft-deleted packages count as present) and no community_forks row reserving the source or package id. apply defaults to false (preview). When true, soft-deletes each matching row (setting deleted_at without dropping data or touching live package history). Optional source_ids restricts the scan to those ids. Each row is rechecked right before soft-deleting; rows claimed since the listing are skipped. Audited.',
+		description: `Admin-only maintenance for orphaned package entity_sources rows: live \`entity_kind = "package"\` rows older than min_age_minutes (default ${orphanedEntitySourcesDefaultMinAgeMinutes}m to protect in-flight saves, forks, and copies) whose package has no saved_packages row (soft-deleted packages count as present) and no community_forks row reserving the source or package id. apply defaults to false (preview). When true, atomically soft-deletes each matching row (setting deleted_at without dropping data or touching live package history), skipping any row claimed concurrently. Optional source_ids restricts the scan to those ids (max ${orphanedEntitySourcesMaxSourceIds}). Audited.`,
 		keywords: [
 			'admin',
 			'package',
@@ -58,10 +59,18 @@ export const adminOrphanEntitySourcesCleanupCapability = defineDomainCapability(
 			source_ids: z
 				.array(z.string().min(1))
 				.min(1)
-				.max(orphanedEntitySourcesMaxLimit)
+				.max(orphanedEntitySourcesMaxSourceIds)
 				.optional()
 				.describe(
-					'Optional entity_sources row ids to inspect. When set, only those ids that are true orphans are previewed or soft-deleted.',
+					`Optional entity_sources row ids to inspect (max ${orphanedEntitySourcesMaxSourceIds}). When set, only those ids that are true orphans are previewed or soft-deleted.`,
+				),
+			min_age_minutes: z
+				.number()
+				.int()
+				.min(1)
+				.optional()
+				.describe(
+					`Minimum age in minutes before an unclaimed source is considered orphaned (default ${orphanedEntitySourcesDefaultMinAgeMinutes}).`,
 				),
 		}),
 		outputSchema: z.object({
@@ -81,6 +90,7 @@ export const adminOrphanEntitySourcesCleanupCapability = defineDomainCapability(
 						apply,
 						limit: args.limit,
 						sourceIds: args.source_ids,
+						minAgeMinutes: args.min_age_minutes,
 					})
 					return {
 						applied: result.applied,

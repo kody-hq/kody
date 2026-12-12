@@ -5,6 +5,10 @@
 import { liveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
 export const orphanedEntitySourcesMaxLimit = 100
+/** Stays safely below D1's 100 bound-parameter limit alongside cutoff and limit bindings. */
+export const orphanedEntitySourcesMaxSourceIds = 90
+/** Minimum age before an unclaimed source can be treated as orphaned (protects in-flight saves, forks, and copies). */
+export const orphanedEntitySourcesDefaultMinAgeMinutes = 60
 
 export type OrphanedPackageEntitySource = {
 	id: string
@@ -28,15 +32,28 @@ type OrphanedPackageEntitySourceRow = {
 	updated_at: string
 }
 
+function orphanCutoffIso(nowIso: string, minAgeMinutes?: number): string {
+	const minutes = Math.max(
+		minAgeMinutes ?? orphanedEntitySourcesDefaultMinAgeMinutes,
+		0,
+	)
+	return new Date(Date.parse(nowIso) - minutes * 60_000).toISOString()
+}
+
 /**
- * Live `entity_sources` rows with `entity_kind = 'package'` that have no
- * `saved_packages` row (soft-deleted rows count as present, matched by
- * `source_id` or `id = entity_id`) and no `community_forks` row reserving the
- * source or package id.
+ * Live `entity_sources` rows with `entity_kind = 'package'` that are older than
+ * the grace window and have no `saved_packages` row (soft-deleted rows count as
+ * present, matched by `source_id` or `id = entity_id`) and no `community_forks`
+ * row reserving the source or package id.
  */
 export async function listOrphanedPackageEntitySources(
 	db: D1Database,
-	options: { limit?: number; sourceIds?: ReadonlyArray<string> } = {},
+	options: {
+		limit?: number
+		sourceIds?: ReadonlyArray<string>
+		minAgeMinutes?: number
+		now?: () => string
+	} = {},
 ): Promise<Array<OrphanedPackageEntitySource>> {
 	const limit = Math.min(
 		Math.max(options.limit ?? orphanedEntitySourcesMaxLimit, 1),
@@ -45,17 +62,20 @@ export async function listOrphanedPackageEntitySources(
 	const requestedIds = options.sourceIds
 		? [...new Set(options.sourceIds.filter((id) => id.length > 0))].slice(
 				0,
-				orphanedEntitySourcesMaxLimit,
+				orphanedEntitySourcesMaxSourceIds,
 			)
 		: null
 	if (requestedIds && requestedIds.length === 0) return []
+
+	const nowIso = (options.now ?? (() => new Date().toISOString()))()
+	const cutoffIso = orphanCutoffIso(nowIso, options.minAgeMinutes)
 
 	const idFilter = requestedIds
 		? `AND s.id IN (${requestedIds.map(() => '?').join(', ')})`
 		: ''
 	const bindings: Array<unknown> = requestedIds
-		? [...requestedIds, limit]
-		: [limit]
+		? [cutoffIso, cutoffIso, ...requestedIds, limit]
+		: [cutoffIso, cutoffIso, limit]
 
 	const { results } = await db
 		.prepare(
@@ -71,6 +91,8 @@ export async function listOrphanedPackageEntitySources(
 			FROM entity_sources s
 			WHERE s.entity_kind = 'package'
 				AND ${liveDeletedAtSql('s')}
+				AND s.created_at <= ?
+				AND s.updated_at <= ?
 				${idFilter}
 				AND NOT EXISTS (
 					SELECT 1 FROM saved_packages p
@@ -98,35 +120,19 @@ export async function listOrphanedPackageEntitySources(
 	}))
 }
 
-async function entitySourceIsClaimed(
-	db: D1Database,
-	input: { id: string; entityId: string },
-) {
-	const row = await db
-		.prepare(
-			`SELECT 1 AS claimed FROM saved_packages
-			WHERE source_id = ? OR id = ?
-			UNION ALL
-			SELECT 1 AS claimed FROM community_forks
-			WHERE forked_source_id = ? OR forked_package_id = ?
-			LIMIT 1`,
-		)
-		.bind(input.id, input.entityId, input.id, input.entityId)
-		.first<{ claimed: number }>()
-	return row !== null
-}
-
 /**
- * Preview by default; `apply` soft-deletes each orphan `entity_sources` row
- * (setting `deleted_at` without hard-deleting rows or touching live package
- * history). Each row is rechecked right before soft-deleting; rows claimed by
- * a package or fork since the listing are skipped.
+ * Preview by default; `apply` atomically soft-deletes each orphan
+ * `entity_sources` row (setting `deleted_at` without hard-deleting rows or
+ * touching live package history). The `UPDATE` rechecks age and absence of
+ * `saved_packages` and `community_forks` claims in the same SQL statement so
+ * rows claimed concurrently are skipped without a TOCTOU gap.
  */
 export async function cleanupOrphanedPackageEntitySources(input: {
 	env: Env
 	apply: boolean
 	limit?: number
 	sourceIds?: ReadonlyArray<string>
+	minAgeMinutes?: number
 	now?: () => string
 }): Promise<{
 	applied: boolean
@@ -134,9 +140,13 @@ export async function cleanupOrphanedPackageEntitySources(input: {
 	skippedCount: number
 	orphans: Array<OrphanedPackageEntitySource>
 }> {
+	const nowIso = (input.now ?? (() => new Date().toISOString()))()
+	const cutoffIso = orphanCutoffIso(nowIso, input.minAgeMinutes)
 	const orphans = await listOrphanedPackageEntitySources(input.env.APP_DB, {
 		limit: input.limit,
 		sourceIds: input.sourceIds,
+		minAgeMinutes: input.minAgeMinutes,
+		now: () => nowIso,
 	})
 	if (!input.apply) {
 		return {
@@ -147,25 +157,28 @@ export async function cleanupOrphanedPackageEntitySources(input: {
 		}
 	}
 
-	const now = (input.now ?? (() => new Date().toISOString()))()
 	let softDeletedCount = 0
 	let skippedCount = 0
 	for (const orphan of orphans) {
-		if (
-			await entitySourceIsClaimed(input.env.APP_DB, {
-				id: orphan.id,
-				entityId: orphan.entityId,
-			})
-		) {
-			skippedCount++
-			continue
-		}
 		const result = await input.env.APP_DB.prepare(
 			`UPDATE entity_sources
 			SET deleted_at = ?, updated_at = ?
-			WHERE id = ? AND user_id = ? AND entity_kind = 'package' AND deleted_at IS NULL`,
+			WHERE id = ?
+				AND user_id = ?
+				AND entity_kind = 'package'
+				AND deleted_at IS NULL
+				AND created_at <= ?
+				AND updated_at <= ?
+				AND NOT EXISTS (
+					SELECT 1 FROM saved_packages p
+					WHERE p.source_id = entity_sources.id OR p.id = entity_sources.entity_id
+				)
+				AND NOT EXISTS (
+					SELECT 1 FROM community_forks f
+					WHERE f.forked_source_id = entity_sources.id OR f.forked_package_id = entity_sources.entity_id
+				)`,
 		)
-			.bind(now, now, orphan.id, orphan.userId)
+			.bind(nowIso, nowIso, orphan.id, orphan.userId, cutoffIso, cutoffIso)
 			.run()
 		if ((result.meta.changes ?? 0) > 0) softDeletedCount++
 		else skippedCount++

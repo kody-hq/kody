@@ -5,9 +5,11 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import {
 	cleanupOrphanedPackageEntitySources,
 	listOrphanedPackageEntitySources,
+	orphanedEntitySourcesMaxSourceIds,
 } from './orphan-entity-sources.ts'
 
 const at = '2026-12-07T00:00:00.000Z'
+const recent = '2026-12-12T11:45:00.000Z'
 const later = '2026-12-12T12:00:00.000Z'
 
 function seed() {
@@ -59,6 +61,8 @@ function seed() {
 			entityKind?: string
 			publishedCommit?: string | null
 			servingCommit?: string | null
+			createdAt?: string
+			updatedAt?: string
 			deletedAt?: string | null
 		} = {},
 	) =>
@@ -72,17 +76,22 @@ function seed() {
 				? 'abc123'
 				: options.publishedCommit,
 			options.servingCommit === undefined ? 'abc123' : options.servingCommit,
-			at,
-			at,
+			options.createdAt ?? at,
+			options.updatedAt ?? at,
 			options.deletedAt ?? null,
 		)
 
-	// True orphans
+	// True orphans (older than 60m grace window)
 	source('src-orphan-1', 'pkg-orphan-1', { userId: 'user-2' })
 	source('src-orphan-2', 'pkg-orphan-2', {
 		userId: 'user-3',
 		publishedCommit: null,
 		servingCommit: null,
+	})
+	// Recently created/updated source (within 60m grace window — e.g. in-flight save/fork/copy)
+	source('src-in-flight', 'pkg-in-flight', {
+		createdAt: recent,
+		updatedAt: recent,
 	})
 	// Claimed by live package (source_id + entity_id)
 	source('src-live', 'pkg-live')
@@ -117,10 +126,12 @@ function sourceState(sqlite: DatabaseSync) {
 		}))
 }
 
-test('lists only live package entity_sources with no saved_packages or community_forks claim', async () => {
+test('lists only live package entity_sources past grace window with no saved_packages or community_forks claim', async () => {
 	const sqlite = seed()
 	expect(
-		await listOrphanedPackageEntitySources(createD1FromSqlite(sqlite)),
+		await listOrphanedPackageEntitySources(createD1FromSqlite(sqlite), {
+			now: () => later,
+		}),
 	).toEqual([
 		{
 			id: 'src-orphan-1',
@@ -145,7 +156,7 @@ test('lists only live package entity_sources with no saved_packages or community
 	])
 })
 
-test('preview mutates nothing; apply soft-deletes only orphan rows while preserving history columns', async () => {
+test('preview mutates nothing; apply soft-deletes only orphan rows while preserving history columns and in-flight sources', async () => {
 	const sqlite = seed()
 	const env = { APP_DB: createD1FromSqlite(sqlite) } as unknown as Env
 	const before = sourceState(sqlite)
@@ -153,6 +164,7 @@ test('preview mutates nothing; apply soft-deletes only orphan rows while preserv
 	const preview = await cleanupOrphanedPackageEntitySources({
 		env,
 		apply: false,
+		now: () => later,
 	})
 	expect(preview).toMatchObject({
 		applied: false,
@@ -189,8 +201,9 @@ test('preview mutates nothing; apply soft-deletes only orphan rows while preserv
 		servingCommit: null,
 		deletedAt: later,
 	})
-	// Non-orphans remain untouched
+	// Non-orphans and in-flight sources remain untouched
 	for (const id of [
+		'src-in-flight',
 		'src-live',
 		'src-soft',
 		'src-by-entity',
@@ -203,14 +216,18 @@ test('preview mutates nothing; apply soft-deletes only orphan rows while preserv
 	expect(after.find((row) => row.id === 'src-deleted')?.deletedAt).toBe(at)
 })
 
-test('sourceIds restricts cleanup to matching orphans and ignores non-orphans', async () => {
+test('sourceIds restricts cleanup to matching orphans, ignores non-orphans, and stays within D1 bind limits at max size', async () => {
 	const sqlite = seed()
 	const env = { APP_DB: createD1FromSqlite(sqlite) } as unknown as Env
 
+	const maxIds = Array.from(
+		{ length: orphanedEntitySourcesMaxSourceIds },
+		(_, index) => (index === 0 ? 'src-orphan-1' : `missing-${index}`),
+	)
 	const applied = await cleanupOrphanedPackageEntitySources({
 		env,
 		apply: true,
-		sourceIds: ['src-orphan-1', 'src-live', 'src-fork-1'],
+		sourceIds: maxIds,
 		now: () => later,
 	})
 	expect(applied).toMatchObject({
@@ -225,7 +242,7 @@ test('sourceIds restricts cleanup to matching orphans and ignores non-orphans', 
 	expect(after.find((row) => row.id === 'src-live')?.deletedAt).toBeNull()
 })
 
-test('skips an orphan if a saved_packages row claims it between listing and apply', async () => {
+test('atomically skips an orphan if a saved_packages row claims it right before UPDATE', async () => {
 	const sqlite = seed()
 	const baseDb = createD1FromSqlite(sqlite)
 	let injected = false
@@ -234,7 +251,7 @@ test('skips an orphan if a saved_packages row claims it between listing and appl
 			if (prop === 'prepare') {
 				return (sql: string) => {
 					const stmt = target.prepare(sql)
-					if (!injected && sql.includes('SELECT 1 AS claimed')) {
+					if (!injected && sql.includes('UPDATE entity_sources')) {
 						injected = true
 						sqlite
 							.prepare(
