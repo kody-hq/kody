@@ -2387,70 +2387,72 @@ export class FileRoom extends DurableObject<Env> {
 			return true
 		}, true)
 	}
-	async transferRecord(
-		ownerId: OwnerId,
-		fileId: string,
-		cursor: string | null,
-	) {
+	async transferRecord(ownerId: OwnerId, fileId: string, key: string) {
 		return this.serial(async () => {
-			const state = await this.ctx.storage.get<RoomState>('room')
-			if (state && (state.ownerId !== ownerId || state.fileId !== fileId))
-				throw new Error('File room scope mismatch.')
-			const fence =
-				await this.ctx.storage.get<FilesTransferFence>('transfer-fence')
-			if (
-				fence &&
-				(fence.role !== 'source' ||
-					(await filesTransferState(this.env.APP_DB, ownerId, fence)) !==
-						'staging')
-			)
-				throw new Error('File room cannot be reviewed during this transfer.')
-			const rows = await this.ctx.storage.list({
-				startAfter: cursor ?? undefined,
-				limit: 1,
-			})
-			for (const [key, value] of rows)
-				if (!key.startsWith('ticket:') && key !== 'transfer-fence')
-					return {
-						record: {
-							key,
-							value,
-							digest: await transferRecordDigest(key, value),
-						},
-						nextCursor: key,
-					}
+			await this.assertTransferReadable(ownerId, fileId)
+			if (!isTransferRecordKey(key)) return null
+			const value = await this.ctx.storage.get(key)
+			if (value === undefined) return null
 			return {
-				record: null,
-				nextCursor: Array.from(rows.keys()).at(-1) ?? null,
+				key,
+				value,
+				digest: await sha256Hex(transferRecordBytes(key, value)),
 			}
 		}, true)
+	}
+	private async assertTransferReadable(ownerId: OwnerId, fileId: string) {
+		const state = await this.ctx.storage.get<RoomState>('room')
+		if (state && (state.ownerId !== ownerId || state.fileId !== fileId))
+			throw new Error('File room scope mismatch.')
+		const fence =
+			await this.ctx.storage.get<FilesTransferFence>('transfer-fence')
+		if (
+			fence &&
+			(fence.role !== 'source' ||
+				(await filesTransferState(this.env.APP_DB, ownerId, fence)) !==
+					'staging')
+		)
+			throw new Error('File room cannot be reviewed during this transfer.')
 	}
 	async transferReviewRecord(
 		ownerId: OwnerId,
 		fileId: string,
 		cursor: string | null,
 	) {
-		const { record, nextCursor } = await this.transferRecord(
-			ownerId,
-			fileId,
-			cursor,
-		)
-		return {
-			rows: record ? [{ key: record.key, digest: record.digest, cursor }] : [],
-			nextCursor,
-		}
+		return this.serial(async () => {
+			await this.assertTransferReadable(ownerId, fileId)
+			const limit = 32
+			const byteBudget = 256 * 1024
+			const entries = await this.ctx.storage.list({
+				startAfter: cursor ?? undefined,
+				limit,
+			})
+			const rows: Array<{ key: string; digest: string }> = []
+			let lastKey = cursor
+			let bytes = 0
+			for (const [key, value] of entries) {
+				if (isTransferRecordKey(key)) {
+					const encoded = transferRecordBytes(key, value)
+					if (rows.length > 0 && bytes + encoded.byteLength > byteBudget)
+						return { rows, nextCursor: lastKey }
+					bytes += encoded.byteLength
+					rows.push({ key, digest: await sha256Hex(encoded) })
+				}
+				lastKey = key
+			}
+			return { rows, nextCursor: entries.size === limit ? lastKey : null }
+		}, true)
 	}
 	async transferInstallRecord(input: {
 		source: OwnerId
 		ownerId: OwnerId
 		fileId: string
 		transferId: string
-		cursor: string | null
 		key: string
 		digest: string
 	}): Promise<void> {
 		const { source, ownerId, fileId, transferId } = input
-		const { record } = await withDeadline(
+		const record = await withDeadline(
 			{
 				label: 'file_room.transfer_record',
 				timeoutMs: outboundTimeoutMs.durableObject,
@@ -2459,7 +2461,7 @@ export class FileRoom extends DurableObject<Env> {
 				fileRoomRpc(this.env, source, fileId).transferRecord(
 					source,
 					fileId,
-					input.cursor,
+					input.key,
 				),
 		)
 		if (!record || record.key !== input.key || record.digest !== input.digest)
@@ -2813,8 +2815,12 @@ export class FileRoom extends DurableObject<Env> {
 		})
 	}
 }
-async function transferRecordDigest(key: string, value: unknown) {
-	return sha256Hex(
+function isTransferRecordKey(key: string) {
+	return key !== 'transfer-fence' && !key.startsWith('ticket:')
+}
+
+function transferRecordBytes(key: string, value: unknown) {
+	return new TextEncoder().encode(
 		JSON.stringify([key, value], (_key, entry: unknown) =>
 			entry instanceof Uint8Array
 				? { bytes: encodeCollaborationBytes(entry) }

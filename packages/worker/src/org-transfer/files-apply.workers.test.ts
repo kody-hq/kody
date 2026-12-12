@@ -504,6 +504,44 @@ async function workflowFixture(withPackage = false) {
 		maxBytes: 100_000,
 		create: { name: 'Example.txt', mediaType: 'text/plain' },
 	})
+	const discussions: Array<{ threadId: string; commentId: string }> = []
+	if (withPackage) {
+		await f.fromStore.activateCollaboration(f.from, fileId)
+		const room = env.FILE_ROOM.get(
+			env.FILE_ROOM.idFromName(`${f.from}:file:${fileId}:v1`),
+		)
+		await runInDurableObject(room, async (_instance, { storage }) => {
+			const ledger = new CommentLedger(storage)
+			for (let index = 0; index < 44; index++) {
+				const threadId = crypto.randomUUID()
+				const commentId = crypto.randomUUID()
+				await ledger.command({
+					command: {
+						kind: 'create',
+						operationId: crypto.randomUUID(),
+						threadId,
+						commentId,
+						anchor: { kind: 'file' },
+						body: 'Example note',
+					},
+					actor: {
+						id: f.user,
+						personId: f.user,
+						kind: 'person',
+						name: 'Writer',
+						profileId: null,
+						runId: null,
+					},
+					access: { read: true, write: true, comment: true, manage: true },
+					fileId,
+					revisionId,
+					sequence: 0,
+				})
+				discussions.push({ threadId, commentId })
+			}
+		})
+		expect((await f.review()).roomRecords.length).toBeGreaterThan(256)
+	}
 	const payload = {
 		fromOrgId: f.from,
 		toOrgId: f.to,
@@ -533,6 +571,7 @@ async function workflowFixture(withPackage = false) {
 		revisionId,
 		packageId,
 		sourceId,
+		discussions,
 		plan,
 		apply: (step: Pick<WorkflowStep, 'do'>) =>
 			runOrgTransferApply({
@@ -612,6 +651,16 @@ test('moves a selected package and Files in the same workflow cutover', async ()
 	).toBe(f.to)
 	expect((await f.toStore.read(f.to, f.fileId)).content).toBe('Example')
 	expect(await f.fromStore.metadata(f.from, f.fileId)).toBeNull()
+	const room = env.FILE_ROOM.get(
+		env.FILE_ROOM.idFromName(`${f.to}:file:${f.fileId}:v1`),
+	)
+	await runInDurableObject(room, async (_instance, { storage }) => {
+		const ledger = new CommentLedger(storage)
+		for (const { threadId, commentId } of f.discussions)
+			expect((await ledger.listComments(threadId)).comments).toMatchObject([
+				{ id: commentId, body: 'Example note' },
+			])
+	})
 })
 
 test.each(['staging', 'cleanup'] as const)(

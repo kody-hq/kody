@@ -214,7 +214,6 @@ export async function reviewFilesInventory(input: {
 		fileId: string
 		key: string
 		digest: string
-		cursor: string | null
 	}> = []
 	if (reviewed.fingerprint !== null) {
 		for (const { id, collaboration } of reviewed.items) {
