@@ -40,6 +40,7 @@ import {
 	packageIdFromStorageId,
 } from '#worker/storage-ids.ts'
 import { storageRunnerDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
+import { previewStoragePrefix } from '#worker/package-previews/runtime-identity.ts'
 import {
 	settleStorageSqlRead,
 	type StorageSqlReadCollection,
@@ -212,6 +213,7 @@ async function withStorageEstimateReadTimeout<T>(
 }
 
 export type StorageRunnerTransferStub = {
+	purgePreviewStorage: () => Promise<{ purged: boolean }>
 	isEmptyForTransfer: () => Promise<boolean>
 	countKvEntriesForTransfer: () => Promise<number>
 	exportStorage: (payload: {
@@ -346,6 +348,7 @@ export function storageRunnerRpc(input: {
 	// deleted user. Clearing also is not evidence of use — prior writes
 	// already registered the bucket.
 	const registerOwnedBucket = () => {
+		if (input.storageId.startsWith(previewStoragePrefix)) return
 		registerStorageBucket({
 			env: input.env,
 			userId: input.userId,
@@ -401,6 +404,7 @@ export function storageRunnerRpc(input: {
 		rowsRead: number,
 		outcome: 'success' | 'error' = 'success',
 	) => {
+		if (input.storageId.startsWith(previewStoragePrefix)) return
 		recordDurableObjectRowsRead({
 			env: input.env,
 			userId: meterUserId,
@@ -1251,6 +1255,12 @@ export async function writeStorageWithinEntitlement<T>(input: {
 	legacyRequested?: () => Promise<number> | number
 	legacyWrite?: () => Promise<T>
 }): Promise<T> {
+	if (input.storageId.startsWith(previewStoragePrefix)) {
+		const limited = await input.write(Number.MAX_SAFE_INTEGER)
+		if (!limited.withinLimit)
+			throw new Error('Preview storage exceeds the maximum database size.')
+		return limited.result
+	}
 	const cache = input.cache ?? createStorageBytesEntitlementRunCache()
 	const limit = await pushServerTiming(
 		input.serverTiming,

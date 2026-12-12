@@ -46,6 +46,8 @@ export const maxApiRequestBodyBytes = 5 * 1024 * 1024
 
 /** Matches `maxPackageCheckUploadBytes` in origin's api-body-limits. */
 export const maxPackageCheckUploadBytes = 24 * 1024 * 1024
+const maxPackagePreviewUploadBytes = maxPackageCheckUploadBytes
+const packagePreviewPath = '/v1/package-previews'
 const packageCheckPath = '/v1/packages/check'
 const packageCheckUploadPath = '/v1/packages/check-uploads'
 const executePath = 'v1/execute'
@@ -476,6 +478,21 @@ async function routeApiEdgeRequest(
 
 	if (request.method === 'POST' && url.pathname === packageCheckUploadPath) {
 		return stagePackageCheckUpload({ request, env, url, requestId })
+	}
+	if (request.method === 'POST' && url.pathname === packagePreviewPath) {
+		if (declaredContentLength(request.headers) > maxPackagePreviewUploadBytes) {
+			return errorResponse(
+				413,
+				'payload_too_large',
+				`Preview upload exceeds ${maxPackagePreviewUploadBytes} bytes.`,
+			)
+		}
+		const init: RequestInit & { duplex?: 'half' } = {
+			method: 'POST',
+			headers: buildForwardHeaders(request.headers),
+			...(request.body && { body: request.body, duplex: 'half' }),
+		}
+		return fetchOrigin(env, new Request(url.toString(), init), requestId)
 	}
 	if (
 		request.method === 'POST' &&
