@@ -1,17 +1,14 @@
 import * as Sentry from '@sentry/cloudflare'
 import { WorkerEntrypoint } from 'cloudflare:workers'
-import {
-	buildRuntimeWorkerHealth,
-	runtimeWorkerHealthPath,
-	type RuntimePackageAppServeInput,
-	type RuntimeWorkerServiceContract,
+import type {
+	RuntimePackageAppServeInput,
+	RuntimeWorkerServiceContract,
 } from '@kody-internal/shared/runtime-worker.ts'
 import { StorageRunner } from './storage-runner.ts'
 import { RunLog } from './run-records/run-log-do.ts'
 import { PackageRealtimeSession } from '#worker/package-runtime/realtime-session.ts'
 import { DynamicCallableWorkflow } from '#worker/package-runtime/package-workflows.ts'
 import { PackageAppRuntimeBridgeRpc as PackageAppRuntimeBridge } from '#worker/package-runtime/package-app.ts'
-import { servePackageAppRequest } from '#worker/package-runtime/package-app-serve.ts'
 import { runWithDeferredWork } from '#worker/deferred-work.ts'
 import { KodyFetchGateway } from '#mcp/fetch-gateway.ts'
 import { DynamicWorkerUsageTail } from '#worker/usage/dynamic-worker-cpu.ts'
@@ -19,22 +16,22 @@ import {
 	getWorkerEntrypointSentryOptions,
 	getWorkerSentryOptions,
 } from './sentry-options.ts'
-import {
-	handlePackageAppRequest,
-	isPackageAppRequestPath,
-} from '#app/handlers/package-app.ts'
-import {
-	createVerifiedCustomHostnameResolver,
-	handlePackageAppOriginRequest,
-	type ResolveVerifiedCustomHostname,
-} from '#app/package-app-origin.ts'
-import { withPackageHostHttps } from '#app/package-host-https.ts'
-import {
-	isAllowedRequestHost,
-	refuseNonCanonicalProductionHost,
-} from '#app/canonical-host.ts'
 import { runWithDynamicWorkerEvaluationBudget } from '#worker/dynamic-worker-evaluation-budget.ts'
-import { respondToRuntimeStorageUnavailable } from '#worker/runtime-worker-storage-unavailable.ts'
+
+async function fetchRuntimeWorkerRequest(
+	request: Request,
+	env: Env,
+	ctx: Pick<ExecutionContext, 'waitUntil'>,
+) {
+	const http = await import('./package-app-http.ts')
+	return http.fetchRuntimeWorkerRequest(request, env, ctx)
+}
+
+const runtimeWorkerHandler = {
+	fetch: fetchRuntimeWorkerRequest,
+} satisfies ExportedHandler<Env>
+
+export default Sentry.withSentry(getWorkerSentryOptions, runtimeWorkerHandler)
 
 /**
  * Package runtime Worker entrypoint (script `kody-runtime`, deployed from
@@ -79,6 +76,8 @@ class RuntimeWorkerServiceEntrypoint
 	}
 
 	async servePackageApp(input: RuntimePackageAppServeInput): Promise<Response> {
+		const { servePackageAppRequest } =
+			await import('#worker/package-runtime/package-app-serve.ts')
 		return runWithDynamicWorkerEvaluationBudget(
 			async () =>
 				await runWithDeferredWork(
@@ -106,99 +105,3 @@ export const RuntimeWorkerService = Sentry.withSentry(
 	RuntimeWorkerServiceEntrypoint,
 )
 export type RuntimeWorkerService = RuntimeWorkerServiceEntrypoint
-
-const runtimeWorkerHandler = {
-	async fetch(request: Request, env: Env, ctx: ExecutionContext) {
-		return fetchRuntimeWorkerRequest(request, env, ctx)
-	},
-} satisfies ExportedHandler<Env>
-
-function fetchRuntimeWorkerRequest(
-	request: Request,
-	env: Env,
-	ctx: Pick<ExecutionContext, 'waitUntil'>,
-) {
-	const receivedAt = Date.now()
-	const resolveCustomHostname = createVerifiedCustomHostnameResolver(
-		request,
-		env,
-	)
-	return withPackageHostHttps({
-		request,
-		env,
-		isVerifiedCustomHostname: async () =>
-			Boolean(await resolveCustomHostname()),
-		run: (serve) =>
-			respondToRuntimeStorageUnavailable(() =>
-				runWithDynamicWorkerEvaluationBudget(serve),
-			),
-		serve: () =>
-			dispatchRuntimeWorkerRequest(
-				request,
-				env,
-				ctx,
-				receivedAt,
-				resolveCustomHostname,
-			),
-	})
-}
-
-async function dispatchRuntimeWorkerRequest(
-	request: Request,
-	env: Env,
-	ctx: Pick<ExecutionContext, 'waitUntil'>,
-	receivedAt: number,
-	resolveCustomHostname: ResolveVerifiedCustomHostname,
-) {
-	const url = new URL(request.url)
-
-	if (
-		url.pathname === runtimeWorkerHealthPath &&
-		isAllowedRequestHost({
-			request,
-			env,
-			allowedHealthPath: runtimeWorkerHealthPath,
-		})
-	) {
-		return Response.json(
-			buildRuntimeWorkerHealth({
-				commitSha: (env as { APP_COMMIT_SHA?: string }).APP_COMMIT_SHA,
-				cookieSecretConfigured: Boolean(env.COOKIE_SECRET?.trim()),
-			}),
-		)
-	}
-
-	const nonCanonicalHost = refuseNonCanonicalProductionHost({
-		request,
-		env,
-		allowedHealthPath: runtimeWorkerHealthPath,
-	})
-	if (nonCanonicalHost) {
-		// Customer custom hostnames are not in the sync allowlist. Let a
-		// verified app binding through; everything else keeps the 404.
-		const customHostname = await resolveCustomHostname()
-		if (!customHostname) return nonCanonicalHost
-	}
-
-	const packageAppOriginResponse = await handlePackageAppOriginRequest(
-		request,
-		env,
-		ctx,
-		{ receivedAt, resolveCustomHostname },
-	)
-	if (packageAppOriginResponse) return packageAppOriginResponse
-
-	if (isPackageAppRequestPath(url.pathname)) {
-		return runWithDeferredWork(
-			(promise) => ctx.waitUntil(promise),
-			() => handlePackageAppRequest(request, env),
-		)
-	}
-
-	return new Response('Not Found', { status: 404 })
-}
-
-export default Sentry.withSentry(
-	(env: Env) => getWorkerSentryOptions(env),
-	runtimeWorkerHandler,
-)

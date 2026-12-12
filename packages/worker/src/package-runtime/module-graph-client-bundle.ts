@@ -46,6 +46,8 @@ import {
 import type { RuntimeBundle } from './runtime-bundle-types.ts'
 import { iterateModuleSourceTexts } from './runtime-source-modules.ts'
 import { isTypeDeclarationFilePath } from './static-kody-imports.ts'
+import { readClientBundleFromRpc } from './client-bundle-rpc.ts'
+import { bundleJsonStream } from './bundle-rpc-stream.ts'
 
 /**
  * Browser-side bundle for `package.json#kody.app.client`.
@@ -302,7 +304,26 @@ function createClientWasmExternalReader(input: {
 	}
 }
 
-export async function buildKodyAppClientBundle(input: {
+export async function buildKodyAppClientBundle(
+	input: Parameters<typeof buildKodyAppClientBundleLocal>[0],
+): ReturnType<typeof buildKodyAppClientBundleLocal> {
+	if (typeof __KODY_APP_FRONT__ !== 'undefined' && __KODY_APP_FRONT__) {
+		const { appCompute } = await import('#worker/app-compute-binding.ts')
+		const { env, sourceFiles, ...options } = input
+		return readClientBundleFromRpc(
+			env,
+			await appCompute().client(
+				options,
+				bundleJsonStream(sourceFiles),
+				Boolean(env),
+			),
+		)
+	} else {
+		return buildKodyAppClientBundleLocal(input)
+	}
+}
+
+async function buildKodyAppClientBundleLocal(input: {
 	sourceFiles: Record<string, string>
 	entryPoint: string
 	rootManifest?: AuthoredPackageJson

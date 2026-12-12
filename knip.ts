@@ -82,6 +82,10 @@ export default defineConfig({
 				'start/pages/file-viewers/hosts/{docx,xlsx,pptx}.ts',
 				'src/mcp/instructions/**/*.ts',
 				...siblingWranglerWorkerEntries,
+				// Standalone package-app builds use their own entrypoints.
+				'src/app-state-worker.ts',
+				'src/app-compute-worker.ts',
+				'src/package-app-front.ts',
 				// The Vite environment and preview workflow load these by path.
 				defaultProductionEntryPath,
 				'src/og/harfbuzz-worker.ts',

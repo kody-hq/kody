@@ -25,7 +25,7 @@ import {
 	isArtifactsOpaqueInternalRetryMessage,
 	isArtifactsRepoLookupTimeoutMessage,
 	isSourceRecoveryOpaqueInternalErrorMessage,
-} from './repo/source-safety-policy.ts'
+} from './repo/source-retry-messages.ts'
 import { isUserCodeError } from './user-code-error.ts'
 
 export { cloudflareOpaqueInternalErrorMessage } from './cloudflare-opaque-internal-error.ts'
