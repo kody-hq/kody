@@ -594,6 +594,37 @@ test('an org opt-out suspends public links without replacing their tokens', asyn
 	f.sqlite.close()
 })
 
+test('a public root alias checks the destination token and live hierarchy', async () => {
+	const f = await fixture()
+	const matches = vi.fn(async () => true)
+	Object.assign(f.store, { publicLinkMatches: matches })
+	f.env.WRANGLER_IS_LOCAL_DEV = 'true'
+	f.env.FILES_COLLABORATION_ENABLED = 'true'
+	const parent = { ...f.hidden, accessMode: 'restricted' as const }
+	const token = 'a'.repeat(64)
+	const open = (rootId = f.file.id) =>
+		resolvePublicFileScope(f.env, 'old-workspace', rootId, token)
+	await f.db
+		.prepare(
+			'INSERT INTO file_public_root_aliases (source_slug, root_id, target_org_id) VALUES (?, ?, ?)',
+		)
+		.bind('old-workspace', f.file.id, f.owner)
+		.run()
+	await expect(open()).resolves.toMatchObject({ ownerId: f.owner })
+	expect(matches).toHaveBeenCalledWith(
+		f.owner,
+		f.file.id,
+		expect.stringMatching(/^[a-f0-9]{64}$/u),
+	)
+	await expect(open(f.hidden.id)).rejects.toThrow('Shared file unavailable.')
+	expect(matches).toHaveBeenCalledTimes(1)
+	const nested = { ...f.file, parentId: parent.id }
+	f.store.list.mockResolvedValueOnce([nested, parent])
+	await expect(open()).rejects.toThrow('Shared file unavailable.')
+	matches.mockResolvedValueOnce(false)
+	await expect(open()).rejects.toThrow('Shared file unavailable.')
+})
+
 test('folder contributors can create inside their folder without root creation access', async () => {
 	const f = await fixture()
 	const folder = {
