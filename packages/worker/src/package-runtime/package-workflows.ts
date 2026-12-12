@@ -2258,13 +2258,25 @@ async function refreshStaleActiveWorkflowSlots(input: {
 	const rows = activeProjections.map((projection) =>
 		mapWorkflowProjectionToInspection(projection, input.userId),
 	)
-	await refreshListedWorkflowRunStatuses({
-		env: input.env,
-		userId: input.userId,
-		rows,
-		forceRefresh: true,
-		reconcileMissingAfterMs: missingWorkflowInstanceReconcileGraceMs,
-	})
+	const results = await Promise.allSettled(
+		rows.map((row) =>
+			refreshListedWorkflowRunStatuses({
+				env: input.env,
+				userId: input.userId,
+				rows: [row],
+				forceRefresh: true,
+				reconcileMissingAfterMs: missingWorkflowInstanceReconcileGraceMs,
+			}),
+		),
+	)
+	for (const result of results) {
+		if (result.status === 'rejected') {
+			console.warn(
+				'Failed to refresh stale active workflow slot after concurrent_workflows limit:',
+				result.reason,
+			)
+		}
+	}
 	return rows.some((row) => isTerminalWorkflowStatus(row.status))
 }
 
