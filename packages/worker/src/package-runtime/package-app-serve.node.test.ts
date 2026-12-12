@@ -1345,11 +1345,14 @@ test('/_assets/ is a 404 for apps without client or assets and author fetch stil
 
 test.each([
 	{
-		marker: '1,1012,30,40',
+		marker: '1,1012,30,40;,,,,,;14',
 		entries: [
 			{ name: 'appIsolate', durationMs: 12, desc: 'cold' },
+			{ name: 'appPreEntry', durationMs: 7, desc: 'unattributed' },
+			{ name: 'appWrapperToUserFetch', durationMs: 14 },
 			{ name: 'appUserModule', durationMs: 30 },
 			{ name: 'appHandler', durationMs: 40 },
+			{ name: 'appModuleToFetch', durationMs: 0, desc: 'unavailable' },
 		],
 	},
 	{
@@ -1363,6 +1366,7 @@ test.each([
 		marker: '1,1012,30,40;8,35,20,2,12',
 		entries: [
 			{ name: 'appIsolate', durationMs: 12, desc: 'cold' },
+			{ name: 'appPreEntry', durationMs: 7, desc: 'unattributed' },
 			{ name: 'appUserModule', durationMs: 30 },
 			{ name: 'appHandler', durationMs: 40 },
 			{ name: 'appModuleToFetch', durationMs: 8 },
@@ -1384,6 +1388,7 @@ test.each([
 			mockModule.buildPackageAppWorker.mockResolvedValue({
 				entrypointName: 'PackageAppWorker',
 				visit: { ticket: null, nonce: null },
+				loaderCallback: { start: 1002, end: 1007 },
 				stub: {
 					getEntrypoint: () => ({
 						async fetch() {
@@ -1397,23 +1402,17 @@ test.each([
 			})
 			const response = await serveHelloWorld()
 			expect(response.headers.get(packageAppDispatchTimingHeader)).toBeNull()
-			const timings = parseServerTimingHeader(
-				response.headers.get('Server-Timing') ?? '',
-			)
+			const header = response.headers.get('Server-Timing') ?? ''
+			if (marker?.endsWith(';14'))
+				expect(header).toContain('appModuleToFetch;desc="unavailable"')
+			const timings = parseServerTimingHeader(header)
 			expect(timings).toContainEqual({ name: 'author', durationMs: 2 })
 			expect(timings).toContainEqual({ name: 'entrypoint', durationMs: 100 })
 			expect(
 				timings.filter(({ name }) =>
-					[
-						'appIsolate',
-						'appUserModule',
-						'appHandler',
-						'appModuleToFetch',
-						'appStorageRpc',
-						'appStorageBridgeToDo',
-						'appStorageDoRead',
-						'appLimiterRpc',
-					].includes(name),
+					/^app(Isolate|PreEntry|WrapperToUserFetch|UserModule|Handler|ModuleToFetch|StorageRpc|StorageBridgeToDo|StorageDoRead|LimiterRpc)$/.test(
+						name,
+					),
 				),
 			).toEqual(entries)
 			await expect(response.text()).resolves.toBe('body')

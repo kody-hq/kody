@@ -921,24 +921,47 @@ function recordPackageAppDispatchTiming(
 	response: Response,
 	startedAt: number,
 	endedAt: number,
+	loaderCallback?: { start?: number; end?: number },
 ) {
 	if (response.webSocket || response.status === 101) return
 	const value = response.headers.get(packageAppDispatchTimingHeader)
-	const [dispatch, diagnostics] = value?.split(';', 2) ?? []
+	const [dispatch, diagnostics, wrapperToUserFetch] = value?.split(';', 3) ?? []
 	const match = dispatch?.match(
 		/^([01]),([0-9]{1,15}),([0-9]{0,15}),([0-9]{0,15})$/,
 	)
 	if (!match) return
 	const [, cold, childStartedAt, userModuleMs, handlerMs] = match
 	const dispatchMs = Math.max(0, endedAt - startedAt)
+	const isolateMs = Math.max(
+		0,
+		Math.min(dispatchMs, Number(childStartedAt) - startedAt),
+	)
 	timings.push({
 		name: 'appIsolate',
-		durationMs: Math.max(
-			0,
-			Math.min(dispatchMs, Number(childStartedAt) - startedAt),
-		),
+		durationMs: isolateMs,
 		desc: cold === '1' ? 'cold' : 'warm',
 	})
+	if (cold === '1') {
+		const callbackMs =
+			loaderCallback?.start !== undefined && loaderCallback.end !== undefined
+				? Math.max(
+						0,
+						Math.min(startedAt + isolateMs, loaderCallback.end) -
+							Math.max(startedAt, loaderCallback.start),
+					)
+				: 0
+		timings.push({
+			name: 'appPreEntry',
+			durationMs: isolateMs - callbackMs,
+			desc: 'unattributed',
+		})
+	}
+	if (wrapperToUserFetch && /^[0-9]{1,15}$/.test(wrapperToUserFetch)) {
+		timings.push({
+			name: 'appWrapperToUserFetch',
+			durationMs: Math.min(dispatchMs, Number(wrapperToUserFetch)),
+		})
+	}
 	if (userModuleMs) {
 		timings.push({
 			name: 'appUserModule',
@@ -954,6 +977,14 @@ function recordPackageAppDispatchTiming(
 	const measured = diagnostics?.match(
 		/^([0-9]{0,15}),([0-9]{0,15}),([0-9]{0,15}),([0-9]{0,15}),([0-9]{0,15})(?:,(hit|miss)?)?$/,
 	)
+	if (cold === '1' && !measured?.[1]) {
+		timings.push({
+			name: 'appModuleToFetch',
+			durationMs: 0,
+			desc: 'unavailable',
+			omitDuration: true,
+		})
+	}
 	if (measured) {
 		const [, evalToFetch, storageRpc, bridgeToDo, doRead, limiterRpc, lease] =
 			measured
@@ -1559,6 +1590,7 @@ async function servePackageAppRequestWithId(input: {
 
 	let forwardedRequest: Request
 	let entrypoint: { fetch(request: Request): Promise<Response> }
+	let loaderCallback: { start?: number; end?: number } | undefined
 	let servedPublishedCommit: string | null = null
 	let servedRepoId: string | null = null
 	let clientReadableCookieNames: ReadonlyArray<string> = []
@@ -1902,6 +1934,7 @@ async function servePackageAppRequestWithId(input: {
 			}),
 		)
 		visitNonce = appWorker.visit.nonce
+		loaderCallback = appWorker.loaderCallback
 		entrypoint = appWorker.stub.getEntrypoint(appWorker.entrypointName)
 		const forwardedUrl = new URL(requestUrl)
 		forwardedUrl.pathname = forwardedPackageRestPath
@@ -1992,6 +2025,7 @@ async function servePackageAppRequestWithId(input: {
 				fetched,
 				startedAt,
 				Date.now(),
+				loaderCallback,
 			)
 		} catch (error) {
 			endVisit()
