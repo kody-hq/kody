@@ -1,4 +1,5 @@
 import { isMcpCallerError } from '#mcp/caller-error.ts'
+import { openFileShareValue, sealFileShareValue } from '#mcp/secrets/crypto.ts'
 import {
 	env,
 	runInDurableObject,
@@ -7,6 +8,7 @@ import {
 } from 'cloudflare:test'
 import { beforeAll, expect, test } from 'vitest'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { fileStoreRpc, fileStoreName } from './client.ts'
 import type { FileStore } from './store.ts'
 
@@ -169,6 +171,81 @@ test('transfer inventory pages through private metadata and revision history wit
 			),
 		).size,
 	).toBe(67)
+})
+
+test('transfer staging keeps the destination catalog private and rejects stale source evidence', async () => {
+	const source = workspace()
+	const target = workspace()
+	const fileId = source.input.fileId
+	expect(await source.store.write(source.input)).toMatchObject({ ok: true })
+	const token = 'f'.repeat(64)
+	const hash = await sha256Hex(token)
+	await source.store.setPublicLink(
+		source.ownerId,
+		fileId,
+		hash,
+		await sealFileShareValue(
+			env,
+			'public-link',
+			`${source.ownerId}:${fileId}`,
+			token,
+		),
+	)
+	const page = await source.store.transferItemPage(source.ownerId, null)
+	const expectedDigest = page.items[0]!.digest
+	const transferId = crypto.randomUUID()
+	const staging = {
+		ownerId: target.ownerId,
+		source: source.ownerId,
+		transferId,
+		fileId,
+		expectedDigest,
+		detachFromParent: false,
+	}
+	const first = await target.store.transferStageItem(staging)
+	expect(first).toEqual({ ok: true, fileId, digest: expectedDigest })
+	expect(await target.store.transferStageItem(staging)).toEqual(first)
+	const { revisions } = await source.store.transferRevisionPage(
+		source.ownerId,
+		null,
+	)
+	const revision = revisions[0]!.revision
+	expect(
+		await target.store.transferStageRevision({
+			ownerId: target.ownerId,
+			transferId,
+			fileId,
+			revision,
+		}),
+	).toMatchObject({ fileId, revisionId: revision.id })
+	expect(await target.store.metadata(target.ownerId, fileId)).toBeNull()
+	expect(
+		await target.store.revision(target.ownerId, fileId, revision.id),
+	).toBeNull()
+	expect(
+		await target.store.publicLinkMatches(target.ownerId, fileId, hash),
+	).toBe(false)
+	const stub = env.FILE_STORE.get(
+		env.FILE_STORE.idFromName(fileStoreName(target.ownerId)),
+	)
+	await runInDurableObject(stub, async (_instance, state) => {
+		const stored = await state.storage.get<{
+			publicLink: { sealedToken: string }
+		}>(`transfer-item:${transferId}:${fileId}`)
+		expect(
+			await openFileShareValue(
+				env,
+				'public-link',
+				`${target.ownerId}:${fileId}`,
+				stored!.publicLink.sealedToken,
+			),
+		).toBe(token)
+	})
+	await source.store.setPublicLink(source.ownerId, fileId, null)
+	expect(await target.store.transferStageItem(staging)).toEqual({
+		ok: false,
+		reason: 'The source file changed after review.',
+	})
 })
 
 test('quota includes history and reads remain available when writes are disabled', async () => {

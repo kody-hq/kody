@@ -144,6 +144,12 @@ export class FileCatalog<T extends FileMetadata> {
 			.toArray()[0]
 		return row ? (JSON.parse(row.data) as FileRevision) : undefined
 	}
+	transferMetadata(id: string) {
+		const row = this.storage.sql
+			.exec<{ data: string }>('SELECT data FROM file_catalog WHERE id=?', id)
+			.toArray()[0]
+		return row ? (JSON.parse(row.data) as Omit<T, 'revisions'>) : null
+	}
 	transferItemPage(after: string | null) {
 		const limit = 32
 		const rows = this.storage.sql

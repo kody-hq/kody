@@ -7,6 +7,7 @@ import {
 	workspaceWorkbookMediaType,
 } from '#universal/workspace-workbook.ts'
 import { isMcpCallerError, McpCallerError } from '#mcp/caller-error.ts'
+import { openFileShareValue, sealFileShareValue } from '#mcp/secrets/crypto.ts'
 import { reportConsumerWarning } from '#worker/outbound/consumer-errors.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { FileAssetSettings } from '#universal/file-assets.ts'
@@ -20,6 +21,7 @@ import {
 import { readFileStorageQuota } from './quota.ts'
 import { FileCatalog } from './catalog.ts'
 import { fileRoomRpc } from './room.ts'
+import { fileStoreRpc } from './client.ts'
 import { fileBlobPrefix, fileBlobKey as blobKey } from './object-keys.ts'
 import {
 	isWorkspaceContainer,
@@ -54,6 +56,7 @@ type StoredFile = FileMetadata & {
 	createdBy: string
 	createdProfileId: string | null
 }
+type StoredPublicLink = string | { hash: string; sealedToken: string }
 type PendingObject = {
 	storageId?: string
 	key: string
@@ -94,6 +97,9 @@ export type FileStoreRpc = Pick<
 	| 'exportMetadata'
 	| 'transferItemPage'
 	| 'transferRevisionPage'
+	| 'transferExportItem'
+	| 'transferStageItem'
+	| 'transferStageRevision'
 >
 
 function publicMetadata(file: StoredFile): FileMetadata {
@@ -160,12 +166,7 @@ export class FileStore extends DurableObject<Env> {
 			nextCursor: page.nextCursor,
 			items: await Promise.all(
 				page.items.map(async (item) => {
-					const [publicLink, assetSettings] = await Promise.all([
-						this.ctx.storage.get<
-							string | { hash: string; sealedToken: string }
-						>(`public:${item.id}`),
-						this.assetSettings(ownerId, item.id),
-					])
+					const { publicLink, digest } = await this.transferItemRecord(item)
 					const {
 						id,
 						name,
@@ -186,15 +187,134 @@ export class FileStore extends DurableObject<Env> {
 						collaboration,
 						revisionId,
 						publicLink: !!publicLink,
-						digest: await sha256Hex(
-							new TextEncoder().encode(
-								JSON.stringify([item, publicLink, assetSettings]),
-							),
-						),
+						digest,
 					}
 				}),
 			),
 		}
+	}
+	private async transferItemRecord(item: Omit<StoredFile, 'revisions'>) {
+		const [publicLink, assetSettings] = await Promise.all([
+			this.ctx.storage.get<StoredPublicLink>(`public:${item.id}`),
+			this.ctx.storage.get<FileAssetSettings>(`asset-settings:${item.id}`),
+		])
+		return {
+			item,
+			publicLink,
+			assetSettings: assetSettings ?? null,
+			digest: await sha256Hex(
+				JSON.stringify([item, publicLink, assetSettings ?? null]),
+			),
+		}
+	}
+	async transferExportItem(ownerId: OwnerId, fileId: string) {
+		await this.scope(ownerId)
+		const item = this.catalog().transferMetadata(fileId)
+		if (!item) throw new McpCallerError('File not found.')
+		return this.transferItemRecord(item)
+	}
+	async transferStageItem(input: {
+		ownerId: OwnerId
+		source: OwnerId
+		transferId: string
+		fileId: string
+		expectedDigest: string
+		detachFromParent: boolean
+	}) {
+		const { ownerId, source, transferId, fileId, expectedDigest } = input
+		if (source === ownerId)
+			throw new Error('Files transfer owners must differ.')
+		const record = await withDeadline(
+			{
+				label: 'file_store.transfer_export_item',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() => fileStoreRpc(this.env, source).transferExportItem(source, fileId),
+		)
+		if (record.digest !== expectedDigest)
+			return {
+				ok: false as const,
+				reason: 'The source file changed after review.',
+			}
+		let publicLink = record.publicLink
+		if (typeof publicLink === 'object') {
+			const token = await openFileShareValue(
+				this.env,
+				'public-link',
+				`${source}:${fileId}`,
+				publicLink.sealedToken,
+			)
+			if ((await sha256Hex(token)) !== publicLink.hash)
+				throw new Error(
+					'The source public link does not match its review evidence.',
+				)
+			publicLink = {
+				hash: publicLink.hash,
+				sealedToken: await sealFileShareValue(
+					this.env,
+					'public-link',
+					`${ownerId}:${fileId}`,
+					token,
+				),
+			}
+		}
+		return this.serial(async () => {
+			await this.scope(ownerId)
+			if (this.catalog().transferMetadata(fileId))
+				throw new Error('The target already contains this file ID.')
+			const key = `transfer-item:${transferId}:${fileId}`
+			const previous = await this.ctx.storage.get<{
+				digest: string
+				detachFromParent: boolean
+			}>(key)
+			if (
+				previous &&
+				(previous.digest !== expectedDigest ||
+					previous.detachFromParent !== input.detachFromParent)
+			)
+				throw new Error('The staged file does not match this transfer.')
+			if (!previous) {
+				const { parentId, ...root } = record.item
+				await this.ctx.storage.put(key, {
+					...record,
+					item: input.detachFromParent ? root : record.item,
+					publicLink,
+					detachFromParent: input.detachFromParent,
+				})
+			}
+			return { ok: true as const, fileId, digest: expectedDigest }
+		})
+	}
+	async transferStageRevision(input: {
+		ownerId: OwnerId
+		transferId: string
+		fileId: string
+		revision: FileRevision
+	}) {
+		const { ownerId, transferId, fileId, revision } = input
+		if (revision.storageId)
+			throw new Error('Files transfer only stages managed revisions.')
+		return this.serial(async () => {
+			await this.scope(ownerId)
+			if (
+				!(await this.ctx.storage.get(
+					`transfer-item:${transferId}:${fileId}`,
+				)) ||
+				this.catalog().transferMetadata(fileId)
+			)
+				throw new Error('The target file is not privately staged.')
+			const key = `transfer-revision:${transferId}:${fileId}:${revision.id}`
+			const serialized = JSON.stringify(revision)
+			const previous = await this.ctx.storage.get<string>(key)
+			if (previous && previous !== serialized)
+				throw new Error('The staged revision does not match this transfer.')
+			if (!previous) await this.ctx.storage.put(key, serialized)
+			return {
+				fileId,
+				revisionId: revision.id,
+				digest: await sha256Hex(serialized),
+			}
+		})
 	}
 	async transferRevisionPage(
 		ownerId: OwnerId,
