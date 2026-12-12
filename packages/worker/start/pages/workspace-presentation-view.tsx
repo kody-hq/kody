@@ -581,6 +581,16 @@ export function WorkspacePresentationView({
 					(isPowerPointSlideHtml(slide.html) ||
 						readPresentationSlideLayout(slide.html)),
 			)
+	const canDownloadPowerPoint =
+		showNotes &&
+		!live &&
+		!publicFollow?.enabled &&
+		(usesEditablePowerPoint || Boolean(composition && dataFileId))
+	useResourceLifetime(() => {
+		if (!canDownloadPowerPoint) return () => {}
+		void import('./presentation-powerpoint-export.ts')
+		return () => {}
+	}, [canDownloadPowerPoint])
 
 	const stageRatio = viewport ? viewport.width / viewport.height : 16 / 9
 	const deckData = hasLiveData
@@ -991,78 +1001,73 @@ export function WorkspacePresentationView({
 						{renderIcon('print')}
 					</PresentationAction>
 				)}
-				{showNotes &&
-					!live &&
-					!publicFollow?.enabled &&
-					(usesEditablePowerPoint || (composition && dataFileId)) && (
-						<PresentationAction
-							label="Download PowerPoint"
-							disabled={exporting}
-							onClick={async () => {
-								setExporting(true)
-								setError('')
-								try {
-									const { exportPresentationPowerPoint } =
-										await import('./presentation-powerpoint-export.ts')
-									const source = dataFileId
-									let revision: Promise<string> | undefined
-									const captureFrame = source
-										? async (slideId: string) => {
-												revision ??= readFileRevision({
-													data: {
-														orgSlug,
-														fileId: source,
-														revisionId: dataRevisionId,
-													},
-												}).then(({ file }) => {
-													const id =
-														dataRevisionId ??
-														file.headVersion ??
-														file.revisionId
-													if (
-														!id ||
-														JSON.stringify(
-															readWorkspacePresentation(file.content),
-														) !== JSON.stringify(presentation)
+				{canDownloadPowerPoint && (
+					<PresentationAction
+						label="Download PowerPoint"
+						disabled={exporting}
+						onClick={async () => {
+							setExporting(true)
+							setError('')
+							try {
+								const { exportPresentationPowerPoint } =
+									await import('./presentation-powerpoint-export.ts')
+								const source = dataFileId
+								let revision: Promise<string> | undefined
+								const captureFrame = source
+									? async (slideId: string) => {
+											revision ??= readFileRevision({
+												data: {
+													orgSlug,
+													fileId: source,
+													revisionId: dataRevisionId,
+												},
+											}).then(({ file }) => {
+												const id =
+													dataRevisionId ?? file.headVersion ?? file.revisionId
+												if (
+													!id ||
+													JSON.stringify(
+														readWorkspacePresentation(file.content),
+													) !== JSON.stringify(presentation)
+												)
+													throw new Error(
+														'The presentation changed. Try exporting again after it saves.',
 													)
-														throw new Error(
-															'The presentation changed. Try exporting again after it saves.',
-														)
-													return id
-												})
-												return captureWorkspacePresentationFrame({
-													data: {
-														orgSlug,
-														fileId: source,
-														revisionId: await revision,
-														slideId,
-													},
-												})
-											}
-										: undefined
-									downloadBlob(
-										await exportPresentationPowerPoint(
-											presentation,
-											name,
-											timelineContent,
-											captureFrame,
-										),
-										name + '.pptx',
-									)
-								} catch (error) {
-									setError(
-										error instanceof Error
-											? error.message
-											: 'Could not download the PowerPoint file.',
-									)
-								} finally {
-									setExporting(false)
-								}
-							}}
-						>
-							{renderIcon('file')}
-						</PresentationAction>
-					)}
+												return id
+											})
+											return captureWorkspacePresentationFrame({
+												data: {
+													orgSlug,
+													fileId: source,
+													revisionId: await revision,
+													slideId,
+												},
+											})
+										}
+									: undefined
+								downloadBlob(
+									await exportPresentationPowerPoint(
+										presentation,
+										name,
+										timelineContent,
+										captureFrame,
+									),
+									name + '.pptx',
+								)
+							} catch (error) {
+								setError(
+									error instanceof Error
+										? error.message
+										: 'Could not download the PowerPoint file.',
+								)
+							} finally {
+								setExporting(false)
+							}
+						}}
+					>
+						{renderIcon('file')}
+					</PresentationAction>
+				)}
 
 				<PresentationAction
 					label="Fullscreen"
