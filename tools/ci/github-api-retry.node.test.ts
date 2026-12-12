@@ -28,6 +28,8 @@ const {
 			maxAttempts?: number
 			baseDelayMs?: number
 			maxRateLimitWaitMs?: number
+			deadlineAtMs?: number
+			now?: () => number
 			sleep?: (ms: number) => Promise<void>
 			isRetryable?: (error: unknown) => boolean
 			onRetry?: (input: {
@@ -236,4 +238,30 @@ test('withGithubApiRetry honors a custom maxRateLimitWaitMs budget', async () =>
 		),
 	).resolves.toBe('ok')
 	expect(delays).toEqual([120_000])
+})
+
+test('withGithubApiRetry stops before sleeping past deadlineAtMs', async () => {
+	let clock = 1_000_000
+	const deadlineAtMs = clock + 120_000
+	const delays: Array<number> = []
+	let calls = 0
+	await expect(
+		withGithubApiRetry(
+			async () => {
+				calls += 1
+				throw rateLimitError(403, { 'retry-after': '70' })
+			},
+			{
+				maxRateLimitWaitMs: 120_000,
+				deadlineAtMs,
+				now: () => clock,
+				sleep: async (ms) => {
+					delays.push(ms)
+					clock += ms
+				},
+			},
+		),
+	).rejects.toMatchObject({ status: 403 })
+	expect(calls).toBe(2)
+	expect(delays).toEqual([70_000])
 })

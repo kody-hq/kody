@@ -105,6 +105,8 @@ function isRetryableGithubApiError(error, options = {}) {
  *   maxAttempts?: number
  *   baseDelayMs?: number
  *   maxRateLimitWaitMs?: number
+ *   deadlineAtMs?: number
+ *   now?: () => number
  *   sleep?: (ms: number) => Promise<void>
  *   isRetryable?: (error: unknown) => boolean
  *   onRetry?: (input: {
@@ -120,6 +122,8 @@ async function withGithubApiRetry(run, options = {}) {
 	const maxAttempts = options.maxAttempts ?? defaultMaxAttempts
 	const baseDelayMs = options.baseDelayMs ?? defaultBaseDelayMs
 	const limitWaitMs = options.maxRateLimitWaitMs ?? maxRateLimitWaitMs
+	const deadlineAtMs = options.deadlineAtMs
+	const now = options.now ?? Date.now
 	const sleep =
 		options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)))
 	const isRetryable =
@@ -140,8 +144,11 @@ async function withGithubApiRetry(run, options = {}) {
 			}
 			const delayMs = Math.max(
 				baseDelayMs * 2 ** (attempt - 1),
-				githubRateLimitWaitMs(error) ?? 0,
+				githubRateLimitWaitMs(error, now()) ?? 0,
 			)
+			if (deadlineAtMs !== undefined && now() + delayMs > deadlineAtMs) {
+				throw error
+			}
 			onRetry?.({ attempt, maxAttempts, delayMs, error })
 			await sleep(delayMs)
 		}

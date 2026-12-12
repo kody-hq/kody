@@ -31,7 +31,7 @@ jobs:
         github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     name: ✍️ CLA
-    timeout-minutes: 5
+    timeout-minutes: 8
     permissions:
       contents: read
       pull-requests: write
@@ -70,9 +70,11 @@ jobs:
               process.env.GITHUB_WORKSPACE,
               'tools/ci/github-api-retry.cjs',
             ))
+            const deadlineAtMs = Date.now() + 120_000
             const githubApi = (label, run) =>
               withGithubApiRetry(run, {
-                maxRateLimitWaitMs: 180_000,
+                maxRateLimitWaitMs: 120_000,
+                deadlineAtMs,
                 onRetry: ({ attempt, maxAttempts, delayMs, error }) => {
                   const status = githubApiErrorStatus(error)
                   core.warning(
@@ -159,9 +161,11 @@ jobs:
               process.env.GITHUB_WORKSPACE,
               'tools/ci/github-api-retry.cjs',
             ))
+            const deadlineAtMs = Date.now() + 120_000
             const githubApi = (label, run) =>
               withGithubApiRetry(run, {
-                maxRateLimitWaitMs: 180_000,
+                maxRateLimitWaitMs: 120_000,
+                deadlineAtMs,
                 onRetry: ({ attempt, maxAttempts, delayMs, error }) => {
                   const status = githubApiErrorStatus(error)
                   core.warning(

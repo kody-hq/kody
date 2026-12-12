@@ -1239,9 +1239,11 @@ jobs:
               "tools/ci/github-api-retry.cjs",
             ));
 
+            const deadlineAtMs = Date.now() + 60_000;
             async function githubApi(label, run) {
               return withGithubApiRetry(run, {
-                maxRateLimitWaitMs: 180_000,
+                maxRateLimitWaitMs: 60_000,
+                deadlineAtMs,
                 onRetry: ({ attempt, maxAttempts, delayMs, error }) => {
                   const status = githubApiErrorStatus(error);
                   core.warning(
