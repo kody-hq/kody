@@ -21,7 +21,14 @@ import { setTimeout as delay } from 'node:timers/promises'
 import {
 	assertTokenSafeApiUrl,
 	callCapabilityProxy,
+	checkCredentialCallMap,
+	openCapabilityProxySession,
 } from './capability-proxy.js'
+import {
+	missingCredentialCallMapFeatureMessage,
+	sessionSupportsCredentialCallMap,
+	type CredentialCallMapInput,
+} from './credential-call-map.js'
 import { apiTokenEnvVar } from './defaults.js'
 import { bundleLocalUserModuleWithInputs } from './local-bundle.js'
 import { forwardLocalGatewayFetchStream } from './local-gateway-fetch-forward.js'
@@ -67,6 +74,7 @@ import { ensureWorkerdBinary } from './workerd-binary.js'
 export type LocalPackageRunInput = {
 	modulePath: string
 	params?: unknown
+	conversationId?: string
 	token: string
 	apiUrl: string
 	target: KodyTarget
@@ -74,6 +82,8 @@ export type LocalPackageRunInput = {
 	fetchFn?: typeof fetch
 	/** User-owned token org selection (`?org=`), same as execute --local. */
 	org?: string
+	/** Per-invocation credential choices from --credential. */
+	credentials?: CredentialCallMapInput
 	/**
 	 * Fetch stamped `kody:@` modules from prod while CapabilityProxy stays on
 	 * mock (published source is not a secret).
@@ -117,6 +127,38 @@ export async function runLocalPackageModule(
 		fetchFn: input.fetchFn,
 		...(input.org ? { org: input.org } : {}),
 	}
+	let credentials = input.credentials
+	let pinnedCredentials: CredentialCallMapInput | undefined
+	if (credentials) {
+		const session = await openCapabilityProxySession(client)
+		if (!sessionSupportsCredentialCallMap(session.features)) {
+			throw new Error(missingCredentialCallMapFeatureMessage())
+		}
+	}
+
+	const packageGraph = await resolveLocalPackageGraph({
+		...client,
+		code: bundled.code,
+		...(input.depResolve ? { depResolve: input.depResolve } : {}),
+		...(input.packageRoot ? { packageRoot: input.packageRoot } : {}),
+		onStatus: input.onStatus,
+	})
+	if (credentials) {
+		const entryBinding = packageGraph.imports
+			.map((specifier) => packageGraph.packageIdsByImport?.[specifier])
+			.map((id) => (id ? packageGraph.packageBindings?.[id] : undefined))
+			.find((binding) => binding !== undefined)
+		input.onStatus?.('Checking --credential picks against CapabilityProxy…')
+		const checked = await checkCredentialCallMap({
+			...client,
+			credentials,
+			conversationId: input.conversationId,
+			...(entryBinding ? { packageId: entryBinding } : {}),
+		})
+		credentials = checked.credentials ?? credentials
+		pinnedCredentials = checked.credentials
+		for (const warning of checked.warnings) input.onStatus?.(warning)
+	}
 
 	const workerdPath =
 		input.workerdPath ??
@@ -144,6 +186,9 @@ export async function runLocalPackageModule(
 				durationMs: endedAt.getTime() - startedAt.getTime(),
 			},
 			target: input.target,
+			...(input.conversationId !== undefined
+				? { conversationId: input.conversationId }
+				: {}),
 		}
 		if (typeof sandbox.error === 'string') {
 			return {
@@ -183,13 +228,6 @@ export async function runLocalPackageModule(
 			packageRoot: input.packageRoot,
 			passthroughHosts: input.passthroughHosts,
 			allowPrivateNetwork: input.allowPrivateNetwork,
-			onStatus: input.onStatus,
-		})
-		const packageGraph = await resolveLocalPackageGraph({
-			...client,
-			code: bundled.code,
-			...(input.depResolve ? { depResolve: input.depResolve } : {}),
-			...(input.packageRoot ? { packageRoot: input.packageRoot } : {}),
 			onStatus: input.onStatus,
 		})
 		const boundPackage = await resolveLocalPackageBinding({
@@ -237,6 +275,8 @@ export async function runLocalPackageModule(
 				return await callCapabilityProxy({
 					...client,
 					...call,
+					conversationId: input.conversationId,
+					...(credentials !== undefined ? { credentials } : {}),
 					signal,
 				})
 			},
@@ -246,6 +286,10 @@ export async function runLocalPackageModule(
 					response,
 					signal,
 					client,
+					...(input.credentials
+						? { credentialSelections: input.credentials }
+						: {}),
+					...(pinnedCredentials ? { pinnedCredentials } : {}),
 					...(mockFetchGateway ? { mockFetchGateway } : {}),
 				})
 			},
