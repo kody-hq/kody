@@ -138,12 +138,14 @@ test('adoption retains the exact build after revocation and fences conflicting p
 		expect(await adopt('first')).toBeNull()
 		sqlite.exec('UPDATE saved_packages SET is_internet_visible = 0')
 		expect(await adopt('first', 0)).toBeNull()
-		expect(await adopt('first')).toEqual({
+		sqlite.exec('UPDATE entity_sources SET publish_attempt_seq = 2')
+		expect(await adopt('first')).toBeNull()
+		expect(await adopt('first', 2)).toEqual({
 			build_id: 'build-a',
 			deployment_digest: 'digest-a',
 		})
-		expect(await adopt('first')).toMatchObject({ build_id: 'build-a' })
-		expect(await adopt('stale')).toBeNull()
+		expect(await adopt('first', 2)).toMatchObject({ build_id: 'build-a' })
+		expect(await adopt('stale', 2)).toBeNull()
 		await revokePackagePreview({ db, orgId: 'org-a', previewId: 'first', now })
 		const loadDeployment = (orgId = 'org-a', sourceId = 'source') =>
 			getStaticPackageDeployment({ db, packageId: 'app', orgId, sourceId })
@@ -165,7 +167,7 @@ test('adoption retains the exact build after revocation and fences conflicting p
 		sqlite.exec("UPDATE entity_sources SET serving_commit = 'next'")
 		expect(await loadDeployment()).toBeNull()
 		expect(await sweep()).toBe(1)
-		expect(await adopt('stale')).toBeNull()
+		expect(await adopt('stale', 2)).toBeNull()
 	} finally {
 		sqlite.close()
 	}

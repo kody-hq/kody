@@ -61,10 +61,7 @@ import { publishOffloadLimits } from '#worker/publish-offload/policy.ts'
 import { createPublishBuild } from '#worker/publish-offload/store.ts'
 import { readArtifactSourceSnapshot } from '#worker/repo/artifact-source-snapshot.ts'
 import { resolveArtifactSourceHead } from '#worker/repo/artifacts.ts'
-import {
-	claimEntitySourcePublishAttempt,
-	getEntitySourceByIdForUser,
-} from '#worker/repo/entity-sources.ts'
+import { getEntitySourceByIdForUser } from '#worker/repo/entity-sources.ts'
 import { hasSnapshotOnlySourceRemote } from '#worker/repo/source-sync.ts'
 import { savePackageCapability } from './save-package.ts'
 
@@ -539,15 +536,8 @@ export const packagePreviewPromoteCapability = defineDomainCapability(
 								() => resolveArtifactSourceHead(ctx.env, source.repo_id),
 							)
 						).commit
-				const attempt =
-					headCommit === commit
-						? await claimEntitySourcePublishAttempt(db, {
-								id: source.id,
-								userId: owner.ownerUserId,
-							})
-						: null
 				if (
-					attempt === null ||
+					headCommit !== commit ||
 					!(await adoptStaticPreviewDeployment({
 						db,
 						previewId: preview.id,
@@ -555,7 +545,7 @@ export const packagePreviewPromoteCapability = defineDomainCapability(
 						packageId: target.id,
 						sourceId: source.id,
 						expectedCommit: commit,
-						expectedPublishAttempt: attempt,
+						expectedPublishAttempt: source.publish_attempt_seq,
 					}))
 				)
 					throw new McpCallerError(
