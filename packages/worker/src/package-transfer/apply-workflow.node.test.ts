@@ -342,19 +342,21 @@ function combinedDryRun(credentialUseCursor?: string) {
 	} satisfies WorkflowEvent<PackageTransferDryRunPayload>
 }
 
-function ownedEnv() {
+function ownedEnv(readStalledPackage?: () => Promise<{ name: string }>) {
 	return {
 		APP_DB: {
 			prepare: (sql: string) => ({
 				bind: () => ({
 					first: async () =>
-						sql.includes('FROM package_transfers')
-							? null
-							: {
-									id: 'from',
-									slug: 'source',
-									suspended_at: null,
-								},
+						sql.includes('SELECT name FROM saved_packages')
+							? readStalledPackage?.()
+							: sql.includes('FROM package_transfers')
+								? null
+								: {
+										id: 'from',
+										slug: 'source',
+										suspended_at: null,
+									},
 					all: async () => ({
 						results: sql.includes('SELECT source_id FROM saved_packages')
 							? [{ source_id: 'moving-source' }]
@@ -839,6 +841,63 @@ test('a combined dry-run job stops paging when the scan stalls and reports it un
 	})
 	expect(scanCredentialSourceUsage).toHaveBeenCalledOnce()
 })
+
+test.each([
+	{
+		lookupFails: false,
+		previousPackage: 'previous-package',
+		expected: 'looked-up-package',
+	},
+	{
+		lookupFails: true,
+		previousPackage: 'previous-package',
+		expected: 'previous-package',
+	},
+	{ lookupFails: true, previousPackage: null, expected: 'package-c' },
+])(
+	'caller-scope refusal names $expected even when the package lookup fails: $lookupFails',
+	async ({ lookupFails, previousPackage, expected }) => {
+		const cursor = 'package-c'
+		const readPackage = vi.fn(async () => {
+			if (lookupFails) throw new Error('fixture D1 lookup failed')
+			return { name: 'looked-up-package' }
+		})
+		plannedWith(
+			usagePage(cursor, {
+				stopped_at: previousPackage
+					? { package_id: cursor, package: previousPackage, reason: 'budget' }
+					: null,
+			}),
+		)
+		vi.mocked(scanCredentialSourceUsage).mockResolvedValueOnce(
+			usagePage(cursor, {
+				stopped_at: {
+					package_id: cursor,
+					package: cursor,
+					reason: callerScopesDeferredReason,
+				},
+			}),
+		)
+		const entry = new OrgTransferApplyWorkflow(
+			{} as ExecutionContext,
+			ownedEnv(readPackage),
+		)
+		expect(await entry.run(combinedDryRun(), cachingStep().step)).toMatchObject(
+			{
+				outcome: 'refused',
+				reason: expect.stringContaining(
+					`Incomplete scan evidence: credential caller scopes could not be determined for ${expected}`,
+				),
+				credential_use_scan: {
+					next_cursor: cursor,
+					stopped_at: { package_id: cursor, package: expected },
+					refusals: [{ code: 'credential_use_unscanned', subject: expected }],
+				},
+			},
+		)
+		expect(readPackage).toHaveBeenCalledOnce()
+	},
+)
 
 test('background dry run folds durable source reference pages and refuses a stalled scan', async () => {
 	const scan = vi.mocked(scanPackageTransferSourceReferences)

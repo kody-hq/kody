@@ -24,6 +24,7 @@ import type {
 	OrgTransferRow,
 	OrgTransferSnapshot,
 } from '#worker/org-transfer/snapshot.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	createCredentialUseOwnerMetadataReader,
 	isCallerScopesDeferral,
@@ -1357,15 +1358,20 @@ export async function credentialScopeStallPackage(
 	cursor: string,
 	movingPackageIds: Iterable<string>,
 ) {
-	const row = await env.APP_DB.prepare(
-		`SELECT name FROM saved_packages
+	try {
+		const row = await env.APP_DB.prepare(
+			`SELECT name FROM saved_packages
 		 WHERE user_id = ? AND deleted_at IS NULL AND source_id IS NOT NULL
 		   AND id >= ? AND id NOT IN (SELECT value FROM json_each(?))
 		 ORDER BY id LIMIT 1`,
-	)
-		.bind(ownerId, cursor, JSON.stringify([...movingPackageIds]))
-		.first<{ name: string }>()
-	return row?.name
+		)
+			.bind(ownerId, cursor, JSON.stringify([...movingPackageIds]))
+			.first<{ name: string }>()
+		return row?.name
+	} catch (error) {
+		reportHandledError('package-transfer-stalled-package-lookup', error)
+		return undefined
+	}
 }
 
 export function credentialUseUnknownFinding(
