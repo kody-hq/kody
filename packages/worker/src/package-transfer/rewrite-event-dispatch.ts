@@ -12,6 +12,8 @@ const maxDispatchAstNodes = 20_000
 const buildOutputFolder = /(?:^|\/)(?:dist|_assets)\//iu
 const minifiedScript = /\.min\.[cm]?jsx?$/iu
 const bundleHash = /[-.]([a-z\d_]{8,})\.[cm]?jsx?$/iu
+const nonRuntimePath =
+	/(?:^|\/)(?:tests?|__tests__)\/|(?:^|\/)(?:vite|vitest|build)\.config\.[cm]?[jt]sx?$|\.(?:d|test|spec)\.[cm]?[jt]sx?$/iu
 
 function isGeneratedScript(filePath: string) {
 	if (buildOutputFolder.test(filePath) || minifiedScript.test(filePath))
@@ -316,6 +318,7 @@ export async function collectEventDispatchEdits(
 			)
 		const typeOnly =
 			erased ||
+			(node.type === 'TSModuleDeclaration' && node.declare === true) ||
 			(node.type.startsWith('TSType') && node.type !== 'TSTypeAssertion') ||
 			node.type === 'TSInterfaceDeclaration' ||
 			node.type === 'TSInterfaceBody' ||
@@ -350,6 +353,7 @@ export async function collectEventDispatchEdits(
 		}
 	}
 	if (
+		!nonRuntimePath.test(filePath) &&
 		nodes.some(
 			(node) =>
 				literalText(node) === 'kody:runtime' && !runtimeSources.has(node),
