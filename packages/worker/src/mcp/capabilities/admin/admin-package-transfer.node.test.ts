@@ -140,6 +140,27 @@ test('dry-run polling reports only missing instances as caller errors', async ()
 	await expect(poll()).rejects.toBe(providerFailure)
 })
 
+test('dry-run jobs accept a Files-only selection without applying', async () => {
+	const { ctx, create } = await dryRunFixture()
+	await adminPackageTransferDryRunJobCapability.handler(
+		{
+			fromOrgId: 'from-org',
+			toOrgId: 'to-org',
+			files: 'all',
+		},
+		ctx,
+	)
+	expect(create).toHaveBeenCalledWith(
+		expect.objectContaining({
+			params: expect.objectContaining({
+				dryRun: true,
+				packageIds: [],
+				files: 'all',
+			}),
+		}),
+	)
+})
+
 test('async review carries leave mode and apply refuses a different mode', async () => {
 	const { ctx, instanceId, create } = await dryRunFixture()
 	const selection = {

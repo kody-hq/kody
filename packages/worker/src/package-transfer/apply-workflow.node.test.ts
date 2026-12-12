@@ -16,6 +16,7 @@ import {
 	workflowCredentialUsePageSize,
 } from './credential-use.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
+import { reviewFilesInventory } from '#worker/org-transfer/files-inventory.ts'
 import { TransferCheckpointRefused } from './stage-release.ts'
 import {
 	backgroundTransferStagingTtlSeconds,
@@ -48,6 +49,9 @@ vi.mock('./credentials.ts', async (importOriginal) => ({
 }))
 vi.mock('#worker/identity/permissions-db.ts', () => ({
 	isActiveSiteAdmin: async () => true,
+}))
+vi.mock('#worker/org-transfer/files-inventory.ts', () => ({
+	reviewFilesInventory: vi.fn(),
 }))
 
 function dryRunEvent(timestamp = new Date()) {
@@ -389,6 +393,72 @@ function plannedWith(
 			}) as unknown as Awaited<ReturnType<typeof runPackageTransfer>>,
 	)
 }
+
+test.each([{ packageIds: [] }, { packageIds: ['package'] }])(
+	'a Files dry run checkpoints evidence and suppresses a refused fingerprint (%j)',
+	async ({ packageIds }) => {
+		vi.mocked(runPackageTransfer).mockResolvedValue({
+			fingerprint: 'package-evidence',
+			refusals: [],
+			summary: { from: { id: 'from', slug: 'source' } },
+		} as unknown as Awaited<ReturnType<typeof runPackageTransfer>>)
+		const read = vi.fn(async () => 'page')
+		const report = {
+			items: 1,
+			folders: 0,
+			trash: 0,
+			revisions: 0,
+			bytes: 0,
+			shares_mapped: 0,
+			restrictions: 0,
+			links_aliased: 0,
+			signed_urls_to_remint: 'Remint signed URLs.',
+			pending_invites: 0,
+			refusals: [],
+		}
+		vi.mocked(reviewFilesInventory).mockImplementation(
+			async ({ checkpoint }) => {
+				await checkpoint('Files evidence test page', read)
+				return {
+					fingerprint: 'file-evidence',
+					report,
+					mappedGrantIds: [],
+					itemIds: ['file'],
+				}
+			},
+		)
+		const entry = new OrgTransferApplyWorkflow(
+			{} as ExecutionContext,
+			ownedEnv(),
+		)
+		const event = dryRunEvent()
+		const selection = {
+			...event,
+			payload: { ...event.payload, packageIds, files: 'all' as const },
+		}
+		const { step } = cachingStep()
+		const reviewed = await entry.run(selection, step)
+		expect(reviewed).toMatchObject({
+			outcome: 'complete',
+			plan: {
+				fingerprint: expect.stringMatching(/^[a-f0-9]{64}$/u),
+				files: report,
+			},
+		})
+		expect(await entry.run(selection, step)).toEqual(reviewed)
+		expect(read).toHaveBeenCalledTimes(1)
+		vi.mocked(reviewFilesInventory).mockResolvedValueOnce({
+			fingerprint: null,
+			report,
+			mappedGrantIds: [],
+			itemIds: ['file'],
+		})
+		expect(await entry.run(selection, cachingStep().step)).toMatchObject({
+			outcome: 'refused',
+			plan: { fingerprint: '', files: report },
+		})
+	},
+)
 
 test('a combined dry-run job plans credentials and pages the credential-use scan in durable steps', async () => {
 	vi.mocked(scanCredentialSourceUsage).mockReset()

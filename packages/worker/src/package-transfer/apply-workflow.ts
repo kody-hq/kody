@@ -8,6 +8,8 @@ import {
 import type { OrgTransferFinding } from '#worker/org-transfer/findings.ts'
 import { runOrgResourceTransfer } from '#worker/org-transfer/apply.ts'
 import { defaultOrgTransferEffects } from '#worker/org-transfer/effects.ts'
+import { reviewFilesInventory } from '#worker/org-transfer/files-inventory.ts'
+import type { FilesTransferSelection } from '#worker/org-transfer/files-plan.ts'
 import type { EnablementTransferMode } from '#worker/org-transfer/plan.ts'
 import { isActiveSiteAdmin } from '#worker/identity/permissions-db.ts'
 import { buildSentryOptions } from '#worker/sentry-options.ts'
@@ -120,6 +122,7 @@ export type PackageTransferDryRunPayload = Omit<
 	'credentialIds' | 'expectedFingerprint' | 'wholeOrg' | 'dryRunJobId'
 > & {
 	dryRun: true
+	files?: FilesTransferSelection
 	/** Credentials to move in the same batch, as adminCredentialTransfer. */
 	credentialIds?: Array<string>
 	sourceReferenceCursor?: string
@@ -442,6 +445,15 @@ async function runPackageTransferDryRunJob(input: {
 					scanUntil: windows.credentialScanCutoff,
 				})
 			: null
+		const files = payload.files
+			? await reviewFilesInventory({
+					env,
+					fromOrgId: payload.fromOrgId,
+					toOrgId: payload.toOrgId,
+					selection: payload.files,
+					checkpoint: checkpointWith(scanStepConfig, 'Files inventory'),
+				})
+			: null
 		const incomplete = [
 			sourceReferenceScan?.next_cursor != null &&
 				'source reference scan did not finish',
@@ -453,19 +465,36 @@ async function runPackageTransferDryRunJob(input: {
 				)) &&
 				'credential use could not be fully determined',
 		].filter(Boolean)
+		const complete =
+			incomplete.length === 0 &&
+			plan.refusals.length === 0 &&
+			(credentialUseScan?.refusals.length ?? 0) === 0 &&
+			(!files || files.fingerprint !== null)
+		const fingerprint = files
+			? complete
+				? await sha256Hex(
+						JSON.stringify([
+							'org-transfer-files-v1',
+							plan.fingerprint,
+							files.fingerprint,
+						]),
+					)
+				: ''
+			: plan.fingerprint
 		return {
 			...review,
-			outcome:
-				incomplete.length === 0 &&
-				plan.refusals.length === 0 &&
-				(credentialUseScan?.refusals.length ?? 0) === 0
-					? ('complete' as const)
-					: ('refused' as const),
+			outcome: complete ? ('complete' as const) : ('refused' as const),
 			reason: incomplete.length
 				? `Incomplete scan evidence: ${incomplete.join('; ')}.`
 				: null,
 			// Its pages are folded into credential_use_scan, without digests.
-			plan: { ...plan, sourceReferenceScan, credentialUseScan: null },
+			plan: {
+				...plan,
+				fingerprint,
+				sourceReferenceScan,
+				credentialUseScan: null,
+				...(files && { files: files.report }),
+			},
 			credential_use_scan: credentialUseScan,
 		}
 	} catch (error) {

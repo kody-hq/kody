@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { filesTransferSelectionSchema } from '#worker/org-transfer/files-plan.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -463,6 +464,7 @@ export async function verifyCompletedDryRunJob(
 		enablements?: unknown
 		plan?: {
 			fingerprint?: string
+			files?: unknown
 			sourceReferenceScan?: { next_cursor?: string | null } | null
 			credentialUse?: { warnings?: Array<{ code?: string }> } | null
 		}
@@ -471,6 +473,8 @@ export async function verifyCompletedDryRunJob(
 			unknown?: Array<unknown>
 		} | null
 	} | null
+	if (plan?.plan?.files !== undefined)
+		throw new McpCallerError('This apply capability does not move Files.')
 	if (
 		plan?.plan?.sourceReferenceScan?.next_cursor != null ||
 		plan?.credential_use_scan?.next_cursor != null ||
@@ -541,13 +545,14 @@ export const adminPackageTransferDryRunJobCapability = defineDomainCapability(
 		name: 'adminPackageTransferDryRunJob',
 		contextRuns: 'deny',
 		description:
-			'Start a checkpointed package transfer dry run or poll an existing job. Never applies a transfer. Start with both org IDs and package IDs; poll with instanceId. Optional credentialIds plan the combined batch of adminCredentialTransfer: the job pages the credential-use scan of packages that stay in the source in durable steps and reports it as result.credential_use_scan. Apply the completed job with adminCredentialTransfer (or adminPackageTransfer without credentials) in apply mode, passing dryRunJobId, the job fingerprint and the same selection, subscriptionRepoints, dependencyRewrites and enablements.',
+			'Start a checkpointed transfer dry run or poll an existing job. Never applies a transfer. Start with both org IDs and package IDs, a Files selection, or both; poll with instanceId. Optional credentialIds plan the combined batch of adminCredentialTransfer: the job pages the credential-use scan of packages that stay in the source in durable steps and reports it as result.credential_use_scan. Apply a completed package-only job with adminCredentialTransfer (or adminPackageTransfer without credentials), passing dryRunJobId, the job fingerprint and the same selection, subscriptionRepoints, dependencyRewrites and enablements. Files apply is not available yet.',
 		keywords: ['admin', 'package', 'transfer', 'dry-run', 'workflow'],
 		inputSchema: z.object({
 			instanceId: z.string().min(1).optional(),
 			fromOrgId: z.string().min(1).optional(),
 			toOrgId: z.string().min(1).optional(),
 			packageIds: z.array(z.string().min(1)).min(1).max(16).optional(),
+			files: filesTransferSelectionSchema.optional(),
 			credentialIds: z
 				.array(z.string().min(1))
 				.min(1)
@@ -590,6 +595,7 @@ export const adminPackageTransferDryRunJobCapability = defineDomainCapability(
 							fromOrgId ||
 							toOrgId ||
 							packageIds ||
+							args.files ||
 							args.subscriptionRepoints ||
 							args.dependencyRewrites ||
 							args.enablements ||
@@ -610,9 +616,14 @@ export const adminPackageTransferDryRunJobCapability = defineDomainCapability(
 							error: status.error ? 'The dry-run workflow failed.' : null,
 						}
 					}
-					if (!fromOrgId || !toOrgId || !packageIds || fromOrgId === toOrgId)
+					if (
+						!fromOrgId ||
+						!toOrgId ||
+						(!packageIds && !args.files) ||
+						fromOrgId === toOrgId
+					)
 						throw new McpCallerError(
-							'Start with two distinct org IDs and a package selection.',
+							'Start with two distinct org IDs and a package or Files selection.',
 						)
 					const owned = await Promise.all([
 						ownsOrg(ctx.env.APP_DB, fromOrgId, actor.stableUserId),
@@ -636,7 +647,8 @@ export const adminPackageTransferDryRunJobCapability = defineDomainCapability(
 							}),
 							fromOrgId,
 							toOrgId,
-							packageIds: [...new Set(packageIds)],
+							packageIds: [...new Set(packageIds ?? [])],
+							...(args.files && { files: args.files }),
 							...(args.credentialIds
 								? { credentialIds: [...new Set(args.credentialIds)] }
 								: {}),
