@@ -1011,8 +1011,10 @@ export async function scanCredentialSourceUsage(input: {
 	onlyPackageIds?: ReadonlySet<string>
 	/** Return digests only, reading no bundles. */
 	digestsOnly?: boolean
+	maxPackages?: number
 }): Promise<CredentialSourceUsageScan> {
 	const { from } = input
+	const pageSize = input.maxPackages ?? credentialSourcePackagePageSize
 	const sourceUsers: Array<CredentialTransferSourceUser> = []
 	const blockers: Array<OrgTransferFinding> = []
 	const warnings: Array<OrgTransferFinding> = []
@@ -1030,7 +1032,7 @@ export async function scanCredentialSourceUsage(input: {
 		 WHERE user_id = ?1 AND deleted_at IS NULL AND source_id IS NOT NULL
 		   AND NOT ${inJson('id', '?2')} AND id >= ?3
 		   ${input.onlyPackageIds ? `AND ${inJson('id', '?4')}` : ''}
-		 ORDER BY id LIMIT ${credentialSourcePackagePageSize + 1}`,
+		 ORDER BY id LIMIT ${pageSize + 1}`,
 					from.id,
 					JSON.stringify([...input.packageIds]),
 					input.cursor ?? '',
@@ -1063,7 +1065,7 @@ export async function scanCredentialSourceUsage(input: {
 	const scanned = await scanPackagesCredentialUse({
 		env: input.env,
 		ownerId: from.id,
-		packages: sourcePackages.slice(0, credentialSourcePackagePageSize),
+		packages: sourcePackages.slice(0, pageSize),
 		excludedAppPackageIds: input.packageIds,
 		credentials,
 		budget: input.budget,
@@ -1074,7 +1076,7 @@ export async function scanCredentialSourceUsage(input: {
 	const firstDeferred = deferredIndex < 0 ? undefined : scanned[deferredIndex]
 	const sourceUsage =
 		deferredIndex < 0 ? scanned : scanned.slice(0, deferredIndex)
-	const nextPackage = sourcePackages[credentialSourcePackagePageSize]
+	const nextPackage = sourcePackages[pageSize]
 	const used = (user: CredentialTransferSourceUser, message: string) => {
 		sourceUsers.push(user)
 		blockers.push({

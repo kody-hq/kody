@@ -16,6 +16,8 @@ import {
 	callerScopesDeferredReason,
 	isCallerScopesDeferral,
 	packageTransferCredentialUseBudget,
+	workflowCredentialUseBudget,
+	workflowCredentialUsePageSize,
 } from './credential-use.ts'
 import {
 	callerScopesUnscannedFinding,
@@ -175,7 +177,8 @@ async function pageDryRunCredentialUse(input: {
 						credentialIds: input.credentialIds,
 						packageIds: input.packageIds,
 						cursor,
-						budget: packageTransferCredentialUseBudget,
+						budget: workflowCredentialUseBudget,
+						maxPackages: workflowCredentialUsePageSize,
 					})),
 					digests: [],
 				}
@@ -638,7 +641,8 @@ export async function runOrgTransferApply(input: {
 											credentialIds,
 											packageIds,
 											cursor: from,
-											budget: packageTransferCredentialUseBudget,
+											budget: workflowCredentialUseBudget,
+											maxPackages: workflowCredentialUsePageSize,
 											nowMs: input.nowMs,
 										}),
 									)

@@ -9,7 +9,11 @@ import {
 	runPackageTransfer,
 	scanPackageTransferSourceReferences,
 } from './run.ts'
-import { callerScopesDeferredReason } from './credential-use.ts'
+import {
+	callerScopesDeferredReason,
+	workflowCredentialUseBudget,
+	workflowCredentialUsePageSize,
+} from './credential-use.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import { TransferCheckpointRefused } from './stage-release.ts'
 import {
@@ -407,9 +411,17 @@ test('a combined dry-run job plans credentials and pages the credential-use scan
 				cursor: 'package-c',
 				credentialIds: new Set(['credential']),
 				packageIds: new Set(['package']),
+				budget: workflowCredentialUseBudget,
+				maxPackages: workflowCredentialUsePageSize,
 			}),
 		],
-		[expect.objectContaining({ cursor: 'package-e' })],
+		[
+			expect.objectContaining({
+				cursor: 'package-e',
+				budget: workflowCredentialUseBudget,
+				maxPackages: workflowCredentialUsePageSize,
+			}),
+		],
 	])
 	expect(result).toMatchObject({
 		outcome: 'complete',
