@@ -18,7 +18,10 @@ import {
 import { parseCredentialMappingIds } from '#worker/credentials/credential-mappings.ts'
 import { resolveDeclaredCredentialNeed } from '#worker/credentials/resolve-declared-credential-need.ts'
 import { createCredentialBundleScanner } from './credential-bundle-scan.ts'
-import { readCredentialCallerScopes } from './credential-caller-scopes.ts'
+import {
+	readCredentialCallerScopes,
+	type CallerScopePaging,
+} from './credential-caller-scopes.ts'
 import { readCredentialNeedsForScan } from './credential-needs-for-scan.ts'
 
 /** Limits for bundle and closure reads and the scan time. */
@@ -247,6 +250,7 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 	/** Only compute each package's input digest from D1; read no bundles. */
 	digestsOnly?: boolean
 	callerScopePackageIds?: ReadonlyArray<string>
+	callerScopePaging?: CallerScopePaging
 }): Promise<Array<PackageCredentialUse>> {
 	const budget = input.budget ?? packageTransferCredentialUseBudget
 	const nowMs = input.nowMs ?? Date.now
@@ -669,6 +673,7 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 			]),
 		),
 		concurrency: budget.concurrency,
+		paging: input.callerScopePaging,
 		timeoutMs:
 			budget.callerScopesBudgetMs ??
 			packageTransferCredentialUseBudget.callerScopesBudgetMs,

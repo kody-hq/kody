@@ -21,6 +21,10 @@ import {
 	workflowCredentialUsePageSize,
 } from './credential-use.ts'
 import {
+	withCallerScopePages,
+	type CallerScopeCheckpoint,
+} from './credential-caller-scopes.ts'
+import {
 	callerScopesUnscannedFinding,
 	credentialSourceUsageDryRunRefusals,
 	credentialSourceUsagePage,
@@ -143,6 +147,7 @@ type DryRunCredentialUseScan = Pick<
  */
 async function pageDryRunCredentialUse(input: {
 	env: Env
+	instanceId: string
 	step: Pick<WorkflowStep, 'do'>
 	from: { id: string; slug: string }
 	credentialIds: ReadonlySet<string>
@@ -170,8 +175,11 @@ async function pageDryRunCredentialUse(input: {
 		const cursor: string = page.next_cursor
 		from = cursor
 		const previous = page
-		page = await input.step
-			.do(`credential use page ${pages + 1}`, scanStepConfig, async () => {
+		page = await withCallerScopePages({
+			env: input.env,
+			name: `credential use page ${pages + 1}`,
+			checkpoint: scanPageCheckpoint(input),
+			work: async (callerScopePaging) => {
 				const scanned = {
 					...(await scanCredentialSourceUsage({
 						env: input.env,
@@ -179,6 +187,7 @@ async function pageDryRunCredentialUse(input: {
 						credentialIds: input.credentialIds,
 						packageIds: input.packageIds,
 						cursor,
+						callerScopePaging,
 						budget: workflowCredentialUseBudget,
 						maxPackages: workflowCredentialUsePageSize,
 					})),
@@ -191,26 +200,26 @@ async function pageDryRunCredentialUse(input: {
 				)
 					throw new Error(callerScopesDeferredReason)
 				return scanned
-			})
-			.catch((error: unknown): CredentialSourceUsageScan => {
-				if (!(error instanceof Error) || !isCallerScopesDeferral(error.message))
-					throw error
-				return {
-					scanned: 0,
-					next_cursor: cursor,
-					source_users: [],
-					unknown: [],
-					blockers: [],
-					warnings: [],
-					digests: [],
-					cached: 0,
-					cache_bound: previous.cache_bound,
-					stopped_at: previous.stopped_at && {
-						...previous.stopped_at,
-						reason: callerScopesDeferredReason,
-					},
-				}
-			})
+			},
+		}).catch((error: unknown): CredentialSourceUsageScan => {
+			if (!(error instanceof Error) || !isCallerScopesDeferral(error.message))
+				throw error
+			return {
+				scanned: 0,
+				next_cursor: cursor,
+				source_users: [],
+				unknown: [],
+				blockers: [],
+				warnings: [],
+				digests: [],
+				cached: 0,
+				cache_bound: previous.cache_bound,
+				stopped_at: previous.stopped_at && {
+					...previous.stopped_at,
+					reason: callerScopesDeferredReason,
+				},
+			}
+		})
 		pages += 1
 		scanned += page.scanned
 		blockers.push(...page.blockers)
@@ -388,6 +397,10 @@ async function runPackageTransferDryRunJob(input: {
 				windows.checkpointCompleted()
 				return value
 			}
+		const credentialUseCheckpoint = checkpointWith(
+			scanStepConfig,
+			'credential use',
+		)
 		const plan = await runPackageTransfer({
 			...payload,
 			env,
@@ -409,10 +422,7 @@ async function runPackageTransferDryRunJob(input: {
 					},
 					'staging',
 				),
-				credentialUseCheckpoint: checkpointWith(
-					scanStepConfig,
-					'credential use',
-				),
+				credentialUseCheckpoint,
 			},
 		})
 		const scope = plan.summary.scope as PackageTransferDetails | undefined
@@ -431,6 +441,7 @@ async function runPackageTransferDryRunJob(input: {
 		const credentialUseScan = plan.credentialUseScan
 			? await pageDryRunCredentialUse({
 					env,
+					instanceId,
 					step,
 					from: plan.summary.from,
 					credentialIds: new Set(
@@ -509,6 +520,34 @@ const scanStepConfig = {
 	retries: { limit: 3, delay: '5 seconds', backoff: 'exponential' },
 	timeout: '3 minutes',
 } as const
+
+function scanPageCheckpoint(input: {
+	env: Env
+	instanceId: string
+	step: Pick<WorkflowStep, 'do'>
+}): CallerScopeCheckpoint {
+	const { env, instanceId, step } = input
+	return async <T>(name: string, work: () => Promise<T>) => {
+		const result = await step.do(name, scanStepConfig, async () => {
+			const value = await work()
+			if (
+				name.includes(' caller scopes ') ||
+				(value && typeof value === 'object' && 'callerScopeRequest' in value)
+			)
+				return {
+					scopeCheckpoint: await storeDryRunCheckpoint(env, instanceId, value),
+				}
+			return value
+		})
+		if (result && typeof result === 'object' && 'scopeCheckpoint' in result)
+			return readDryRunCheckpoint<T>(
+				env,
+				result.scopeCheckpoint as DryRunCheckpoint,
+				() => new Error(callerScopesDeferredReason),
+			)
+		return result as T
+	}
+}
 
 /** Do not retry the move; a replay checks the instance's commit record. */
 const applyStepConfig = {
@@ -635,10 +674,11 @@ export async function runOrgTransferApply(input: {
 					maxPages: workflowCredentialUseMaxPages,
 					runPage: async (from, index) => {
 						try {
-							return await step.do(
-								`scan page ${index + 1}`,
-								scanStepConfig,
-								async () => {
+							return await withCallerScopePages({
+								env,
+								name: `scan page ${index + 1}`,
+								checkpoint: scanPageCheckpoint(input),
+								work: async (callerScopePaging) => {
 									const page = credentialSourceUsagePage(
 										await scanCredentialSourceUsage({
 											env,
@@ -646,6 +686,7 @@ export async function runOrgTransferApply(input: {
 											credentialIds,
 											packageIds,
 											cursor: from,
+											callerScopePaging,
 											budget: workflowCredentialUseBudget,
 											maxPackages: workflowCredentialUsePageSize,
 											nowMs: input.nowMs,
@@ -659,7 +700,7 @@ export async function runOrgTransferApply(input: {
 										throw new Error(callerScopesDeferredReason)
 									return page
 								},
-							)
+							})
 						} catch (error) {
 							if (
 								!(error instanceof Error) ||
