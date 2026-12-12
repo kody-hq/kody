@@ -16,10 +16,14 @@ export async function readFilesTransferAttempt(
 	const session = db.withSession('first-primary')
 	const row = await session
 		.prepare(
-			`SELECT state, expires_at <= unixepoch() AS expired FROM file_transfer_attempts WHERE id = ? AND ${orgColumn} = ?`,
+			`SELECT state, expires_at AS expiresAt, expires_at <= unixepoch() AS expired FROM file_transfer_attempts WHERE id = ? AND ${orgColumn} = ?`,
 		)
 		.bind(fence.id, ownerId)
-		.first<{ state: 'staging' | 'committed' | 'aborted'; expired: number }>()
+		.first<{
+			state: 'staging' | 'committed' | 'aborted'
+			expiresAt: number
+			expired: number
+		}>()
 	if (!row)
 		throw new Error('Files transfer attempt does not match this workspace.')
 	if (row.state === 'staging' && row.expired) {
@@ -32,9 +36,17 @@ export async function readFilesTransferAttempt(
 			.run()
 		if (!aborted.meta.changes)
 			return readFilesTransferAttempt(db, ownerId, fence)
-		return { state: 'aborted' as const, expired: true }
+		return {
+			state: 'aborted' as const,
+			expired: true,
+			expiresAt: row.expiresAt,
+		}
 	}
-	return { state: row.state, expired: Boolean(row.expired) }
+	return {
+		state: row.state,
+		expired: Boolean(row.expired),
+		expiresAt: row.expiresAt,
+	}
 }
 
 export async function filesTransferState(

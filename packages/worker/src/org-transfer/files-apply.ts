@@ -351,29 +351,6 @@ export function filesTransferApply(input: {
 				},
 			)
 			if (!state) return
-			if (state === 'aborted') {
-				for (const { fileId, revision } of evidence.revisions)
-					await checkpoint(
-						`Discard Files objects ${fileId} ${revision.id}`,
-						async () => {
-							await withDeadline(
-								{
-									label: 'files.transfer.discard_objects',
-									timeoutMs: outboundTimeoutMs.durableObject,
-								},
-								() =>
-									to.transferDiscardObjects(
-										target,
-										targetFence,
-										fileId,
-										revision.id,
-										Boolean(revision.collaborationSha256),
-									),
-							)
-							return true
-						},
-					)
-			}
 			for (const { id } of rooms(evidence))
 				for (const { owner, fence } of ownerFences)
 					await checkpoint(
@@ -415,6 +392,28 @@ export function filesTransferApply(input: {
 					)
 					return true
 				})
+			if (state === 'aborted')
+				for (const { fileId, revision } of evidence.revisions)
+					await checkpoint(
+						`Discard Files objects ${fileId} ${revision.id}`,
+						async () => {
+							await withDeadline(
+								{
+									label: 'files.transfer.discard_objects',
+									timeoutMs: outboundTimeoutMs.durableObject,
+								},
+								() =>
+									to.transferDiscardObjects(
+										target,
+										targetFence,
+										fileId,
+										revision.id,
+										Boolean(revision.collaborationSha256),
+									),
+							)
+							return true
+						},
+					)
 		},
 	}
 }

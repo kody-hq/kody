@@ -761,6 +761,34 @@ export async function runOrgTransferApply(input: {
 		| Awaited<ReturnType<NonNullable<typeof files>['review']>>
 		| undefined
 	let finalEvidence: typeof evidence
+	const cleanFiles = async () => {
+		try {
+			if (files && evidence) await files.clean(evidence)
+			return true
+		} catch (error) {
+			reportHandledError('files-transfer-cleanup-failed', error)
+			return false
+		}
+	}
+	const committedResult = async (
+		fingerprint: string,
+	): Promise<OrgTransferApplyOutput | null> => {
+		const committed = await committedTransfer(env, input.instanceId)
+		return (
+			committed && {
+				outcome: 'applied',
+				applied: true,
+				fingerprint,
+				refusals: [],
+				failure: null,
+				backup_key: committed.backup_key,
+				...(committed.completion_json
+					? (JSON.parse(committed.completion_json) as TransferCompletion)
+					: { post_commit_warnings: [completionUnavailable] }),
+				scan,
+			}
+		)
+	}
 	if (files && payload.reviewedFiles) {
 		try {
 			if (
@@ -781,8 +809,11 @@ export async function runOrgTransferApply(input: {
 			evidence = await files.review()
 			finalEvidence = await files.stage(evidence)
 		} catch (error) {
-			if (evidence) await files.clean(evidence)
 			reportHandledError('files-transfer-stage-refused', error)
+			const committed = await committedResult(payload.expectedFingerprint)
+			if (committed)
+				return reconcileApplyReleases(env, step, input.instanceId, committed)
+			await cleanFiles()
 			return refused(
 				[
 					{
@@ -798,23 +829,10 @@ export async function runOrgTransferApply(input: {
 	const applied = step.do('apply', applyStepConfig, async () => {
 		// Steps run at least once: a replay after this instance's commit
 		// finds the package_transfers record the commit batch wrote.
-		const committed = await committedTransfer(env, input.instanceId)
-		if (committed) {
-			return {
-				outcome: 'applied',
-				applied: true,
-				fingerprint: payload.reviewedFiles
-					? payload.expectedFingerprint
-					: planned.fingerprint,
-				refusals: [],
-				failure: null,
-				backup_key: committed.backup_key,
-				...(committed.completion_json
-					? (JSON.parse(committed.completion_json) as TransferCompletion)
-					: { post_commit_warnings: [completionUnavailable] }),
-				scan,
-			} satisfies OrgTransferApplyOutput
-		}
+		const committed = await committedResult(
+			payload.reviewedFiles ? payload.expectedFingerprint : planned.fingerprint,
+		)
+		if (committed) return committed
 		let rechecked = 0
 		const result = await transfer({
 			env,
@@ -941,37 +959,43 @@ export async function runOrgTransferApply(input: {
 			scan: { ...scan, rechecked },
 		} satisfies OrgTransferApplyOutput
 	})
-	let result: OrgTransferApplyOutput = await applied.catch(
-		async (error: unknown) => {
-			if (files && evidence) await files.clean(evidence)
-			throw error
-		},
+	const result = await applied.catch(async (error: unknown) => {
+		await cleanFiles()
+		throw error
+	})
+	const cleaned = await cleanFiles()
+	return reconcileApplyReleases(
+		env,
+		step,
+		input.instanceId,
+		!cleaned && result.applied
+			? {
+					...result,
+					post_commit_warnings: [
+						...(result.post_commit_warnings ?? []),
+						{
+							code: 'post_commit_step_failed',
+							message: 'Files moved, but post-commit cleanup did not finish.',
+						},
+					],
+				}
+			: result,
 	)
-	if (files && evidence) {
-		try {
-			await files.clean(evidence)
-		} catch (error) {
-			if (!result.applied) throw error
-			reportHandledError('files-transfer-post-commit-cleanup', error)
-			result = {
-				...result,
-				post_commit_warnings: [
-					...(result.post_commit_warnings ?? []),
-					{
-						code: 'post_commit_step_failed',
-						message: 'Files moved, but post-commit cleanup did not finish.',
-					},
-				],
-			}
-		}
-	}
+}
+
+async function reconcileApplyReleases(
+	env: Env,
+	step: Pick<WorkflowStep, 'do'>,
+	instanceId: string,
+	result: OrgTransferApplyOutput,
+): Promise<OrgTransferApplyOutput> {
 	if (!result.applied || !env.BUNDLE_ARTIFACTS_KV || !env.REPO_SESSION)
 		return result
 	try {
 		const parked = await step.do(
 			'reconcile staged releases',
 			reconcileStepConfig,
-			() => reconcileTransferReleases(env, input.instanceId),
+			() => reconcileTransferReleases(env, instanceId),
 		)
 		return parked.length === 0 ? result : { ...result, parked_releases: parked }
 	} catch (error) {
@@ -980,7 +1004,7 @@ export async function runOrgTransferApply(input: {
 			'Could not confirm branch reconciliation after bounded retries; inspect the staged releases before writing.'
 		Sentry.captureMessage('Package transfer reconciliation step exhausted', {
 			level: 'error',
-			extra: { transferId: input.instanceId, reason },
+			extra: { transferId: instanceId, reason },
 		})
 		let parked: Array<{ source_id: string; reason: string }> | undefined
 		try {
@@ -992,13 +1016,13 @@ export async function runOrgTransferApply(input: {
 						`UPDATE package_transfer_staged_releases SET state = 'parked', reason = ?
 					 WHERE transfer_id = ? AND state = 'pending'`,
 					)
-						.bind(reason, input.instanceId)
+						.bind(reason, instanceId)
 						.run()
 					const rows = await env.APP_DB.prepare(
 						`SELECT source_id, reason FROM package_transfer_staged_releases
 					 WHERE transfer_id = ? AND state = 'parked'`,
 					)
-						.bind(input.instanceId)
+						.bind(instanceId)
 						.all<{ source_id: string; reason: string }>()
 					return rows.results
 				},

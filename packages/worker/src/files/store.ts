@@ -201,6 +201,7 @@ export class FileStore extends DurableObject<Env> {
 			ownerId,
 			fence,
 		)
+		if (attempt.state === 'staging') return attempt.expiresAt
 		if (!attempt.expired || attempt.state !== 'aborted') return
 		const catalog = this.catalog()
 		if (fence.role === 'target') {
@@ -219,6 +220,14 @@ export class FileStore extends DurableObject<Env> {
 					)
 				})
 			}
+			for (;;) {
+				const entries = await this.ctx.storage.list({
+					prefix: `transfer-item:${fence.id}:`,
+					limit: 32,
+				})
+				if (!entries.size) break
+				await this.ctx.storage.delete([...entries.keys()])
+			}
 		}
 		await this.clearTransferFence(fence)
 	}
@@ -236,13 +245,20 @@ export class FileStore extends DurableObject<Env> {
 		return this.serial(async () => {
 			await this.scope(ownerId)
 			await this.recoverExpiredTransfer(ownerId)
-			const state = await filesTransferState(this.env.APP_DB, ownerId, fence)
-			if (state !== 'staging') return false
+			const attempt = await readFilesTransferAttempt(
+				this.env.APP_DB,
+				ownerId,
+				fence,
+			)
+			if (attempt.state !== 'staging') return false
 			const current =
 				await this.ctx.storage.get<FilesTransferFence>('transfer-fence')
 			if (current) return current.id === fence.id && current.role === fence.role
 			if (await this.ctx.storage.get('purging')) return false
-			await this.ctx.storage.put('transfer-fence', fence)
+			await this.ctx.storage.transaction(async (tx) => {
+				await tx.put('transfer-fence', fence)
+				await this.scheduleAlarm(tx, attempt.expiresAt * 1000)
+			})
 			return true
 		})
 	}
@@ -326,18 +342,31 @@ export class FileStore extends DurableObject<Env> {
 		)
 			return
 		await tx.put(transferGcPrefix + fence.id, true)
-		if ((await tx.getAlarm()) === null) await tx.setAlarm(Date.now())
+		await this.scheduleAlarm(tx, Date.now())
+	}
+	private async scheduleAlarm(
+		storage: DurableObjectStorage | DurableObjectTransaction,
+		at: number,
+	) {
+		const current = await storage.getAlarm()
+		if (current === null || current > at) await storage.setAlarm(at)
 	}
 	private async cleanTransferObjects(ownerId: OwnerId) {
 		await this.serial(async () => {
 			await this.scope(ownerId)
-			const queue = await this.ctx.storage.list({
-				prefix: transferGcPrefix,
-				limit: 1,
-			})
-			const marker = queue.keys().next().value
-			if (!marker) return
-			await this.ctx.storage.setAlarm(Date.now() + 5000)
+			const storage = this.ctx.storage
+			const cursor = await storage.get<string>('transfer-gc-cursor')
+			const next = async (startAfter?: string) =>
+				(await storage.list({ prefix: transferGcPrefix, limit: 1, startAfter }))
+					.keys()
+					.next().value
+			const marker = (await next(cursor)) ?? (cursor ? await next() : undefined)
+			if (!marker) {
+				if (cursor) await storage.delete('transfer-gc-cursor')
+				return
+			}
+			await storage.put('transfer-gc-cursor', marker)
+			await this.scheduleAlarm(storage, Date.now() + 5000)
 			const id = marker.slice(transferGcPrefix.length)
 			const current =
 				await this.ctx.storage.get<FilesTransferFence>('transfer-fence')
@@ -371,7 +400,7 @@ export class FileStore extends DurableObject<Env> {
 		revision: FileRevision
 		object: 'content' | 'collaboration'
 	}) {
-		return this.serial(async () => {
+		const { entry, object } = await this.serial(async () => {
 			await this.scope(input.ownerId)
 			if (
 				input.fence.role !== 'target' ||
@@ -379,8 +408,6 @@ export class FileStore extends DurableObject<Env> {
 					'staging'
 			)
 				throw new Error('The Files transfer is not staging.')
-			const { copyManagedFileRevisionObject } =
-				await import('#worker/org-transfer/files-blob-copy.ts')
 			const key =
 				blobKey(input.ownerId, input.fileId, input.revision.id) +
 				(input.object === 'collaboration' ? '/yjs' : '')
@@ -392,15 +419,25 @@ export class FileStore extends DurableObject<Env> {
 				retryAfter: Date.now() + 120_000,
 			}
 			await this.ctx.storage.put(entry, object)
-			const copied = await copyManagedFileRevisionObject({
-				bucket: this.env.FILE_BLOBS,
-				from: input.source,
-				to: input.ownerId,
-				transferId: input.fence.id,
-				fileId: input.fileId,
-				revision: input.revision,
-				object: input.object,
-			})
+			return { entry, object }
+		})
+		const { copyManagedFileRevisionObject } =
+			await import('#worker/org-transfer/files-blob-copy.ts')
+		const copied = await copyManagedFileRevisionObject({
+			bucket: this.env.FILE_BLOBS,
+			from: input.source,
+			to: input.ownerId,
+			transferId: input.fence.id,
+			fileId: input.fileId,
+			revision: input.revision,
+			object: input.object,
+		})
+		return this.serial(async () => {
+			if (
+				(await this.assertTransferFence(input.ownerId, input.fence)) !==
+				'staging'
+			)
+				throw new Error('The Files transfer is not staging.')
 			await this.ctx.storage.put(entry, { ...object, retryAfter: 0 })
 			return copied
 		})
@@ -1721,7 +1758,20 @@ export class FileStore extends DurableObject<Env> {
 	async alarm() {
 		const owner = await this.ctx.storage.get<OwnerId>('owner')
 		if (!owner) return
-		await this.cleanTransferObjects(owner)
+		try {
+			await this.serial(async () => {
+				await this.scope(owner)
+				const expiresAt = await this.recoverExpiredTransfer(owner)
+				if (expiresAt !== undefined)
+					await this.scheduleAlarm(this.ctx.storage, expiresAt * 1000)
+			})
+			await this.cleanTransferObjects(owner)
+		} catch (error) {
+			reportConsumerWarning('file-store-alarm-transfer-cleanup-failed', {
+				error,
+			})
+			await this.scheduleAlarm(this.ctx.storage, Date.now() + 5000)
+		}
 		try {
 			await this.cleanupStorageProbes(owner)
 		} catch (error) {

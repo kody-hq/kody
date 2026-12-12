@@ -303,6 +303,16 @@ export async function reviewFilesInventory(input: {
 							() => room.transferReviewRecord(from, id, cursor),
 						),
 				)
+				if (page.pendingCheckpoint) {
+					reviewed.report.refusals.push({
+						code: 'files_pending_checkpoint',
+						subject: id,
+						message:
+							'The file has uncheckpointed collaboration edits. Retry after the source room saves them.',
+					})
+					reviewed.fingerprint = null
+					break
+				}
 				if (page.rows.length)
 					roomBatches.push({ fileId: id, records: page.rows })
 				if (projectedApplySteps() > filesWorkflowStepLimit)
@@ -314,6 +324,7 @@ export async function reviewFilesInventory(input: {
 				if (page.nextCursor === cursor) break
 				cursor = page.nextCursor
 			}
+			if (reviewed.fingerprint === null) break
 			if (!complete) {
 				reviewed.report.refusals.push({
 					code: 'files_inventory_incomplete',

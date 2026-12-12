@@ -2369,11 +2369,12 @@ export class FileRoom extends DurableObject<Env> {
 		fence: FilesTransferFence,
 	) {
 		return this.serial(async () => {
-			if (
-				(await filesTransferState(this.env.APP_DB, ownerId, fence)) !==
-				'staging'
+			const attempt = await readFilesTransferAttempt(
+				this.env.APP_DB,
+				ownerId,
+				fence,
 			)
-				return false
+			if (attempt.state !== 'staging') return false
 			const current = await this.ctx.storage.get<
 				FilesTransferFence & { ownerId: OwnerId }
 			>('transfer-fence')
@@ -2390,7 +2391,11 @@ export class FileRoom extends DurableObject<Env> {
 						fence.role === 'target')
 				)
 					return false
-				await this.ctx.storage.put('transfer-fence', { ...fence, ownerId })
+				await this.ctx.storage.transaction(async (tx) => {
+					await tx.put('transfer-fence', { ...fence, ownerId })
+					if ((await tx.getAlarm()) === null)
+						await tx.setAlarm(attempt.expiresAt * 1000)
+				})
 			} finally {
 				this.transferBlocked = !!(await this.ctx.storage.get('transfer-fence'))
 			}
@@ -2461,19 +2466,31 @@ export class FileRoom extends DurableObject<Env> {
 			await this.assertTransferReadable(ownerId, fileId)
 			const entries = await this.ctx.storage.list({
 				startAfter: cursor ?? undefined,
-				limit: transferRecordKeyLimit,
+				limit: transferRecordKeyLimit + 1,
 			})
+			const state =
+				cursor === null
+					? await this.ctx.storage.get<RoomState>('room')
+					: undefined
+			const pendingCheckpoint =
+				!!state &&
+				(state.checkpointId !== state.revisionId ||
+					(await this.ctx.storage.list({ prefix: roomLogPrefix, limit: 1 }))
+						.size > 0)
 			const rows: Array<{ key: string; digest: string }> = []
 			let lastKey = cursor
 			let bytes = 0
+			let scanned = 0
 			for (const [key, value] of entries) {
+				if (scanned++ === transferRecordKeyLimit)
+					return { rows, nextCursor: lastKey, pendingCheckpoint }
 				if (isTransferRecordKey(key)) {
 					const encoded = transferRecordBytes(key, value)
 					if (
 						rows.length > 0 &&
 						bytes + encoded.byteLength > transferRecordByteBudget
 					)
-						return { rows, nextCursor: lastKey }
+						return { rows, nextCursor: lastKey, pendingCheckpoint }
 					bytes += encoded.byteLength
 					rows.push({ key, digest: await sha256Hex(encoded) })
 				}
@@ -2481,7 +2498,8 @@ export class FileRoom extends DurableObject<Env> {
 			}
 			return {
 				rows,
-				nextCursor: entries.size === transferRecordKeyLimit ? lastKey : null,
+				nextCursor: null,
+				pendingCheckpoint,
 			}
 		}, true)
 	}
@@ -2793,7 +2811,22 @@ export class FileRoom extends DurableObject<Env> {
 	}
 	async alarm() {
 		this.alarmAt = undefined
-		if (await this.ctx.storage.get('transfer-fence')) return
+		const fence = await this.ctx.storage.get<
+			FilesTransferFence & { ownerId: OwnerId }
+		>('transfer-fence')
+		if (fence) {
+			const attempt = await readFilesTransferAttempt(
+				this.env.APP_DB,
+				fence.ownerId,
+				fence,
+			)
+			if (attempt.state === 'staging') {
+				await this.ctx.storage.setAlarm(attempt.expiresAt * 1000)
+				return
+			}
+			if (attempt.state === 'committed' && fence.role === 'source') return
+			await this.transferReleaseFence(fence.ownerId, fence)
+		}
 		for (const [key, entry] of this.accessCache)
 			if (entry.expiresAt <= Date.now()) this.accessCache.delete(key)
 		for (const [key, at] of this.touched)

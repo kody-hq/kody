@@ -13,6 +13,7 @@ import { fileStoreName, fileStoreRpc } from '#worker/files/client.ts'
 import { CommentLedger } from '#worker/files/comment-ledger.ts'
 import { fileBlobKey } from '#worker/files/object-keys.ts'
 import { fileRoomRpc } from '#worker/files/room.ts'
+import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import { resolvePublicFileScope } from '#worker/files/public-links.ts'
 import {
 	writePublishedCredentialNeeds,
@@ -468,6 +469,44 @@ test.each(['share', 'invite'] as const)(
 	},
 )
 
+test('reviews an exact room page and refuses edits that still need a checkpoint', async () => {
+	const f = await workflowFixture()
+	await f.fromStore.activateCollaboration(f.from, f.fileId)
+	const stub = env.FILE_ROOM.get(
+		env.FILE_ROOM.idFromName(`${f.from}:file:${f.fileId}:v1`),
+	)
+	const room = fileRoomRpc(env, f.from, f.fileId)
+	await runInDurableObject(stub, async (_instance, { storage }) => {
+		await storage.put(
+			Object.fromEntries(
+				Array.from({ length: 31 }, (_, i) => [`record:${i}`, i]),
+			),
+		)
+		await storage.put('room', {
+			ownerId: f.from,
+			fileId: f.fileId,
+			revisionId: f.revisionId,
+			checkpointId: f.revisionId,
+		})
+	})
+	const page = await room.transferReviewRecord(f.from, f.fileId, null)
+	expect(page.rows).toHaveLength(32)
+	expect(page.nextCursor).toBeNull()
+	await runInDurableObject(stub, async (_instance, { storage }) => {
+		await storage.put('room-log:0000000000000001', {
+			revisionId: crypto.randomUUID(),
+		})
+	})
+	const reviewed = await f.review()
+	expect(reviewed.fingerprint).toBeNull()
+	expect(reviewed.report.refusals).toEqual([
+		expect.objectContaining({
+			code: 'files_pending_checkpoint',
+			subject: f.fileId,
+		}),
+	])
+})
+
 async function workflowFixture(withPackage = false) {
 	const f = await fixture()
 	const bindings = {
@@ -737,6 +776,21 @@ test.each(['alarm', 'resumed cleanup'] as const)(
 		expect(
 			(await env.FILE_BLOBS.head(stagedKey))?.customMetadata?.filesTransferId,
 		).toBe(f.transferId)
+		const targetStore = env.FILE_STORE.get(
+			env.FILE_STORE.idFromName(fileStoreName(f.to)),
+		)
+		const privateKey = `transfer-item:${f.transferId}:${crypto.randomUUID()}`
+		await runInDurableObject(targetStore, async (_instance, { storage }) => {
+			expect(await storage.getAlarm()).not.toBeNull()
+			await storage.put(privateKey, { digest: 'uninstalled' })
+		})
+		const sourceRoomStub = env.FILE_ROOM.get(
+			env.FILE_ROOM.idFromName(`${f.from}:file:${f.fileId}:v1`),
+		)
+		expect(await runDurableObjectAlarm(sourceRoomStub)).toBe(true)
+		await runInDurableObject(sourceRoomStub, async (_instance, { storage }) => {
+			expect(await storage.getAlarm()).not.toBeNull()
+		})
 		await f.db
 			.prepare('UPDATE file_transfer_attempts SET expires_at=0 WHERE id=?')
 			.bind(f.transferId)
@@ -744,6 +798,29 @@ test.each(['alarm', 'resumed cleanup'] as const)(
 		await expect(
 			f.db.batch(transfer.cutover(final, f.from, new Date().toISOString())),
 		).rejects.toThrow()
+		if (cleanup === 'alarm') {
+			consoleWarn.mockImplementation(() => {})
+			expect(await runDurableObjectAlarm(sourceRoomStub)).toBe(true)
+			const purgeId = crypto.randomUUID()
+			await runInDurableObject(targetStore, async (_instance, { storage }) => {
+				await storage.put('transfer-gc:000', true)
+				await storage.put(`delete-room:${purgeId}`, true)
+			})
+			expect(await runDurableObjectAlarm(targetStore)).toBe(true)
+			expect(consoleWarn).toHaveBeenCalledWith(
+				'file-store-alarm-transfer-cleanup-failed',
+				expect.anything(),
+			)
+			await runInDurableObject(targetStore, async (_instance, { storage }) => {
+				expect(await storage.get('transfer-gc:000')).toBe(true)
+				expect(await storage.get(`delete-room:${purgeId}`)).toBeUndefined()
+			})
+			expect(await runDurableObjectAlarm(targetStore)).toBe(true)
+			expect(await env.FILE_BLOBS.head(stagedKey)).toBeNull()
+			await runInDurableObject(targetStore, async (_instance, { storage }) => {
+				await storage.delete('transfer-gc:000')
+			})
+		}
 		for (const [ownerId, store] of [
 			[f.from, f.fromStore],
 			[f.to, f.toStore],
@@ -772,17 +849,14 @@ test.each(['alarm', 'resumed cleanup'] as const)(
 			{
 				rows: [],
 				nextCursor: null,
+				pendingCheckpoint: false,
 			},
 		)
 		expect(await f.fromStore.metadata(f.from, f.fileId)).not.toBeNull()
 		expect(await f.toStore.metadata(f.to, f.fileId)).toBeNull()
-		const targetStore = env.FILE_STORE.get(
-			env.FILE_STORE.idFromName(fileStoreName(f.to)),
-		)
-		if (cleanup === 'alarm') {
-			await runDurableObjectAlarm(targetStore)
-			expect(await env.FILE_BLOBS.head(stagedKey)).toBeNull()
-		}
+		await runInDurableObject(targetStore, async (_instance, { storage }) => {
+			expect(await storage.get(privateKey)).toBeUndefined()
+		})
 		await transfer.clean(evidence)
 		expect(await env.FILE_BLOBS.head(stagedKey)).toBeNull()
 		expect(
@@ -810,6 +884,34 @@ test.each(['alarm', 'resumed cleanup'] as const)(
 	},
 )
 
+test('preserves a staging refusal and releases fences when blob cleanup fails', async () => {
+	const f = await workflowFixture()
+	const result = await f.apply(
+		workflowSteps(f.steps, {
+			before: async (name) => {
+				if (name.startsWith('Discard Files objects'))
+					throw new Error('Blob cleanup failed')
+			},
+			after: (name) => {
+				if (name.startsWith('Copy Files content'))
+					throw new Error('Staging failed')
+			},
+		}),
+	)
+	expect(result).toMatchObject({
+		applied: false,
+		refusals: [{ code: 'plan_drifted', message: 'Staging failed' }],
+	})
+	for (const owner of [f.from, f.to]) {
+		const stub = env.FILE_STORE.get(
+			env.FILE_STORE.idFromName(fileStoreName(owner)),
+		)
+		await runInDurableObject(stub, async (_instance, { storage }) => {
+			expect(await storage.get('transfer-fence')).toBeUndefined()
+		})
+	}
+})
+
 test.each(['staging', 'cleanup'] as const)(
 	'resumes after the workflow is interrupted during %s',
 	async (phase) => {
@@ -834,7 +936,10 @@ test.each(['staging', 'cleanup'] as const)(
 			}),
 		)
 		if (phase === 'staging')
-			await expect(interrupted).rejects.toThrow(stopped.message)
+			await expect(interrupted).resolves.toMatchObject({
+				applied: false,
+				refusals: [{ code: 'plan_drifted', message: stopped.message }],
+			})
 		else
 			await expect(interrupted).resolves.toMatchObject({
 				applied: true,
@@ -877,5 +982,13 @@ test.each(['staging', 'cleanup'] as const)(
 			)?.text(),
 		).toBe('Example')
 		expect(await f.apply(resumedSteps)).toEqual(result)
+		f.steps.set('Review Files source items 1', {
+			key: 'expired-test-checkpoint',
+			digest: 'missing',
+		})
+		expect(await f.apply(resumedSteps)).toMatchObject({
+			applied: true,
+			fingerprint: f.plan.fingerprint,
+		})
 	},
 )
