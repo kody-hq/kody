@@ -1043,6 +1043,37 @@ test('cleans committed Files staging when the cutover checkpoint is missing on r
 	expect(f.steps.has(cleanupStep)).toBe(true)
 })
 
+test.each(['before', 'after'] as const)(
+	'handles an apply step rejection %s the cutover commits',
+	async (when) => {
+		const f = await workflowFixture()
+		const stopped = new Error('Apply step rejected.')
+		const result = f.apply(
+			workflowSteps(f.steps, {
+				before: async (name) => {
+					if (name === 'apply' && when === 'before') throw stopped
+				},
+				after: (name) => {
+					if (name === 'apply' && when === 'after') throw stopped
+				},
+			}),
+		)
+		if (when === 'after') {
+			await expect(result).resolves.toMatchObject({
+				outcome: 'applied',
+				applied: true,
+				fingerprint: f.plan.fingerprint,
+			})
+			expect((await f.toStore.read(f.to, f.fileId)).content).toBe('Example')
+		} else {
+			await expect(result).rejects.toBe(stopped)
+			expect(await f.toStore.metadata(f.to, f.fileId)).toBeNull()
+		}
+		expect(f.steps.has('apply')).toBe(false)
+		expect(f.steps.has(`Discard Files item staging ${f.fileId}`)).toBe(true)
+	},
+)
+
 test.each(['staging', 'cleanup'] as const)(
 	'resumes after the workflow is interrupted during %s',
 	async (phase) => {

@@ -845,12 +845,13 @@ export async function runOrgTransferApply(input: {
 			)
 		}
 	}
+	const applyFingerprint = payload.reviewedFiles
+		? payload.expectedFingerprint
+		: planned.fingerprint
 	const applied = step.do('apply', applyStepConfig, async () => {
 		// Steps run at least once: a replay after this instance's commit
 		// finds the package_transfers record the commit batch wrote.
-		const committed = await committedResult(
-			payload.reviewedFiles ? payload.expectedFingerprint : planned.fingerprint,
-		)
+		const committed = await committedResult(applyFingerprint)
 		if (committed) return committed
 		let rechecked = 0
 		const result = await transfer({
@@ -979,6 +980,13 @@ export async function runOrgTransferApply(input: {
 		} satisfies OrgTransferApplyOutput
 	})
 	const result = await applied.catch(async (error: unknown) => {
+		const committed = await committedResult(applyFingerprint).catch(
+			(receiptError: unknown) => {
+				reportHandledError('transfer-read-commit-receipt', receiptError)
+				return null
+			},
+		)
+		if (committed) return committed
 		await cleanFiles()
 		throw error
 	})
