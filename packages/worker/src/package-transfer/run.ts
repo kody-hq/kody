@@ -48,6 +48,8 @@ import {
 	bumpUsableCredentialsGeneration,
 } from '#worker/credentials/credential-read-generation.ts'
 import {
+	callerScopesDeferredReason,
+	isCallerScopesDeferral,
 	packageTransferCredentialUseBudget,
 	scanPackagesCredentialUse,
 	workflowCredentialUseBudget,
@@ -55,6 +57,7 @@ import {
 } from './credential-use.ts'
 import {
 	withCallerScopePages,
+	type CallerScopeEvidence,
 	type CallerScopePaging,
 } from './credential-caller-scopes.ts'
 import {
@@ -66,6 +69,7 @@ import {
 	credentialSourceUsagePage,
 	movedCredentialRows,
 	canReadCredentialTransferSource,
+	credentialScopeStallPackage,
 	driveCredentialSourceUsageScan,
 	reviewCredentialTransfer,
 	scanCredentialSourceUsage,
@@ -921,6 +925,7 @@ async function runPackageTransferPlan(
 							packageTransferCredentialUseBudget.callerScopesBudgetMs,
 							remainingMs() / 3,
 						),
+						retryUntil: input.background && (() => input.background!.deadline),
 					}),
 				)
 			: null
@@ -964,7 +969,27 @@ async function runPackageTransferPlan(
 								env: input.env,
 								name: 'initial credential use page',
 								checkpoint,
+								retryUntil: () => input.background!.deadline,
 								work,
+							}).catch(async (error: unknown) => {
+								if (
+									!(error instanceof Error) ||
+									!isCallerScopesDeferral(error.message)
+								)
+									throw error
+								const packageAtCursor = await credentialScopeStallPackage(
+									input.env,
+									result.summary.from.id,
+									input.credentialUseCursor ?? '',
+									input.packageIds,
+								)
+								const names =
+									scope?.credential_transfer?.credentials.map(
+										({ name }) => name,
+									) ?? []
+								throw new Error(
+									`${callerScopesDeferredReason}: ${packageAtCursor ?? 'remaining source packages'}; credentials under review: ${names.join(', ') || 'undetermined'}.`,
+								)
 							})
 						: work()
 				})
@@ -1074,6 +1099,7 @@ export async function movedPackagesCredentialUse(input: {
 	budgetMs: number
 	callerScopesBudgetMs: number
 	checkpoint?: TransferCheckpoint
+	retryUntil?: () => number
 }) {
 	const packages = await input.env.APP_DB.prepare(
 		`SELECT id, name, source_id FROM saved_packages
@@ -1141,13 +1167,33 @@ export async function movedPackagesCredentialUse(input: {
 	}
 	const uses: Awaited<ReturnType<typeof scanPage>> = []
 	if (input.checkpoint) {
+		let evidence: CallerScopeEvidence | undefined
 		for (const [index, candidate] of candidates.entries()) {
 			uses.push(
 				...(await withCallerScopePages({
 					env: input.env,
 					name: `moved credential use page ${index + 1}`,
 					checkpoint: input.checkpoint,
+					retryUntil: input.retryUntil,
+					evidence,
+					onEvidence: (value) => {
+						evidence = value
+					},
 					work: (paging) => scanPage([candidate], paging),
+				}).catch((error: unknown) => {
+					if (
+						!(error instanceof Error) ||
+						!isCallerScopesDeferral(error.message)
+					)
+						throw error
+					const names = new Set(
+						credentials.map(({ id, name }) =>
+							visibleIds.has(id) ? name : 'a private credential',
+						),
+					)
+					throw new Error(
+						`${callerScopesDeferredReason}: ${candidate.name}; candidate credentials: ${[...names].join(', ') || 'undetermined'}.`,
+					)
 				})),
 			)
 		}

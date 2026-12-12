@@ -168,6 +168,8 @@ export async function computePackageCapabilitySet(input: {
 	sourceFiles?: Record<string, string>
 	/** Parsed root manifest when already loaded (for example during publish). */
 	rootManifest?: AuthoredPackageJson
+	/** Dependency commits already sealed in a preview bundle. */
+	bundledDependencies?: Array<BundleArtifactDependency>
 	importNodesCache?: ModuleImportNodesCache
 	transferProjection?: {
 		loadCredentials: (packageId: string) => Promise<Array<UsableCredential>>
@@ -323,6 +325,7 @@ export async function computePackageCapabilitySet(input: {
 			rootManifest,
 			rootSourceFiles,
 			importNodesCache,
+			bundledDependencies: input.bundledDependencies,
 			stagedDependencies: input.transferProjection?.dependencies,
 		})
 
@@ -547,6 +550,7 @@ async function resolveDependencySnapshot(input: {
 	rootSourceFiles: Record<string, string> | null
 	importNodesCache?: ModuleImportNodesCache
 	stagedDependencies?: Array<BundleArtifactDependency>
+	bundledDependencies?: Array<BundleArtifactDependency>
 }): Promise<{
 	dependencySnapshot: PackageDependencySnapshot
 	dependencyReachableFilesBySourceId: Map<string, Record<string, string>>
@@ -560,7 +564,7 @@ async function resolveDependencySnapshot(input: {
 
 	const hasApp = Boolean(input.rootManifest.kody.app?.entry?.trim())
 	const appGraphResult =
-		hasApp && input.rootSourceFiles
+		hasApp && input.rootSourceFiles && !input.bundledDependencies
 			? await resolveAppEntryKodyDependenciesWithFiles({
 					env: input.env,
 					baseUrl: input.baseUrl,
@@ -589,6 +593,7 @@ async function resolveDependencySnapshot(input: {
 	}
 
 	const fromArtifact =
+		input.bundledDependencies ??
 		input.stagedDependencies ??
 		(await loadDependenciesFromPublishedArtifact({
 			env: input.env,

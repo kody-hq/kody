@@ -27,7 +27,11 @@ export async function purgePackagePreviews(env: Env, now: Date) {
 		const previewDeadline = Math.min(deadline, Date.now() + 3_000)
 		try {
 			await deferPackagePreviewPurge(db, preview.id, retryAt)
-			for (const bucket of await listPreviewBucketsForPurge(db, preview.id)) {
+			for (const bucket of await listPreviewBucketsForPurge(
+				db,
+				preview.id,
+				Boolean(preview.terminal),
+			)) {
 				if (Date.now() >= previewDeadline) break
 				const result = await withDeadline(
 					{
@@ -46,7 +50,7 @@ export async function purgePackagePreviews(env: Env, now: Date) {
 				await deletePurgedPreviewBucket(db, preview.id, bucket.storage_id)
 				clearedBuckets++
 			}
-			if (Date.now() >= previewDeadline) continue
+			if (!preview.terminal || Date.now() >= previewDeadline) continue
 			if (preview.artifact_digest) {
 				const realtime = await purgePackagePreviewRealtime({
 					env,

@@ -30,7 +30,10 @@ import {
 	roleNames,
 	userHasRole,
 } from '#universal/permissions.ts'
-import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
+import {
+	loadLiveOrgBindingForOrg,
+	loadOrgBindingForOrg,
+} from '#worker/orgs/repo.ts'
 import type { CapabilitySetEntry } from '#worker/package-capabilities/capability-set.ts'
 import {
 	isProfileOrgLevelPermission,
@@ -274,12 +277,12 @@ export async function loadPublisherRequest(input: {
 	orgId: string
 	publisherId: string
 	username?: string
+	live?: boolean
 }) {
-	const binding = await loadOrgBindingForOrg(
-		input.db,
-		input.publisherId,
-		input.orgId,
-	)
+	const loadBinding = input.live
+		? loadLiveOrgBindingForOrg
+		: loadOrgBindingForOrg
+	const binding = await loadBinding(input.db, input.publisherId, input.orgId)
 	if (!binding?.role) return null
 	return deriveRequestContext({
 		user: {

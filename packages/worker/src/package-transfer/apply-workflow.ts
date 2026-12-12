@@ -5,7 +5,11 @@ import {
 	type WorkflowStep,
 	type WorkflowStepConfig,
 } from 'cloudflare:workers'
-import type { OrgTransferFinding } from '#worker/org-transfer/findings.ts'
+import {
+	runningTransferJobFinding,
+	type OrgTransferFinding,
+} from '#worker/org-transfer/findings.ts'
+import { jobsData } from '#worker/jobs/jobs-data.ts'
 import {
 	resolveOrg,
 	runOrgResourceTransfer,
@@ -39,7 +43,9 @@ import {
 	type CallerScopeEvidence,
 } from './credential-caller-scopes.ts'
 import {
+	canReadCredentialTransferSource,
 	callerScopesUnscannedFinding,
+	credentialScopeStallPackage,
 	createCredentialSourceUsagePass,
 	credentialSourceUsageDryRunRefusals,
 	credentialSourceUsagePage,
@@ -201,6 +207,7 @@ async function pageDryRunCredentialUse(input: {
 	step: Pick<WorkflowStep, 'do'>
 	from: { id: string; slug: string }
 	credentialIds: ReadonlySet<string>
+	credentialNames: Array<string>
 	packageIds: ReadonlySet<string>
 	cursor: string | null
 	first: CredentialSourceUsageScan
@@ -216,6 +223,7 @@ async function pageDryRunCredentialUse(input: {
 	let pages = 1
 	let from = input.cursor
 	let page = input.first
+	let evidence: CallerScopeEvidence | undefined
 	while (
 		page.next_cursor !== null &&
 		page.next_cursor !== from &&
@@ -229,6 +237,11 @@ async function pageDryRunCredentialUse(input: {
 			env: input.env,
 			name: `credential use page ${pages + 1}`,
 			checkpoint: scanPageCheckpoint(input),
+			retryUntil: () => input.scanUntil,
+			evidence,
+			onEvidence: (value) => {
+				evidence = value
+			},
 			work: async (callerScopePaging) => {
 				const scanned = {
 					...(await scanCredentialSourceUsage({
@@ -251,9 +264,15 @@ async function pageDryRunCredentialUse(input: {
 					throw new Error(callerScopesDeferredReason)
 				return scanned
 			},
-		}).catch((error: unknown): CredentialSourceUsageScan => {
+		}).catch(async (error: unknown): Promise<CredentialSourceUsageScan> => {
 			if (!(error instanceof Error) || !isCallerScopesDeferral(error.message))
 				throw error
+			const packageName = await credentialScopeStallPackage(
+				input.env,
+				input.from.id,
+				cursor,
+				input.packageIds,
+			)
 			return {
 				scanned: 0,
 				next_cursor: cursor,
@@ -264,9 +283,11 @@ async function pageDryRunCredentialUse(input: {
 				digests: [],
 				cached: 0,
 				cache_bound: previous.cache_bound,
-				stopped_at: previous.stopped_at && {
+				stopped_at: {
 					...previous.stopped_at,
-					reason: callerScopesDeferredReason,
+					package_id: cursor,
+					package: packageName ?? previous.stopped_at?.package ?? cursor,
+					reason: `${callerScopesDeferredReason}; credentials under review: ${input.credentialNames.join(', ') || 'undetermined'}`,
 				},
 			}
 		})
@@ -500,6 +521,9 @@ export async function runPackageTransferDryRunJob(input: {
 					credentialIds: new Set(
 						scope?.credential_transfer?.credentials.map(({ id }) => id),
 					),
+					credentialNames:
+						scope?.credential_transfer?.credentials.map(({ name }) => name) ??
+						[],
 					packageIds: new Set(payload.packageIds),
 					cursor: payload.credentialUseCursor ?? null,
 					first: plan.credentialUseScan,
@@ -522,7 +546,9 @@ export async function runPackageTransferDryRunJob(input: {
 			sourceReferenceScan?.next_cursor != null &&
 				'source reference scan did not finish',
 			credentialUseScan?.next_cursor != null &&
-				'source credential-use scan did not finish',
+				(isCallerScopesDeferral(credentialUseScan.stopped_at?.reason)
+					? `credential caller scopes could not be determined for ${credentialUseScan.stopped_at?.package} (${credentialUseScan.stopped_at?.reason})`
+					: 'source credential-use scan did not finish'),
 			(Boolean(credentialUseScan?.unknown.length) ||
 				plan.credentialUse?.warnings.some(
 					({ code }) => code === 'credential_use_unknown',
@@ -578,7 +604,7 @@ export async function runPackageTransferDryRunJob(input: {
 			reason: timedOut
 				? 'Transfer refused: authorization did not complete within the background planning budget. No fingerprint was issued.'
 				: incompleteScopes
-					? 'Incomplete scan evidence: credential caller scopes could not be determined.'
+					? `Incomplete scan evidence: credential caller scopes could not be determined. ${error instanceof Error ? error.message : ''}`
 					: error instanceof McpCallerError
 						? error.message
 						: null,
@@ -796,6 +822,40 @@ export async function runOrgTransferApply(input: {
 		scan,
 	})
 	const planTransfer = async () => {
+		if (payload.packageIds.length > 0 || payload.wholeOrg) {
+			const denied = await actorDenied(env, payload)
+			if (denied)
+				return {
+					from: { id: payload.fromOrgId, slug: payload.fromOrgId },
+					fingerprint: filesFingerprint,
+					refusals: [denied],
+				}
+			const jobs = await jobsData(env).listJobsForUser({
+				userId: payload.fromOrgId,
+			})
+			const running = jobs.filter((job) => job.claim_token)
+			if (running.length > 0) {
+				const { results } = await env.APP_DB.prepare(
+					`SELECT source_id FROM saved_packages
+					 WHERE user_id = ? AND deleted_at IS NULL AND source_id IS NOT NULL
+					   AND (? = 1 OR id IN (SELECT value FROM json_each(?)))`,
+				)
+					.bind(
+						payload.fromOrgId,
+						payload.wholeOrg ? 1 : 0,
+						JSON.stringify(payload.packageIds),
+					)
+					.all<{ source_id: string }>()
+				const sources = new Set(results.map(({ source_id }) => source_id))
+				const job = running.find((job) => sources.has(job.record.sourceId))
+				if (job)
+					return {
+						from: { id: payload.fromOrgId, slug: payload.fromOrgId },
+						fingerprint: filesFingerprint,
+						refusals: [runningTransferJobFinding(job.id)],
+					}
+			}
+		}
 		if (payload.dryRunJobId && !payload.wholeOrg) {
 			// The starter verified the completed dry run. The full plan and
 			// fingerprint are rechecked under the leases before any write.
@@ -1024,6 +1084,7 @@ export async function runOrgTransferApply(input: {
 		if (committed) return committed
 		let rechecked = 0
 		let ownerMetadataDigest: string | null = null
+		let callerScopePass: OwnerMetadataPass['callerScopes'] | undefined
 		const ownerMetadataRefusal = (): OrgTransferFinding => ({
 			code: 'credential_use_unscanned',
 			message: `Credential-use metadata in @${planned.from.slug} changed or could not be verified under the write lease; nothing moved. Apply again.`,
@@ -1043,6 +1104,17 @@ export async function runOrgTransferApply(input: {
 					error,
 				)
 				return null
+			})
+		const verifyCallerScopes = (pass: OwnerMetadataPass['callerScopes']) =>
+			withDeadline(
+				{
+					label: 'package_transfer.verify_caller_scopes',
+					timeoutMs: outboundTimeoutMs.d1,
+				},
+				() => pass.unchanged(),
+			).catch((error: unknown) => {
+				reportHandledError('package-transfer-verify-caller-scopes', error)
+				return false
 			})
 		const result = await transfer({
 			env,
@@ -1067,7 +1139,8 @@ export async function runOrgTransferApply(input: {
 			beforeCommit: async () => {
 				if (ownerMetadataDigest === null) return null
 				const pass = createCredentialSourceUsagePass(env, planned.from.id)
-				return (await readCurrentOwnerDigest(pass)) === ownerMetadataDigest
+				return (await readCurrentOwnerDigest(pass)) === ownerMetadataDigest &&
+					(!callerScopePass || (await verifyCallerScopes(callerScopePass)))
 					? null
 					: ownerMetadataRefusal()
 			},
@@ -1087,6 +1160,7 @@ export async function runOrgTransferApply(input: {
 				logOrgTransferPhase('under-lease credential digest scan start')
 				const changed = new Set<string>()
 				const digestPass = createCredentialSourceUsagePass(env, planned.from.id)
+				callerScopePass = digestPass.callerScopes
 				const now = await driveCredentialSourceUsageScan({
 					from: planned.from,
 					maxPages: gateCredentialUseMaxPages,
@@ -1128,7 +1202,8 @@ export async function runOrgTransferApply(input: {
 				ownerMetadataDigest = await digestPass.snapshotDigest()
 				if (
 					ownerMetadataDigest !== null &&
-					(await readCurrentOwnerDigest(digestPass)) !== ownerMetadataDigest
+					((await readCurrentOwnerDigest(digestPass)) !== ownerMetadataDigest ||
+						!(await verifyCallerScopes(digestPass.callerScopes)))
 				)
 					return [ownerMetadataRefusal()]
 				rechecked = changed.size
@@ -1137,15 +1212,49 @@ export async function runOrgTransferApply(input: {
 				const startedAt = nowMs()
 				const budget = packageTransferCredentialUseBudget
 				const remainingMs = () => budget.leadBudgetMs - (nowMs() - startedAt)
-				const expired = (): OrgTransferFinding | null =>
-					remainingMs() <= 0
-						? {
-								code: 'credential_use_unscanned',
-								message: `${changed.size} package(s) in @${planned.from.slug} changed during the scan and could not all be rechecked under the write lease; nothing moved. Apply again.`,
-								table: 'saved_packages',
-								subject: `${changed.size} package(s) changed`,
+				const unreached = new Set(changed)
+				const expired = async (): Promise<OrgTransferFinding | null> => {
+					if (remainingMs() > 0) return null
+					const names: Array<string> = []
+					if (unreached.size > 0) {
+						try {
+							if (
+								await canReadCredentialTransferSource(
+									env.APP_DB,
+									planned.from.id,
+									payload.actor.userId,
+								)
+							) {
+								const { results } = await env.APP_DB.prepare(
+									`SELECT name FROM saved_packages
+									 WHERE user_id = ? AND deleted_at IS NULL
+									   AND id IN (SELECT value FROM json_each(?))
+									 ORDER BY name, id LIMIT 10`,
+								)
+									.bind(planned.from.id, JSON.stringify([...unreached]))
+									.all<{ name: string }>()
+								names.push(...results.map(({ name }) => name))
 							}
-						: null
+						} catch (error) {
+							reportHandledError(
+								'package-transfer-unreached-package-lookup',
+								error,
+							)
+						}
+					}
+					const unnamed = unreached.size - names.length
+					const missing = names.length
+						? ` Unreached packages: ${names.join(', ')}${unnamed > 0 ? ` and ${unnamed} more` : ''}.`
+						: unnamed > 0
+							? ` ${unnamed} package(s) were not reached.`
+							: ''
+					return {
+						code: 'credential_use_unscanned',
+						message: `The credential-use recheck of @${planned.from.slug} hit its time budget under the write lease.${missing} Nothing moved. Apply again.`,
+						table: 'saved_packages',
+						subject: `${rechecked} package(s) changed`,
+					}
+				}
 				const recheckPass = createCredentialSourceUsagePass(
 					env,
 					planned.from.id,
@@ -1154,7 +1263,10 @@ export async function runOrgTransferApply(input: {
 					from: planned.from,
 					maxPages: gateCredentialUseMaxPages,
 					keepDigests: false,
-					stop: async () => expired(),
+					stop: expired,
+					onPage: ({ digests }) => {
+						for (const [id] of digests) unreached.delete(id)
+					},
 					runPage: (cursor, index) =>
 						observeGatePage(
 							'under-lease changed credential page',
@@ -1196,12 +1308,15 @@ export async function runOrgTransferApply(input: {
 					const snapshot = await recheckPass.snapshotDigest()
 					if (
 						snapshot !== ownerMetadataDigest ||
-						(await readCurrentOwnerDigest(recheckPass)) !== ownerMetadataDigest
+						(await readCurrentOwnerDigest(recheckPass)) !==
+							ownerMetadataDigest ||
+						recheckPass.callerScopes.key() !== digestPass.callerScopes.key() ||
+						!(await verifyCallerScopes(recheckPass.callerScopes))
 					)
 						return [...recheck.refusals, ownerMetadataRefusal()]
 				}
 				if (recheck.refusals.length > 0) return recheck.refusals
-				const pastDeadline = expired()
+				const pastDeadline = await expired()
 				return pastDeadline ? [pastDeadline] : []
 			},
 		})

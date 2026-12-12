@@ -273,6 +273,61 @@ async function planStayingPackage() {
 }
 
 test.each([false, true])(
+	'background caller batching resumes after a deferred checkpoint (persistent: %s)',
+	async (persistent) => {
+		const setup = await planStayingPackage()
+		let fail = false
+		const prefix = 'initial credential use page caller scopes 2'
+		const { env, step, names } = boundedCallerReads(setup.db, setup.sqlite, {
+			before(name) {
+				fail =
+					name === prefix || (persistent && name.startsWith(`${prefix} retry`))
+			},
+			rejectRead: () => fail,
+		})
+		const result = await new OrgTransferApplyWorkflow(
+			{} as ExecutionContext,
+			env,
+		).run(
+			{
+				instanceId: 'fixture-dry-run',
+				workflowName: 'org-transfer',
+				timestamp: new Date(),
+				payload: {
+					dryRun: true,
+					actor: { userId: 'person-brad', username: null },
+					baseUrl: 'https://example.test',
+					fromOrgId: src,
+					toOrgId: dst,
+					packageIds: setup.packageIds,
+					credentialIds: [setup.credentialId],
+				},
+			},
+			step,
+		)
+		expect(
+			names.filter(
+				(name) => name === 'initial credential use page caller scopes 1',
+			),
+		).toHaveLength(1)
+		expect(names).toContain(`${prefix} retry 1`)
+		expect(result).toMatchObject(
+			persistent
+				? {
+						outcome: 'refused',
+						plan: null,
+						reason: expect.stringMatching(/beta.*API_KEY/),
+					}
+				: {
+						outcome: 'complete',
+						reason: null,
+						credential_use_scan: { next_cursor: null },
+					},
+		)
+	},
+)
+
+test.each([false, true])(
 	'only a failed caller batch is retried (persistent failure: %s)',
 	async (persistent) => {
 		const setup = await planStayingPackage()
@@ -378,8 +433,22 @@ test('the 103-package apply gate loads and verifies owner metadata once in each 
 		mode: 'dry-run',
 	})
 	const counts = {
-		digest: { pages: 0, sources: 0, redirects: 0, keys: 0, reachable: 0 },
-		recheck: { pages: 0, sources: 0, redirects: 0, keys: 0, reachable: 0 },
+		digest: {
+			pages: 0,
+			sources: 0,
+			redirects: 0,
+			keys: 0,
+			reachable: 0,
+			callerInputs: 0,
+		},
+		recheck: {
+			pages: 0,
+			sources: 0,
+			redirects: 0,
+			keys: 0,
+			reachable: 0,
+			callerInputs: 0,
+		},
 	}
 	let pass: keyof typeof counts | undefined
 	let applying = false
@@ -398,6 +467,10 @@ test('the 103-package apply gate loads and verifies owner metadata once in each 
 					counts[pass].pages++
 				}
 				if (pass) {
+					if (
+						sql.includes('SELECT stable_user_id, username FROM active_people')
+					)
+						counts[pass].callerInputs++
 					if (sql.includes('s.held_commit') && sql.includes('LIMIT 128'))
 						counts[pass].sources++
 					if (sql.includes('JOIN package_owner_redirects r'))
@@ -438,8 +511,22 @@ test('the 103-package apply gate loads and verifies owner metadata once in each 
 		refusals: [expect.objectContaining({ code: 'credential_used_in_source' })],
 	})
 	expect(counts).toEqual({
-		digest: { pages: 103, sources: 2, redirects: 2, keys: 2, reachable: 2 },
-		recheck: { pages: 2, sources: 2, redirects: 2, keys: 2, reachable: 2 },
+		digest: {
+			pages: 103,
+			sources: 2,
+			redirects: 2,
+			keys: 2,
+			reachable: 2,
+			callerInputs: 2,
+		},
+		recheck: {
+			pages: 2,
+			sources: 2,
+			redirects: 2,
+			keys: 2,
+			reachable: 2,
+			callerInputs: 2,
+		},
 	})
 })
 

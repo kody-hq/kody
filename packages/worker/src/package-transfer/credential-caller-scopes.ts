@@ -40,6 +40,45 @@ type CallerPool = {
 	keysByPackage: Array<[string, Array<UsableCredential>]>
 }
 
+export function createCallerScopePass() {
+	let snapshot: Promise<ScopeInputs> | undefined
+	let verify: (() => Promise<boolean>) | undefined
+	let cached: ReturnType<typeof readCachedScopes> | undefined
+	let key: string | undefined
+	let credentialsDigest: string | undefined
+	let changed = false
+	return {
+		read(input: ScopeInput) {
+			return (snapshot ??= readScopeInputs(input))
+		},
+		async cacheKey(input: ScopeInput, inputs: ScopeInputs) {
+			if (
+				credentialsDigest !== undefined &&
+				credentialsDigest !== input.credentialsDigest
+			) {
+				changed = true
+				return null
+			}
+			if (key === undefined) {
+				credentialsDigest = input.credentialsDigest
+				const expected = await scopeCacheKey(input, inputs)
+				key = expected
+				verify = async () =>
+					(await scopeCacheKey(input, await readScopeInputs(input))) ===
+					expected
+			}
+			return key
+		},
+		readCache(cache: KVNamespace, cacheKey: string) {
+			return (cached ??= readCachedScopes(cache, cacheKey))
+		},
+		async unchanged() {
+			return !changed && ((await verify?.()) ?? snapshot === undefined)
+		},
+		key: () => key,
+	}
+}
+
 export type CredentialCallerScopes = Map<string, Array<CallerPool>>
 
 /** Bump when the computed scopes change shape or meaning. */
@@ -73,6 +112,7 @@ type ScopeInput = {
 	/** Scope computation budget per caller batch, or for all callers inline. */
 	timeoutMs: number
 	paging?: CallerScopePaging
+	pass?: ReturnType<typeof createCallerScopePass>
 }
 
 const callerScopePageSize = 16
@@ -97,11 +137,16 @@ export type CallerScopeEvidence = {
 }
 
 export type CallerScopePaging =
-	| { mode: 'request' | 'reuse'; evidence?: CallerScopeEvidence }
+	| {
+			mode: 'request' | 'reuse'
+			evidence?: CallerScopeEvidence
+			durableRetry?: boolean
+	  }
 	| {
 			mode: 'completed'
 			evidence: CallerScopeEvidence
 			refresh: boolean
+			durableRetry?: boolean
 			validated: () => void
 	  }
 
@@ -126,6 +171,7 @@ export async function withCallerScopePages<T extends object>(input: {
 	work: (paging: CallerScopePaging) => Promise<T>
 	evidence?: CallerScopeEvidence
 	onEvidence?: (evidence: CallerScopeEvidence) => void
+	retryUntil?: () => number
 }): Promise<T> {
 	const { env, name, checkpoint, work } = input
 	const run = <R>(stepName: string, work: () => Promise<R>) =>
@@ -138,31 +184,89 @@ export async function withCallerScopePages<T extends object>(input: {
 			}
 		})
 	const first = await run(name, () =>
-		work({ mode: 'request', evidence: input.evidence }),
+		work({
+			mode: 'request',
+			evidence: input.evidence,
+			durableRetry: Boolean(input.retryUntil),
+		}),
 	)
 	if (!('callerScopeRequest' in first)) return first
 	let request = first.callerScopeRequest as ScopeRequest
-	for (const refresh of [true, false]) {
+	for (let attempt = 0; ; attempt++) {
+		const refresh =
+			attempt === 0 ||
+			Boolean(input.retryUntil && Date.now() < input.retryUntil())
 		const { cacheKey, input: scopeInput, inputs } = request
 		const callers = scopeCallers(inputs)
 		const scopes: CachedCallerScopes = {
 			version: callerScopesCacheVersion,
 			callers: [],
 		}
-		const batchName = refresh ? name : `${name} refreshed`
+		const batchName =
+			attempt === 0
+				? name
+				: attempt === 1
+					? `${name} refreshed`
+					: `${name} refreshed ${attempt}`
 		for (let start = 0; start < callers.length; start += callerScopePageSize) {
 			const batch = callers.slice(start, start + callerScopePageSize)
-			const computed = await checkpoint(
-				`${batchName} caller scopes ${start / callerScopePageSize + 1}`,
-				async () => {
-					const scopes = await computeScopes(
-						{ ...scopeInput, env },
-						inputs.candidates,
-						batch,
+			const loadBatch = async (
+				name: string,
+				batch: typeof callers,
+				retry: boolean,
+			): Promise<CachedCallerScopes> => {
+				try {
+					return await checkpoint(name, async () => {
+						if (input.retryUntil && Date.now() >= input.retryUntil())
+							throw new Error(callerScopesDeferredReason)
+						const scopes = await computeScopes(
+							{
+								...scopeInput,
+								env,
+								timeoutMs: Math.min(
+									scopeInput.timeoutMs,
+									(input.retryUntil?.() ?? Infinity) - Date.now(),
+								),
+							},
+							inputs.candidates,
+							batch,
+						)
+						if (!scopes) throw new Error(callerScopesDeferredReason)
+						return scopes
+					})
+				} catch (error) {
+					if (
+						!retry ||
+						!input.retryUntil ||
+						Date.now() >= input.retryUntil() ||
+						!(
+							error instanceof Error &&
+							error.message.includes(callerScopesDeferredReason)
+						)
 					)
-					if (!scopes) throw new Error(callerScopesDeferredReason)
-					return scopes
-				},
+						throw error
+					if (batch.length < 2) return loadBatch(`${name} retry`, batch, false)
+					const middle = Math.ceil(batch.length / 2)
+					const first = await loadBatch(
+						`${name} retry 1`,
+						batch.slice(0, middle),
+						true,
+					)
+					const second = await loadBatch(
+						`${name} retry 2`,
+						batch.slice(middle),
+						true,
+					)
+					return {
+						version: callerScopesCacheVersion,
+						callers: [...first.callers, ...second.callers],
+					}
+				}
+			}
+			const computed = await loadBatch(
+				`${batchName} caller scopes ${start / callerScopePageSize + 1}`,
+				batch,
+				true,
 			)
 			for (const caller of computed.callers) scopes.callers.push(caller)
 		}
@@ -173,6 +277,7 @@ export async function withCallerScopePages<T extends object>(input: {
 				mode: 'completed',
 				evidence,
 				refresh,
+				durableRetry: Boolean(input.retryUntil),
 				validated: () => {
 					validated = true
 				},
@@ -184,6 +289,8 @@ export async function withCallerScopePages<T extends object>(input: {
 			return result.value
 		}
 		request = result.callerScopeRequest
+		if (attempt >= 1 && (!input.retryUntil || Date.now() >= input.retryUntil()))
+			break
 	}
 	throw new Error(callerScopesDeferredReason)
 }
@@ -203,29 +310,17 @@ export async function readCredentialCallerScopes(
 				label: 'credential_use.caller_scope_inputs',
 				timeoutMs: outboundTimeoutMs.d1,
 			},
-			() => readScopeInputs(input),
+			() => input.pass?.read(input) ?? readScopeInputs(input),
 		)
 	} catch (error) {
 		reportHandledError('package-transfer-credential-use-caller-scopes', error)
+		if (input.paging?.durableRetry) throw new Error(callerScopesDeferredReason)
 		return null
 	}
 	const { cache, ownerId, keyPackageIds, concurrency, timeoutMs } = input
-	const cacheKey = `credential-caller-scopes:v${callerScopesCacheVersion}:${await sha256Hex(
-		JSON.stringify({
-			owner: input.ownerId,
-			candidates: inputs.candidates,
-			excluded: input.excludedAppPackageIds
-				? [...input.excludedAppPackageIds].toSorted()
-				: null,
-			keyPackageIds: input.keyPackageIds,
-			credentials: input.credentialsDigest,
-			people: inputs.people,
-			tokens: inputs.tokens,
-			enablements: inputs.enablements,
-			apps: inputs.apps,
-			access: inputs.access,
-		}),
-	)}`
+	const cacheKey = await (input.pass?.cacheKey(input, inputs) ??
+		scopeCacheKey(input, inputs))
+	if (!cacheKey) return null
 	const paging = input.paging
 	if (
 		paging?.evidence?.cacheKey === cacheKey &&
@@ -250,7 +345,10 @@ export async function readCredentialCallerScopes(
 		if (paging.refresh) throw request()
 		throw new Error(callerScopesDeferredReason)
 	}
-	const cached = cache ? await readCachedScopes(cache, cacheKey) : null
+	const cached = cache
+		? await (input.pass?.readCache(cache, cacheKey) ??
+				readCachedScopes(cache, cacheKey))
+		: null
 	if (cached) return expandScopes(cached, inputs.candidates, input.packageIds)
 	if (paging?.mode === 'reuse') {
 		const requested = new Set(input.packageIds)
@@ -269,9 +367,30 @@ export async function readCredentialCallerScopes(
 	if (paging?.mode === 'request' && callers.length > callerScopePageSize)
 		throw request()
 	const computed = await computeScopes(input, inputs.candidates, callers)
+	if (!computed && paging?.mode === 'request' && paging.durableRetry)
+		throw request()
 	if (!computed) return null
 	if (cache) await storeCachedScopes(cache, cacheKey, computed)
 	return expandScopes(computed, inputs.candidates, input.packageIds)
+}
+
+async function scopeCacheKey(input: ScopeInput, inputs: ScopeInputs) {
+	return `credential-caller-scopes:v${callerScopesCacheVersion}:${await sha256Hex(
+		JSON.stringify({
+			owner: input.ownerId,
+			candidates: inputs.candidates,
+			excluded: input.excludedAppPackageIds
+				? [...input.excludedAppPackageIds].toSorted()
+				: null,
+			keyPackageIds: input.keyPackageIds,
+			credentials: input.credentialsDigest,
+			people: inputs.people,
+			tokens: inputs.tokens,
+			enablements: inputs.enablements,
+			apps: inputs.apps,
+			access: inputs.access,
+		}),
+	)}`
 }
 
 async function computeScopes(

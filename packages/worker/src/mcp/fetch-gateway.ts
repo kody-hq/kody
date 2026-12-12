@@ -1,3 +1,10 @@
+import { getLiveOrgMembership } from '#worker/orgs/org-members-list.ts'
+import {
+	loadPackageAppRunsAs,
+	createPackageAppVisitorPersonalRequest,
+	type PackageAppAuthorityScope,
+	type PackageAppVisitorGrantScope,
+} from '#worker/package-runtime/package-app-authority.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	reportedCallerHeader,
@@ -43,11 +50,6 @@ import {
 	billedOrgIdOf,
 	type RequestContext,
 } from '@kody-internal/shared/request-context.ts'
-import {
-	createPackageAppVisitorPersonalRequest,
-	type PackageAppAuthorityScope,
-	type PackageAppVisitorGrantScope,
-} from '#worker/package-runtime/package-app-authority.ts'
 import { consumeDailyEntitlement } from '#worker/entitlements/service.ts'
 import {
 	recordUsage,
@@ -202,7 +204,11 @@ async function applyPackageAppVisitTicketToGateway(input: {
 	idleTimeoutMs?: number
 }) {
 	const ticket = input.request.headers.get(packageAppVisitTicketHeaderName)
+	const previewScope = input.props.packageAppAuthority?.scope
+	const prodPreview = previewScope?.preview?.target === 'prod'
 	if (!ticket) {
+		if (prodPreview)
+			throw new Error('Prod preview authority requires an organization member.')
 		if (!input.props.visitAudience) return input
 		// A warm Dynamic Worker may keep the first visitor's gateway props.
 		// Ticketless package-app fetch is anonymous and must not inherit that
@@ -226,6 +232,24 @@ async function applyPackageAppVisitTicketToGateway(input: {
 		ticket,
 		audience,
 	})
+	if (prodPreview && previewScope) {
+		if (
+			!claims.visitor ||
+			claims.executorOnly ||
+			!(await getLiveOrgMembership(
+				input.env.APP_DB,
+				previewScope.orgId,
+				claims.visitor.userId,
+			))
+		)
+			throw new Error('Prod preview authority requires an organization member.')
+		const runsAs = await loadPackageAppRunsAs({
+			env: input.env,
+			scope: previewScope,
+		})
+		if (runsAs.status !== 'ready')
+			throw new Error('Prod preview authority is unavailable.')
+	}
 	const headers = new Headers(input.request.headers)
 	headers.delete(packageAppVisitTicketHeaderName)
 	if (!claims.visitor) {
