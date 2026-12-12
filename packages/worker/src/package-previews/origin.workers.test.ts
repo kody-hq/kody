@@ -4,7 +4,11 @@ import {
 	runInDurableObject,
 	type D1Migration,
 } from 'cloudflare:test'
-import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	ownerIdFromStored,
+	personIdFromStored,
+} from '@kody-internal/shared/owner-person-ids.ts'
+import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { expect, test } from 'vitest'
 import { createPackageAppSessionCookie } from '#app/package-app-session.ts'
 import { hydrateKodyRuntimeModules } from '#worker/package-runtime/module-graph-hydration.ts'
@@ -15,6 +19,7 @@ import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.t
 import { seedAccount } from '#worker/test-support/workers-seed.ts'
 import { packageRealtimeSessionDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
 import { persistPackagePreviewArtifact } from './artifact.ts'
+import { fetchPackagePreview } from './fetch.ts'
 import { handlePackagePreviewOrigin, packagePreviewOpenUrl } from './origin.ts'
 import { purgePackagePreviews } from './purge.ts'
 import { reservePackagePreview, revokePackagePreview } from './repo.ts'
@@ -205,6 +210,35 @@ test('preview assets require a live member session scoped to the separate previe
 	expect(served?.status).toBe(200)
 	expect(served?.headers.get('X-Robots-Tag')).toBe('noindex')
 	expect(await served?.text()).toBe('sealed asset')
+	const person = personIdFromStored(orgId)
+	const caller: RequestContext = {
+		actor: { userId: person, username: 'preview-owner' },
+		org: { id: orgId, slug: 'preview-owner' },
+		attribution: { kind: 'user', userId: person },
+		membership: { role: 'owner' },
+		credential: {
+			kind: 'api-token',
+			id: null,
+			orgId,
+			scopes: ['package:write'],
+		},
+	}
+	const controlFetch = (path: string, requestCaller = caller) =>
+		fetchPackagePreview(config, requestCaller, { id, path, method: 'GET' })
+	expect(await controlFetch('/_assets/example.txt')).toMatchObject({
+		status: 200,
+		body: 'sealed asset',
+		url: `${origin}/_assets/example.txt`,
+	})
+	await expect(controlFetch('//outside.example/')).rejects.toThrow(
+		'requires a path',
+	)
+	await expect(
+		controlFetch('/_assets/example.txt', {
+			...caller,
+			credential: { ...caller.credential, scopes: ['package:read'] },
+		}),
+	).rejects.toThrow('This credential is not scoped for package:write')
 	const app = await handlePackagePreviewOrigin(
 		new Request(origin, {
 			headers: { Cookie: `${cookie}; unrelated=not-visible` },

@@ -26,6 +26,7 @@ import {
 	replacePackagePreviewArtifact,
 } from './artifact.ts'
 import { packagePreviewOpenUrl } from './origin.ts'
+import { fetchPackagePreview, previewFetchSchema } from './fetch.ts'
 import {
 	getActivePackagePreview,
 	listActivePackagePreviews,
@@ -38,7 +39,7 @@ import {
 } from './storage-inspect.ts'
 
 const collection = '/v1/package-previews'
-const item = /^\/v1\/package-previews\/([a-f0-9]{32})(?:\/(storage))?$/
+const item = /^\/v1\/package-previews\/([a-f0-9]{32})(?:\/(storage|fetch))?$/
 const createSchema = z
 	.object({
 		packageId: z.string().min(1),
@@ -102,6 +103,22 @@ export async function handlePackagePreviewApi(
 			)
 		return json(
 			await inspectPreviewStorage({ env, request: caller }, parsed.data),
+		)
+	}
+	if (id && action === 'fetch' && request.method === 'POST') {
+		const body = await readJsonBody(request)
+		if (body.kind !== 'ok')
+			throw invalidRequest(
+				'Expected a JSON preview fetch request under the API limit.',
+			)
+		const parsed = previewFetchSchema.omit({ id: true }).safeParse(body.body)
+		if (!parsed.success)
+			throw invalidRequest(
+				'Invalid preview fetch request.',
+				parsed.error.issues,
+			)
+		return write('packagePreviewFetch', async () =>
+			json(await fetchPackagePreview(env, caller, { ...parsed.data, id })),
 		)
 	}
 	if (action)

@@ -35,6 +35,7 @@ import {
 } from '#app/canonical-host.ts'
 import { runWithDynamicWorkerEvaluationBudget } from '#worker/dynamic-worker-evaluation-budget.ts'
 import { respondToRuntimeStorageUnavailable } from '#worker/runtime-worker-storage-unavailable.ts'
+import { fetchPackagePreviewOnRuntime } from '#worker/package-previews/fetch.ts'
 
 /**
  * Package runtime Worker entrypoint (script `kody-runtime`, deployed from
@@ -76,6 +77,17 @@ class RuntimeWorkerServiceEntrypoint
 {
 	async fetch(request: Request): Promise<Response> {
 		return fetchRuntimeWorkerRequest(request, this.env, this.ctx)
+	}
+
+	async fetchPackagePreview(
+		input: Parameters<RuntimeWorkerServiceContract['fetchPackagePreview']>[0],
+	): Promise<Response> {
+		return runWithDynamicWorkerEvaluationBudget(() =>
+			runWithDeferredWork(
+				(promise) => this.ctx.waitUntil(promise),
+				() => fetchPackagePreviewOnRuntime(this.env, input),
+			),
+		)
 	}
 
 	async servePackageApp(input: RuntimePackageAppServeInput): Promise<Response> {

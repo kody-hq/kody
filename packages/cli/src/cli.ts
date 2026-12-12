@@ -1983,6 +1983,14 @@ async function dispatch(
 			)
 			const result = await runPreview({
 				args: parsed.positionals,
+				method:
+					typeof parsed.values.method === 'string'
+						? parsed.values.method
+						: undefined,
+				bodyPath:
+					typeof parsed.values.body === 'string'
+						? parsed.values.body
+						: undefined,
 				yes: parsed.values.yes === true,
 				resetStorage: parsed.values['reset-storage'] === true,
 				confirm: parsed.values.json

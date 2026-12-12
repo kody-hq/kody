@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { access } from 'node:fs/promises'
+import { access, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import * as esbuild from 'esbuild'
@@ -48,6 +48,8 @@ async function bundleMocks(root: string) {
 export async function runPreview(input: {
 	args: Array<string>
 	target?: string
+	method?: string
+	bodyPath?: string
 	yes?: boolean
 	resetStorage?: boolean
 	confirm?: (question: string, defaultYes: boolean) => Promise<boolean>
@@ -58,13 +60,18 @@ export async function runPreview(input: {
 	const [action, id, ...rest] = input.args
 	const valid =
 		(action === 'list' && !id) ||
+		(action === 'fetch' && id && rest.length === 1) ||
 		(action === 'storage' && id && rest[0] === 'inspect' && rest.length <= 3) ||
 		(['create', 'delete', 'status', 'update'].includes(action ?? '') &&
 			id &&
 			rest.length === 0)
 	if (!valid)
 		throw new Error(
-			'Use kody preview create, list, status, storage, update, or delete.',
+			'Use kody preview create, list, status, storage, fetch, update, or delete.',
+		)
+	if ((input.method || input.bodyPath) && action !== 'fetch')
+		throw new Error(
+			'--method and --body are only used with kody preview fetch.',
 		)
 	if (input.target && action !== 'create')
 		throw new Error('--target is only used with kody preview create.')
@@ -105,6 +112,12 @@ export async function runPreview(input: {
 		throw new Error('Invalid preview ID.')
 	const item = `${collection}/${id}`
 	if (action === 'status') return request('GET', item)
+	if (action === 'fetch')
+		return request('POST', `${item}/fetch`, {
+			path: rest[0],
+			method: input.method?.toUpperCase(),
+			body: input.bodyPath ? await readFile(input.bodyPath, 'utf8') : undefined,
+		})
 	if (action === 'storage')
 		return request('GET', `${item}/storage`, undefined, {
 			bucket: rest[1],

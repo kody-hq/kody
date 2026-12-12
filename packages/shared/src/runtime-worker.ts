@@ -17,7 +17,11 @@
 
 import type { OwnerId, PersonId } from './owner-person-ids.ts'
 import type { PackageAppMount } from './public-urls.ts'
-import type { OrgRole, RequestCredential } from './request-context.ts'
+import type {
+	OrgRole,
+	RequestContext,
+	RequestCredential,
+} from './request-context.ts'
 
 /** Healthcheck endpoint served by the runtime Worker. */
 export const runtimeWorkerHealthPath = '/__runtime/health'
@@ -180,4 +184,9 @@ export type RuntimePackageAppServeInput = {
 export type RuntimeWorkerServiceContract = {
 	fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>
 	servePackageApp(input: RuntimePackageAppServeInput): Promise<Response>
+	fetchPackagePreview(input: {
+		id: string
+		request: Request
+		caller: RequestContext
+	}): Promise<Response>
 }

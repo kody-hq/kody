@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { runPreview } from '../src/preview.js'
 
@@ -124,4 +125,31 @@ test('preview update cannot reset storage without explicit confirmation', async 
 		}),
 		{ id, updated: false },
 	)
+})
+
+test('preview fetch submits the method, preview path, and raw body file', async (t) => {
+	const id = '1234567890abcdef1234567890abcdef'
+	const fetch = t.mock.method(
+		globalThis,
+		'fetch',
+		async (url: URL, init: RequestInit) => {
+			assert.equal(url.pathname, `/v1/package-previews/${id}/fetch`)
+			assert.equal(init.method, 'POST')
+			assert.match(JSON.parse(init.body as string).body, /^import assert/)
+			assert.deepEqual(JSON.parse(init.body as string).path, '/example?param=1')
+			assert.deepEqual(JSON.parse(init.body as string).method, 'PATCH')
+			return Response.json({ status: 204 })
+		},
+	)
+	assert.deepEqual(
+		await runPreview({
+			args: ['fetch', id, '/example?param=1'],
+			apiUrl: 'https://api.kody.codes',
+			method: 'patch',
+			bodyPath: fileURLToPath(import.meta.url),
+			token: async () => 'fixture',
+		}),
+		{ status: 204 },
+	)
+	assert.equal(fetch.mock.callCount(), 1)
 })

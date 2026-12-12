@@ -33,7 +33,7 @@ import { getActivePackagePreview } from './repo.ts'
 const previewIdPattern = /^[a-f0-9]{32}$/
 const openPath = '/-/package-preview/'
 
-function packagePreviewOrigin(env: Env, id: string) {
+export function packagePreviewOrigin(env: Env, id: string) {
 	if (!previewIdPattern.test(id) || getPackageAppOriginConfigurationError(env))
 		return null
 	const base = getPackageAppBaseUrl({ env })
@@ -179,14 +179,43 @@ export async function handlePackagePreviewOrigin(request: Request, env: Env) {
 		issuedAt: session.issuedAt,
 	})
 	if (!visitor) return unavailable(403)
+	return serveAuthorizedPackagePreview({
+		env,
+		request,
+		row,
+		visitor,
+		visitSession: {
+			stableUserId: visitor.userId,
+			issuedAt: session.issuedAt,
+			expiresAt: session.expiresAt,
+			handle: scope,
+			kodyId: slug,
+		},
+	})
+}
+
+export async function serveAuthorizedPackagePreview(input: {
+	env: Env
+	request: Request
+	row: NonNullable<Awaited<ReturnType<typeof getActivePackagePreview>>>
+	visitor: NonNullable<Awaited<ReturnType<typeof loadPreviewMember>>>
+	visitSession?: Parameters<typeof servePackageAppRequest>[0]['visitSession']
+}) {
+	const { env, request, row, visitor } = input
+	const scope = row.org_id
 	const [sealed, saved] = await Promise.all([
-		loadPackagePreviewArtifact({ env, id }),
+		loadPackagePreviewArtifact({ env, id: row.id }),
 		getSavedPackageById(env.APP_DB, {
 			userId: ownerIdFromStored(scope),
 			packageId: row.source_package_id,
 		}),
 	])
-	if (!sealed || !saved || saved.sourceId !== row.source_id)
+	if (
+		!sealed ||
+		sealed.row.artifact_digest !== row.artifact_digest ||
+		!saved ||
+		saved.sourceId !== row.source_id
+	)
 		return unavailable()
 	return await servePackageAppRequest({
 		request,
@@ -201,16 +230,10 @@ export async function handlePackagePreviewOrigin(request: Request, env: Env) {
 		packagePath: {
 			username: '',
 			kodyId: saved.kodyId,
-			restPath: url.pathname,
+			restPath: new URL(request.url).pathname,
 			mount: 'custom-hostname',
 		},
-		visitSession: {
-			stableUserId: visitor.userId,
-			issuedAt: session.issuedAt,
-			expiresAt: session.expiresAt,
-			handle: scope,
-			kodyId: slug,
-		},
+		visitSession: input.visitSession ?? null,
 		previewDispatch: {
 			sealed,
 			savedPackage: {

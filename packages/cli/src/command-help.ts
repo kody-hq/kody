@@ -497,6 +497,7 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 			'kody preview list',
 			'kody preview status <preview-id>',
 			'kody preview storage <preview-id> inspect [bucket] [after]',
+			'kody preview fetch <preview-id> <path> [--method GET] [--body file.json]',
 			'kody preview update <preview-id> [--reset-storage] [--yes]',
 			'kody preview delete <preview-id> [--yes]',
 		],
