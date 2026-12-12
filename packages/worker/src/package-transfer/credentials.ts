@@ -27,6 +27,7 @@ import type {
 import {
 	isCallerScopesDeferral,
 	scanPackagesCredentialUse,
+	workflowCredentialUsePageSize,
 } from './credential-use.ts'
 import {
 	filterTransferMappings,
@@ -1011,8 +1012,10 @@ export async function scanCredentialSourceUsage(input: {
 	onlyPackageIds?: ReadonlySet<string>
 	/** Return digests only, reading no bundles. */
 	digestsOnly?: boolean
+	maxPackages?: number
 }): Promise<CredentialSourceUsageScan> {
 	const { from } = input
+	const pageSize = input.maxPackages ?? credentialSourcePackagePageSize
 	const sourceUsers: Array<CredentialTransferSourceUser> = []
 	const blockers: Array<OrgTransferFinding> = []
 	const warnings: Array<OrgTransferFinding> = []
@@ -1030,7 +1033,7 @@ export async function scanCredentialSourceUsage(input: {
 		 WHERE user_id = ?1 AND deleted_at IS NULL AND source_id IS NOT NULL
 		   AND NOT ${inJson('id', '?2')} AND id >= ?3
 		   ${input.onlyPackageIds ? `AND ${inJson('id', '?4')}` : ''}
-		 ORDER BY id LIMIT ${credentialSourcePackagePageSize + 1}`,
+		 ORDER BY id LIMIT ${pageSize + 1}`,
 					from.id,
 					JSON.stringify([...input.packageIds]),
 					input.cursor ?? '',
@@ -1063,7 +1066,7 @@ export async function scanCredentialSourceUsage(input: {
 	const scanned = await scanPackagesCredentialUse({
 		env: input.env,
 		ownerId: from.id,
-		packages: sourcePackages.slice(0, credentialSourcePackagePageSize),
+		packages: sourcePackages.slice(0, pageSize),
 		excludedAppPackageIds: input.packageIds,
 		credentials,
 		budget: input.budget,
@@ -1074,7 +1077,7 @@ export async function scanCredentialSourceUsage(input: {
 	const firstDeferred = deferredIndex < 0 ? undefined : scanned[deferredIndex]
 	const sourceUsage =
 		deferredIndex < 0 ? scanned : scanned.slice(0, deferredIndex)
-	const nextPackage = sourcePackages[credentialSourcePackagePageSize]
+	const nextPackage = sourcePackages[pageSize]
 	const used = (user: CredentialTransferSourceUser, message: string) => {
 		sourceUsers.push(user)
 		blockers.push({
@@ -1152,8 +1155,12 @@ export async function scanCredentialSourceUsage(input: {
 	}
 }
 
-/** Far under Workflows' 10,000-step limit; a page covers hundreds of packages. */
 export const orgTransferApplyMaxScanPages = 500
+/** Preserve the coverage of the wider pages within the 10,000-step limit. */
+export const workflowCredentialUseMaxPages = Math.ceil(
+	(orgTransferApplyMaxScanPages * credentialSourcePackagePageSize) /
+		workflowCredentialUsePageSize,
+)
 
 /** What a credential-use scan page keeps: ids, names, cursors and digests. */
 export type CredentialSourceUsagePage = Pick<
@@ -1198,6 +1205,7 @@ export type CredentialSourceUsageProgress = {
  */
 export async function driveCredentialSourceUsageScan(input: {
 	from: { slug: string }
+	maxPages?: number
 	runPage: (
 		cursor: string | null,
 		page: number,
@@ -1233,12 +1241,13 @@ export async function driveCredentialSourceUsageScan(input: {
 		digests,
 	})
 	let cursor: string | null = null
+	const maxPages = input.maxPages ?? orgTransferApplyMaxScanPages
 	do {
-		if (progress.pages >= orgTransferApplyMaxScanPages) {
+		if (progress.pages >= maxPages) {
 			return done([
 				{
 					code: 'credential_use_unscanned',
-					message: `The credential-use scan of @${input.from.slug} did not finish in ${orgTransferApplyMaxScanPages} pages (stopped at cursor ${cursor}); nothing moved. Applying again would stop at the same place, so report the cursor to the Kody team instead of retrying.`,
+					message: `The credential-use scan of @${input.from.slug} did not finish in ${maxPages} pages (stopped at cursor ${cursor}); nothing moved. Applying again would stop at the same place, so report the cursor to the Kody team instead of retrying.`,
 					table: 'saved_packages',
 					subject: cursor ?? undefined,
 				},

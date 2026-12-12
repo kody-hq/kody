@@ -39,6 +39,14 @@ export const packageTransferCredentialUseBudget = {
 	callerScopesBudgetMs: 60_000,
 } as const
 
+export const workflowCredentialUsePageSize = 8
+export const workflowCredentialUseBudget = {
+	...packageTransferCredentialUseBudget,
+	concurrency: 2,
+	maxReads: 512,
+	budgetMs: 8_000,
+} as const
+
 export const callerScopesDeferredReason =
 	'credential caller scopes not enumerated (scan budget)'
 
@@ -238,6 +246,7 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 	nowMs?: () => number
 	/** Only compute each package's input digest from D1; read no bundles. */
 	digestsOnly?: boolean
+	callerScopePackageIds?: ReadonlyArray<string>
 }): Promise<Array<PackageCredentialUse>> {
 	const budget = input.budget ?? packageTransferCredentialUseBudget
 	const nowMs = input.nowMs ?? Date.now
@@ -647,7 +656,8 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 	const callerScopes = await readCredentialCallerScopes({
 		env: input.env,
 		ownerId: input.ownerId,
-		packageIds: input.packages.map((pkg) => pkg.id),
+		packageIds:
+			input.callerScopePackageIds ?? input.packages.map((pkg) => pkg.id),
 		excludedAppPackageIds: input.excludedAppPackageIds,
 		keyPackageIds: [...packageKeys.keys()],
 		credentialsDigest: await sha256Hex(
