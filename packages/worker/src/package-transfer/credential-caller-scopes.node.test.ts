@@ -3,9 +3,13 @@ import type { DatabaseSync } from 'node:sqlite'
 import { consoleInfo } from '#worker/test-support/console-spies.ts'
 import { OrgTransferApplyWorkflow } from '#worker/package-transfer/apply-workflow.ts'
 import { packageTransferCredentialUseBudget } from '#worker/package-transfer/credential-use.ts'
-import { credentialSourceUsageDryRunRefusals } from '#worker/package-transfer/credentials.ts'
+import {
+	credentialSourceUsageDryRunRefusals,
+	scanCredentialSourceUsage,
+} from '#worker/package-transfer/credentials.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import {
+	addPackage,
 	cacheValues,
 	fakeStep,
 	insertArtifact,
@@ -360,6 +364,219 @@ test('the apply gate reuses validated caller scopes even when scope-cache writes
 	} finally {
 		put.mockRestore()
 	}
+})
+
+test('the 103-package apply gate loads and verifies owner metadata once in each pass', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	for (let index = 0; index < 100; index++)
+		addPackage(sqlite, `fixture-${index}`, 'export default () => 1')
+	const planned = await transfer({
+		db,
+		from: src,
+		to: dst,
+		credentialIds: [credentialId],
+		mode: 'dry-run',
+	})
+	const counts = {
+		digest: { pages: 0, sources: 0, redirects: 0, keys: 0, reachable: 0 },
+		recheck: { pages: 0, sources: 0, redirects: 0, keys: 0, reachable: 0 },
+	}
+	let pass: keyof typeof counts | undefined
+	let applying = false
+	const observedDb = new Proxy(db, {
+		get(target, property) {
+			const value = Reflect.get(target, property)
+			if (property !== 'prepare')
+				return typeof value === 'function' ? value.bind(target) : value
+			return (sql: string) => {
+				if (
+					applying &&
+					sql.includes('source_id AS sourceId FROM saved_packages')
+				) {
+					expect(sql).toContain('LIMIT 2')
+					pass = sql.includes('json_each(?4)') ? 'recheck' : 'digest'
+					counts[pass].pages++
+				}
+				if (pass) {
+					if (sql.includes('s.held_commit') && sql.includes('LIMIT 128'))
+						counts[pass].sources++
+					if (sql.includes('JOIN package_owner_redirects r'))
+						counts[pass].redirects++
+					if (sql.includes("b.scope = 'package'") && sql.includes('LIMIT 128'))
+						counts[pass].keys++
+					if (
+						sql.includes('SELECT DISTINCT user_id FROM credential_org_grants')
+					)
+						counts[pass].reachable++
+				}
+				return target.prepare(sql)
+			}
+		},
+	})
+	const { step } = fakeStep({
+		before: (name) => {
+			applying = name === 'apply'
+			if (!applying) return
+			insertArtifact(sqlite, { kodyId: 'alpha' })
+			insertArtifact(sqlite, {
+				kodyId: 'beta',
+				code: `const token = '{{secret:API_KEY}}'`,
+			})
+		},
+	})
+	const result = await startWorkflow({
+		db,
+		env: testEnv(observedDb),
+		credentialId,
+		expectedFingerprint: planned.fingerprint,
+		step,
+	})
+	expect(result).toMatchObject({
+		outcome: 'refused',
+		applied: false,
+		scan: { scanned: 103, rechecked: 2 },
+		refusals: [expect.objectContaining({ code: 'credential_used_in_source' })],
+	})
+	expect(counts).toEqual({
+		digest: { pages: 103, sources: 2, redirects: 2, keys: 2, reachable: 2 },
+		recheck: { pages: 2, sources: 2, redirects: 2, keys: 2, reachable: 2 },
+	})
+})
+
+test.each(['between pages', 'before commit'])(
+	'the apply gate refuses a package Key rename %s',
+	async (when) => {
+		const { sqlite, db, credentialId } = await seedCredential()
+		sqlite
+			.prepare(
+				`INSERT INTO secret_buckets (id, user_id, scope, binding_key)
+			 VALUES ('fixture-package-bucket', ?, 'package', ?)`,
+			)
+			.run(src, pkgB)
+		sqlite
+			.prepare(
+				`INSERT INTO secret_entries (bucket_id, name, encrypted_value)
+			 SELECT 'fixture-package-bucket', name, encrypted_value FROM secret_entries WHERE id = ?`,
+			)
+			.run(credentialId)
+		insertArtifact(sqlite, {
+			kodyId: 'beta',
+			code: `const token = '{{secret:API_KEY}}'`,
+		})
+		const planned = await transfer({
+			db,
+			from: src,
+			to: dst,
+			credentialIds: [credentialId],
+			mode: 'dry-run',
+		})
+		expect(planned.refusals).toEqual([])
+		let applying = false
+		let pages = 0
+		let renamed = false
+		const observedDb = new Proxy(db, {
+			get(target, property) {
+				const value = Reflect.get(target, property)
+				if (property !== 'prepare')
+					return typeof value === 'function' ? value.bind(target) : value
+				return (sql: string) => {
+					if (
+						applying &&
+						sql.includes('source_id AS sourceId FROM saved_packages')
+					)
+						pages++
+					if (
+						applying &&
+						!renamed &&
+						(when === 'between pages'
+							? pages === 2
+							: sql.includes(
+									'staying package source changed during credential transfer',
+								))
+					) {
+						sqlite
+							.prepare(
+								`UPDATE secret_entries SET name = 'RENAMED_KEY' WHERE bucket_id = 'fixture-package-bucket'`,
+							)
+							.run()
+						renamed = true
+					}
+					return target.prepare(sql)
+				}
+			},
+		})
+		const { step } = fakeStep({
+			before: (name) => {
+				applying = name === 'apply'
+			},
+		})
+		const result = await startWorkflow({
+			db: observedDb,
+			credentialId,
+			expectedFingerprint: planned.fingerprint,
+			step,
+		})
+		expect(renamed).toBe(true)
+		expect(pages).toBe(3)
+		expect(result).toMatchObject({
+			outcome: 'refused',
+			applied: false,
+			refusals: [
+				expect.objectContaining({
+					code: 'credential_use_unscanned',
+					message: expect.stringContaining('metadata'),
+				}),
+			],
+			backup_key: when === 'before commit' ? expect.any(String) : null,
+		})
+		expect(
+			sqlite.prepare('SELECT COUNT(*) AS count FROM package_transfers').get(),
+		).toEqual({ count: 0 })
+	},
+)
+
+test('the apply fallback enumerates one caller batch at a time and preserves digests and conflicts', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	boundedCallerReads(db, sqlite)
+	insertArtifact(sqlite, {
+		kodyId: 'beta',
+		needs: [
+			{
+				key: 'example',
+				kind: 'secret',
+				provider: 'example',
+				description: 'API.',
+				multiple: false,
+			},
+		],
+	})
+	const scan = {
+		env: {
+			...testEnv(db),
+			CREDENTIAL_USE_CACHE_KV: undefined,
+		} as unknown as Env,
+		from: { id: src, slug: 'source' },
+		packageIds: new Set([pkgA, pkgC]),
+		credentialIds: new Set([credentialId]),
+		cursor: null,
+		maxPackages: 1,
+	}
+	const baseline = await scanCredentialSourceUsage(scan)
+	expect(baseline.blockers).toMatchObject([
+		{ code: 'credential_used_in_source' },
+	])
+	consoleInfo.mockClear()
+	const bounded = await scanCredentialSourceUsage({
+		...scan,
+		callerScopePaging: { mode: 'reuse' },
+	})
+	expect(bounded).toEqual(baseline)
+	expect(
+		consoleInfo.mock.calls
+			.flat()
+			.filter((line) => String(line).includes('under-lease caller batch start'))
+			.map((line) => JSON.parse(String(line)).callers),
+	).toEqual([16, 16, 4])
 })
 
 test.each([false, true])(

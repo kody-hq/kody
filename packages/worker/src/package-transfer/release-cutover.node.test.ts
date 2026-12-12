@@ -1029,6 +1029,7 @@ async function fixture(
 
 test('publishes 460 staged artifacts one at a time before committing their rows', async () => {
 	const artifactCount = 460
+	const payloadBytes = 128 * 1024
 	let failLastWrite = true
 	let pending = 0
 	let peakPending = 0
@@ -1043,7 +1044,9 @@ test('publishes 460 staged artifacts one at a time before committing their rows'
 			stagingKey: 'fixture-cutover',
 			bundle: {
 				mainModule: entryPoint,
-				modules: { [entryPoint]: 'export default 1' },
+				modules: {
+					[entryPoint]: `export default "${'x'.repeat(payloadBytes)}"`,
+				},
 				dependencies: [],
 			},
 			writes: new Map(),
@@ -1079,7 +1082,7 @@ test('publishes 460 staged artifacts one at a time before committing their rows'
 		const put = kv.put.bind(kv)
 		vi.spyOn(kv, 'get').mockImplementation((key, ...options) => {
 			if (String(key).startsWith(`${ref.key}:chunk:`))
-				peakPending = Math.max(peakPending, ++pending)
+				peakPending = Math.max(peakPending, (pending += payloadBytes))
 			return get(key, ...options)
 		})
 		vi.spyOn(kv, 'put').mockImplementation(async (key, value, options) => {
@@ -1087,7 +1090,7 @@ test('publishes 460 staged artifacts one at a time before committing their rows'
 			if (isPublishedArtifact && ++writes === artifactCount && failLastWrite)
 				throw new Error('Fixture artifact write failed')
 			await put(key, value, options)
-			if (isPublishedArtifact) pending--
+			if (isPublishedArtifact) pending -= payloadBytes
 		})
 	})
 
@@ -1096,7 +1099,7 @@ test('publishes 460 staged artifacts one at a time before committing their rows'
 		'SELECT count(*) AS count FROM published_bundle_artifacts WHERE source_id = ? AND user_id = ?',
 	)
 	expect(await apply()).toMatchObject({ outcome: 'refused' })
-	expect(peakPending).toBe(1)
+	expect(peakPending).toBe(payloadBytes)
 	expect(writes).toBe(artifactCount)
 	expect(dumpOwnedRows(sqlite)).toEqual(initial)
 	expect(artifacts.get(stage.sourceId, dst)).toEqual({ count: 0 })
@@ -1106,7 +1109,7 @@ test('publishes 460 staged artifacts one at a time before committing their rows'
 	writes = 0
 	expect(await apply()).toMatchObject({ outcome: 'applied' })
 	expect(pending).toBe(0)
-	expect(peakPending).toBe(1)
+	expect(peakPending).toBe(payloadBytes)
 	expect(writes).toBe(artifactCount)
 	expect(artifacts.get(stage.sourceId, dst)).toEqual({ count: artifactCount })
 })

@@ -1,3 +1,5 @@
+import { Buffer } from 'node:buffer'
+
 export function logOrgTransferPhase(
 	phase: string,
 	counts: Record<string, number> = {},
@@ -17,7 +19,7 @@ export function observeOrgTransferStep<T>(
 		const result = await work()
 		logOrgTransferPhase(`step result: ${step}`, {
 			durationMs: Date.now() - started,
-			payloadBytes: new TextEncoder().encode(JSON.stringify(result)).byteLength,
+			payloadBytes: Buffer.byteLength(JSON.stringify(result) ?? ''),
 		})
 		return result
 	}
