@@ -1,9 +1,9 @@
 {
-	"commit": "0479bec3b0c5e0c2f45c1a19ba66ff7ceab8a934",
+	"commit": "8e8c81b79d8044d9aee7d3e1b533a73a979c358a",
 	"versions": {
-		"platform": "c335b343-6788-441b-b4bb-e0d6a6910e04",
-		"runtime": "e82c205e-2ab4-4e94-9bdc-d0d8dd591da0",
-		"origin": "3e625a85-c5ca-41a4-baed-38265e69177a"
+		"platform": "9c802f0a-e7cc-4994-a7bc-3d88300e9e60",
+		"runtime": "83a191f0-fcb2-4ef5-8b27-45e490fd3291",
+		"origin": "111f8878-261c-4c1c-9388-e4cbe3a5f537"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "8ee757819e461d1f1765333d8fae8fea2ebc2494:0407-package-preview-purge-retries.sql",
