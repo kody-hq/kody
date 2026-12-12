@@ -225,6 +225,19 @@ removed on exit. Event output is NDJSON on stdout; status text is on stderr.
 reuses the server for the same package and target; `--no-attach` starts a
 one-shot server.
 
+## Hosted package previews
+
+From a package app checkout, run `kody preview create <package-id>` to preview
+your working tree with mocks. Run `kody preview status <preview-id>` for the
+exact artifact digest. Use that digest with
+`kody preview share <preview-id> create <artifact-digest>` to share the preview,
+or `kody preview promote <preview-id> <artifact-digest>` to publish that
+revision. If promotion returns `finish_publishing`, run the same command again
+to retry the saved commit.
+
+See
+[Hosted previews and share links](../../docs/guides/package-apps.md#hosted-previews-and-share-links).
+
 ## Local execute
 
 ```sh

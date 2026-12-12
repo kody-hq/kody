@@ -504,6 +504,7 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 			'kody preview share <preview-id> create <artifact-digest>',
 			'kody preview share <preview-id> list',
 			'kody preview share <preview-id> revoke <share-id>',
+			'kody preview promote <preview-id> <artifact-digest>',
 			'kody preview invoke <preview-id> <export> [--body file.json] [--dry-run] [--no-wait]',
 			'kody preview seed <preview-id> <export> [--body file.json]',
 			'kody preview job <preview-id> <job> [--body file.json] [--dry-run] [--no-wait]',

@@ -4,6 +4,39 @@ import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { runPreview } from '../src/preview.js'
 
+test('promote submits and retries only the reviewed digest', async (t) => {
+	const id = 'a'.repeat(32)
+	const artifactDigest = 'c'.repeat(64)
+	let calls = 0
+	t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
+		assert.equal(url.pathname, `/v1/package-previews/${id}/promote`)
+		assert.equal(init.method, 'POST')
+		assert.deepEqual(JSON.parse(String(init.body)), { artifactDigest })
+		return Response.json({
+			status: calls++ ? 'published' : 'finish_publishing',
+			commit: 'candidate',
+		})
+	})
+	const input = {
+		apiUrl: 'https://api.kody.codes',
+		token: async () => 'fixture',
+	}
+	await assert.rejects(
+		runPreview({ ...input, args: ['promote', id, 'bad'] }),
+		/exact preview artifact digest/,
+	)
+	const promote = () =>
+		runPreview({ ...input, args: ['promote', id, artifactDigest] })
+	assert.deepEqual(await promote(), {
+		status: 'finish_publishing',
+		commit: 'candidate',
+	})
+	assert.deepEqual(await promote(), {
+		status: 'published',
+		commit: 'candidate',
+	})
+})
+
 test('preview share commands bind creation to a revision and revoke by share ID', async (t) => {
 	const id = 'a'.repeat(32)
 	const shareId = 'b'.repeat(32)

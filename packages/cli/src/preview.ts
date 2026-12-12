@@ -74,6 +74,7 @@ export async function runPreview(input: {
 		(action === 'list' && !id) ||
 		(action === 'fetch' && id && rest.length === 1) ||
 		(action === 'logs' && id && rest.length === 0) ||
+		(action === 'promote' && id && rest.length === 1) ||
 		(action === 'share' &&
 			id &&
 			((rest[0] === 'list' && rest.length === 1) ||
@@ -86,7 +87,7 @@ export async function runPreview(input: {
 			rest.length === 0)
 	if (!valid)
 		throw new Error(
-			'Use kody preview create, list, status, approve, reject, storage, fetch, logs, invoke, seed, job, webhook, emit, share, update, or delete.',
+			'Use kody preview create, list, status, approve, reject, storage, fetch, logs, invoke, seed, job, webhook, emit, share, promote, update, or delete.',
 		)
 	if (input.follow && action !== 'logs')
 		throw new Error('--follow is only used with kody preview logs.')
@@ -136,6 +137,12 @@ export async function runPreview(input: {
 		throw new Error('Invalid preview ID.')
 	const item = `${collection}/${id}`
 	if (action === 'status') return request('GET', item)
+	if (action === 'promote') {
+		const [artifactDigest] = rest
+		if (!artifactDigest || !/^[a-f0-9]{64}$/.test(artifactDigest))
+			throw new Error('Provide the exact preview artifact digest to promote.')
+		return request('POST', `${item}/promote`, { artifactDigest })
+	}
 	if (action === 'share') {
 		const [operation, value] = rest
 		const shares = `${item}/shares`
