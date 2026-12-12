@@ -36583,6 +36583,128 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminCommunityListingLicenseBackfillOutput = {\n\tapplied: boolean\n\tnext_cursor: string | null\n\toutcomes: Array<{\n\tlisting_id: string\n\tname: string\n\tpinned_commit: string\n\toutcome: \"would_update\" | \"updated\" | \"no_license\" | \"republished\" | \"failed\"\n\tlicense: string | null\n\terror: string | null\n}>\n}"
 				},
 				{
+					"name": "adminOrphanEntitySourcesCleanup",
+					"domain": "admin",
+					"description": "Admin-only maintenance for orphaned package entity_sources rows: live `entity_kind = \"package\"` rows older than min_age_minutes (default 60m) with no active community_fork_claims lease for the owner, no saved_packages row (soft-deleted packages count as present), and no community_forks row reserving the source or package id. Returns only opaque ids, boolean commit flags, and timestamps (never package names, source content, commit hashes, or repo ids). apply defaults to false (preview). When true, atomically soft-deletes each matching row, skipping any row claimed concurrently. Optional source_ids restricts the scan (max 90). Audited.",
+					"keywords": [
+						"admin",
+						"package",
+						"entity_sources",
+						"source",
+						"orphan",
+						"cleanup",
+						"maintenance"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": true,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"apply": {
+								"description": "When true, soft-delete the listed orphan entity_sources rows. Defaults to false (preview only).",
+								"type": "boolean"
+							},
+							"limit": {
+								"description": "Max orphan entity_sources rows to preview or soft-delete in one call (default 100).",
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 100
+							},
+							"source_ids": {
+								"description": "Optional entity_sources row ids to inspect (max 90). When set, only those ids that are true orphans are previewed or soft-deleted.",
+								"minItems": 1,
+								"maxItems": 90,
+								"type": "array",
+								"items": {
+									"type": "string",
+									"minLength": 1
+								}
+							},
+							"min_age_minutes": {
+								"description": "Minimum age in minutes before an unclaimed source is considered orphaned (default 60, max 525600).",
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 525600
+							}
+						},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"applied": {
+								"type": "boolean"
+							},
+							"soft_deleted_count": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"skipped_count": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"orphans": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "string"
+										},
+										"user_id": {
+											"type": "string"
+										},
+										"entity_id": {
+											"type": "string"
+										},
+										"has_published_commit": {
+											"type": "boolean"
+										},
+										"has_serving_commit": {
+											"type": "boolean"
+										},
+										"created_at": {
+											"type": "string"
+										},
+										"updated_at": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"id",
+										"user_id",
+										"entity_id",
+										"has_published_commit",
+										"has_serving_commit",
+										"created_at",
+										"updated_at"
+									],
+									"additionalProperties": false
+								}
+							}
+						},
+						"required": [
+							"applied",
+							"soft_deleted_count",
+							"skipped_count",
+							"orphans"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminOrphanEntitySourcesCleanupInput = {\n\t/** When true, soft-delete the listed orphan entity_sources rows. Defaults to false (preview only). */\n\tapply?: boolean\n\t/** Max orphan entity_sources rows to preview or soft-delete in one call (default 100). */\n\tlimit?: number\n\t/** Optional entity_sources row ids to inspect (max 90). When set, only those ids that are true orphans are previewed or soft-deleted. */\n\tsource_ids?: Array<string>\n\t/** Minimum age in minutes before an unclaimed source is considered orphaned (default 60, max 525600). */\n\tmin_age_minutes?: number\n}",
+					"outputTypeDefinition": "type AdminOrphanEntitySourcesCleanupOutput = {\n\tapplied: boolean\n\tsoft_deleted_count: number\n\tskipped_count: number\n\torphans: Array<{\n\tid: string\n\tuser_id: string\n\tentity_id: string\n\thas_published_commit: boolean\n\thas_serving_commit: boolean\n\tcreated_at: string\n\tupdated_at: string\n}>\n}"
+				},
+				{
 					"name": "adminOrphanPackageStorageCleanup",
 					"domain": "admin",
 					"description": "Admin-only maintenance for leftover package storage buckets: live `package:<uuid>` user_storage_buckets rows whose package has no saved_packages row (soft-deleted packages count as present) and no community fork reserving the id. apply defaults to false (preview). When true, clears each bucket and removes its inventory row, the same cleanup packageDelete runs. Each id is rechecked right before its clear; ids a package or fork claimed since the listing are skipped. Audited.",
