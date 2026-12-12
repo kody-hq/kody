@@ -1,4 +1,5 @@
 import { applyD1Migrations, env, type D1Migration } from 'cloudflare:test'
+import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import { createPackageAppSessionCookie } from '#app/package-app-session.ts'
 import { hydrateKodyRuntimeModules } from '#worker/package-runtime/module-graph-hydration.ts'
@@ -198,7 +199,7 @@ test('preview assets require a live member session scoped to the separate previe
 	try {
 		const realtime = packageRealtimeSessionRpc({
 			env: config,
-			userId: orgId,
+			userId: ownerIdFromStored(orgId),
 			packageId,
 			kodyId: 'demo',
 			sourceId,
