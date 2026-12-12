@@ -1391,6 +1391,7 @@ function createRuntime(runtimeBridge, packageContext, packageApps, mcpServerName
 				}),
 		}),
 		createAuthenticatedFetch: createAuthenticatedFetchHelper(runtimeBridge),
+		${input.preview ? '__kodyPreviewAuthenticatedFetch: createAuthenticatedFetchHelper(runtimeBridge),' : ''}
 		realtime: createRealtimeProxy(runtimeBridge),
 		packageSecrets,
 		credential: credentialRuntime.credential,
@@ -5436,6 +5437,7 @@ async function buildPackageAppWorkerOptionsUncached(
 			preview: Boolean(input.preview),
 			previewDispatch: input.preview?.dispatch,
 			mainModule: bundled.mainModule,
+			preview: Boolean(input.preview),
 			packageBindingIds: packageStorageGrantIds,
 			packageBindingToken,
 			rewriteNullPackagesInvoke:
