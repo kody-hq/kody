@@ -35,6 +35,7 @@ import { purgePackagePreviews } from './purge.ts'
 import { computeProdPreviewGrantNeeds } from './prod-grant-needs.ts'
 import { decideProdPreviewReview } from './prod-review.ts'
 import { reservePackagePreview, revokePackagePreview } from './repo.ts'
+import { issuePackagePreviewShare } from './shares.ts'
 import { inspectPreviewStorage } from './storage-inspect.ts'
 
 test('approved prod preview authenticates hosted fetches and runs realtime until the profile is revoked', async () => {
@@ -138,6 +139,13 @@ test('approved prod preview authenticates hosted fetches and runs realtime until
 			export default {
 				async fetch(request) {
 					try {
+						if (new URL(request.url).pathname === '/public') {
+							return Response.json({
+								cookie: request.headers.get('Cookie'),
+								authorization: request.headers.get('Authorization'),
+								identity: await Promise.resolve().then(() => kody.metaGetCurrentUser()).catch(() => null),
+							}, { headers: { 'Set-Cookie': 'app=1' } })
+						}
 						if (new URL(request.url).pathname === '/workspace') {
 							return new Response((await kody.metaGetCurrentUser()).org.slug)
 						}
@@ -276,6 +284,59 @@ test('approved prod preview authenticates hosted fetches and runs realtime until
 		expect(await (await hosted('/workspace', { Cookie: cookie }))?.text()).toBe(
 			username,
 		)
+		const share = (await issuePackagePreviewShare({
+			env: config,
+			previewId: id,
+			orgId,
+			artifactDigest,
+			expiresAt: new Date(Date.now() + 60_000).toISOString(),
+		}))!
+		const link = new URL(share.url)
+		expect(isRuntimeWorkerOwnedRequest(new Request(link), config)).toBe(true)
+		const shared = (path: string, headers?: HeadersInit) =>
+			handlePackagePreviewOrigin(
+				new Request(new URL(path, link), { headers }),
+				config,
+			)
+		expect((await shared('/public', { Cookie: cookie }))?.status).toBe(404)
+		expect(
+			(await shared(link.pathname + '?token=' + '1'.repeat(64)))?.status,
+		).toBe(404)
+		expect((await hosted(link.pathname + link.search))?.status).toBe(403)
+		const opened = (await shared(link.pathname + link.search, {
+			Cookie: cookie,
+		}))!
+		expect(opened.status).toBe(302)
+		expect(opened.headers.get('Location')).toBe('/')
+		expect(opened.headers.get('X-Robots-Tag')).toBe('noindex')
+		expect(opened.headers.get('Set-Cookie')).toMatch(
+			/^__Host-kody_preview_share=.*; Path=\/; Secure; HttpOnly; SameSite=Lax$/,
+		)
+		const shareCookie = opened.headers.get('Set-Cookie')!.split(';')[0]!
+		const credentials = {
+			Cookie: shareCookie + '; ' + cookie,
+			Authorization: 'Bearer not-for-package-code',
+		}
+		const publicPage = (await shared('/public', credentials))!
+		const publicBody = await publicPage.text()
+		expect(publicPage.status, publicBody).toBe(200)
+		expect(JSON.parse(publicBody)).toEqual({
+			cookie: null,
+			authorization: null,
+			identity: null,
+		})
+		expect(publicPage.headers.get('Set-Cookie')).toBeNull()
+		expect(publicPage.headers.get('Cache-Control')).toBe('private, no-store')
+		expect(publicPage.headers.get('X-Robots-Tag')).toBe('noindex')
+		const unsupported = (await shared('/ws', {
+			...credentials,
+			Upgrade: 'websocket',
+		}))!
+		expect(unsupported.status).toBe(404)
+		expect(unsupported.headers.get('X-Robots-Tag')).toBe('noindex')
+		const upstreamCalls = upstream.mock.calls.length
+		expect((await shared('/', credentials))?.status).toBe(500)
+		expect(upstream.mock.calls.length).toBe(upstreamCalls)
 		const dispatched = await dispatchPackagePreviewOnRuntime(config, {
 			dispatch: { id, surface: 'invoke', name: 'deferred' },
 			caller,
@@ -327,6 +388,7 @@ test('approved prod preview authenticates hosted fetches and runs realtime until
 			await expect(closed).resolves.toBe(1008)
 			expect((await connect())?.status).toBe(404)
 			expect((await hosted('/', { Cookie: cookie }))?.status).toBe(404)
+			expect((await shared('/public', credentials))?.status).toBe(404)
 		} finally {
 			socket.close()
 		}

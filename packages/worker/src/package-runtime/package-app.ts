@@ -2088,6 +2088,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 
 type PackageAppRuntimeBridgeProps = {
 	baseUrl: string
+	anonymousPreviewShare?: boolean
 	preview?: PackagePreviewRuntimeIdentity
 	previewMocks?: SealedPackagePreviewMocks
 	previewMockIntegrationApiBaseUrls?: Readonly<Record<string, string>>
@@ -2253,7 +2254,11 @@ export class PackageAppRuntimeBridge {
 	async fetchPreviewMock(request: Request) {
 		const { preview, previewMocks } = this.ctx.props
 		try {
-			if (!preview || preview.target === 'prod')
+			if (
+				this.ctx.props.anonymousPreviewShare ||
+				!preview ||
+				preview.target === 'prod'
+			)
 				throw new Error('Mock preview runtime is unavailable.')
 			await this.assertPreviewActive(preview)
 			return await fetchPackagePreviewMock({
@@ -2339,6 +2344,10 @@ export class PackageAppRuntimeBridge {
 					}
 					return { ok: true, value: { ok: true } }
 				}
+				if (this.ctx.props.anonymousPreviewShare)
+					throw new Error(
+						'This operation is unavailable on anonymous preview shares.',
+					)
 				if (preview.target === 'prod') {
 					if (
 						method === 'workflowCreate' ||
@@ -4721,8 +4730,9 @@ export function materializePackageAppWorkerOptions(
 			...template.options.env,
 			[packageAppRuntimeBindingName]: bridge,
 		},
-		globalOutbound:
-			template.bridgeProps.preview && !template.bridgeProps.preview.target
+		globalOutbound: template.bridgeProps.anonymousPreviewShare
+			? null
+			: template.bridgeProps.preview && !template.bridgeProps.preview.target
 				? template.bridgeProps.previewMocks
 					? bridge
 					: null
@@ -4827,6 +4837,7 @@ export function createPackageAppWorkerCacheKey(input: {
 	appBasePath: string
 	hostedUrl: string
 	preview?: PackagePreviewRuntimeIdentity
+	anonymousPreviewShare?: boolean
 }) {
 	if (!input.publishedCommit) {
 		return null
@@ -4842,6 +4853,7 @@ export function createPackageAppWorkerCacheKey(input: {
 		input.appBasePath,
 		input.hostedUrl,
 		...(input.preview ? [input.preview.id, input.preview.artifactDigest] : []),
+		...(input.anonymousPreviewShare ? ['anonymous-preview-share'] : []),
 	])
 }
 
@@ -5430,6 +5442,7 @@ async function buildPackageAppWorkerOptionsUncached(
 		serverTiming?: Array<ServerTimingEntry>
 		buildRead?: PackageAppBuildRead
 		preview?: SealedPackageAppPreview
+		anonymousPreviewShare?: boolean
 	},
 	/**
 	 * The build cache key when this build is cached under a stable worker id;
@@ -5682,6 +5695,7 @@ async function buildPackageAppWorkerOptionsUncached(
 		},
 		bridgeProps: {
 			baseUrl: input.baseUrl,
+			anonymousPreviewShare: input.anonymousPreviewShare,
 			...(input.preview && {
 				preview: {
 					id: input.preview.id,
@@ -5882,6 +5896,7 @@ export async function buildPackageAppWorker(input: {
 	usageRead?: PackageAppUsageRead
 	buildRead?: PackageAppBuildRead
 	preview?: SealedPackageAppPreview
+	anonymousPreviewShare?: boolean
 	runtime: {
 		callerContext: ReturnType<typeof createMcpCallerContext>
 		servingUsername?: string
@@ -6014,6 +6029,7 @@ export async function buildPackageAppWorker(input: {
 			publishedCommit: input.savedPackage.publishedCommit,
 			baseUrl: input.baseUrl,
 			preview: input.preview,
+			anonymousPreviewShare: input.anonymousPreviewShare,
 			...publicContext,
 		})
 		const surface = input.surface ?? 'app_fetch'

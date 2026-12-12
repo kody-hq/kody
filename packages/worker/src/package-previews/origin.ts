@@ -30,6 +30,10 @@ import { resolvePackageAppOwnerByStableUserId } from '#app/package-app-owner.ts'
 import { loadPackagePreviewArtifact } from './artifact.ts'
 import { getActivePackagePreview } from './repo.ts'
 import { isPackagePreviewRunnable } from './prod-review.ts'
+import {
+	authorizePackagePreviewShare,
+	packagePreviewShareHostId,
+} from './shares.ts'
 
 const previewIdPattern = /^[a-f0-9]{32}$/
 const openPath = '/-/package-preview/'
@@ -72,8 +76,45 @@ function unavailable(status = 404) {
 	})
 }
 
+async function servePackagePreviewShare(
+	request: Request,
+	env: Env,
+	id: string,
+) {
+	const url = new URL(request.url)
+	const requestOrigin = request.headers.get('Origin')
+	const response = await (async () => {
+		if (isWebSocketUpgradeRequest(request)) return unavailable()
+		if (
+			!['GET', 'HEAD', 'OPTIONS'].includes(request.method) &&
+			requestOrigin !== url.origin
+		)
+			return unavailable(403)
+		const share = await authorizePackagePreviewShare({ request, env, id })
+		if (!share || !(await isPackagePreviewRunnable(env, share.row)))
+			return unavailable()
+		return (
+			share.redirect ??
+			serveAuthorizedPackagePreview({
+				request,
+				env,
+				row: share.row,
+				visitor: null,
+				anonymousShare: true,
+			})
+		)
+	})()
+	const result = new Response(response.body, response)
+	result.headers.set('Cache-Control', 'private, no-store')
+	result.headers.set('X-Robots-Tag', 'noindex')
+	result.headers.set('Referrer-Policy', 'no-referrer')
+	return result
+}
+
 export async function handlePackagePreviewOrigin(request: Request, env: Env) {
 	const url = new URL(request.url)
+	const shareId = packagePreviewShareHostId(env, url)
+	if (shareId) return servePackagePreviewShare(request, env, shareId)
 	const appOrigin = getCanonicalAppBaseUrl({ env })
 	const opening = url.origin === appOrigin && url.pathname.startsWith(openPath)
 	const hostId = /^preview---([a-f0-9]{32})\./.exec(url.hostname)?.[1]
@@ -200,7 +241,8 @@ export async function serveAuthorizedPackagePreview(input: {
 	env: Env
 	request: Request
 	row: NonNullable<Awaited<ReturnType<typeof getActivePackagePreview>>>
-	visitor: NonNullable<Awaited<ReturnType<typeof loadPreviewMember>>>
+	visitor: Awaited<ReturnType<typeof loadPreviewMember>>
+	anonymousShare?: boolean
 	visitSession?: Parameters<typeof servePackageAppRequest>[0]['visitSession']
 }) {
 	const { env, request, row, visitor } = input
@@ -238,6 +280,7 @@ export async function serveAuthorizedPackagePreview(input: {
 		visitSession: input.visitSession ?? null,
 		previewDispatch: {
 			sealed,
+			anonymousShare: input.anonymousShare,
 			savedPackage: {
 				...saved,
 				publishedCommit: sealed.row.source_commit,
