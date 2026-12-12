@@ -60,7 +60,7 @@ test('preview fetch keeps runtime authorization errors separate from app respons
 	const id = 'a'.repeat(32)
 	const path = `/v1/package-previews/${id}/fetch`
 	api.env.APP_BASE_URL = 'https://kody.test'
-	api.env.PACKAGE_APP_BASE_URL = 'https://packages.isolated.test'
+	api.env.PACKAGE_APP_BASE_URL = 'https://kody.run'
 	const fetchPackagePreview = vi
 		.fn()
 		.mockResolvedValueOnce({
