@@ -193,7 +193,7 @@ export async function reviewFilesInventory(input: {
 				label: 'files.transfer.target_quota',
 				timeoutMs: outboundTimeoutMs.durableObject,
 			},
-			() => target.transferQuota(to),
+			() => target.transferQuota(to, input.stagedTransferId),
 		),
 	)
 	const reviewed = await planFilesTransfer({
@@ -250,6 +250,7 @@ export async function reviewFilesInventory(input: {
 		fileId: string
 		records: Array<{ key: string; digest: string }>
 	}> = []
+	const checkpointReservations: Record<string, number> = {}
 	let trashedRoomBytes = 0
 	const roomCount = reviewed.items.filter(
 		({ collaboration }) => collaboration,
@@ -281,6 +282,7 @@ export async function reviewFilesInventory(input: {
 			...guard,
 			fingerprint: null,
 			roomBatches,
+			checkpointReservations,
 			cleanupSteps,
 		}
 	}
@@ -302,7 +304,7 @@ export async function reviewFilesInventory(input: {
 								label: 'files.transfer.room_review',
 								timeoutMs: outboundTimeoutMs.durableObject,
 							},
-							() => room.transferReviewRecord(from, id, cursor),
+							() => room.transferReviewRecord(from, id, cursor, !!trashedAt),
 						),
 				)
 				pendingCheckpoint ||= page.pendingCheckpoint
@@ -317,6 +319,8 @@ export async function reviewFilesInventory(input: {
 					break
 				}
 				if (pendingCheckpoint) trashedRoomBytes += page.roomBytes
+				if (page.checkpointBytes)
+					checkpointReservations[id] = page.checkpointBytes
 				if (page.rows.length)
 					roomBatches.push({ fileId: id, records: page.rows })
 				if (projectedApplySteps() > filesWorkflowStepLimit)
@@ -340,12 +344,15 @@ export async function reviewFilesInventory(input: {
 					...guard,
 					fingerprint: null,
 					roomBatches,
+					checkpointReservations,
 					cleanupSteps,
 				}
 			}
 		}
 	}
-	reviewed.report.bytes += trashedRoomBytes
+	const reservations = Object.entries(checkpointReservations)
+	reviewed.report.bytes +=
+		trashedRoomBytes + reservations.reduce((sum, [, bytes]) => sum + bytes, 0)
 	if (
 		reviewed.fingerprint !== null &&
 		reviewed.report.bytes > quota.availableBytes
@@ -369,9 +376,11 @@ export async function reviewFilesInventory(input: {
 							roomBatches.flatMap(({ fileId, records }) =>
 								records.map(({ key, digest }) => [fileId, key, digest]),
 							),
+							...reservations,
 						]),
 					),
 		roomBatches,
+		checkpointReservations,
 		cleanupSteps,
 	}
 }

@@ -206,7 +206,7 @@ export class FileStore extends DurableObject<Env> {
 		const catalog = this.catalog()
 		if (fence.role === 'target') {
 			for (;;) {
-				const ids = catalog.stagedItemIds(fence.id, 32)
+				const ids = catalog.stagedItemIds(fence.id, 16)
 				if (!ids.length) break
 				await this.ctx.storage.transaction(async (tx) => {
 					for (const id of ids) catalog.removeStagedItem(id, fence.id)
@@ -216,6 +216,8 @@ export class FileStore extends DurableObject<Env> {
 							`asset-settings:${id}`,
 							`room:${id}`,
 							`transfer-item:${fence.id}:${id}`,
+							`reservation:${id}`,
+							`reservation-provider:${id}`,
 						]),
 					)
 				})
@@ -446,6 +448,7 @@ export class FileStore extends DurableObject<Env> {
 		ownerId: OwnerId,
 		fence: FilesTransferFence,
 		fileId: string,
+		checkpointBytes = 0,
 	) {
 		return this.serial(async () => {
 			await this.scope(ownerId)
@@ -473,6 +476,11 @@ export class FileStore extends DurableObject<Env> {
 					if (staged.assetSettings)
 						await tx.put(`asset-settings:${fileId}`, staged.assetSettings)
 					if (staged.item.collaboration) await tx.put(`room:${fileId}`, true)
+					if (checkpointBytes)
+						await tx.put({
+							[`reservation:${fileId}`]: checkpointBytes,
+							[`reservation-provider:${fileId}`]: null,
+						})
 				})
 			}
 		})
@@ -496,6 +504,8 @@ export class FileStore extends DurableObject<Env> {
 						`public:${fileId}`,
 						`asset-settings:${fileId}`,
 						`room:${fileId}`,
+						`reservation:${fileId}`,
+						`reservation-provider:${fileId}`,
 					])
 				})
 			}
@@ -790,17 +800,28 @@ export class FileStore extends DurableObject<Env> {
 			external: Boolean(activeProvider),
 		}
 	}
-	async transferQuota(ownerId: OwnerId) {
+	async transferQuota(ownerId: OwnerId, stagedTransferId?: string) {
 		return this.serial(async () => {
 			const { includedBytes, usedBytes } = await this.storageUsage(ownerId)
+			const fence = stagedTransferId
+				? await this.ctx.storage.get<FilesTransferFence>('transfer-fence')
+				: undefined
 			const [reservations, pending] = await Promise.all([
 				this.ctx.storage.list<number>({ prefix: 'reservation:' }),
 				this.ctx.storage.list<PendingObject>({ prefix: 'pending:' }),
 			])
 			const committedBytes =
 				usedBytes +
-				Array.from(reservations.values()).reduce(
-					(sum, bytes) => sum + bytes,
+				Array.from(reservations).reduce(
+					(sum, [key, bytes]) =>
+						fence?.role === 'target' &&
+						fence.id === stagedTransferId &&
+						this.catalog().transferOwnsItem(
+							key.slice('reservation:'.length),
+							fence.id,
+						)
+							? sum
+							: sum + bytes,
 					0,
 				) +
 				Array.from(pending.values()).reduce(

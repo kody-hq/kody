@@ -516,7 +516,7 @@ test('reviews an exact room page and refuses edits that still need a checkpoint'
 	])
 })
 
-test('transfers a trashed room with pending edits and counts its state and log against quota', async () => {
+test('transfers a trashed room with its pending log and reserves the full restore checkpoint', async () => {
 	const f = await workflowFixture()
 	await f.fromStore.activateCollaboration(f.from, f.fileId)
 	const file = (await f.fromStore.metadata(f.from, f.fileId))!
@@ -537,6 +537,9 @@ test('transfers a trashed room with pending edits and counts its state and log a
 	const vector = Y.encodeStateVector(doc)
 	text.insert(text.length, ' edit')
 	const update = Y.encodeStateAsUpdate(doc, vector)
+	const checkpointBytes =
+		new TextEncoder().encode(text.toString()).byteLength +
+		Y.encodeStateAsUpdate(doc).byteLength
 	doc.destroy()
 	const head = {
 		revisionId: f.revisionId,
@@ -581,7 +584,7 @@ test('transfers a trashed room with pending edits and counts its state and log a
 		f.fileId,
 	).transferReviewRecord(f.from, f.fileId, null)
 	expect(roomBytes).toBeGreaterThanOrEqual(state.byteLength + update.byteLength)
-	const required = file.revisions[0]!.bytes + roomBytes
+	const required = file.revisions[0]!.bytes + roomBytes + checkpointBytes
 	await updateQuota(required - 1)
 	const refused = await f.review()
 	expect(refused.fingerprint).toBeNull()
@@ -601,12 +604,34 @@ test('transfers a trashed room with pending edits and counts its state and log a
 	const evidence = await transfer.review()
 	const final = await transfer.stage(evidence)
 	await f.db.batch(transfer.cutover(final, f.from, new Date().toISOString()))
-	expect((await f.toStore.metadata(f.to, f.fileId))?.trashedAt).toBeTruthy()
+	const trashed = (await f.toStore.metadata(f.to, f.fileId))!
+	expect(trashed.trashedAt).toBeTruthy()
 	await transfer.clean(evidence)
+	expect(await f.toStore.transferQuota(f.to)).toMatchObject({
+		availableBytes: roomBytes,
+	})
 	expect(await runDurableObjectAlarm(roomStub(f.to))).toBe(true)
 	await runInDurableObject(roomStub(f.to), async (_instance, { storage }) => {
 		expect(await storage.get('room')).toEqual({ ...roomState, ownerId: f.to })
 		expect(await storage.get(logKey)).toEqual(entry)
+	})
+	await f.toStore.manage({
+		ownerId: f.to,
+		fileId: f.fileId,
+		operationId: crypto.randomUUID(),
+		expectedVersion: trashed.metadataVersion ?? 0,
+		action: 'restore',
+		allowedIds: [f.fileId],
+		writableParents: [],
+		canCreate: true,
+	})
+	expect(await runDurableObjectAlarm(roomStub(f.to))).toBe(true)
+	expect(await f.toStore.read(f.to, f.fileId)).toMatchObject({
+		revisionId: entry.head.revisionId,
+		content: 'Example edit',
+	})
+	expect(await f.toStore.transferQuota(f.to)).toMatchObject({
+		availableBytes: roomBytes,
 	})
 })
 
@@ -954,6 +979,7 @@ test.each(['alarm', 'resumed cleanup'] as const)(
 				nextCursor: null,
 				pendingCheckpoint: false,
 				roomBytes: 0,
+				checkpointBytes: 0,
 			},
 		)
 		expect(await f.fromStore.metadata(f.from, f.fileId)).not.toBeNull()

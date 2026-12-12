@@ -587,7 +587,7 @@ export class FileRoom extends DurableObject<Env> {
 	 * Returns the room record with every live log entry folded in. Only call it
 	 * under {@link serial}: a fold racing another serial write could drop edits.
 	 */
-	private async room() {
+	private async room(persist = true) {
 		const [state, log] = await Promise.all([
 			this.ctx.storage.get<RoomState>('room'),
 			this.ctx.storage.list<RoomLogEntry>({ prefix: roomLogPrefix }),
@@ -607,6 +607,7 @@ export class FileRoom extends DurableObject<Env> {
 				hash: await sha256Hex(bytes),
 				bytes: bytes.byteLength,
 			}
+			if (!persist) return next
 			const keys = [...log.keys()]
 			await this.ctx.storage.transaction(async (tx) => {
 				await tx.put('room', next)
@@ -2461,6 +2462,7 @@ export class FileRoom extends DurableObject<Env> {
 		ownerId: OwnerId,
 		fileId: string,
 		cursor: string | null,
+		measureCheckpoint = false,
 	) {
 		return this.serial(async () => {
 			await this.assertTransferReadable(ownerId, fileId)
@@ -2477,6 +2479,14 @@ export class FileRoom extends DurableObject<Env> {
 				(state.checkpointId !== state.revisionId ||
 					(await this.ctx.storage.list({ prefix: roomLogPrefix, limit: 1 }))
 						.size > 0)
+			const head =
+				measureCheckpoint && pendingCheckpoint
+					? await this.room(false)
+					: undefined
+			const checkpointBytes =
+				head && head.checkpointId !== head.revisionId
+					? head.bytes + head.state.byteLength
+					: 0
 			const rows: Array<{ key: string; digest: string }> = []
 			let lastKey = cursor
 			let bytes = 0
@@ -2487,6 +2497,7 @@ export class FileRoom extends DurableObject<Env> {
 				nextCursor,
 				pendingCheckpoint,
 				roomBytes,
+				checkpointBytes,
 			})
 			for (const [key, value] of entries) {
 				if (key === 'transfer-fence') continue

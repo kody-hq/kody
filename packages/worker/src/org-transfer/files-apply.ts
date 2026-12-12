@@ -158,7 +158,13 @@ export function filesTransferApply(input: {
 							label: 'files.transfer.prepare_target_item',
 							timeoutMs: outboundTimeoutMs.durableObject,
 						},
-						() => to.transferPrepareItem(target, targetFence, item.id),
+						() =>
+							to.transferPrepareItem(
+								target,
+								targetFence,
+								item.id,
+								evidence.checkpointReservations[item.id],
+							),
 					)
 					return staged
 				})
