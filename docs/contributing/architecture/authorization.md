@@ -855,6 +855,11 @@ mint a verify URL with `adminUserVerify`.
   stable ids, source ids, rating notes or source).
   `adminCommunityOrphanForksCleanup` may name ids because operators confirm rows
   with them.
+- **Orphan package maintenance**: `adminOrphanEntitySourcesCleanup` may name
+  opaque row ids (`id`, `user_id`, `entity_id`), boolean commit presence flags,
+  and timestamps for unclaimed orphan `entity_sources` rows past the grace
+  window so operators can confirm and soft-delete them; never package names,
+  source content, commit hashes, repo ids, or live package rows.
 - **Moderation** of content users chose to publish or report.
 - **Identifier-free aggregates** across orgs (for example
   `adminRecapRollupReport`): totals and buckets only.

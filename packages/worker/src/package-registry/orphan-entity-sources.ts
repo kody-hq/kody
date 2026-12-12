@@ -5,7 +5,7 @@
 import { liveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
 export const orphanedEntitySourcesMaxLimit = 100
-/** Stays safely below D1's 100 bound-parameter limit alongside cutoff and limit bindings. */
+/** Stays safely below D1's 100 bound-parameter limit alongside cutoff, lease-clock, and limit bindings. */
 export const orphanedEntitySourcesMaxSourceIds = 90
 /** Minimum age before an unclaimed source can be treated as orphaned (protects in-flight saves, forks, and copies). */
 export const orphanedEntitySourcesDefaultMinAgeMinutes = 60
@@ -14,9 +14,8 @@ export type OrphanedPackageEntitySource = {
 	id: string
 	userId: string
 	entityId: string
-	repoId: string
-	publishedCommit: string | null
-	servingCommit: string | null
+	hasPublishedCommit: boolean
+	hasServingCommit: boolean
 	createdAt: string
 	updatedAt: string
 }
@@ -25,7 +24,6 @@ type OrphanedPackageEntitySourceRow = {
 	id: string
 	user_id: string
 	entity_id: string
-	repo_id: string
 	published_commit: string | null
 	serving_commit: string | null
 	created_at: string
@@ -42,9 +40,10 @@ function orphanCutoffIso(nowIso: string, minAgeMinutes?: number): string {
 
 /**
  * Live `entity_sources` rows with `entity_kind = 'package'` that are older than
- * the grace window and have no `saved_packages` row (soft-deleted rows count as
- * present, matched by `source_id` or `id = entity_id`) and no `community_forks`
- * row reserving the source or package id.
+ * the grace window, have no active `community_fork_claims` lease for the owner,
+ * have no `saved_packages` row (soft-deleted rows count as present, matched by
+ * `source_id` or `id = entity_id`), and have no `community_forks` row reserving
+ * the source or package id.
  */
 export async function listOrphanedPackageEntitySources(
 	db: D1Database,
@@ -74,8 +73,8 @@ export async function listOrphanedPackageEntitySources(
 		? `AND s.id IN (${requestedIds.map(() => '?').join(', ')})`
 		: ''
 	const bindings: Array<unknown> = requestedIds
-		? [cutoffIso, cutoffIso, ...requestedIds, limit]
-		: [cutoffIso, cutoffIso, limit]
+		? [cutoffIso, cutoffIso, ...requestedIds, nowIso, limit]
+		: [cutoffIso, cutoffIso, nowIso, limit]
 
 	const { results } = await db
 		.prepare(
@@ -83,7 +82,6 @@ export async function listOrphanedPackageEntitySources(
 				s.id,
 				s.user_id,
 				s.entity_id,
-				s.repo_id,
 				s.published_commit,
 				s.serving_commit,
 				s.created_at,
@@ -102,6 +100,10 @@ export async function listOrphanedPackageEntitySources(
 					SELECT 1 FROM community_forks f
 					WHERE f.forked_source_id = s.id OR f.forked_package_id = s.entity_id
 				)
+				AND NOT EXISTS (
+					SELECT 1 FROM community_fork_claims c
+					WHERE c.owner_id = s.user_id AND c.expires_at > ?
+				)
 			ORDER BY s.user_id, s.id
 			LIMIT ?`,
 		)
@@ -112,9 +114,8 @@ export async function listOrphanedPackageEntitySources(
 		id: row.id,
 		userId: row.user_id,
 		entityId: row.entity_id,
-		repoId: row.repo_id,
-		publishedCommit: row.published_commit,
-		servingCommit: row.serving_commit,
+		hasPublishedCommit: row.published_commit !== null,
+		hasServingCommit: row.serving_commit !== null,
 		createdAt: row.created_at,
 		updatedAt: row.updated_at,
 	}))
@@ -124,8 +125,9 @@ export async function listOrphanedPackageEntitySources(
  * Preview by default; `apply` atomically soft-deletes each orphan
  * `entity_sources` row (setting `deleted_at` without hard-deleting rows or
  * touching live package history). The `UPDATE` rechecks age and absence of
- * `saved_packages` and `community_forks` claims in the same SQL statement so
- * rows claimed concurrently are skipped without a TOCTOU gap.
+ * `saved_packages`, `community_forks`, and active `community_fork_claims`
+ * leases in the same SQL statement so rows claimed concurrently are skipped
+ * without a TOCTOU gap.
  */
 export async function cleanupOrphanedPackageEntitySources(input: {
 	env: Env
@@ -176,9 +178,21 @@ export async function cleanupOrphanedPackageEntitySources(input: {
 				AND NOT EXISTS (
 					SELECT 1 FROM community_forks f
 					WHERE f.forked_source_id = entity_sources.id OR f.forked_package_id = entity_sources.entity_id
+				)
+				AND NOT EXISTS (
+					SELECT 1 FROM community_fork_claims c
+					WHERE c.owner_id = entity_sources.user_id AND c.expires_at > ?
 				)`,
 		)
-			.bind(nowIso, nowIso, orphan.id, orphan.userId, cutoffIso, cutoffIso)
+			.bind(
+				nowIso,
+				nowIso,
+				orphan.id,
+				orphan.userId,
+				cutoffIso,
+				cutoffIso,
+				nowIso,
+			)
 			.run()
 		if ((result.meta.changes ?? 0) > 0) softDeletedCount++
 		else skippedCount++

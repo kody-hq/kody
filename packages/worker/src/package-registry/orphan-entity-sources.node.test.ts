@@ -45,6 +45,12 @@ function seed() {
 			VALUES ('fork-2', 'listing-2', 'user-1', 'commit-2', 'pkg-fork-2', 'src-fork-other', 'fork-two')`,
 		)
 		.run()
+	sqlite
+		.prepare(
+			`INSERT INTO community_fork_claims (owner_id, listing_id, claim_id, requested_kody_id, started_at, expires_at)
+			VALUES ('user-forking', 'listing-3', 'claim-1', 'fork-three', ?, '2026-12-12T12:10:00.000Z')`,
+		)
+		.run(at)
 
 	const insertSource = sqlite.prepare(
 		`INSERT INTO entity_sources (
@@ -93,6 +99,8 @@ function seed() {
 		createdAt: recent,
 		updatedAt: recent,
 	})
+	// Older unclaimed source owned by a user with an active community_fork_claims lease
+	source('src-fork-claimed', 'pkg-fork-claimed', { userId: 'user-forking' })
 	// Claimed by live package (source_id + entity_id)
 	source('src-live', 'pkg-live')
 	// Claimed by soft-deleted package (must not be treated as orphan)
@@ -137,9 +145,8 @@ test('lists only live package entity_sources past grace window with no saved_pac
 			id: 'src-orphan-1',
 			userId: 'user-2',
 			entityId: 'pkg-orphan-1',
-			repoId: 'repo-src-orphan-1',
-			publishedCommit: 'abc123',
-			servingCommit: 'abc123',
+			hasPublishedCommit: true,
+			hasServingCommit: true,
 			createdAt: at,
 			updatedAt: at,
 		},
@@ -147,9 +154,8 @@ test('lists only live package entity_sources past grace window with no saved_pac
 			id: 'src-orphan-2',
 			userId: 'user-3',
 			entityId: 'pkg-orphan-2',
-			repoId: 'repo-src-orphan-2',
-			publishedCommit: null,
-			servingCommit: null,
+			hasPublishedCommit: false,
+			hasServingCommit: false,
 			createdAt: at,
 			updatedAt: at,
 		},
@@ -201,9 +207,10 @@ test('preview mutates nothing; apply soft-deletes only orphan rows while preserv
 		servingCommit: null,
 		deletedAt: later,
 	})
-	// Non-orphans and in-flight sources remain untouched
+	// Non-orphans, active fork leases, and in-flight sources remain untouched
 	for (const id of [
 		'src-in-flight',
+		'src-fork-claimed',
 		'src-live',
 		'src-soft',
 		'src-by-entity',

@@ -36585,7 +36585,7 @@ export const capabilityManifest = {
 				{
 					"name": "adminOrphanEntitySourcesCleanup",
 					"domain": "admin",
-					"description": "Admin-only maintenance for orphaned package entity_sources rows: live `entity_kind = \"package\"` rows older than min_age_minutes (default 60m to protect in-flight saves, forks, and copies) whose package has no saved_packages row (soft-deleted packages count as present) and no community_forks row reserving the source or package id. apply defaults to false (preview). When true, atomically soft-deletes each matching row (setting deleted_at without dropping data or touching live package history), skipping any row claimed concurrently. Optional source_ids restricts the scan to those ids (max 90). Audited.",
+					"description": "Admin-only maintenance for orphaned package entity_sources rows: live `entity_kind = \"package\"` rows older than min_age_minutes (default 60m) with no active community_fork_claims lease for the owner, no saved_packages row (soft-deleted packages count as present), and no community_forks row reserving the source or package id. Returns only opaque ids, boolean commit flags, and timestamps (never package names, source content, commit hashes, or repo ids). apply defaults to false (preview). When true, atomically soft-deletes each matching row, skipping any row claimed concurrently. Optional source_ids restricts the scan (max 90). Audited.",
 					"keywords": [
 						"admin",
 						"package",
@@ -36667,20 +36667,11 @@ export const capabilityManifest = {
 										"entity_id": {
 											"type": "string"
 										},
-										"repo_id": {
-											"type": "string"
+										"has_published_commit": {
+											"type": "boolean"
 										},
-										"published_commit": {
-											"type": [
-												"string",
-												"null"
-											]
-										},
-										"serving_commit": {
-											"type": [
-												"string",
-												"null"
-											]
+										"has_serving_commit": {
+											"type": "boolean"
 										},
 										"created_at": {
 											"type": "string"
@@ -36693,9 +36684,8 @@ export const capabilityManifest = {
 										"id",
 										"user_id",
 										"entity_id",
-										"repo_id",
-										"published_commit",
-										"serving_commit",
+										"has_published_commit",
+										"has_serving_commit",
 										"created_at",
 										"updated_at"
 									],
@@ -36712,7 +36702,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminOrphanEntitySourcesCleanupInput = {\n\t/** When true, soft-delete the listed orphan entity_sources rows. Defaults to false (preview only). */\n\tapply?: boolean\n\t/** Max orphan entity_sources rows to preview or soft-delete in one call (default 100). */\n\tlimit?: number\n\t/** Optional entity_sources row ids to inspect (max 90). When set, only those ids that are true orphans are previewed or soft-deleted. */\n\tsource_ids?: Array<string>\n\t/** Minimum age in minutes before an unclaimed source is considered orphaned (default 60). */\n\tmin_age_minutes?: number\n}",
-					"outputTypeDefinition": "type AdminOrphanEntitySourcesCleanupOutput = {\n\tapplied: boolean\n\tsoft_deleted_count: number\n\tskipped_count: number\n\torphans: Array<{\n\tid: string\n\tuser_id: string\n\tentity_id: string\n\trepo_id: string\n\tpublished_commit: string | null\n\tserving_commit: string | null\n\tcreated_at: string\n\tupdated_at: string\n}>\n}"
+					"outputTypeDefinition": "type AdminOrphanEntitySourcesCleanupOutput = {\n\tapplied: boolean\n\tsoft_deleted_count: number\n\tskipped_count: number\n\torphans: Array<{\n\tid: string\n\tuser_id: string\n\tentity_id: string\n\thas_published_commit: boolean\n\thas_serving_commit: boolean\n\tcreated_at: string\n\tupdated_at: string\n}>\n}"
 				},
 				{
 					"name": "adminOrphanPackageStorageCleanup",
