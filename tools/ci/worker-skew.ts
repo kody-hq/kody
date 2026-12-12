@@ -47,7 +47,7 @@ function moduleType(file: string): V4ModuleDefinition['type'] | undefined {
 	return undefined
 }
 
-async function bundleModules(directory: string, main: string) {
+export async function bundleModules(directory: string, main: string) {
 	const files = await readdir(directory, {
 		recursive: true,
 		withFileTypes: true,

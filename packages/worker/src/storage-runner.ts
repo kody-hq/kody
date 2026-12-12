@@ -4,11 +4,7 @@ import {
 	pushServerTiming,
 	type ServerTimingEntry,
 } from '#worker/server-timing.ts'
-import * as Sentry from '@sentry/cloudflare'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
-import { DurableObject } from 'cloudflare:workers'
-import { getRecoveryBookmark, restoreToBookmark } from '#worker/dr/do-pitr.ts'
-import { buildSentryOptions } from '#worker/sentry-options.ts'
 import {
 	assertWithinStorageBytesEntitlement,
 	estimateEntitlementStorageEntryByteDelta,
@@ -34,16 +30,10 @@ import {
 	isStorageEstimateReadError,
 } from '#worker/storage-estimate-error.ts'
 import { reportInfraHiccup } from '#worker/infra-hiccup-sentry.ts'
-import {
-	countStorageSqlRows,
-	readStorageSqlRowsPage,
-	readStorageSqlSchema,
-	writeStorageSqlRows,
-	writeStorageSqlSchema,
-	type StorageSqlExec,
-	type StorageSqlRowsPage,
-	type StorageSqlSchemaObject,
-	type StorageSqlValue as DumpSqlValue,
+import type {
+	StorageSqlRowsPage,
+	StorageSqlSchemaObject,
+	StorageSqlValue as DumpSqlValue,
 } from '#worker/storage-runner-sql-dump.ts'
 import {
 	buildPackageStorageId,
@@ -51,25 +41,16 @@ import {
 } from '#worker/storage-ids.ts'
 import { storageRunnerDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
 import {
-	collectStorageSqlCursor,
 	settleStorageSqlRead,
 	type StorageSqlReadCollection,
 	type StorageSqlReadResult,
-	type StorageSqlReadRowObserver,
 } from '@kody-internal/shared/storage-sql-read-policy.ts'
 import {
 	normalizeStorageSqlBatch,
-	runStorageSqlBatchStatements,
 	storageSqlBatchStatementMessage,
-	StorageSqlBatchStatementError,
 } from '@kody-internal/shared/storage-sql-batch.ts'
 import {
-	hasMultipleSqlStatements,
 	isReadOnlyStorageSqlQuery,
-	isStorageSqlReturningMutation,
-	isStorageSqlWrite,
-	maskSqlLiteralsAndComments,
-	maxStorageSqlQueryRows,
 	normalizeSqlParams,
 } from '@kody-internal/shared/storage-sql-statement.ts'
 import { recordDurableObjectRowsRead } from '#worker/usage/durable-object-rows.ts'
@@ -77,19 +58,42 @@ import { createMeteredDurableObjectStub } from '#worker/usage/durable-object-usa
 import { deferWork } from '#worker/deferred-work.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
 import { kodyCallDispatcherName } from '#worker/kody-evaluate-bindings.ts'
-import { explainStorageLimitError } from '#worker/storage-sql-limit-error.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
+import {
+	type StorageWriteWithinLimitResult,
+	type StorageSqlBatchPayload,
+	type LimitedSetPayload,
+	type LimitedSetOutcome,
+	type StorageSqlQueryOutcome,
+	type StorageSqlQueryWithinLimitOutcome,
+	type StorageSqlBatchOutcome,
+	type StorageExportResult,
+	type StorageListResult,
+	type StorageSetResult,
+	type StorageDeleteResult,
+	type StorageClearResult,
+	type StorageEstimateResult,
+	assertCloneableStorageValue,
+	storageSqlNeedsWriteEntitlement,
+	assertStorageSqlAllowed,
+} from './storage-runner-object.ts'
+export {
+	type StorageWriteWithinLimitResult,
+	type StorageClearResult,
+	type StorageEstimateResult,
+	applyImportStoragePage,
+	storageValueNotCloneableMessage,
+	assertCloneableStorageValue,
+	isIdempotentStorageSqlDdl,
+	storageSqlNeedsWriteEntitlement,
+	readOnlyStorageSqlDeniedMessage,
+	isReadOnlyStorageSqlQuery,
+	StorageRunner,
+} from './storage-runner-object.ts'
 
-const defaultStorageExportPageSize = 250
-const maxStorageExportPageSize = 1_000
-/**
- * `exportStorage({ maxBytes })` reads keys in batches this small so one page
- * never materializes hundreds of large values at once (DR exporter OOMs).
- */
-const storageExportByteBoundedBatchSize = 8
 const maxConcurrentStorageEstimateReads = 16
 /**
  * Backoff pauses between estimate read attempts (attempts = length + 1).
@@ -153,371 +157,12 @@ export function createStorageBytesEntitlementRunCache(): StorageBytesEntitlement
 	}
 }
 
-/**
- * Result of a mutation that the StorageRunner ran inside a transaction and
- * rolled back when the bucket's post-write size exceeded `maxDatabaseBytes`.
- */
-export type StorageWriteWithinLimitResult<T> =
-	| {
-			withinLimit: true
-			result: T
-			databaseBytes: number
-			previousDatabaseBytes: number
-	  }
-	| {
-			withinLimit: false
-			databaseBytes: number
-			previousDatabaseBytes: number
-			statementIndex?: number
-	  }
-
-type StorageSqlBatchPayload = { statements: unknown; maxDatabaseBytes: number }
-type LimitedSetPayload = {
-	key: string
-	value: unknown
-	maxDatabaseBytes: number
-}
-type LimitedSetResult = StorageWriteWithinLimitResult<StorageSetResult> & {
-	writeTiming?: { enteredAt: number; sqliteMs: number }
-}
-type StorageRpcErrorOutcome = { storageError: string }
-type LimitedSetOutcome = LimitedSetResult | StorageRpcErrorOutcome
-type StorageSqlQueryOutcome = StorageSqlReadCollection | StorageRpcErrorOutcome
-type StorageSqlQueryWithinLimitOutcome =
-	| StorageWriteWithinLimitResult<StorageSqlReadCollection>
-	| StorageRpcErrorOutcome
-type StorageSqlBatchOutcome = (
-	| StorageWriteWithinLimitResult<Array<StorageSqlReadResult>>
-	| { statementError: string }
-) & { rowsRead: number }
-
-class StorageWriteLimitExceeded extends Error {
-	readonly databaseBytes: number
-	readonly statementIndex: number | undefined
-	constructor(databaseBytes: number, statementIndex?: number) {
-		super('Storage write exceeds the bucket byte limit.')
-		this.databaseBytes = databaseBytes
-		this.statementIndex = statementIndex
-	}
-}
-
-function runWithinDatabaseLimit<T>(
-	storage: DurableObjectStorage,
-	maxDatabaseBytes: number,
-	write: (checkDatabaseLimit: (statementIndex?: number) => void) => T,
-): StorageWriteWithinLimitResult<T> {
-	const previousDatabaseBytes = storage.sql.databaseSize
-	const checkDatabaseLimit = (statementIndex?: number) => {
-		const databaseBytes = storage.sql.databaseSize
-		if (databaseBytes > maxDatabaseBytes) {
-			throw new StorageWriteLimitExceeded(databaseBytes, statementIndex)
-		}
-	}
-	try {
-		const result = storage.transactionSync(() => {
-			const value = write(checkDatabaseLimit)
-			checkDatabaseLimit()
-			return value
-		})
-		return {
-			withinLimit: true,
-			result,
-			databaseBytes: storage.sql.databaseSize,
-			previousDatabaseBytes,
-		}
-	} catch (error) {
-		if (!(error instanceof StorageWriteLimitExceeded)) throw error
-		return {
-			withinLimit: false,
-			databaseBytes: error.databaseBytes,
-			previousDatabaseBytes,
-			...(error.statementIndex === undefined
-				? {}
-				: { statementIndex: error.statementIndex }),
-		}
-	}
-}
-
-function execStorageSqlQuery(
-	storage: DurableObjectStorage,
-	input: {
-		query: string
-		params?: Array<unknown>
-		writable?: boolean
-	},
-	onResultRow?: StorageSqlReadRowObserver,
-): StorageSqlReadCollection {
-	const query = assertStorageSqlAllowed(input.query, input.writable)
-	const params = normalizeSqlParams(input.params)
-	const writable = Boolean(input.writable)
-	const drainOverflow = writable && isStorageSqlReturningMutation(query)
-	try {
-		const cursor = storage.sql.exec<Record<string, StorageSqlValue>>(
-			query,
-			...params,
-		)
-		return collectStorageSqlCursor(cursor, {
-			drainOverflow,
-			writeFinished: writable && isStorageSqlWrite(query),
-			maxRows: maxStorageSqlQueryRows,
-			onResultRow,
-		})
-	} catch (error) {
-		throw explainStorageLimitError(error)
-	}
-}
-
-type StorageEntry = {
-	key: string
-	value: unknown
-}
-
-type StorageExportResult = {
-	entries: Array<StorageEntry>
-	estimatedBytes: number
-	truncated: boolean
-	nextStartAfter: string | null
-	pageSize: number
-}
-
-type StorageSqlValue = string | number | null
-
-type StorageListResult = StorageExportResult
-
-type StorageSetResult = {
-	ok: true
-	key: string
-}
-
-type StorageDeleteResult = {
-	ok: true
-	key: string
-	deleted: boolean
-}
-
-export type StorageClearResult = {
-	ok: true
-}
-
-export type StorageEstimateResult = {
-	estimatedBytes: number
-}
-
-/**
- * Paged replace protocol for StorageRunner restore:
- * - `replacePage: 'first'` clears the entire bucket, then writes entries
- *   (JSON-parsed from `valueJson`).
- * - `replacePage: 'continue'` upserts additional entries without clearing.
- * - Callers must send pages in order for a single replace session; sending
- *   `'first'` again restarts the replace (idempotent retry of page 1).
- * - Empty `'first'` pages are valid and leave the bucket empty.
- */
-export async function applyImportStoragePage(
-	storage: {
-		deleteAll: () => Promise<void> | void
-		put: (key: string, value: unknown) => Promise<void> | void
-	},
-	input: {
-		mode: 'replace'
-		replacePage: 'first' | 'continue'
-		entries: Array<{ key: string; valueJson: string }>
-	},
-): Promise<{ ok: true; written: number; cleared: boolean }> {
-	switch (input.mode) {
-		case 'replace':
-			break
-		default: {
-			const exhaustive: never = input.mode
-			throw new Error(`Unsupported importStorage mode: ${String(exhaustive)}`)
-		}
-	}
-	return await applyReplaceStoragePage(storage, {
-		replacePage: input.replacePage,
-		entries: input.entries.map((entry) => ({
-			key: entry.key,
-			read: () => {
-				try {
-					return JSON.parse(entry.valueJson) as unknown
-				} catch {
-					throw new Error(
-						`importStorage received invalid valueJson for key ${normalizeStorageKey(entry.key)}`,
-					)
-				}
-			},
-		})),
-	})
-}
-
-/**
- * Same replace protocol as {@link applyImportStoragePage}, but values arrive
- * already structured-cloned over RPC, so Dates, Maps, typed arrays, and other
- * cloneable values survive (JSON would flatten them).
- */
-async function applyImportStorageValuesPage(
-	storage: {
-		deleteAll: () => Promise<void> | void
-		put: (key: string, value: unknown) => Promise<void> | void
-	},
-	input: {
-		replacePage: 'first' | 'continue'
-		entries: Array<{ key: string; value: unknown }>
-	},
-): Promise<{ ok: true; written: number; cleared: boolean }> {
-	return await applyReplaceStoragePage(storage, {
-		replacePage: input.replacePage,
-		entries: input.entries.map((entry) => ({
-			key: entry.key,
-			read: () => entry.value,
-		})),
-	})
-}
-
-async function applyReplaceStoragePage(
-	storage: {
-		deleteAll: () => Promise<void> | void
-		put: (key: string, value: unknown) => Promise<void> | void
-	},
-	input: {
-		replacePage: 'first' | 'continue'
-		entries: Array<{ key: string; read: () => unknown }>
-	},
-): Promise<{ ok: true; written: number; cleared: boolean }> {
-	let cleared = false
-	switch (input.replacePage) {
-		case 'first': {
-			await storage.deleteAll()
-			cleared = true
-			break
-		}
-		case 'continue':
-			break
-		default: {
-			const exhaustive: never = input.replacePage
-			throw new Error(
-				`Unsupported importStorage replacePage: ${String(exhaustive)}`,
-			)
-		}
-	}
-	let written = 0
-	for (const entry of input.entries) {
-		const key = normalizeStorageKey(entry.key)
-		await storage.put(key, entry.read())
-		written += 1
-	}
-	return { ok: true, written, cleared }
-}
-
 export function createExecuteStorageId() {
 	return `exec:${crypto.randomUUID()}`
 }
 
 export function createJobStorageId(jobId: string) {
 	return `job:${jobId}`
-}
-
-function normalizeStorageKey(key: string) {
-	const trimmed = key.trim()
-	if (!trimmed) {
-		throw new Error('Storage key must be a non-empty string.')
-	}
-	return trimmed
-}
-
-export const storageValueNotCloneableMessage =
-	'Storage values must be structured-cloneable (plain objects, arrays, strings, numbers, booleans, null, and Dates). Proxies, functions, and other RPC-incompatible values cannot be stored.'
-
-/**
- * Reject Proxies and other non-cloneable values on the host before the
- * StorageRunner RPC. Passing a runtime Proxy (`kody`, `email`, `events`,
- * or a metered stub) as a value otherwise fails at the DO boundary with
- * "Proxy could not be serialized because it is not a valid RPC receiver
- * type" and can make a later read of any key look broken.
- */
-export function assertCloneableStorageValue(value: unknown) {
-	try {
-		structuredClone(value)
-	} catch (error) {
-		throw new Error(storageValueNotCloneableMessage, { cause: error })
-	}
-}
-
-function readCloneableStorageValue(value: unknown) {
-	if (value == null) return null
-	try {
-		return structuredClone(value)
-	} catch (error) {
-		throw new Error(storageValueNotCloneableMessage, { cause: error })
-	}
-}
-
-const storageExportByteEncoder = new TextEncoder()
-
-function utf8Bytes(value: string) {
-	return storageExportByteEncoder.encode(value).byteLength
-}
-
-function estimateStorageValueJsonBytes(value: unknown) {
-	try {
-		const json = JSON.stringify(value)
-		return json === undefined ? 0 : utf8Bytes(json)
-	} catch {
-		return 0
-	}
-}
-
-function normalizePageSize(pageSize: number | undefined) {
-	const requested =
-		typeof pageSize === 'number' && Number.isFinite(pageSize)
-			? Math.trunc(pageSize)
-			: defaultStorageExportPageSize
-	return Math.min(Math.max(requested, 1), maxStorageExportPageSize)
-}
-
-export { isReadOnlyStorageSqlQuery }
-
-const idempotentStorageSqlDdlPattern = /^create\s+table\s+if\s+not\s+exists\b/
-
-const storageSqlCreateTableAsPattern = /^[^(]*\bas\b/
-
-/**
- * True for a single `CREATE TABLE … IF NOT EXISTS` with a column list (so
- * never `CREATE TABLE … AS SELECT`, `AS VALUES`, or `AS WITH`, which store
- * rows). Package apps run these on every new isolate; a new table starts
- * empty and adds only schema bytes, so they skip the storage-byte entitlement
- * baseline. Later writes are still metered.
- * `CREATE INDEX` is excluded: on a populated table it materializes rows.
- */
-export function isIdempotentStorageSqlDdl(query: string) {
-	const trimmed = query.trim()
-	if (!trimmed || hasMultipleSqlStatements(trimmed)) return false
-	const normalized = maskSqlLiteralsAndComments(trimmed).trim().toLowerCase()
-	return (
-		idempotentStorageSqlDdlPattern.test(normalized) &&
-		!storageSqlCreateTableAsPattern.test(normalized)
-	)
-}
-
-/**
- * True when a writable statement must pass the storage-byte entitlement
- * check before it runs: not a pure read and not idempotent DDL.
- */
-export function storageSqlNeedsWriteEntitlement(query: string) {
-	return !isReadOnlyStorageSqlQuery(query) && !isIdempotentStorageSqlDdl(query)
-}
-
-export const readOnlyStorageSqlDeniedMessage =
-	'Read-only storage.sql only allows a single SELECT (including WITH ... SELECT), EXPLAIN, or schema PRAGMA statement. Pass writable: true to allow multi-statement or mutating queries.'
-
-function assertStorageSqlAllowed(query: string, writable: boolean | undefined) {
-	const trimmed = query.trim()
-	if (!trimmed) {
-		throw new Error('storage.sql requires a non-empty query.')
-	}
-	if (writable) return trimmed
-	if (!isReadOnlyStorageSqlQuery(trimmed)) {
-		throw new Error(readOnlyStorageSqlDeniedMessage)
-	}
-	return trimmed
 }
 
 /**
@@ -564,399 +209,6 @@ async function withStorageEstimateReadTimeout<T>(
 		}
 	}
 }
-
-/**
- * Thrown while a selected-package transfer copies this storage to another
- * owner. Callers already retry (webhook queue retry, job retry, sync
- * webhook 503), so a write during the copy is retried after commit instead
- * of landing in the source copy and being lost.
- */
-const storageMovingErrorMessage =
-	'storage_moving: this package storage is moving to another org; retry shortly.'
-
-const storageTransferFreezeMaxMs = 5 * 60_000
-
-class StorageRunnerBase extends DurableObject<Env> {
-	#transferFreezeUntilMs = 0
-
-	#assertNotFrozenForTransfer() {
-		if (Date.now() < this.#transferFreezeUntilMs) {
-			throw new Error(storageMovingErrorMessage)
-		}
-	}
-
-	/**
-	 * Refuse package reads and writes until unfrozen or `ttlMs` passes, while
-	 * the operator export and clear paths keep working. In memory only: the
-	 * copy keeps the object busy, and the ttl bounds a stuck freeze.
-	 */
-	async freezeForTransfer(input: { ttlMs: number }): Promise<{ ok: true }> {
-		const ttlMs = Math.min(Math.max(input.ttlMs, 1), storageTransferFreezeMaxMs)
-		this.#transferFreezeUntilMs = Date.now() + ttlMs
-		return { ok: true }
-	}
-
-	async unfreezeForTransfer(): Promise<{ ok: true }> {
-		this.#transferFreezeUntilMs = 0
-		return { ok: true }
-	}
-
-	async getRecoveryBookmark(input: {
-		timestampMs: number
-	}): Promise<{ bookmark: string }> {
-		return await getRecoveryBookmark(this.ctx, input, {
-			environment: this.env,
-		})
-	}
-
-	async restoreToBookmark(input: {
-		bookmark: string
-	}): Promise<{ undoBookmark: string }> {
-		return await restoreToBookmark(this.ctx, input, {
-			objectKind: 'storage-runner',
-			environment: this.env,
-		})
-	}
-
-	async getValue(input: { key: string }) {
-		const key = normalizeStorageKey(input.key)
-		return {
-			key,
-			value: readCloneableStorageValue(await this.ctx.storage.get(key)),
-		}
-	}
-
-	async setValue(input: {
-		key: string
-		value: unknown
-	}): Promise<StorageSetResult> {
-		this.#assertNotFrozenForTransfer()
-		const key = normalizeStorageKey(input.key)
-		assertCloneableStorageValue(input.value)
-		try {
-			await this.ctx.storage.put(key, input.value)
-		} catch (error) {
-			throw explainStorageLimitError(error)
-		}
-		return { ok: true, key }
-	}
-
-	async setValueWithinLimit(
-		input: LimitedSetPayload & { recordWriteTiming?: boolean },
-	): Promise<LimitedSetOutcome> {
-		const enteredAt = input.recordWriteTiming ? Date.now() : undefined
-		this.#assertNotFrozenForTransfer()
-		const key = normalizeStorageKey(input.key)
-		assertCloneableStorageValue(input.value)
-		const sqliteStartedAt = enteredAt === undefined ? undefined : Date.now()
-		let result: StorageWriteWithinLimitResult<StorageSetResult>
-		try {
-			result = runWithinDatabaseLimit(
-				this.ctx.storage,
-				input.maxDatabaseBytes,
-				() => {
-					try {
-						this.ctx.storage.kv.put(key, input.value)
-					} catch (error) {
-						throw explainStorageLimitError(error)
-					}
-					return { ok: true as const, key }
-				},
-			)
-		} catch (error) {
-			return {
-				storageError: error instanceof Error ? error.message : String(error),
-			}
-		}
-		if (enteredAt !== undefined && sqliteStartedAt !== undefined) {
-			return {
-				...result,
-				writeTiming: { enteredAt, sqliteMs: Date.now() - sqliteStartedAt },
-			}
-		}
-		return result
-	}
-
-	async deleteValue(input: { key: string }): Promise<StorageDeleteResult> {
-		this.#assertNotFrozenForTransfer()
-		const key = normalizeStorageKey(input.key)
-		const deleted = await this.ctx.storage.delete(key)
-		return {
-			ok: true,
-			key,
-			deleted,
-		}
-	}
-
-	async clearStorage(): Promise<StorageClearResult> {
-		this.#assertNotFrozenForTransfer()
-		return await this.clearStorageForTransfer()
-	}
-
-	/** Operator clear for a transfer; works while the storage is frozen. */
-	async clearStorageForTransfer(): Promise<StorageClearResult> {
-		await this.ctx.storage.deleteAll()
-		return { ok: true }
-	}
-
-	async getEstimatedBytes(): Promise<StorageEstimateResult> {
-		return { estimatedBytes: this.ctx.storage.sql.databaseSize }
-	}
-
-	async listValues(input: {
-		prefix?: string | null
-		pageSize?: number
-		startAfter?: string | null
-	}): Promise<StorageListResult> {
-		this.#assertNotFrozenForTransfer()
-		return this.#listEntries(input)
-	}
-
-	async #listEntries(input: {
-		prefix?: string | null
-		pageSize?: number
-		startAfter?: string | null
-	}): Promise<StorageListResult> {
-		const pageSize = normalizePageSize(input.pageSize)
-		const prefix = input.prefix?.trim() || undefined
-		const startAfter = input.startAfter?.trim() || undefined
-		const listedEntries = await this.ctx.storage.list({
-			...(prefix ? { prefix } : {}),
-			...(startAfter ? { startAfter } : {}),
-			limit: pageSize + 1,
-		})
-		const entries: Array<StorageEntry> = []
-		let nextStartAfter: string | null = null
-		let truncated = false
-		for (const [key, value] of listedEntries) {
-			if (entries.length === pageSize) {
-				truncated = true
-				break
-			}
-			entries.push({ key, value: readCloneableStorageValue(value) })
-			nextStartAfter = key
-		}
-		return {
-			entries,
-			estimatedBytes: this.ctx.storage.sql.databaseSize,
-			truncated,
-			nextStartAfter: truncated ? nextStartAfter : null,
-			pageSize,
-		}
-	}
-
-	/**
-	 * With `maxBytes`, the page also stops once the JSON size of its values
-	 * reaches that budget (at least one entry is always returned), so a bucket
-	 * of large values pages through in bounded chunks instead of one RPC
-	 * payload that can exceed Worker memory. `truncated` may then be true with
-	 * an empty next page.
-	 */
-	async exportStorage(input: {
-		pageSize?: number
-		startAfter?: string | null
-		maxBytes?: number
-	}): Promise<StorageExportResult> {
-		if (
-			typeof input.maxBytes !== 'number' ||
-			!Number.isFinite(input.maxBytes)
-		) {
-			return await this.#listEntries({
-				pageSize: input.pageSize,
-				startAfter: input.startAfter,
-			})
-		}
-		const pageSize = normalizePageSize(input.pageSize)
-		const maxBytes = Math.max(1, Math.trunc(input.maxBytes))
-		const entries: Array<StorageEntry> = []
-		let cursor = input.startAfter?.trim() || undefined
-		let bytes = 0
-		for (;;) {
-			const batch = await this.ctx.storage.list({
-				...(cursor ? { startAfter: cursor } : {}),
-				limit: storageExportByteBoundedBatchSize,
-			})
-			let listed = 0
-			for (const [key, value] of batch) {
-				listed += 1
-				cursor = key
-				const readable = readCloneableStorageValue(value)
-				entries.push({ key, value: readable })
-				bytes += utf8Bytes(key) + estimateStorageValueJsonBytes(readable)
-				if (entries.length >= pageSize || bytes >= maxBytes) {
-					return {
-						entries,
-						estimatedBytes: this.ctx.storage.sql.databaseSize,
-						truncated: true,
-						nextStartAfter: key,
-						pageSize,
-					}
-				}
-			}
-			if (listed < storageExportByteBoundedBatchSize) {
-				return {
-					entries,
-					estimatedBytes: this.ctx.storage.sql.databaseSize,
-					truncated: false,
-					nextStartAfter: null,
-					pageSize,
-				}
-			}
-		}
-	}
-
-	/**
-	 * Paged restore counterpart of {@link exportStorage}.
-	 * See {@link applyImportStoragePage} for the replace protocol.
-	 */
-	async importStorage(input: {
-		mode: 'replace'
-		replacePage: 'first' | 'continue'
-		entries: Array<{ key: string; valueJson: string }>
-	}): Promise<{
-		ok: true
-		written: number
-		cleared: boolean
-	}> {
-		return await applyImportStoragePage(this.ctx.storage, input)
-	}
-
-	/** Owner-to-owner copy counterpart of {@link exportStorage}; lossless. */
-	async importStorageValues(input: {
-		replacePage: 'first' | 'continue'
-		entries: Array<{ key: string; value: unknown }>
-	}): Promise<{
-		ok: true
-		written: number
-		cleared: boolean
-	}> {
-		return await applyImportStorageValuesPage(this.ctx.storage, input)
-	}
-
-	private readonly sqlExec: StorageSqlExec = (query, ...params) =>
-		this.ctx.storage.sql.exec<Record<string, DumpSqlValue>>(query, ...params)
-
-	async exportSqlSchema(): Promise<Array<StorageSqlSchemaObject>> {
-		return readStorageSqlSchema(this.sqlExec)
-	}
-
-	async exportSqlRows(input: {
-		table: string
-		cursor: number | null
-		pageSize?: number
-	}): Promise<StorageSqlRowsPage> {
-		return readStorageSqlRowsPage(this.sqlExec, input)
-	}
-
-	async importSqlSchema(input: {
-		objects: Array<StorageSqlSchemaObject>
-		phase: 'tables' | 'finish'
-	}): Promise<{ ok: true }> {
-		this.ctx.storage.transactionSync(() =>
-			writeStorageSqlSchema(this.sqlExec, input),
-		)
-		return { ok: true }
-	}
-
-	async importSqlRows(input: {
-		table: string
-		columns: Array<string>
-		rows: Array<Array<DumpSqlValue>>
-	}): Promise<{ written: number }> {
-		return {
-			written: this.ctx.storage.transactionSync(() =>
-				writeStorageSqlRows(this.sqlExec, input),
-			),
-		}
-	}
-
-	async countSqlRows(): Promise<Record<string, number>> {
-		return countStorageSqlRows(this.sqlExec)
-	}
-
-	async sqlQuery(input: {
-		query: string
-		params?: Array<unknown>
-		writable?: boolean
-	}): Promise<StorageSqlQueryOutcome> {
-		this.#assertNotFrozenForTransfer()
-		try {
-			return execStorageSqlQuery(this.ctx.storage, input)
-		} catch (error) {
-			return {
-				storageError: error instanceof Error ? error.message : String(error),
-			}
-		}
-	}
-
-	async sqlQueryWithinLimit(input: {
-		query: string
-		params?: Array<unknown>
-		maxDatabaseBytes: number
-	}): Promise<StorageSqlQueryWithinLimitOutcome> {
-		this.#assertNotFrozenForTransfer()
-		try {
-			return runWithinDatabaseLimit(
-				this.ctx.storage,
-				input.maxDatabaseBytes,
-				() =>
-					execStorageSqlQuery(this.ctx.storage, {
-						query: input.query,
-						params: input.params,
-						writable: true,
-					}),
-			)
-		} catch (error) {
-			return {
-				storageError: error instanceof Error ? error.message : String(error),
-			}
-		}
-	}
-
-	async sqlBatchWithinLimit(
-		input: StorageSqlBatchPayload,
-	): Promise<StorageSqlBatchOutcome> {
-		this.#assertNotFrozenForTransfer()
-		const statements = normalizeStorageSqlBatch(input.statements)
-		let rowsRead = 0
-		try {
-			const result = runWithinDatabaseLimit(
-				this.ctx.storage,
-				input.maxDatabaseBytes,
-				(checkDatabaseLimit) =>
-					runStorageSqlBatchStatements(
-						statements,
-						(statement, onResultRow) =>
-							execStorageSqlQuery(
-								this.ctx.storage,
-								{ ...statement, writable: true },
-								onResultRow,
-							),
-						(count) => {
-							rowsRead += count
-						},
-						(statement, index) => {
-							if (!isReadOnlyStorageSqlQuery(statement.query))
-								checkDatabaseLimit(index)
-						},
-					),
-			)
-			return { ...result, rowsRead }
-		} catch (error) {
-			const statementError =
-				error instanceof StorageSqlBatchStatementError
-					? error
-					: new StorageSqlBatchStatementError(statements.length - 1, error)
-			return { statementError: statementError.message, rowsRead }
-		}
-	}
-}
-
-export const StorageRunner = Sentry.instrumentDurableObjectWithSentry(
-	(env: Env) => buildSentryOptions(env),
-	StorageRunnerBase,
-)
-export type StorageRunner = InstanceType<typeof StorageRunner>
 
 export type StorageRunnerTransferStub = {
 	exportStorage: (payload: {

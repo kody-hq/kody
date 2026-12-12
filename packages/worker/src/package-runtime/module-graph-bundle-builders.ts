@@ -329,7 +329,23 @@ async function buildSharedNpmModule(
 	}
 }
 
-async function bundleWorkerFiles(
+export async function bundleWorkerFiles(
+	...args: Parameters<typeof bundleWorkerFilesLocal>
+) {
+	const [input, sharing] = args
+	if (typeof __KODY_APP_FRONT__ !== 'undefined' && __KODY_APP_FRONT__) {
+		const { appCompute } = await import('#worker/app-compute-binding.ts')
+		const { sharedModules: _cache, ...files } = input
+		const result = await appCompute().bundle(files, sharing)
+		if (sharing && result.recorder)
+			Object.assign(sharing.recorder, result.recorder)
+		return result.bundle
+	} else {
+		return bundleWorkerFilesLocal(input, sharing)
+	}
+}
+
+export async function bundleWorkerFilesLocal(
 	input: WorkerBundleInput,
 	sharing: {
 		fromShared: boolean

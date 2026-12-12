@@ -302,7 +302,19 @@ function createClientWasmExternalReader(input: {
 	}
 }
 
-export async function buildKodyAppClientBundle(input: {
+export async function buildKodyAppClientBundle(
+	input: Parameters<typeof buildKodyAppClientBundleLocal>[0],
+): ReturnType<typeof buildKodyAppClientBundleLocal> {
+	if (typeof __KODY_APP_FRONT__ !== 'undefined' && __KODY_APP_FRONT__) {
+		const { appCompute } = await import('#worker/app-compute-binding.ts')
+		const { env, ...data } = input
+		return appCompute().client(data, Boolean(env))
+	} else {
+		return buildKodyAppClientBundleLocal(input)
+	}
+}
+
+async function buildKodyAppClientBundleLocal(input: {
 	sourceFiles: Record<string, string>
 	entryPoint: string
 	rootManifest?: AuthoredPackageJson
