@@ -7,8 +7,16 @@ import {
 	readPublishedPayloadText,
 } from '#worker/package-runtime/published-payload-kv.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
-import { getActivePackagePreview, sealPackagePreview } from './repo.ts'
+import {
+	activatePackagePreviewRevision,
+	deletePackagePreviewRevisionKey,
+	getActivePackagePreview,
+	listPackagePreviewRevisionKeys,
+	reservePackagePreviewRevision,
+	sealPackagePreview,
+} from './repo.ts'
 import type { PackagePreviewRuntimeIdentity } from './runtime-identity.ts'
+import { isPackagePreviewRunnable } from './prod-review.ts'
 
 type EncodedModule =
 	| string
@@ -99,6 +107,7 @@ export async function persistPackagePreviewArtifact(input: {
 	orgId: string
 	creatorUserId: string
 	sourceCommit: string
+	grantReviewJson?: string
 	artifact: PackagePreviewArtifact
 }) {
 	const db = input.env.APP_DB
@@ -119,10 +128,14 @@ export async function loadPackagePreviewArtifact(input: {
 		db: input.env.APP_DB,
 		id: input.id,
 	})
-	if (row?.target !== 'mock' || !row.artifact_digest) return null
+	if (
+		!row?.artifact_digest ||
+		!(await isPackagePreviewRunnable(input.env, row))
+	)
+		return null
 	const text = await readPublishedPayloadText(
 		input.env.BUNDLE_ARTIFACTS_KV,
-		artifactKey(row.id),
+		row.artifact_key ?? artifactKey(row.id),
 	)
 	if (text === null || (await sha256Hex(text)) !== row.artifact_digest)
 		return null
@@ -133,11 +146,19 @@ export async function loadPackagePreviewArtifact(input: {
 		mockIntegrationApiBaseUrls,
 		sourceFiles,
 		manifest,
+		dispatch,
+		credentialNeeds,
 	} = JSON.parse(text) as ReturnType<typeof encodeArtifact>
 	const preview: SealedPackageAppPreview = {
 		id: row.id,
 		artifactDigest: row.artifact_digest,
+		...(row.target === 'prod' && { target: row.target }),
+		...(row.storage_generation && {
+			storageGeneration: row.storage_generation,
+		}),
 		manifest,
+		dispatch,
+		credentialNeeds,
 		mockIntegrationApiBaseUrls,
 		bundle: {
 			...bundle,
@@ -153,6 +174,48 @@ export async function loadPackagePreviewArtifact(input: {
 	return { row, preview, sourceFiles }
 }
 
+export async function replacePackagePreviewArtifact(input: {
+	env: Env
+	id: string
+	orgId: string
+	expectedArtifactDigest: string
+	sourceCommit: string
+	resetStorage: boolean
+	grantReviewJson?: string
+	artifact: PackagePreviewArtifact
+}) {
+	const db = input.env.APP_DB
+	const revision = crypto.randomUUID()
+	const key = `${artifactKey(input.id)}:${revision}`
+	const text = JSON.stringify({ ...encodeArtifact(input.artifact), revision })
+	const artifactDigest = await sha256Hex(text)
+	const reserved = await reservePackagePreviewRevision({
+		...input,
+		db,
+		artifactKey: key,
+		target: input.grantReviewJson === undefined ? 'mock' : 'prod',
+	})
+	if (!reserved) return null
+	await putPublishedPayload(input.env.BUNDLE_ARTIFACTS_KV, key, text)
+	const activated = await activatePackagePreviewRevision({
+		...input,
+		db,
+		artifactKey: key,
+		artifactDigest,
+		storageGeneration: input.resetStorage ? revision : null,
+	})
+	if (!activated) await deletePackagePreviewRevision(input.env, input.id, key)
+	return activated
+}
+
+async function deletePackagePreviewRevision(env: Env, id: string, key: string) {
+	await deletePublishedPayload(env.BUNDLE_ARTIFACTS_KV, key)
+	await deletePackagePreviewRevisionKey(env.APP_DB, id, key)
+}
+
 export async function deletePackagePreviewArtifact(env: Env, id: string) {
 	await deletePublishedPayload(env.BUNDLE_ARTIFACTS_KV, artifactKey(id))
+	for (const key of await listPackagePreviewRevisionKeys(env.APP_DB, id)) {
+		await deletePackagePreviewRevision(env, id, key)
+	}
 }

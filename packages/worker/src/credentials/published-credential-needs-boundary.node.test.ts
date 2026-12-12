@@ -26,6 +26,7 @@ const allowedSymbols = {
 	computeAppEntryCredentialNeeds: [
 		closure,
 		'package-capabilities/compute-package-capability-set.ts',
+		'package-previews/prod-grant-needs.ts',
 	],
 	recomputeCredentialNeedsForEnforcementRetry: [
 		closure,

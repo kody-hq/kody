@@ -2,11 +2,13 @@ import * as Sentry from '@sentry/cloudflare'
 import { DurableObject } from 'cloudflare:workers'
 import { getRecoveryBookmark, restoreToBookmark } from '#worker/dr/do-pitr.ts'
 import { buildSentryOptions } from '#worker/sentry-options.ts'
+import { isPackagePreviewRunnable } from '#worker/package-previews/prod-review.ts'
 import {
 	getActivePackagePreview,
 	isPackagePreviewStoragePurgeable,
 } from '#worker/package-previews/repo.ts'
 import {
+	generationFromPreviewStorageId,
 	previewIdFromRuntimeStorageId,
 	previewStoragePrefix,
 } from '#worker/package-previews/runtime-identity.ts'
@@ -437,7 +439,13 @@ class StorageRunnerBase extends DurableObject<Env> {
 		if (!name?.includes(`,"${previewStoragePrefix}`)) return null
 		const [orgId, storageId] = JSON.parse(name) as [string, string]
 		const id = previewIdFromRuntimeStorageId(storageId)
-		return id ? { orgId, id } : null
+		return id
+			? {
+					orgId,
+					id,
+					storageGeneration: generationFromPreviewStorageId(storageId),
+				}
+			: null
 	}
 
 	async #assertPreviewStorageActive() {
@@ -450,7 +458,8 @@ class StorageRunnerBase extends DurableObject<Env> {
 		if (
 			this.#previewPurged ||
 			!preview?.artifact_digest ||
-			preview.target !== 'mock' ||
+			!(await isPackagePreviewRunnable(this.env, preview)) ||
+			(preview.storage_generation ?? null) !== owner.storageGeneration ||
 			preview.org_id !== owner.orgId
 		) {
 			throw new Error('Preview runtime is unavailable.')
@@ -465,6 +474,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 				db: this.env.APP_DB,
 				id: owner.id,
 				orgId: owner.orgId,
+				storageGeneration: owner.storageGeneration,
 			}))
 		) {
 			return { purged: false }

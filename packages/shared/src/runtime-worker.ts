@@ -17,7 +17,11 @@
 
 import type { OwnerId, PersonId } from './owner-person-ids.ts'
 import type { PackageAppMount } from './public-urls.ts'
-import type { OrgRole, RequestCredential } from './request-context.ts'
+import type {
+	OrgRole,
+	RequestContext,
+	RequestCredential,
+} from './request-context.ts'
 
 /** Healthcheck endpoint served by the runtime Worker. */
 export const runtimeWorkerHealthPath = '/__runtime/health'
@@ -174,10 +178,43 @@ export type RuntimePackageAppServeInput = {
 
 /**
  * `RUNTIME_WORKER` service binding entrypoint (`RuntimeWorkerService`).
- * `.fetch` keeps wholesale HTTP forward; `servePackageApp` is the only
- * structured serve call for slim-origin in-process callers.
+ * `.fetch` forwards HTTP requests wholesale; the structured calls serve
+ * package apps and previews for slim-origin in-process callers.
  */
+export type RuntimePreviewDispatchInput = {
+	id: string
+	surface: 'invoke' | 'job' | 'webhook' | 'emit'
+	name: string
+	body?: string
+	dryRun?: boolean
+	noWait?: boolean
+}
+
+export type RuntimePreviewDispatchResult =
+	| { status: 'dry_run'; handler: string; artifact_digest: string }
+	| { status: 'accepted'; run_id: string }
+	| { status: 'success' | 'error'; run_id: string; result?: unknown }
+
+type RuntimePreviewError = {
+	error: {
+		status: number
+		code: string
+		message: string
+		details?: unknown
+		headers: Record<string, string>
+	}
+}
+
 export type RuntimeWorkerServiceContract = {
 	fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>
 	servePackageApp(input: RuntimePackageAppServeInput): Promise<Response>
+	fetchPackagePreview(input: {
+		id: string
+		request: Request
+		caller: RequestContext
+	}): Promise<{ response: Response } | RuntimePreviewError>
+	dispatchPackagePreview(input: {
+		dispatch: RuntimePreviewDispatchInput
+		caller: RequestContext
+	}): Promise<{ result: RuntimePreviewDispatchResult } | RuntimePreviewError>
 }

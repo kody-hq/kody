@@ -1,3 +1,4 @@
+import { isPackagePreviewRunnable } from '#worker/package-previews/prod-review.ts'
 import { packageAppVisitorNeedKeyPattern } from '#worker/package-registry/types.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type {
@@ -1088,7 +1089,7 @@ async function servePreviewPackageApp(
 		!visitor ||
 		!active ||
 		active.org_id !== owner.userId ||
-		active.target !== 'mock' ||
+		!(await isPackagePreviewRunnable(env, active)) ||
 		active.artifact_digest !== preview.artifactDigest ||
 		active.source_commit !== savedPackage.publishedCommit ||
 		active.source_package_id !== savedPackage.id ||
@@ -1163,11 +1164,19 @@ async function servePreviewPackageApp(
 			savedPackage,
 			preview,
 			runtime: {
-				callerContext: createMcpCallerContext({
-					baseUrl,
-					executionOrigin: 'background',
-					source: { kind: 'package-app' },
-				}),
+				callerContext:
+					preview.target === 'prod'
+						? await createPackageAppCallerContext({
+								baseUrl,
+								owner,
+								visitor: input.visitor,
+								packageId: savedPackage.id,
+							})
+						: createMcpCallerContext({
+								baseUrl,
+								executionOrigin: 'background',
+								source: { kind: 'package-app' },
+							}),
 				hostedOrigin: url.origin,
 				mount: 'custom-hostname',
 			},
