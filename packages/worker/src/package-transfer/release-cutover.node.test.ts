@@ -3,6 +3,7 @@ import { kvValueMaxBytes } from '#worker/chunked-kv.ts'
 import { loadPublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
 import { runOrgResourceTransfer } from '#worker/org-transfer/apply.ts'
 import {
+	buildPublishedBundleArtifactKvKey,
 	buildPublishedCredentialNeedsKvKey,
 	buildPublishedSourceSnapshotKvKey,
 	bundleArtifactVersion,
@@ -10,10 +11,14 @@ import {
 	writePublishedBundleArtifact,
 	writePublishedSourceSnapshot,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
-import { putStagedJson } from '#worker/repo/chunked-kv-staging.ts'
+import {
+	getStagedJson,
+	putStagedJson,
+} from '#worker/repo/chunked-kv-staging.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import type { IsolatedArtifactRebuildRunner } from '#worker/repo/isolated-artifact-rebuild.ts'
 import type { stagePackageTransferCommit } from '#worker/repo/published-source-sync.ts'
+import { writeStagedCheckBundle } from '#worker/repo/staged-check-bundle.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import { addPackage } from '#worker/test-support/credential-transfer.ts'
 import {
@@ -998,7 +1003,11 @@ test('expiry gives other staged refs a turn when a batch fails', async () => {
 })
 
 async function fixture(
-	beforeCutover?: (kv: KVNamespace, closureKey: string) => Promise<void>,
+	beforeCutover?: (
+		kv: KVNamespace,
+		closureKey: string,
+		review: Parameters<typeof prepareTransferReleaseCutover>[0]['review'],
+	) => Promise<void>,
 	withExport = false,
 ) {
 	const { sqlite, db } = await seed()
@@ -1092,7 +1101,7 @@ async function fixture(
 					mappingsMoved: [],
 				}),
 			async prepareReleaseCutover(input) {
-				await beforeCutover?.(kv, closureKey)
+				await beforeCutover?.(kv, closureKey, input.review)
 				return prepareTransferReleaseCutover({ ...input, env })
 			},
 		},
@@ -1143,6 +1152,91 @@ async function fixture(
 			}),
 	}
 }
+
+test('publishes 460 staged artifacts one at a time before committing their rows', async () => {
+	const artifactCount = 460
+	let failLastWrite = true
+	let pending = 0
+	let peakPending = 0
+	let writes = 0
+	const { sqlite, apply } = await fixture(async (kv, _closureKey, review) => {
+		const release = review.reviewed.find(({ id }) => id === pkgA)!.release
+		if (!('stage' in release)) throw new Error('Expected a staged release')
+		const staged = release.stage
+		const entryPoint = 'index.ts'
+		const ref = await writeStagedCheckBundle({
+			kv,
+			stagingKey: 'fixture-cutover',
+			bundle: {
+				mainModule: entryPoint,
+				modules: { [entryPoint]: 'export default 1' },
+				dependencies: [],
+			},
+			writes: new Map(),
+		})
+		const publishedKeys = new Set<string>()
+		staged.bundles = Array.from({ length: artifactCount }, (_, index) => {
+			const target = {
+				kind: 'module' as const,
+				bundleKind: 'module' as const,
+				entryPoint: `entry-${index}.ts`,
+			}
+			publishedKeys.add(
+				buildPublishedBundleArtifactKvKey({
+					...target,
+					sourceId: staged.sourceId,
+					publishedCommit: staged.commit,
+				}),
+			)
+			return { ...ref, target }
+		})
+		const files = (await getStagedJson<Record<string, string>>({
+			kv,
+			key: staged.filesKey,
+		}))!
+		staged.contentHash = await fingerprintTransferRelease(
+			staged.expectedHead,
+			files,
+			staged.bundles,
+		)
+		vi.mocked(kv.put).mockRestore()
+		if (vi.isMockFunction(kv.get)) kv.get.mockRestore()
+		const get = kv.get.bind(kv)
+		const put = kv.put.bind(kv)
+		vi.spyOn(kv, 'get').mockImplementation((key, ...options) => {
+			if (String(key).startsWith(`${ref.key}:chunk:`))
+				peakPending = Math.max(peakPending, ++pending)
+			return get(key, ...options)
+		})
+		vi.spyOn(kv, 'put').mockImplementation(async (key, value, options) => {
+			if (publishedKeys.has(key)) {
+				if (++writes === artifactCount && failLastWrite)
+					throw new Error('Fixture artifact write failed')
+				pending--
+			}
+			await put(key, value, options)
+		})
+	})
+
+	const initial = dumpOwnedRows(sqlite)
+	const artifacts = sqlite.prepare(
+		'SELECT count(*) AS count FROM published_bundle_artifacts WHERE source_id = ? AND user_id = ?',
+	)
+	expect(await apply()).toMatchObject({ outcome: 'refused' })
+	expect(peakPending).toBe(1)
+	expect(writes).toBe(artifactCount)
+	expect(dumpOwnedRows(sqlite)).toEqual(initial)
+	expect(artifacts.get(stage.sourceId, dst)).toEqual({ count: 0 })
+
+	failLastWrite = false
+	pending = 0
+	writes = 0
+	expect(await apply()).toMatchObject({ outcome: 'applied' })
+	expect(pending).toBe(0)
+	expect(peakPending).toBe(1)
+	expect(writes).toBe(artifactCount)
+	expect(artifacts.get(stage.sourceId, dst)).toEqual({ count: artifactCount })
+})
 
 test('rewrites a retained dependency to a serving destination package and refuses target drift', async () => {
 	const { env, sqlite, restage } = await fixture()
