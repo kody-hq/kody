@@ -47,10 +47,21 @@ test('preview assets require a live member session scoped to the separate previe
 	).not.toBeNull()
 	const modules = {
 		'app.js': `import { waitUntil } from 'cloudflare:workers'
+		import { kody } from 'kody:runtime'
 		let releaseWork
 		export default {
-			fetch(request) {
+			async fetch(request) {
 				const path = new URL(request.url).pathname
+				if (path === '/authenticated-mock') {
+					const fetch = await kody.createAuthenticatedFetch('never-configured')
+					const matched = await fetch('https://upstream.example/matched')
+					try {
+						await fetch('https://upstream.example/unmatched')
+						return new Response('Unmatched mock unexpectedly succeeded')
+					} catch (error) {
+						return Response.json([await matched.text(), error.message])
+					}
+				}
 				if (path === '/release-work') {
 					releaseWork?.()
 				} else if (path === '/wait-until') {
@@ -89,6 +100,15 @@ test('preview assets require a live member session scoped to the separate previe
 				}),
 			},
 			client: null,
+			mocks: {
+				mainModule: 'mock.js',
+				modules: {
+					'mock.js': `export default { fetch(request) {
+						if (new URL(request.url).pathname === '/matched') return new Response('mocked')
+						return Response.error()
+					} }`,
+				},
+			},
 			sourceFiles: { 'public/example.txt': 'sealed asset' },
 		},
 	})
@@ -175,6 +195,9 @@ test('preview assets require a live member session scoped to the separate previe
 				'SELECT work_pending, response_done FROM package_app_visits WHERE work_pending = 1',
 			)
 			.first()
+	const mocked = await fetchApp('/authenticated-mock')
+	expect(mocked?.status).toBe(200)
+	expect(await mocked?.json()).toMatchObject(['mocked', expect.any(String)])
 	try {
 		expect((await fetchApp('/wait-until'))?.status).toBe(204)
 		await expect.poll(pendingWork, { timeout: 5000 }).toEqual({

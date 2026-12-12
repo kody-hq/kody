@@ -1147,7 +1147,7 @@ function createEventsProxy(runtimeBridge) {
 function createAuthenticatedFetchHelper(runtimeBridge) {
 	return async function createAuthenticatedFetch(providerName) {
 		return async (input, init) =>
-			await runtimeBridge.authenticatedFetch({
+			await __kodyUnwrapGatewayResponse(await runtimeBridge.authenticatedFetch({
 				providerName,
 				visitTicket: __kodyCurrentVisitTicket(),
 				request: {
@@ -1171,7 +1171,7 @@ function createAuthenticatedFetchHelper(runtimeBridge) {
 								? init.body
 								: undefined,
 				},
-			});
+			}));
 	}
 }
 
@@ -2224,6 +2224,7 @@ export class PackageAppRuntimeBridge {
 						method.startsWith('packageStorage') ||
 						method.startsWith('realtime') ||
 						method === 'packageRuntimeVisitWork' ||
+						method === 'authenticatedFetch' ||
 						method === 'packageBoundFetch'
 					) &&
 					method !== 'packageBoundCall'
@@ -3789,6 +3790,10 @@ export class PackageAppRuntimeBridge {
 			body?: string
 		}
 	}) {
+		if (this.ctx.props.preview) {
+			const { url, ...init } = input.request
+			return await this.fetchPreviewMock(new Request(url, init))
+		}
 		return await this.runWithAuthority({
 			callName: 'authenticatedFetch',
 			storageId: this.ctx.props.packageId,
