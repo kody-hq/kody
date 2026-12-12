@@ -12,6 +12,7 @@ on:
           - bootstrap
           - migrate-platform
           - migrate-runtime
+          - bootstrap-app-state
       confirmation:
         description: Type the operation name to confirm the request
         required: true
@@ -78,10 +79,18 @@ jobs:
         if: inputs.operation == 'rollback'
         run: node tools/ci/production-worker-ledger.ts rollback
 
+      - name: Bootstrap private package app state Worker
+        if: inputs.operation == 'bootstrap-app-state'
+        run: |
+          ./node_modules/.bin/wrangler deploy --config packages/runtime-worker/app-state-limiter.wrangler.jsonc
+
       - name: Generate reviewed production Worker configurations
         id: configs
-        if: inputs.operation != 'rollback'
+        if:
+          inputs.operation != 'rollback' && inputs.operation !=
+          'bootstrap-app-state'
         env:
+          KODY_USE_APP_STATE_LIMITER: ${{ vars.KODY_USE_APP_STATE_LIMITER }}
           APP_BASE_URL: ${{ vars.APP_BASE_URL }}
           APP_LEGACY_HOSTS: ${{ vars.APP_LEGACY_HOSTS }}
           APP_LEGACY_REDIRECT: ${{ vars.APP_LEGACY_REDIRECT }}
@@ -111,7 +120,9 @@ jobs:
             --out-platform-bootstrap-config packages/platform-worker/wrangler-production-bootstrap.generated.json | tee -a "$GITHUB_OUTPUT"
 
       - name: Run the approved bootstrap or migration
-        if: inputs.operation != 'rollback'
+        if:
+          inputs.operation != 'rollback' && inputs.operation !=
+          'bootstrap-app-state'
         env:
           CLOUDFLARE_ENV: production
           ORIGIN_DEPLOY_MODE: ${{ steps.configs.outputs.origin_deploy_mode }}

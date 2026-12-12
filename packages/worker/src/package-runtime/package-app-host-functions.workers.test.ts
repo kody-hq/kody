@@ -131,16 +131,21 @@ test('the app child reports bound storage and limiter round trips without changi
 			export default {
 				async fetch() {
 					const value = await packageStorage().get('missing')
-					const result = await kody.appRateLimit({ key: 'visit', limit: 1, windowSeconds: 60 })
+					const result = await kody.appRateLimit({ key: 'visit', limit: 60, windowSeconds: 3600 })
 					return Response.json({ value, allowed: result.allowed })
 				},
 			}`,
 	})
-	const response = await t.fetchApp({ visitor: null })
-	await expect(response.json()).resolves.toEqual({ value: null, allowed: true })
-	expect(
-		response.headers.get(packageAppDispatchTimingHeader)?.split(';')[1],
-	).toMatch(/^\d*,\d+,\d+,\d+,\d+$/)
+	for (const lease of ['miss', 'hit']) {
+		const response = await t.fetchApp({ visitor: null })
+		await expect(response.json()).resolves.toEqual({
+			value: null,
+			allowed: true,
+		})
+		expect(
+			response.headers.get(packageAppDispatchTimingHeader)?.split(';')[1],
+		).toMatch(new RegExp(`^\\d*,\\d+,\\d+,\\d+,\\d+,${lease}$`))
+	}
 })
 
 test(
