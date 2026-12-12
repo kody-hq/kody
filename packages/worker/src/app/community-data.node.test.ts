@@ -40,6 +40,15 @@ const mockModule = vi.hoisted(() => ({
 	countCommunityForksByListingIds: vi.fn(
 		async () => ({}) as Record<string, number>,
 	),
+	loadSavedPackageViewerAccess: vi.fn(async () => ({}) as unknown),
+	savedPackageViewerAllows: vi.fn(
+		(_access: unknown, _permission: string, _input: unknown) => true,
+	),
+}))
+
+vi.mock('#app/package-viewer-access.ts', () => ({
+	loadSavedPackageViewerAccess: mockModule.loadSavedPackageViewerAccess,
+	savedPackageViewerAllows: mockModule.savedPackageViewerAllows,
 }))
 
 vi.mock('#app/community-forks-data.ts', () => ({
@@ -535,4 +544,67 @@ test('detail outdated badge is relative to the picked org', async () => {
 		'listing-github',
 	)
 	expect(personal?.viewerInstall).toBeNull()
+})
+
+test('picked-org install badges omit forks the viewer cannot read', async () => {
+	const teamOwnerId = ownerIdFromStored('org-example-team')
+	invalidateCommunityPublicCache()
+	mockModule.readAuthenticatedAppUser.mockResolvedValue(signedInUser())
+	mockModule.listCommunityIndexOverview.mockResolvedValue(sampleOverview())
+	mockModule.getPackageScopeByUserId.mockResolvedValue('example-team')
+	mockModule.listSavedPackagesByIds.mockResolvedValue([])
+	mockModule.listCommunityForksByListingIdsAndUser.mockResolvedValue([
+		viewerFork(),
+	])
+	mockModule.listSavedPackagesBySlugs.mockResolvedValue([
+		{ ...viewerGithubPackage, name: '@example-team/github' },
+	])
+	mockModule.resolveCommunityInstallOwner.mockResolvedValue({
+		ok: true,
+		ownerId: teamOwnerId,
+		orgSlug: 'example-team',
+	})
+	mockModule.savedPackageViewerAllows.mockReturnValue(false)
+	try {
+		const index = await loadCommunityIndexData(
+			{} as Env,
+			request('/community?org=example-team'),
+			{
+				query: '',
+				sort: null,
+				category: null,
+				limit: 50,
+				installOrg: 'example-team',
+			},
+		)
+		expect(index.listings[0]?.viewerInstall).toBeUndefined()
+		expect(JSON.stringify(index)).not.toContain('pkg-github')
+		expect(JSON.stringify(index)).not.toContain('src-github')
+		expect(mockModule.savedPackageViewerAllows).toHaveBeenCalledWith(
+			expect.anything(),
+			'package:read',
+			{ ownerId: teamOwnerId, packageId: 'pkg-github' },
+		)
+
+		// Package detail reads the same overlay.
+		mockModule.getCommunityListingWithAggregates.mockResolvedValue(
+			sampleListing,
+		)
+		mockModule.getCommunityListingById.mockResolvedValue(sampleListing)
+		mockModule.getEntitySourceById.mockResolvedValue(null)
+		mockModule.getUserSocialRowByUsername.mockResolvedValue({
+			profile_visibility: 'public',
+			stable_user_id: 'owner-mcp-id',
+		})
+		const detail = await loadCommunityDetailData(
+			{} as Env,
+			request('/community/listing-github?org=example-team'),
+			'listing-github',
+			'example-team',
+		)
+		expect(detail?.viewerInstall).toBeNull()
+		expect(JSON.stringify(detail)).not.toContain('src-github')
+	} finally {
+		mockModule.savedPackageViewerAllows.mockReturnValue(true)
+	}
 })

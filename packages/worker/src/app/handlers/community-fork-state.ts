@@ -1,6 +1,7 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
+import { viewerCanReadSavedPackage } from '#app/package-viewer-access.ts'
 import { getActiveCommunityForkClaim } from '#worker/community/fork-claims.ts'
 import { findExistingCommunityFork } from '#worker/community/service.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
@@ -21,7 +22,8 @@ export async function loadWebsiteCommunityForkState(input: {
 	ownerId?: OwnerId
 }): Promise<CommunityForkState> {
 	const { env, user, listingId } = input
-	const ownerId = input.ownerId ?? personalOrgIdForPerson(user.mcpUser)
+	const personalOwnerId = personalOrgIdForPerson(user.mcpUser)
+	const ownerId = input.ownerId ?? personalOwnerId
 	const [claim, fork] = await Promise.all([
 		getActiveCommunityForkClaim(env.APP_DB, {
 			ownerIds: [ownerId],
@@ -29,7 +31,18 @@ export async function loadWebsiteCommunityForkState(input: {
 		}),
 		findExistingCommunityFork({ env, userId: ownerId, listingId }),
 	])
-	if (fork) {
+	// A picked org's fork names a package the viewer may not read; only
+	// `package:read` on it reveals its name, like the install badges.
+	const readable =
+		fork != null &&
+		(ownerId === personalOwnerId ||
+			(await viewerCanReadSavedPackage({
+				env,
+				viewer: user.mcpUser,
+				ownerId,
+				packageId: fork.forkedPackageId,
+			})))
+	if (fork && readable) {
 		const saved = await getSavedPackageById(env.APP_DB, {
 			userId: ownerId,
 			packageId: fork.forkedPackageId,
