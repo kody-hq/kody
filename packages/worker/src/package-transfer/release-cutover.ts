@@ -1,5 +1,7 @@
+import { Buffer } from 'node:buffer'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { OrgTransferAuditEvent } from '#worker/org-transfer/apply.ts'
+import { logOrgTransferPhase } from '#worker/org-transfer/diagnostics.ts'
 import { preparePublishedBundleArtifactPersist } from '#worker/package-runtime/published-bundle-artifact-persist.ts'
 import {
 	writePublishedBundleArtifact,
@@ -31,9 +33,13 @@ export async function prepareTransferReleaseCutover(input: {
 	const db = env.APP_DB
 	const statements: PreparedCutover['statements'] = []
 	const audit: PreparedCutover['audit'] = []
+	let packageIndex = 0
 	for (const pkg of review.reviewed) {
 		if (!('stage' in pkg.release)) continue
 		const { stage } = pkg.release
+		packageIndex++
+		const snapshotStarted = Date.now()
+		logOrgTransferPhase('cutover source snapshot start', { packageIndex })
 		const capabilities = pkg.reviewedCapabilities
 		if (!capabilities || stage.expiresAt <= Date.now())
 			throw new Error('The staged release expired.')
@@ -73,6 +79,11 @@ export async function prepareTransferReleaseCutover(input: {
 		// These payloads are keyed by the staged commit. The D1 batch makes
 		// them live only after every package's payloads have been written.
 		await writePublishedSourceSnapshot({ env, source: published, files })
+		logOrgTransferPhase('cutover source snapshot complete', {
+			packageIndex,
+			durationMs: Date.now() - snapshotStarted,
+			files: Object.keys(files).length,
+		})
 		statements.push(
 			db
 				.prepare(`SELECT CASE WHEN NOT EXISTS (
@@ -112,6 +123,12 @@ export async function prepareTransferReleaseCutover(input: {
 				)
 				.bind(stage.sourceId, to),
 		)
+		const artifactsStarted = Date.now()
+		let dependencyMetadataBytes = 0
+		logOrgTransferPhase('cutover artifact writes start', {
+			packageIndex,
+			artifacts: stage.bundles.length,
+		})
 		for (const entry of stage.bundles) {
 			const bundle = await readStagedCheckBundle({
 				kv: env.BUNDLE_ARTIFACTS_KV,
@@ -133,6 +150,7 @@ export async function prepareTransferReleaseCutover(input: {
 			if (!artifact) throw new Error('A staged bundle could not be prepared.')
 			await writePublishedBundleArtifact(artifact)
 			const row = artifact.rowInput
+			dependencyMetadataBytes += Buffer.byteLength(row.dependenciesJson)
 			statements.push(
 				db
 					.prepare(`INSERT INTO published_bundle_artifacts (
@@ -158,6 +176,12 @@ export async function prepareTransferReleaseCutover(input: {
 					),
 			)
 		}
+		logOrgTransferPhase('cutover artifact writes complete', {
+			packageIndex,
+			durationMs: Date.now() - artifactsStarted,
+			artifacts: stage.bundles.length,
+			dependencyMetadataBytes,
+		})
 		for (const previous of pkg.approvals.carried) {
 			statements.push(
 				db
