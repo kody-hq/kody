@@ -412,7 +412,10 @@ function getNormalizedApiBaseUrl(integration: IntegrationConfig) {
 		: integration.apiBaseUrl
 }
 
-function resolveRelativeUrl(pathname: string, integration: IntegrationConfig) {
+export function resolveRelativeUrl(
+	pathname: string,
+	integration: IntegrationConfig,
+) {
 	const normalizedBase = getNormalizedApiBaseUrl(integration)
 	if (!normalizedBase) {
 		throw new Error(

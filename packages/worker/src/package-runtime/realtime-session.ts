@@ -19,6 +19,13 @@ import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import { loadServingPackageSourceBySourceId } from '#worker/package-registry/source.ts'
 import { packageRealtimeSessionDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
 import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
+import { loadPackagePreviewArtifact } from '#worker/package-previews/artifact.ts'
+import {
+	getActivePackagePreview,
+	isPackagePreviewStoragePurgeable,
+} from '#worker/package-previews/repo.ts'
+import { loadPreviewMember } from '#worker/package-previews/origin.ts'
+import type { PackagePreviewRuntimeIdentity } from '#worker/package-previews/runtime-identity.ts'
 import { resolveInternetVisibleApprovedCommit } from '#worker/app/package-app-internet-visible.ts'
 import { recordUsage } from '#worker/usage/record-usage.ts'
 import {
@@ -127,6 +134,7 @@ type PackageRealtimeBindingState = {
 	kodyId: string
 	sourceId: string
 	baseUrl: string
+	preview?: PackagePreviewRuntimeIdentity & { origin: string }
 }
 
 type PackageRealtimeState = {
@@ -515,13 +523,54 @@ function createPackageAppWorkerBindingIdentity(
 		binding.packageId,
 		binding.sourceId,
 		binding.baseUrl,
+		binding.preview,
 	])
 }
 
 export async function resolvePackageAppWorkerBuildInput(input: {
 	env: Env
 	binding: PackageRealtimeBindingState
-}) {
+}): Promise<Omit<Parameters<typeof buildPackageAppWorker>[0], 'env'>> {
+	if (input.binding.preview) {
+		const { binding, env } = input
+		const sealed = await loadPackagePreviewArtifact({
+			env,
+			id: binding.preview!.id,
+		})
+		const saved = await getSavedPackageById(env.APP_DB, {
+			userId: binding.userId,
+			packageId: binding.packageId,
+		})
+		if (
+			!sealed ||
+			!saved ||
+			sealed.row.org_id !== binding.userId ||
+			sealed.preview.artifactDigest !== binding.preview!.artifactDigest ||
+			sealed.row.source_package_id !== binding.packageId ||
+			sealed.row.source_id !== saved.sourceId
+		)
+			throw new Error('Preview runtime is unavailable.')
+		return {
+			userId: binding.userId,
+			baseUrl: binding.baseUrl,
+			preview: sealed.preview,
+			savedPackage: {
+				...saved,
+				publishedCommit: sealed.row.source_commit,
+				manifestPath: 'package.json',
+				sourceRoot: '',
+			},
+			runtime: {
+				callerContext: createMcpCallerContext({
+					baseUrl: binding.baseUrl,
+					executionOrigin: 'background',
+					source: { kind: 'package-app' },
+				}),
+				hostedOrigin: binding.preview!.origin,
+				mount: 'custom-hostname' as const,
+			},
+		}
+	}
 	// What a hook asks Kody to do runs as the app's runs-as person in the org
 	// that owns it, the same person its HTTP calls run as: the app worker
 	// resolves that person live on each call. With nobody to run as the hook
@@ -642,6 +691,8 @@ export async function resolvePackageAppWorkerCacheKey(input: {
 	env: Pick<Env, 'APP_DB'>
 	binding: PackageRealtimeBindingState
 }) {
+	if (input.binding.preview)
+		return createPackageAppWorkerBindingIdentity(input.binding)
 	// The build input carries the runs-as person, their role and whether the
 	// org is personal (a personal-org hook carries its owner as the visitor),
 	// so a change to any of them rebuilds it. With nobody to run as, the hook is refused the
@@ -857,9 +908,41 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		this.cachedAppWorkerBuildInputPromise = null
 		this.publicAccessLookup = null
 		await this.ctx.storage.deleteAll()
+		await this.ctx.storage.deleteAlarm()
 	}
 
+	async purgePreviewRealtime() {
+		const name = this.ctx.id.name
+		if (!name?.includes(',"preview:')) return { purged: false }
+		const [orgId, packageId] = JSON.parse(name) as [string, string]
+		if (
+			!packageId.startsWith('preview:') ||
+			!(await isPackagePreviewStoragePurgeable({
+				db: this.env.APP_DB,
+				id: packageId.slice('preview:'.length),
+				orgId,
+			}))
+		)
+			return { purged: false }
+		this.previewPurged = true
+		await this.purgeSessionState()
+		return { purged: true }
+	}
+
+	private previewPurged = false
+
 	private async initializeBinding(binding: PackageRealtimeBindingState) {
+		if (
+			binding.preview &&
+			(this.previewPurged ||
+				(!this.stateSnapshot.binding &&
+					(await isPackagePreviewStoragePurgeable({
+						db: this.env.APP_DB,
+						id: binding.preview.id,
+						orgId: binding.userId,
+					}))))
+		)
+			throw new Error('Preview unavailable.')
 		if (!this.stateSnapshot.binding) {
 			this.stateSnapshot.binding = binding
 			await this.ctx.storage.put(bindingStorageKey, binding)
@@ -869,7 +952,9 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		if (
 			existing.userId !== binding.userId ||
 			existing.packageId !== binding.packageId ||
-			existing.sourceId !== binding.sourceId
+			existing.sourceId !== binding.sourceId ||
+			existing.preview?.id !== binding.preview?.id ||
+			existing.preview?.artifactDigest !== binding.preview?.artifactDigest
 		) {
 			throw new Error('Realtime session binding mismatch.')
 		}
@@ -1124,7 +1209,8 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		// The build input (including its caller identity) outlives a single
 		// event, so re-check suspension per hook; the resolver's short cache
 		// keeps this off the D1 hot path.
-		await resolveBackgroundMcpUser(this.env.APP_DB, input.binding.userId)
+		if (!input.binding.preview)
+			await resolveBackgroundMcpUser(this.env.APP_DB, input.binding.userId)
 		let visitNonce: string | null = null
 		try {
 			const appWorker = await this.getPackageAppWorker(
@@ -1145,7 +1231,9 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 			const result = await entrypoint.handleRealtimeEvent({
 				...input.payload,
 				userId: input.binding.userId,
-				packageId: input.binding.packageId,
+				packageId: input.binding.preview
+					? `preview:${input.binding.preview.id}`
+					: input.binding.packageId,
 				kodyId: input.binding.kodyId,
 				baseUrl: input.binding.baseUrl,
 				__kodyVisitTicket: appWorker.visit.ticket,
@@ -1353,10 +1441,34 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		return null
 	}
 
-	private checkVisitSession(
+	private async checkVisitSession(
 		binding: PackageRealtimeBindingState,
 		session: RuntimePackageAppVisitSession,
-	) {
+	): Promise<PackageAppVisitSessionStatus> {
+		if (binding.preview) {
+			const row = await getActivePackagePreview({
+				db: this.env.APP_DB,
+				id: binding.preview.id,
+			})
+			if (
+				!row ||
+				row.org_id !== binding.userId ||
+				row.source_package_id !== binding.packageId ||
+				row.source_id !== binding.sourceId ||
+				row.target !== 'mock' ||
+				row.artifact_digest !== binding.preview.artifactDigest ||
+				session.expiresAt <= Date.now()
+			)
+				return 'revoked'
+			return (await loadPreviewMember({
+				env: this.env,
+				orgId: row.org_id,
+				stableUserId: session.stableUserId,
+				issuedAt: session.issuedAt,
+			}))
+				? 'live'
+				: 'revoked'
+		}
 		return checkPackageAppVisitSession({
 			env: this.env,
 			session,
@@ -1409,6 +1521,14 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		const access = payload.access ?? 'member'
 		const isPublic = isPublicAccess(access)
 		const visitSession = isPublic ? null : (payload.visitSession ?? null)
+		if (
+			payload.binding.preview &&
+			(!visitSession ||
+				(await this.checkVisitSession(payload.binding, visitSession)) ===
+					'revoked')
+		) {
+			return new Response('Preview unavailable.', { status: 403 })
+		}
 		if (!isPublic && !visitSession) {
 			return new Response(
 				'Member realtime needs the visit session it was opened from.',
@@ -1649,6 +1769,15 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		const session = this.stateSnapshot.sessions[sessionId]
 		const binding = this.stateSnapshot.binding
 		if (!session || !binding) return
+		if (
+			binding.preview &&
+			(!session.visitSession ||
+				(await this.checkVisitSession(binding, session.visitSession)) ===
+					'revoked')
+		) {
+			closeSocket(ws, 1008, accessRevokedCloseReason)
+			return
+		}
 		if (visitSessionExpired(session)) {
 			closeSocket(ws, 1008, sessionExpiredCloseReason)
 			return
@@ -1788,7 +1917,16 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		const binding = this.stateSnapshot.binding
 		await this.forgetSession(sessionId)
 		if (!session || !binding) return
-		this.recordSessionUsage(binding, session)
+		if (binding.preview) {
+			if (
+				!session.visitSession ||
+				(await this.checkVisitSession(binding, session.visitSession)) ===
+					'revoked'
+			)
+				return
+		} else {
+			this.recordSessionUsage(binding, session)
+		}
 		if (session.access === 'receive') return
 		if (
 			isPublicAccess(session.access) &&
@@ -1830,6 +1968,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 
 type PackageRealtimeSessionRpc = {
 	fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
+	purgePreviewRealtime: () => Promise<{ purged: boolean }>
 }
 
 function getPackageRealtimeNamespace(env: Env) {
@@ -1852,6 +1991,22 @@ function getPackageRealtimeStub(input: {
 		}),
 	)
 	return namespace.get(id) as unknown as PackageRealtimeSessionRpc
+}
+
+export function purgePackagePreviewRealtime(input: {
+	env: Env
+	userId: OwnerId
+	previewId: string
+	timeoutMs: number
+}) {
+	const stub = getPackageRealtimeStub({
+		...input,
+		packageId: `preview:${input.previewId}`,
+	})
+	return withDeadline(
+		{ label: 'preview_realtime.purge', timeoutMs: input.timeoutMs },
+		() => stub.purgePreviewRealtime(),
+	)
 }
 
 /**
@@ -1894,6 +2049,7 @@ export function packageRealtimeSessionRpc(input: {
 	kodyId: string
 	sourceId: string
 	baseUrl: string
+	preview?: PackageRealtimeBindingState['preview']
 }) {
 	const binding: PackageRealtimeBindingState = {
 		userId: input.userId,
@@ -1901,8 +2057,12 @@ export function packageRealtimeSessionRpc(input: {
 		kodyId: input.kodyId,
 		sourceId: input.sourceId,
 		baseUrl: input.baseUrl,
+		preview: input.preview,
 	}
-	const stub = getPackageRealtimeStub(input)
+	const stub = getPackageRealtimeStub({
+		...input,
+		packageId: input.preview ? `preview:${input.preview.id}` : input.packageId,
+	})
 	return {
 		async connect(
 			request: Request,

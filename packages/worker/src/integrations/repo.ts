@@ -255,6 +255,28 @@ export async function getJoinedIntegrationByName(input: {
 	return row ? mapJoinedRow(row) : null
 }
 
+export async function listOrgIntegrationApiBaseUrls(input: {
+	db: D1Database
+	orgId: string
+}) {
+	const { results } = await input.db
+		.prepare(
+			`SELECT i.name, CASE WHEN i.platform_app_slug IS NOT NULL THEN p.api_base_url
+			                     ELSE a.api_base_url END AS api_base_url
+			 ${joinedFromClause}
+			 WHERE i.user_id = ?${andLiveDeletedAtSql('i')}
+			 AND (i.platform_app_slug IS NOT NULL OR ${integrationAppOwnerSql('i')} = i.user_id)
+			 ORDER BY i.name`,
+		)
+		.bind(input.orgId)
+		.all<{ name: string; api_base_url: string | null }>()
+	return Object.fromEntries(
+		results.flatMap(({ name, api_base_url }) =>
+			api_base_url ? [[name, api_base_url] as const] : [],
+		),
+	)
+}
+
 export async function getOauthAppBySlug(input: {
 	db: D1Database
 	userId: string

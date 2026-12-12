@@ -21,6 +21,7 @@ import { createCredentialBundleScanner } from './credential-bundle-scan.ts'
 import {
 	callerScopesDeferredReason,
 	readCredentialCallerScopes,
+	type createCallerScopePass,
 	type CallerScopePaging,
 } from './credential-caller-scopes.ts'
 import { readCredentialNeedsForScan } from './credential-needs-for-scan.ts'
@@ -369,6 +370,7 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 	digestsOnly?: boolean
 	callerScopePackageIds?: ReadonlyArray<string>
 	callerScopePaging?: CallerScopePaging
+	callerScopePass?: ReturnType<typeof createCallerScopePass>
 	readOwnerMetadata?: ReturnType<
 		typeof createCredentialUseOwnerMetadataReader
 	>['read']
@@ -729,6 +731,7 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 		),
 		concurrency: budget.concurrency,
 		paging: input.callerScopePaging,
+		pass: input.callerScopePass,
 		timeoutMs:
 			budget.callerScopesBudgetMs ??
 			packageTransferCredentialUseBudget.callerScopesBudgetMs,

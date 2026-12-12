@@ -1090,6 +1090,8 @@ export function __kodyCreatePackageBoundAuthenticatedFetch(packageId) {
 	const unbound = __kodyOptionalRuntimeFunctionExport('createAuthenticatedFetch');
 	if (unbound === undefined) return undefined;
 	return async function createAuthenticatedFetch(providerName) {
+		const mock = __kodyGetRuntimeStore()?.__kodyPreviewAuthenticatedFetch;
+		if (typeof mock === 'function') return await mock(providerName);
 		const helpers = __kodyBindingExecuteHelpersFor(packageId);
 		if (helpers == null) return await unbound(providerName);
 		return await helpers.createAuthenticatedFetch(providerName);
