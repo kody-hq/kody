@@ -351,6 +351,7 @@ export async function startWorkflow(input: {
 	expectedFingerprint: string
 	step: ReturnType<typeof fakeStep>['step']
 	nowMs?: () => number
+	maxScanSteps?: number
 	transfer?: never
 	instanceId?: string
 	env?: Env
@@ -369,6 +370,7 @@ export async function startWorkflow(input: {
 		},
 		step: input.step,
 		nowMs: input.nowMs,
+		maxScanSteps: input.maxScanSteps,
 		transfer: input.transfer ?? workflowTransfer(input.db, input.nowMs),
 	})
 }

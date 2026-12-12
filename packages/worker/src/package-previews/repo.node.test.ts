@@ -47,14 +47,14 @@ function fixture(createdAt = now) {
 	`)
 	sqlite.exec(
 		readFileSync(
-			new URL('../../migrations/0401-package-previews.sql', import.meta.url),
+			new URL('../../migrations/0406-package-previews.sql', import.meta.url),
 			'utf8',
 		),
 	)
 	sqlite.exec(
 		readFileSync(
 			new URL(
-				'../../migrations/0402-package-preview-purge-retries.sql',
+				'../../migrations/0407-package-preview-purge-retries.sql',
 				import.meta.url,
 			),
 			'utf8',

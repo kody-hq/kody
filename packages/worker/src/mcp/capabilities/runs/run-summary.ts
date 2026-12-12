@@ -58,6 +58,7 @@ export const runSummaryCapability = defineDomainCapability(
 				env: ctx.env,
 				userId: ownerIdFromCaller(ctx.callerContext),
 				since: args.since ?? null,
+				omitChildRuns: true,
 			})
 			return formatRunRecordSummary(summary)
 		},

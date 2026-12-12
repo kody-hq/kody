@@ -320,6 +320,9 @@ export function WorkspacePageEditor({
 		[content],
 	)
 	const editable = !!onChange
+	const onChangeRef = useRef(onChange)
+	onChangeRef.current = onChange
+	const emittedContent = useRef<string | undefined>(undefined)
 	const [focus, setFocus] = useState<{ id: string; end?: boolean } | null>(null)
 	const [picker, setPicker] = useState<PickerState | null>(null)
 	const [message, setMessage] = useState('')
@@ -609,8 +612,11 @@ export function WorkspacePageEditor({
 		},
 		onUpdate: ({ editor }) => {
 			// A shared Page reaches the parent from the Yjs document, off the typing path.
-			if (!collaboration)
-				onChange?.(writeWorkspacePage(documentToBlocks(editor.state.doc)))
+			if (!collaboration) {
+				const next = writeWorkspacePage(documentToBlocks(editor.state.doc))
+				emittedContent.current = next
+				onChangeRef.current?.(next)
+			}
 			const { $from, empty } = editor.state.selection
 			if (
 				!embedded &&
@@ -906,10 +912,12 @@ export function WorkspacePageEditor({
 	}, [editor, editable])
 	useExternalInstanceSync(() => {
 		if (collaboration || !editor) return
+		if (content === emittedContent.current) return
 		const document = editor.schema.nodeFromJSON(blocksToDocument(blocks))
 		if (!editor.state.doc.eq(document))
 			editor.commands.setContent(document, { emitUpdate: false })
-	}, [editor, blocks, collaboration])
+		emittedContent.current = content
+	}, [editor, blocks, collaboration, content])
 	useExternalInstanceSync(() => {
 		if (!focus || !editor) return
 		editor.state.doc.forEach((node, pos) => {

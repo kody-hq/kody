@@ -97,6 +97,7 @@ export async function checkPackageAppRateLimit(input: {
 	limit: unknown
 	windowSeconds: unknown
 	nowMilliseconds?: number
+	onLease?: (lease: 'hit' | 'miss') => void
 }) {
 	if (
 		typeof input.key !== 'string' ||
@@ -133,11 +134,16 @@ export async function checkPackageAppRateLimit(input: {
 	const current =
 		lease?.windowStart === windowStart && lease.limit === limit ? lease : null
 	if (current && current.tokens > 0) {
+		input.onLease?.('hit')
 		current.tokens -= 1
 		current.remaining = Math.max(current.tokens, current.remaining - 1)
 		return result(true, current.remaining)
 	}
-	if (current?.remaining === 0) return result(false, 0)
+	if (current?.remaining === 0) {
+		input.onLease?.('hit')
+		return result(false, 0)
+	}
+	input.onLease?.('miss')
 	const { granted, count } = await input.buckets
 		.getByName(name)
 		.take({ limit, windowStart, resetAtMs })

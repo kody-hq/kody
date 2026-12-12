@@ -61,6 +61,11 @@ function buildMainGeneratedConfig(envName: string) {
 				doBinding('USER_METER', 'UserMeter', 'kody-platform'),
 				doBinding('MCP_OBJECT', 'MCP', 'kody-platform'),
 				doBinding('STORAGE_RUNNER', 'StorageRunner', 'kody-runtime'),
+				doBinding(
+					'PACKAGE_APP_RATE_LIMIT_BUCKET',
+					'PackageAppRateLimitBucket',
+					'kody-platform',
+				),
 				doBinding('RUN_LOG', 'RunLog', 'kody-runtime'),
 			],
 		},
@@ -164,6 +169,7 @@ async function generateRuntime(input: {
 	workerPrefix: string
 	mainWorkerName: string
 	mainVars?: Record<string, unknown>
+	useAppStateLimiter?: boolean
 	/** Optional base runtime config path; defaults to the committed wrangler. */
 	baseConfigPath?: string
 	/** When set, copy the committed base and merge these env routes before generate. */
@@ -201,6 +207,7 @@ async function generateRuntime(input: {
 			mainWorkerName: input.mainWorkerName,
 			baseConfigPath,
 			outConfigPath,
+			useAppStateLimiter: input.useAppStateLimiter,
 		})
 		const read = async (filePath: string) =>
 			parseJsonc<WorkerConfig>(await readFile(filePath, 'utf8'))
@@ -349,6 +356,31 @@ test('generate publishes the package-app custom domain for production', async ()
 	expect(runtime.migrations?.[0]?.tag).toBe('v1')
 	expect(Array.isArray(runtime.migrations?.[0]?.transferred_classes)).toBe(true)
 })
+
+test.each([
+	['production', false, 'PackageAppRateLimitBucket', 'kody-platform'],
+	['production', true, 'PackageAppRateLimitBucketV2', 'kody-app-state'],
+	['preview', true, 'PackageAppRateLimitBucket', 'kody-platform'],
+] as const)(
+	'generate targets the expected limiter namespace in %s (opt-in: %s)',
+	async (envName, useAppStateLimiter, class_name, script_name) => {
+		const { runtime, patchedMain } = await generateRuntime({
+			envName,
+			workerPrefix: 'kody',
+			mainWorkerName: 'kody',
+			useAppStateLimiter,
+		})
+		for (const config of [runtime, patchedMain]) {
+			expect(
+				byName(config.env?.[envName], 'PACKAGE_APP_RATE_LIMIT_BUCKET'),
+			).toMatchObject({
+				class_name,
+				script_name,
+			})
+		}
+		expect(runtime.migrations?.[0]?.tag).toBe('v1')
+	},
+)
 
 test('generate keeps a GitHub PACKAGE_APP_LEGACY_HOSTS overlay on runtime zone routes', async () => {
 	// Overlay already applied to the main generated config, the way

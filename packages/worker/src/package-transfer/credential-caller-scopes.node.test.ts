@@ -1,7 +1,10 @@
 import { expect, test, vi } from 'vitest'
 import type { DatabaseSync } from 'node:sqlite'
+import { consoleInfo } from '#worker/test-support/console-spies.ts'
+import { OrgTransferApplyWorkflow } from '#worker/package-transfer/apply-workflow.ts'
 import { packageTransferCredentialUseBudget } from '#worker/package-transfer/credential-use.ts'
 import { credentialSourceUsageDryRunRefusals } from '#worker/package-transfer/credentials.ts'
+import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import {
 	cacheValues,
 	fakeStep,
@@ -12,7 +15,20 @@ import {
 	testEnv,
 	transfer,
 } from '#worker/test-support/credential-transfer.ts'
-import { dst, now, pkgB, pkgC, src } from '#worker/test-support/org-transfer.ts'
+import {
+	createEffects,
+	dst,
+	now,
+	pkgA,
+	pkgB,
+	pkgC,
+	src,
+} from '#worker/test-support/org-transfer.ts'
+
+vi.mock('#worker/org-transfer/effects.ts', () => ({
+	defaultOrgTransferEffects: ({ env }: { env: Env }) =>
+		createEffects({ db: env.APP_DB, calls: [], backups: [] }),
+}))
 
 vi.mock('#mcp/memory/memory-vectorize.ts', () => ({
 	memoryVectorId: (memoryId: string) => `memory_${memoryId}`,
@@ -75,6 +91,390 @@ function flakyScopeEnv(db: D1Database, failing: () => boolean) {
 	})
 	return testEnv(flaky)
 }
+
+function boundedCallerReads(
+	db: D1Database,
+	sqlite: DatabaseSync,
+	options: {
+		before?: (name: string, attempt: number) => void
+		rejectRead?: () => boolean
+	} = {},
+) {
+	const insertUser = sqlite.prepare(
+		`INSERT INTO users (username, email, password_hash, stable_user_id)
+		 VALUES (?, ?, 'x', ?)`,
+	)
+	const insertMembership = sqlite.prepare(
+		`INSERT INTO org_memberships (org_id, user_id, role, created_at)
+		 VALUES (?, ?, 'owner', ?)`,
+	)
+	for (let index = 0; index < 35; index += 1) {
+		const person = `fixture-caller-${index}`
+		insertUser.run(person, `${person}@example.test`, person)
+		insertMembership.run(src, person, now)
+	}
+	const callers = new Set<unknown>()
+	const boundedDb = new Proxy(db, {
+		get(target, property) {
+			const value = Reflect.get(target, property)
+			if (property !== 'prepare')
+				return typeof value === 'function' ? value.bind(target) : value
+			return (sql: string) => {
+				const statement = target.prepare(sql)
+				if (
+					sql.includes(
+						'SELECT o.id AS org_id, o.slug AS org_slug, m.role AS role',
+					)
+				) {
+					return new Proxy(statement, {
+						get(target, property) {
+							const value = Reflect.get(target, property)
+							if (property !== 'bind')
+								return typeof value === 'function' ? value.bind(target) : value
+							return (...values: Array<unknown>) => {
+								callers.add(values[0])
+								if (callers.size > 16 || options.rejectRead?.())
+									throw new Error('Caller read budget exhausted for step')
+								return target.bind(...values)
+							}
+						},
+					})
+				}
+				return statement
+			}
+		},
+	})
+	return {
+		env: testEnv(boundedDb),
+		...fakeStep({
+			before: (name, attempt) => {
+				callers.clear()
+				options.before?.(name, attempt)
+			},
+		}),
+	}
+}
+
+test('a single staying package crosses durable caller pages and still blocks a credential move', async () => {
+	const { db, sqlite, credentialId } = await seedCredential()
+	insertArtifact(sqlite, {
+		kodyId: 'beta',
+		needs: [
+			{
+				key: 'example',
+				kind: 'secret',
+				provider: 'example',
+				description: 'API.',
+				multiple: false,
+			},
+		],
+	})
+	const plan = await transfer({
+		db,
+		from: src,
+		to: dst,
+		packageIds: [pkgA, pkgC],
+		credentialIds: [credentialId],
+		mode: 'dry-run',
+	})
+	const { step, names, env } = boundedCallerReads(db, sqlite)
+	const result = await startWorkflow({
+		db,
+		env,
+		step,
+		packageIds: [pkgA, pkgC],
+		credentialId,
+		expectedFingerprint: plan.fingerprint,
+	})
+	expect(consoleInfo).not.toHaveBeenCalledWith(
+		expect.stringContaining('package-transfer-credential-use-caller-scopes'),
+	)
+	expect(result).toMatchObject({
+		applied: false,
+		refusals: [expect.objectContaining({ code: 'credential_used_in_source' })],
+		scan: { scanned: 1 },
+	})
+	expect(
+		names.filter((name) => name.startsWith('scan page 1 caller scopes ')),
+	).toEqual([
+		'scan page 1 caller scopes 1',
+		'scan page 1 caller scopes 2',
+		'scan page 1 caller scopes 3',
+	])
+	expect(names).toContain('scan page 1 with caller scopes')
+	expect(names).not.toContain('apply')
+})
+
+test('a package-only dry run resolves caller scopes without scanning staying packages', async () => {
+	const { db, sqlite } = await seedCredential()
+	declareUnmatchedNeed(sqlite, 'beta')
+	const { step, names, env } = boundedCallerReads(db, sqlite)
+	const workflow = new OrgTransferApplyWorkflow({} as ExecutionContext, env)
+	const result = await workflow.run(
+		{
+			instanceId: 'fixture-dry-run',
+			workflowName: 'org-transfer',
+			timestamp: new Date(),
+			payload: {
+				dryRun: true,
+				actor: { userId: 'person-brad', username: null },
+				baseUrl: 'https://example.test',
+				fromOrgId: src,
+				toOrgId: dst,
+				packageIds: [pkgB],
+			},
+		},
+		step,
+	)
+	expect(consoleInfo).not.toHaveBeenCalledWith(
+		expect.stringContaining('package-transfer-credential-use-caller-scopes'),
+	)
+	expect(result).toMatchObject({
+		outcome: 'complete',
+		reason: null,
+		credential_use_scan: null,
+		plan: {
+			credentialUse: {
+				uses: [{ package_id: pkgB, status: 'resolved' }],
+				warnings: [],
+			},
+		},
+	})
+	expect(
+		names.filter((name) =>
+			name.startsWith('moved credential use page 1 caller scopes '),
+		),
+	).toHaveLength(3)
+	expect(names).not.toContain('initial credential use page')
+})
+
+async function planStayingPackage() {
+	const fixture = await seedCredential()
+	const { db, sqlite, credentialId } = fixture
+	declareUnmatchedNeed(sqlite, 'beta')
+	const packageIds = [pkgA, pkgC]
+	const plan = await transfer({
+		db,
+		from: src,
+		to: dst,
+		packageIds,
+		credentialIds: [credentialId],
+		mode: 'dry-run',
+	})
+	return {
+		...fixture,
+		packageIds,
+		expectedFingerprint: plan.fingerprint,
+	}
+}
+
+test.each([false, true])(
+	'only a failed caller batch is retried (persistent failure: %s)',
+	async (persistent) => {
+		const setup = await planStayingPackage()
+		let fail = false
+		const workflow = boundedCallerReads(setup.db, setup.sqlite, {
+			before(name, attempt) {
+				fail =
+					name === 'scan page 1 caller scopes 2' &&
+					(persistent || attempt === 1)
+			},
+			rejectRead: () => fail,
+		})
+		const result = await startWorkflow({ ...setup, ...workflow })
+		expect(
+			workflow.names.filter((name) => name === 'scan page 1 caller scopes 1'),
+		).toHaveLength(1)
+		expect(
+			workflow.names.filter((name) => name === 'scan page 1 caller scopes 2'),
+		).toHaveLength(persistent ? 4 : 2)
+		expect(result.applied).toBe(!persistent)
+		if (persistent) {
+			expect(result.refusals).toMatchObject([
+				{ code: 'credential_use_unscanned' },
+			])
+			expect(workflow.names).not.toContain('apply')
+		}
+	},
+)
+
+test('a changed scope input refreshes the request and uses fresh batches', async () => {
+	const setup = await planStayingPackage()
+	const workflow = boundedCallerReads(setup.db, setup.sqlite, {
+		before(name) {
+			if (name === 'scan page 1 with caller scopes')
+				setup.sqlite
+					.prepare(
+						'UPDATE orgs SET access_epoch = access_epoch + 1 WHERE id = ?',
+					)
+					.run(src)
+		},
+	})
+	const result = await startWorkflow({ ...setup, ...workflow })
+	expect(result.applied).toBe(true)
+	expect(workflow.names).toContain('scan page 1 refreshed caller scopes 1')
+	expect(workflow.names).toContain('scan page 1 refreshed with caller scopes')
+})
+
+test('apply refuses before a caller batch exceeds the checkpoint budget', async () => {
+	const setup = await planStayingPackage()
+	const workflow = boundedCallerReads(setup.db, setup.sqlite)
+	const result = await startWorkflow({ ...setup, ...workflow, maxScanSteps: 2 })
+	expect(result.applied).toBe(false)
+	expect(result.refusals).toMatchObject([
+		{
+			code: 'credential_use_unscanned',
+			message: expect.stringContaining('workflow step limit'),
+		},
+	])
+	expect(workflow.names).toEqual([
+		'plan',
+		'scan page 1',
+		'scan page 1 caller scopes 1',
+	])
+})
+
+test('the apply gate reuses validated caller scopes even when scope-cache writes fail', async () => {
+	const setup = await planStayingPackage()
+	const workflow = boundedCallerReads(setup.db, setup.sqlite)
+	const cache = workflow.env.CREDENTIAL_USE_CACHE_KV
+	const put = vi
+		.spyOn(cache, 'put')
+		.mockImplementation(async (key, value, options) => {
+			if (key.startsWith('credential-caller-scopes:'))
+				throw new Error('Cache unavailable')
+			cacheValues.set(key, {
+				value: String(value),
+				ttl: options?.expirationTtl,
+			})
+		})
+	try {
+		const result = await startWorkflow({ ...setup, ...workflow })
+		expect(put).toHaveBeenCalledWith(
+			expect.stringMatching(/^credential-caller-scopes:/),
+			expect.any(String),
+			expect.any(Object),
+		)
+		expect(callerScopeCacheKeys()).toEqual([])
+		expect(result).toMatchObject({ applied: true, scan: { rechecked: 0 } })
+	} finally {
+		put.mockRestore()
+	}
+})
+
+test.each([false, true])(
+	'oversized scope checkpoint reads retry without rerunning the request (persistent failure: %s)',
+	async (persistent) => {
+		const setup = await planStayingPackage()
+		const workflow = boundedCallerReads(setup.db, setup.sqlite)
+		setup.sqlite
+			.prepare('UPDATE users SET username = ? WHERE stable_user_id = ?')
+			.run('x'.repeat(400 * 1024), 'fixture-caller-0')
+		const bundleKv = workflow.env.BUNDLE_ARTIFACTS_KV
+		const { kv } = createMemoryKvNamespace()
+		const get = kv.get.bind(kv)
+		let reads = 0
+		vi.spyOn(kv, 'get').mockImplementation(
+			(key: string | Array<string>, ...options) => {
+				if (
+					typeof key !== 'string' ||
+					!key.startsWith('package-transfer:checkpoint:')
+				)
+					return Reflect.apply(bundleKv.get, bundleKv, [key, ...options])
+				if (key.includes(':chunk:')) {
+					reads++
+					if (persistent || reads === 1)
+						throw new Error('Checkpoint read unavailable')
+				}
+				return Reflect.apply(get, undefined, [key, ...options])
+			},
+		)
+		workflow.env.BUNDLE_ARTIFACTS_KV = kv
+		const result = await startWorkflow({ ...setup, ...workflow })
+		expect(
+			workflow.names.filter((name) => name === 'scan page 1'),
+		).toHaveLength(1)
+		expect(reads).toBe(persistent ? 3 : 2)
+		expect(result.applied).toBe(!persistent)
+		if (persistent)
+			expect(result.refusals).toMatchObject([
+				{ code: 'credential_use_unscanned' },
+			])
+	},
+)
+
+test('a credential granted after the moved-package snapshot has its name masked', async () => {
+	const { db, sqlite } = await seedCredential()
+	const privateName = 'private-fixture-key'
+	const privateId = 'private-fixture-id'
+	insertArtifact(sqlite, {
+		kodyId: 'beta',
+		needs: [
+			{
+				key: 'fixture-need',
+				provider: 'fixture-provider',
+				description: 'API.',
+				multiple: false,
+			},
+		],
+	})
+	const { env, step } = boundedCallerReads(db, sqlite, {
+		before(name) {
+			if (name === 'moved credential use page 1 caller scopes 1')
+				sqlite
+					.prepare(
+						'INSERT INTO credential_org_grants (credential_id, user_id, org_id, created_at) VALUES (?, ?, ?, ?)',
+					)
+					.run(privateId, 'fixture-caller-0', src, now)
+		},
+	})
+	sqlite
+		.prepare(
+			'INSERT INTO orgs (id, slug, created_at, updated_at) VALUES (?, ?, ?, ?)',
+		)
+		.run('org-fixture', 'fixture', now, now)
+	sqlite
+		.prepare('UPDATE users SET personal_org_id = ? WHERE stable_user_id = ?')
+		.run('org-fixture', 'fixture-caller-0')
+	sqlite.exec(`INSERT INTO secret_buckets (id, user_id, scope, binding_key)
+		VALUES ('fixture-bucket', 'org-fixture', 'user', '')`)
+	sqlite
+		.prepare(`INSERT INTO secret_entries (id, bucket_id, name, provider, encrypted_value)
+		VALUES (?, 'fixture-bucket', ?, 'fixture-provider', 'fixture-encrypted')`)
+		.run(privateId, privateName)
+	const workflow = new OrgTransferApplyWorkflow({} as ExecutionContext, env)
+	const result = await workflow.run(
+		{
+			instanceId: 'fixture-private-dry-run',
+			workflowName: 'org-transfer',
+			timestamp: new Date(),
+			payload: {
+				dryRun: true,
+				actor: { userId: 'person-brad', username: null },
+				baseUrl: 'https://example.test',
+				fromOrgId: src,
+				toOrgId: dst,
+				packageIds: [pkgB],
+			},
+		},
+		step,
+	)
+	expect(result).toMatchObject({
+		outcome: 'complete',
+		plan: {
+			credentialUse: {
+				uses: [{ uses: [{ credential: 'a private credential', how: 'auto' }] }],
+				warnings: [
+					{
+						code: 'credential_stays_behind',
+						message: expect.stringContaining('private credential'),
+					},
+				],
+			},
+		},
+	})
+	expect(JSON.stringify(result)).not.toContain(privateName)
+})
 
 test('a caller scope timeout defers the package to the next page instead of recording it unknown', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()

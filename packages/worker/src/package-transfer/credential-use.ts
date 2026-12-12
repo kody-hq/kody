@@ -18,7 +18,11 @@ import {
 import { parseCredentialMappingIds } from '#worker/credentials/credential-mappings.ts'
 import { resolveDeclaredCredentialNeed } from '#worker/credentials/resolve-declared-credential-need.ts'
 import { createCredentialBundleScanner } from './credential-bundle-scan.ts'
-import { readCredentialCallerScopes } from './credential-caller-scopes.ts'
+import {
+	callerScopesDeferredReason,
+	readCredentialCallerScopes,
+	type CallerScopePaging,
+} from './credential-caller-scopes.ts'
 import { readCredentialNeedsForScan } from './credential-needs-for-scan.ts'
 
 /** Limits for bundle and closure reads and the scan time. */
@@ -39,8 +43,15 @@ export const packageTransferCredentialUseBudget = {
 	callerScopesBudgetMs: 60_000,
 } as const
 
-export const callerScopesDeferredReason =
-	'credential caller scopes not enumerated (scan budget)'
+export const workflowCredentialUsePageSize = 8
+export const workflowCredentialUseBudget = {
+	...packageTransferCredentialUseBudget,
+	concurrency: 2,
+	maxReads: 512,
+	budgetMs: 8_000,
+} as const
+
+export { callerScopesDeferredReason }
 
 /** A page stalled on caller scopes is transient: a retry recomputes them. */
 export function isCallerScopesDeferral(reason: string | undefined) {
@@ -238,6 +249,8 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 	nowMs?: () => number
 	/** Only compute each package's input digest from D1; read no bundles. */
 	digestsOnly?: boolean
+	callerScopePackageIds?: ReadonlyArray<string>
+	callerScopePaging?: CallerScopePaging
 }): Promise<Array<PackageCredentialUse>> {
 	const budget = input.budget ?? packageTransferCredentialUseBudget
 	const nowMs = input.nowMs ?? Date.now
@@ -646,8 +659,10 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 	const callerScopesStartedAt = nowMs()
 	const callerScopes = await readCredentialCallerScopes({
 		env: input.env,
+		cache,
 		ownerId: input.ownerId,
-		packageIds: input.packages.map((pkg) => pkg.id),
+		packageIds:
+			input.callerScopePackageIds ?? input.packages.map((pkg) => pkg.id),
 		excludedAppPackageIds: input.excludedAppPackageIds,
 		keyPackageIds: [...packageKeys.keys()],
 		credentialsDigest: await sha256Hex(
@@ -659,6 +674,7 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 			]),
 		),
 		concurrency: budget.concurrency,
+		paging: input.callerScopePaging,
 		timeoutMs:
 			budget.callerScopesBudgetMs ??
 			packageTransferCredentialUseBudget.callerScopesBudgetMs,

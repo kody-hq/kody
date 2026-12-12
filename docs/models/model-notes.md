@@ -80,3 +80,18 @@ name. The fixed config passes.
 `integrations/token-refresh.ts` and `integrations/repo.ts`. It checks for false
 reconnect prompts after a sibling refresh rotates the token. The control passes;
 the no-lease and lease-expiry variants fail.
+
+## Files transfer
+
+[FilesTransfer.tla](./files-transfer/FilesTransfer.tla) models the proposed
+ordering between FileStore and FileRoom writers and the D1 transfer commit. It
+does not model individual ACL checks or object copying.
+
+- [Guarded protocol](./files-transfer/FilesTransfer.cfg): passes with two
+  writers, three write versions, and two transfer attempts.
+- [Undrained writer](./files-transfer/UndrainedWriter.cfg): a write that starts
+  before the fence can finish after commit and be lost.
+- [Stale retry](./files-transfer/StaleRetry.cfg): a second attempt can commit
+  using the first attempt's staged evidence.
+- [Early release](./files-transfer/EarlyRelease.cfg): the fence can disappear
+  while the current attempt can still commit.

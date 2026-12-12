@@ -49,7 +49,13 @@ import {
 import {
 	packageTransferCredentialUseBudget,
 	scanPackagesCredentialUse,
+	workflowCredentialUseBudget,
+	workflowCredentialUsePageSize,
 } from './credential-use.ts'
+import {
+	withCallerScopePages,
+	type CallerScopePaging,
+} from './credential-caller-scopes.ts'
 import {
 	filterTransferMappings,
 	type ScanMappingRow,
@@ -752,6 +758,10 @@ export async function withSubscriberEdges(input: {
 	}
 }
 
+type TransferCheckpoint = NonNullable<
+	Parameters<typeof defaultOrgTransferEffects>[0]['stageCheckpoint']
+>
+
 type PackageTransferInput = {
 	env: Env
 	baseUrl: string
@@ -774,15 +784,16 @@ type PackageTransferInput = {
 	credentialUseCursor?: string
 	/** Plan and fingerprint only: skip the advisory dry-run scans. */
 	skipScans?: boolean
+	deferStorageCheck?: boolean
 	/** The dry-run workflow runs the source reference scan in durable pages. */
 	deferSourceReferenceScan?: boolean
 	applyGate?: () => Promise<Array<OrgTransferFinding>>
+	addCutoverStatements?: (now: string) => Array<D1PreparedStatement>
 	/** The package_transfers record id; the apply workflow passes its instance id. */
 	transferId?: string
 	background?: {
-		checkpoint: Parameters<
-			typeof defaultOrgTransferEffects
-		>[0]['stageCheckpoint']
+		checkpoint: TransferCheckpoint | undefined
+		credentialUseCheckpoint?: TransferCheckpoint
 		deadline: number
 		clock?: DeadlineClock
 		timings?: PackageTransferTimings
@@ -842,8 +853,10 @@ async function runPackageTransferPlan(
 		skipOrphans: false,
 		expectedFingerprint: input.expectedFingerprint,
 		transferId,
+		addCutoverStatements: input.addCutoverStatements,
 		planningSignal: signal,
 		timings,
+		deferStorageCheck: input.deferStorageCheck,
 		scope: packageTransferScope({
 			env: input.env,
 			baseUrl: input.baseUrl,
@@ -874,6 +887,7 @@ async function runPackageTransferPlan(
 	)
 	const measure = <T>(phase: string, call: () => Promise<T>) =>
 		timings ? timings.measure(phase, call) : call()
+	const checkpoint = input.background?.credentialUseCheckpoint
 	const credentialUse =
 		dryRun && input.packageIds.length > 0
 			? await measure('moved_package_credentials', () =>
@@ -886,6 +900,7 @@ async function runPackageTransferPlan(
 						baseUrl: input.baseUrl,
 						packageIds: new Set(input.packageIds),
 						movedCredentialIds: movedIds,
+						checkpoint,
 						budgetMs: Math.min(
 							packageTransferCredentialUseBudget.budgetMs,
 							remainingMs() / 3,
@@ -900,32 +915,47 @@ async function runPackageTransferPlan(
 	signal?.throwIfAborted()
 	const credentialUseScan =
 		dryRun && (input.credentialIds?.length ?? 0) > 0
-			? await measure('source_credential_scan', () =>
-					scanCredentialSourceUsage({
-						env: input.env,
-						from: result.summary.from,
-						credentialIds: movedIds,
-						packageIds: new Set(input.packageIds),
-						cursor: input.credentialUseCursor ?? null,
-						budget: {
-							...packageTransferCredentialUseBudget,
-							callerScopesBudgetMs: Math.min(
-								packageTransferCredentialUseBudget.callerScopesBudgetMs,
-								remainingMs() / 3,
-							),
-							budgetMs: Math.min(
-								packageTransferCredentialUseBudget.budgetMs,
-								remainingMs() / 2,
-							),
-							// The page's first package may run on past that, leaving
-							// the source reference scan room inside the route limit.
-							leadBudgetMs: Math.min(
-								packageTransferCredentialUseBudget.leadBudgetMs,
-								remainingMs() - 20_000,
-							),
-						},
-					}),
-				)
+			? await measure('source_credential_scan', () => {
+					const work = (callerScopePaging?: CallerScopePaging) =>
+						scanCredentialSourceUsage({
+							env: input.env,
+							from: result.summary.from,
+							credentialIds: movedIds,
+							packageIds: new Set(input.packageIds),
+							cursor: input.credentialUseCursor ?? null,
+							callerScopePaging,
+							maxPackages: checkpoint
+								? workflowCredentialUsePageSize
+								: undefined,
+							budget: checkpoint
+								? workflowCredentialUseBudget
+								: {
+										...packageTransferCredentialUseBudget,
+										callerScopesBudgetMs: Math.min(
+											packageTransferCredentialUseBudget.callerScopesBudgetMs,
+											remainingMs() / 3,
+										),
+										budgetMs: Math.min(
+											packageTransferCredentialUseBudget.budgetMs,
+											remainingMs() / 2,
+										),
+										// The page's first package may run on past that, leaving
+										// the source reference scan room inside the route limit.
+										leadBudgetMs: Math.min(
+											packageTransferCredentialUseBudget.leadBudgetMs,
+											remainingMs() - 20_000,
+										),
+									},
+						})
+					return checkpoint
+						? withCallerScopePages({
+								env: input.env,
+								name: 'initial credential use page',
+								checkpoint,
+								work,
+							})
+						: work()
+				})
 			: null
 	signal?.throwIfAborted()
 	const sourceReferenceScan =
@@ -1031,6 +1061,7 @@ export async function movedPackagesCredentialUse(input: {
 	movedCredentialIds: ReadonlySet<string>
 	budgetMs: number
 	callerScopesBudgetMs: number
+	checkpoint?: TransferCheckpoint
 }) {
 	const packages = await input.env.APP_DB.prepare(
 		`SELECT id, name, source_id FROM saved_packages
@@ -1049,42 +1080,66 @@ export async function movedPackagesCredentialUse(input: {
 		input.fromOrgId,
 		input.actorUserId,
 	)
-	const privateIds = new Set(
+	const visibleIds = new Set(
 		credentials
-			.filter((row) => !canReadSource || row.scope === 'personal')
+			.filter((row) => canReadSource && row.scope !== 'personal')
 			.map((row) => row.id),
 	)
-	const scanned = await scanPackagesCredentialUse({
-		env: input.env,
-		ownerId: input.fromOrgId,
-		packages: packages.results.map((row) => ({
-			id: row.id,
-			name: row.name,
-			sourceId: row.source_id ?? '',
-		})),
-		credentials,
-		budget: {
-			...packageTransferCredentialUseBudget,
-			budgetMs: input.budgetMs,
-			leadBudgetMs: input.budgetMs,
-			callerScopesBudgetMs: input.callerScopesBudgetMs,
-		},
-	})
-	const uses = scanned.map((usage) => ({
-		...usage,
-		uses: usage.uses.map((use) =>
-			privateIds.has(use.credential_id)
-				? {
-						...use,
-						credential: 'a private credential',
-						ref:
-							use.how === 'name' || use.how === 'literal'
-								? '(private)'
-								: use.ref,
-					}
-				: use,
-		),
+	const candidates = packages.results.map((row) => ({
+		id: row.id,
+		name: row.name,
+		sourceId: row.source_id ?? '',
 	}))
+	const callerScopePackageIds = candidates.map(({ id }) => id)
+	const scanPage = async (
+		page: typeof candidates,
+		callerScopePaging?: CallerScopePaging,
+	) => {
+		const scanned = await scanPackagesCredentialUse({
+			env: input.env,
+			ownerId: input.fromOrgId,
+			packages: page,
+			callerScopePackageIds,
+			callerScopePaging,
+			credentials,
+			budget: input.checkpoint
+				? workflowCredentialUseBudget
+				: {
+						...packageTransferCredentialUseBudget,
+						budgetMs: input.budgetMs,
+						leadBudgetMs: input.budgetMs,
+						callerScopesBudgetMs: input.callerScopesBudgetMs,
+					},
+		})
+		return scanned.map((usage) => ({
+			...usage,
+			uses: usage.uses.map((use) =>
+				!visibleIds.has(use.credential_id)
+					? {
+							...use,
+							credential: 'a private credential',
+							ref:
+								use.how === 'name' || use.how === 'literal'
+									? '(private)'
+									: use.ref,
+						}
+					: use,
+			),
+		}))
+	}
+	const uses: Awaited<ReturnType<typeof scanPage>> = []
+	if (input.checkpoint) {
+		for (const [index, candidate] of candidates.entries()) {
+			uses.push(
+				...(await withCallerScopePages({
+					env: input.env,
+					name: `moved credential use page ${index + 1}`,
+					checkpoint: input.checkpoint,
+					work: (paging) => scanPage([candidate], paging),
+				})),
+			)
+		}
+	} else uses.push(...(await scanPage(candidates)))
 	const connectUrl = `${input.baseUrl}/@${input.toSlug}/settings/connections`
 	const warnings: Array<OrgTransferFinding> = []
 	for (const usage of uses) {
@@ -1093,7 +1148,7 @@ export async function movedPackagesCredentialUse(input: {
 			if (use.how === 'mapping' || use.how === 'literal') continue
 			if (input.movedCredentialIds.has(use.credential_id)) continue
 			const via = use.via ? ` through ${use.via}` : ''
-			if (privateIds.has(use.credential_id)) {
+			if (!visibleIds.has(use.credential_id)) {
 				warnings.push({
 					code: 'credential_stays_behind',
 					message: `${usage.package} uses a private credential${via}; its owner should set up access in @${input.toSlug}: ${connectUrl}`,

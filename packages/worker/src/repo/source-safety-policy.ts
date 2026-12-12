@@ -15,6 +15,7 @@ import {
 	resolveArtifactDefaultBranchHead,
 	resolveExistingArtifactSourceRepo,
 } from './artifacts.ts'
+import { hasArtifactSourceSnapshotApi } from './artifact-source-snapshot.ts'
 import { isArtifactsGitTimeoutError } from './artifacts-git-retry.ts'
 import type { EntitySourceRow } from './types.ts'
 import {
@@ -266,6 +267,19 @@ export function isDestructiveOverwriteConfirmationMessage(message: string) {
 	)
 }
 
+const mockArtifactCommitPrefix = 'mock_commit_'
+
+function isLocalMockArtifactPlaceholderCommit(
+	env: Env,
+	publishedCommit: string | null | undefined,
+): publishedCommit is string {
+	return (
+		hasArtifactSourceSnapshotApi(env) &&
+		typeof publishedCommit === 'string' &&
+		publishedCommit.startsWith(mockArtifactCommitPrefix)
+	)
+}
+
 export async function assertRestorablePackageSourceSnapshot(input: {
 	env: Env
 	userId: string
@@ -303,6 +317,18 @@ export async function assertRestorablePackageSourceSnapshot(input: {
 		)
 	}
 	if (!snapshot) {
+		if (
+			isLocalMockArtifactPlaceholderCommit(
+				input.env,
+				input.source.published_commit,
+			)
+		) {
+			return {
+				sourceId: input.source.id,
+				publishedCommit: input.source.published_commit,
+				fileCount: 0,
+			}
+		}
 		throw new Error(
 			buildSourceRecoveryProblemMessage({
 				source: input.source,
@@ -406,6 +432,7 @@ export async function assertPublishedPackageSourceRepoHead(input: {
 		)
 	}
 	let head: Awaited<ReturnType<typeof resolveArtifactDefaultBranchHead>>
+	let repoInfo: Awaited<ReturnType<ArtifactRepoHandle['info']>> | null = null
 	let accessToken: ArtifactToken | null = null
 	try {
 		if (input.accessToken) {
@@ -426,6 +453,7 @@ export async function assertPublishedPackageSourceRepoHead(input: {
 						),
 				),
 			])
+			repoInfo = info
 			accessToken = minted
 			head = await resolveArtifactDefaultBranchHead({
 				repo,
@@ -444,6 +472,44 @@ export async function assertPublishedPackageSourceRepoHead(input: {
 		})
 	}
 	if (!head) {
+		if (
+			input.requirePublishedCommitHead !== true &&
+			isLocalMockArtifactPlaceholderCommit(
+				input.env,
+				input.source.published_commit,
+			)
+		) {
+			let info = repoInfo
+			if (!info) {
+				try {
+					info = await withDeadline(
+						{
+							label: 'artifacts.info',
+							timeoutMs: outboundTimeoutMs.artifacts,
+						},
+						() => repo.info(),
+					)
+				} catch (error) {
+					rethrowPublishedPackageSourceRepoArtifactsError({
+						source: input.source,
+						operation: input.operation,
+						error,
+						failure: 'repo-lookup',
+					})
+				}
+			}
+			if (info?.remote) {
+				return {
+					sourceId: input.source.id,
+					publishedCommit: input.source.published_commit,
+					commit: input.source.published_commit,
+					defaultBranch: info.defaultBranch || 'main',
+					remote: info.remote,
+					repo,
+					accessToken,
+				}
+			}
+		}
 		throw new Error(
 			buildSourceRecoveryProblemMessage({
 				source: input.source,
