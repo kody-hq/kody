@@ -1,0 +1,451 @@
+import { readFileSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
+import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { expect, test } from 'vitest'
+import { readEntitlementResourceUsage } from '#worker/entitlements/service.ts'
+import {
+	listSavedPackagesByUserId,
+	searchSavedPackagesByUserId,
+} from '#worker/package-registry/repo.ts'
+import { PackageAppRuntimeBridge } from '#worker/package-runtime/package-app.ts'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { consoleWarn } from '#worker/test-support/console-spies.ts'
+import {
+	loadPackagePreviewArtifact,
+	persistPackagePreviewArtifact,
+	type PackagePreviewArtifact,
+} from './artifact.ts'
+import { purgePackagePreviews } from './purge.ts'
+import {
+	getActivePackagePreview,
+	listActivePackagePreviews,
+	registerActivePreviewStorage,
+	reservePackagePreview,
+	revokePackagePreview,
+	sealPackagePreview,
+} from './repo.ts'
+
+const now = Date.parse('2026-12-01T00:00:00Z')
+
+function fixture(createdAt = now) {
+	const sqlite = new DatabaseSync(':memory:')
+	sqlite.exec(`
+		CREATE TABLE orgs (id TEXT PRIMARY KEY, deleted_at TEXT, suspended_at TEXT);
+		CREATE TABLE saved_packages (
+			id TEXT PRIMARY KEY, user_id TEXT, source_id TEXT, deleted_at TEXT, deleting_at TEXT,
+			name TEXT, kody_id TEXT, description TEXT, tags_json TEXT DEFAULT '[]',
+			search_text TEXT, has_app INTEGER DEFAULT 1, has_skills INTEGER DEFAULT 0,
+			hidden INTEGER DEFAULT 0, is_private INTEGER DEFAULT 1, is_internet_visible INTEGER DEFAULT 0,
+			locked_at TEXT, codemods_opted_out_at TEXT, redirect_page_to_app INTEGER DEFAULT 0,
+			created_at TEXT, updated_at TEXT
+		);
+		INSERT INTO orgs (id) VALUES ('org-a'), ('org-b');
+		INSERT INTO saved_packages (id, user_id, source_id, name, kody_id, description)
+			VALUES ('app', 'org-a', 'source-a', '@org-a/app', 'app', 'Live app');
+	`)
+	sqlite.exec(
+		readFileSync(
+			new URL('../../migrations/0401-package-previews.sql', import.meta.url),
+			'utf8',
+		),
+	)
+	const db = createD1FromSqlite(sqlite)
+	return {
+		db,
+		sqlite,
+		reserve: (id: string, packageId = 'app', ttlSeconds?: number) =>
+			reservePackagePreview({
+				db,
+				id,
+				orgId: 'org-a',
+				creatorUserId: 'person-a',
+				sourcePackageId: packageId,
+				sourceId: 'source-a',
+				sourceCommit: 'commit-a',
+				ttlSeconds,
+				now: createdAt,
+			}),
+		read: (id: string, at = createdAt) =>
+			getActivePackagePreview({ db, id, now: at }),
+	}
+}
+
+test('seals preview artifacts, refuses replacement and tampering, and purges revoked artifacts', async () => {
+	const { db, sqlite, reserve } = fixture(Date.now())
+	try {
+		await reserve('preview')
+		const values = new Map<string, string>()
+		const env = {
+			APP_DB: db,
+			BUNDLE_ARTIFACTS_KV: {
+				put: async (key: string, value: string) => values.set(key, value),
+				get: async (key: string) => values.get(key) ?? null,
+				delete: async (key: string) => values.delete(key),
+			},
+		} as unknown as Env
+		const binary = Uint8Array.of(0, 97, 115, 109).buffer
+		const artifact = {
+			manifest: {
+				name: '@org-a/app',
+				exports: {},
+				kody: {
+					id: 'app',
+					description: 'Preview app',
+					app: { entry: 'app.js' },
+				},
+			},
+			sourceFiles: { 'assets/index.html': '<p>preview</p>' },
+			bundle: {
+				mainModule: 'app.js',
+				modules: { 'app.js': 'export default {}' },
+				dependencies: [],
+				hydrated: {
+					modules: { 'dep.wasm': { wasm: binary } },
+					dynamicDependencyPackageIds: ['dependency'],
+				},
+			},
+			client: null,
+			mocks: {
+				mainModule: 'mock.js',
+				modules: { 'mock.js': 'export default {}' },
+			},
+		} satisfies PackagePreviewArtifact
+		const id = 'preview'
+		const input = {
+			env,
+			id,
+			artifact,
+			orgId: 'org-a',
+			creatorUserId: 'person-a',
+			sourceCommit: 'commit-a',
+		}
+		expect(await loadPackagePreviewArtifact({ env, id })).toBeNull()
+		const sealed = await persistPackagePreviewArtifact(input)
+		expect(sealed?.artifact_digest).toMatch(/^[a-f0-9]{64}$/)
+		expect(
+			await persistPackagePreviewArtifact({
+				...input,
+				artifact: { ...artifact, sourceFiles: {} },
+			}),
+		).toBeNull()
+		const loaded = await loadPackagePreviewArtifact({ env, id })
+		expect(loaded?.sourceFiles).toEqual(artifact.sourceFiles)
+		expect(loaded?.preview).toEqual({
+			id,
+			artifactDigest: sealed?.artifact_digest,
+			manifest: artifact.manifest,
+			bundle: artifact.bundle,
+			client: null,
+			mocks: artifact.mocks,
+		})
+		for (const [key, value] of values) values.set(key, value + ' ')
+		expect(await loadPackagePreviewArtifact({ env, id })).toBeNull()
+		await revokePackagePreview({ db, id, orgId: input.orgId })
+		expect(await loadPackagePreviewArtifact({ env, id })).toBeNull()
+		expect(
+			await purgePackagePreviews(env, new Date(Date.now() + 6 * 60_000)),
+		).toEqual({
+			clearedBuckets: 0,
+			failures: 0,
+		})
+		expect(values.size).toBe(0)
+	} finally {
+		sqlite.close()
+	}
+})
+
+test('purge retries failed preview bucket clears and never clears an active preview', async () => {
+	consoleWarn.mockImplementation(() => {})
+	const { db, sqlite, reserve } = fixture()
+	try {
+		await reserve('active')
+		await reserve('revoked')
+		await reserve('expired', 'app', 1)
+		sqlite.exec(`
+			INSERT INTO package_preview_storage VALUES ('revoked', 'preview:revoked:package%3Aapp');
+			INSERT INTO package_preview_storage VALUES ('active', 'preview:active:package%3Aapp');
+		`)
+		await revokePackagePreview({ db, id: 'revoked', orgId: 'org-a', now })
+		expect(
+			await registerActivePreviewStorage({
+				db,
+				id: 'revoked',
+				orgId: 'org-a',
+				artifactDigest: 'digest',
+				storageId: 'preview:revoked:late',
+			}),
+		).toBeNull()
+		const cleared: Array<string> = []
+		let fail = true
+		const env = {
+			APP_DB: db,
+			STORAGE_RUNNER: {
+				idFromName: (name: string) => name,
+				get: (name: string) => ({
+					purgePreviewStorage: async () => {
+						if (fail) throw new Error('storage is unavailable')
+						cleared.push(name)
+						return { purged: true }
+					},
+				}),
+			},
+		} as unknown as Env
+		const at = new Date(now + 6 * 60_000)
+		expect(await purgePackagePreviews(env, at)).toEqual({
+			clearedBuckets: 0,
+			failures: 1,
+		})
+		expect(consoleWarn).toHaveBeenCalledWith('package-preview-purge-failed', {
+			id: 'revoked',
+			error: expect.any(Error),
+		})
+		expect(
+			sqlite.prepare('SELECT id FROM package_previews ORDER BY id').all(),
+		).toEqual([{ id: 'active' }, { id: 'revoked' }])
+		fail = false
+		expect(await purgePackagePreviews(env, at)).toEqual({
+			clearedBuckets: 1,
+			failures: 0,
+		})
+		expect(cleared).toEqual(['["org-a","preview:revoked:package%3Aapp"]'])
+		expect(sqlite.prepare('SELECT id FROM package_previews').all()).toEqual([
+			{ id: 'active' },
+		])
+	} finally {
+		sqlite.close()
+	}
+})
+
+test('an active preview is excluded from saved-package listing, search, and quota usage', async () => {
+	const { db, sqlite, reserve } = fixture()
+	try {
+		expect(await reserve('review-build')).not.toBeNull()
+		const userId = ownerIdFromStored('org-a')
+		const search = (query?: string) =>
+			searchSavedPackagesByUserId(db, { userId, query, limit: 20, offset: 0 })
+		const [listed, allResults, previewResults, usage] = await Promise.all([
+			listSavedPackagesByUserId(db, { userId }),
+			search(),
+			search('review-build'),
+			readEntitlementResourceUsage({
+				db,
+				userId,
+				resource: 'saved_packages',
+				now: new Date(now),
+			}),
+		])
+		expect(listed.map((item) => item.id)).toEqual(['app'])
+		expect(allResults.total).toBe(1)
+		expect(allResults.items.map((item) => item.id)).toEqual(['app'])
+		expect(previewResults).toEqual({ items: [], total: 0 })
+		expect(usage).toBe(1)
+	} finally {
+		sqlite.close()
+	}
+})
+
+test('the storage bridge isolates the app, bound imports and facets, and refuses revoked or mismatched builds', async () => {
+	const createdAt = Date.now()
+	const { db, sqlite, reserve } = fixture(createdAt)
+	try {
+		const seal = (id: string, artifactDigest: string) =>
+			sealPackagePreview({
+				db,
+				id,
+				orgId: 'org-a',
+				creatorUserId: 'person-a',
+				sourceCommit: 'commit-a',
+				artifactDigest,
+				now: createdAt,
+			})
+		const buckets: Array<string> = []
+		const bridgeFor = (id: string, artifactDigest: string) => {
+			const bridge = new PackageAppRuntimeBridge(
+				{
+					props: {
+						userId: ownerIdFromStored('org-a'),
+						packageId: 'app',
+						sourceId: 'source-a',
+						publishedCommit: 'commit-a',
+						packageStorageGrantIds: ['app', 'dependency'],
+						packageBindingToken: 'test-binding-token',
+						preview: { id, artifactDigest },
+					},
+				} as never,
+				{ APP_DB: db } as Env,
+			)
+			Object.assign(bridge, {
+				getStorageRunner: (id: string) => ({
+					getValue: async () => buckets.push(id),
+				}),
+			})
+			return bridge
+		}
+		await reserve('first')
+		await reserve('second')
+		const first = bridgeFor('first', 'digest-a')
+		const second = bridgeFor('second', 'digest-a')
+		const root = (bridge: PackageAppRuntimeBridge) =>
+			bridge.packageStorageGet({ packageId: 'app', key: 'key' })
+		const dep = (bridge: PackageAppRuntimeBridge) =>
+			bridge.packageBoundCall({
+				token: 'test-binding-token',
+				packageId: 'dependency',
+				op: 'packageStorage',
+				name: 'packageStorageGet',
+				args: { key: 'key' },
+			})
+		await expect(root(first)).rejects.toThrow('Preview runtime is unavailable.')
+		expect(await seal('first', 'digest-a')).toMatchObject({
+			artifact_digest: 'digest-a',
+		})
+		expect(await seal('first', 'digest-b')).toBeNull()
+		await seal('second', 'digest-a')
+		for (const storageId of ['package:app', 'preview:second:package%3Aapp']) {
+			expect(
+				await registerActivePreviewStorage({
+					db,
+					id: 'first',
+					orgId: 'org-a',
+					artifactDigest: 'digest-a',
+					storageId,
+				}),
+			).toBeNull()
+		}
+		expect(
+			await first.settle('packageSecretGet', [{ alias: 'TOKEN' }]),
+		).toEqual({
+			ok: true,
+			value: { value: 'kody-dev-mock-secret:TOKEN' },
+		})
+		expect(await first.settle('callCapability', [{ name: 'example' }])).toEqual(
+			{
+				ok: false,
+				error: new Error('This operation is unavailable in mock previews.'),
+			},
+		)
+		await expect(root(bridgeFor('first', 'digest-b'))).rejects.toThrow(
+			'Preview runtime is unavailable.',
+		)
+		await root(first)
+		await dep(first)
+		await root(second)
+		await dep(second)
+		await first.storageGet({ storageId: 'app:facet', key: 'key' })
+		expect(buckets).toEqual([
+			'preview:first:package%3Aapp',
+			'preview:first:package%3Adependency',
+			'preview:second:package%3Aapp',
+			'preview:second:package%3Adependency',
+			'preview:first:app%3Afacet',
+		])
+		await revokePackagePreview({ db, id: 'first', orgId: 'org-a' })
+		expect(
+			await first.settle('packageSecretGet', [{ alias: 'TOKEN' }]),
+		).toEqual({
+			ok: false,
+			error: new Error('Preview runtime is unavailable.'),
+		})
+		await expect(dep(first)).rejects.toThrow('Preview runtime is unavailable.')
+		expect(buckets).toHaveLength(5)
+	} finally {
+		sqlite.close()
+	}
+})
+
+test('lists by owner and releases capacity on explicit revocation', async () => {
+	const { sqlite, db, reserve, read } = fixture()
+	try {
+		for (let i = 0; i < 5; i++) await reserve('preview-' + i)
+		expect(await reserve('extra')).toBeNull()
+		const list = (orgId: string) =>
+			listActivePackagePreviews({ db, orgId, now })
+		const revoke = (orgId: string) =>
+			revokePackagePreview({ db, orgId, id: 'preview-0', now })
+		expect(await list('org-b')).toEqual([])
+		expect(await revoke('org-b')).toBeNull()
+		expect(await list('org-a')).toHaveLength(5)
+		expect(await revoke('org-a')).toEqual({ id: 'preview-0' })
+		expect(await read('preview-0')).toBeNull()
+		expect(await revoke('org-a')).toBeNull()
+		expect(await list('org-a')).toHaveLength(4)
+		expect(await reserve('extra')).not.toBeNull()
+	} finally {
+		sqlite.close()
+	}
+})
+
+test('reserves mock previews separately from saved packages and expires on read', async () => {
+	const { sqlite, reserve, read } = fixture()
+	try {
+		expect(await reserve('wrong-source', 'absent')).toBeNull()
+		expect(await reserve('preview', 'app', 1)).toMatchObject({
+			id: 'preview',
+			target: 'mock',
+			source_commit: 'commit-a',
+			artifact_digest: null,
+		})
+		expect(await read('preview', now + 999)).not.toBeNull()
+		expect(await read('preview', now + 1000)).toBeNull()
+		expect(sqlite.prepare('SELECT id FROM saved_packages').all()).toEqual([
+			{ id: 'app' },
+		])
+	} finally {
+		sqlite.close()
+	}
+})
+
+test.each([
+	[
+		"UPDATE saved_packages SET user_id = 'org-b' WHERE id = 'app'",
+		"UPDATE saved_packages SET user_id = 'org-a' WHERE id = 'app'",
+	],
+	[
+		"UPDATE saved_packages SET source_id = 'source-b' WHERE id = 'app'",
+		"UPDATE saved_packages SET source_id = 'source-a' WHERE id = 'app'",
+	],
+	[
+		"UPDATE saved_packages SET deleted_at = '2026-12-01' WHERE id = 'app'",
+		"UPDATE saved_packages SET deleted_at = NULL WHERE id = 'app'",
+	],
+	[
+		"DELETE FROM saved_packages WHERE id = 'app'",
+		"INSERT INTO saved_packages (id, user_id, source_id) VALUES ('app', 'org-a', 'source-a')",
+	],
+])(
+	'revokes a preview permanently on source removal or transfer (%s)',
+	async (remove, restore) => {
+		const { sqlite, reserve, read } = fixture()
+		try {
+			await reserve('preview')
+			sqlite.exec(remove)
+			expect(await read('preview')).toBeNull()
+			sqlite.exec(restore)
+			expect(await read('preview')).toBeNull()
+		} finally {
+			sqlite.close()
+		}
+	},
+)
+
+test('enforces independent app and organization caps', async () => {
+	const { sqlite, reserve } = fixture()
+	try {
+		for (let app = 0; app < 4; app++) {
+			const packageId = 'app-' + app
+			sqlite
+				.prepare(
+					'INSERT INTO saved_packages (id, user_id, source_id) VALUES (?, ?, ?)',
+				)
+				.run(packageId, 'org-a', 'source-a')
+			for (let i = 0; i < 5; i++) {
+				expect(await reserve(packageId + '-' + i, packageId)).not.toBeNull()
+			}
+			expect(await reserve(packageId + '-excess', packageId)).toBeNull()
+		}
+		expect(await reserve('org-excess')).toBeNull()
+		await expect(reserve('invalid', 'app', 0)).rejects.toThrow(RangeError)
+	} finally {
+		sqlite.close()
+	}
+})

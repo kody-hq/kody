@@ -88,6 +88,9 @@ import {
 } from '#worker/package-invocations/module-artifacts.ts'
 import type { PackageAppSlugLookup } from '#worker/package-invocations/invoke-contract-cache.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
+import { createMcpCallerContext } from '#mcp/context.ts'
+import type { loadPackagePreviewArtifact } from '#worker/package-previews/artifact.ts'
+import { getActivePackagePreview } from '#worker/package-previews/repo.ts'
 import { getPackageNameLeaf } from '#worker/package-registry/package-name.ts'
 import {
 	getPackageAppAnonymousRealtimeMode,
@@ -1046,6 +1049,126 @@ type ServePackageAppRequestInput = Parameters<
 	typeof servePackageAppRequestWithId
 >[0]
 
+type PreviewDispatch = {
+	sealed: NonNullable<Awaited<ReturnType<typeof loadPackagePreviewArtifact>>>
+	savedPackage: Parameters<typeof buildPackageAppWorker>[0]['savedPackage']
+}
+
+async function servePreviewPackageApp(
+	input: ServePackageAppRequestInput,
+	{ sealed, savedPackage }: PreviewDispatch,
+) {
+	const { env, request, packagePath, owner } = input
+	const { row, preview, sourceFiles } = sealed
+	const active = await getActivePackagePreview({ db: env.APP_DB, id: row.id })
+	if (
+		!input.visitor ||
+		!active ||
+		active.org_id !== owner.userId ||
+		active.target !== 'mock' ||
+		active.artifact_digest !== preview.artifactDigest ||
+		active.source_commit !== savedPackage.publishedCommit ||
+		active.source_package_id !== savedPackage.id ||
+		active.source_id !== savedPackage.sourceId
+	) {
+		return new Response('Preview unavailable.', { status: 404 })
+	}
+	const url = new URL(request.url)
+	const prefix = await packageAppCookiePrefix(`preview:${row.id}`)
+	const baseUrl = getAppBaseUrl({ env })
+	const relativePath = parsePackageAppAssetRequestPath(packagePath.restPath)
+	let response: Response
+	if (relativePath !== null) {
+		response = await servePackageAppAssetRequest({
+			request,
+			env,
+			userId: owner.userId,
+			manifest: preview.manifest,
+			savedPackage,
+			loadSourceFiles: async () => sourceFiles,
+			sealedClient: { artifact: preview.client },
+			publicHistoryOnly: false,
+			publicImmutableAssets: false,
+			relativePath,
+			appBasePath: '',
+			hostedUrl: url.origin,
+		})
+	} else if (isWebSocketUpgradeRequest(request)) {
+		const realtime = parsePackageRealtimePath(packagePath.restPath)
+		if (!realtime || !input.visitSession)
+			return new Response('Preview unavailable.', { status: 404 })
+		return withDeadline(
+			{
+				label: 'package_preview.realtime_connect',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				packageRealtimeSessionRpc({
+					env,
+					userId: owner.userId,
+					packageId: savedPackage.id,
+					kodyId: savedPackage.kodyId,
+					sourceId: savedPackage.sourceId,
+					baseUrl,
+					preview: {
+						id: preview.id,
+						artifactDigest: preview.artifactDigest,
+						origin: url.origin,
+					},
+				}).connect(
+					createPackageCodeRequest(request, url, { cookiePrefix: prefix }),
+					realtime.facet,
+					{ visitSession: input.visitSession },
+				),
+		)
+	} else {
+		const worker = await buildPackageAppWorker({
+			env,
+			baseUrl,
+			userId: owner.userId,
+			savedPackage,
+			preview,
+			runtime: {
+				callerContext: createMcpCallerContext({
+					baseUrl,
+					executionOrigin: 'background',
+					source: { kind: 'package-app' },
+				}),
+				hostedOrigin: url.origin,
+				mount: 'custom-hostname',
+			},
+		})
+		const nonce = worker.visit.nonce
+		try {
+			response = await withDeadline(
+				{ label: 'package_preview.fetch', timeoutMs: outboundTimeoutMs.http },
+				() =>
+					worker.stub.getEntrypoint(worker.entrypointName).fetch(
+						withPackageAppVisitTicket(
+							createPackageCodeRequest(request, url, {
+								cookiePrefix: prefix,
+							}),
+							worker.visit.ticket,
+						),
+					),
+			)
+		} catch (error) {
+			if (nonce) scheduleWorkerWaitUntil(endPackageAppVisit(env.APP_DB, nonce))
+			throw error
+		}
+		response = await endPackageAppVisitWithResponse(
+			response,
+			nonce ? () => endPackageAppVisit(env.APP_DB, nonce) : null,
+			request.method,
+		)
+	}
+	const filtered = filterPackageAppSetCookies(response, prefix).response
+	const result = new Response(filtered.body, filtered)
+	result.headers.set('Cache-Control', 'private, no-store')
+	result.headers.set('X-Robots-Tag', 'noindex')
+	return result
+}
+
 /**
  * Every served response carries `x-kody-request-id` (alongside
  * Server-Timing); a sampled request stores CPU and wall time under the same id.
@@ -1085,6 +1208,7 @@ async function servePackageAppRequestWithId(input: {
 	/** See `RuntimePackageAppServeInput.visitSession`. */
 	visitSession?: RuntimePackageAppVisitSession | null
 	packagePath: PackageAppPath
+	previewDispatch?: PreviewDispatch
 	dispatch?: PackageAppTrustedDispatch
 	/**
 	 * Optional bag started by host setup (owner lookup). Serve appends its own
@@ -1092,6 +1216,11 @@ async function servePackageAppRequestWithId(input: {
 	 */
 	serverTiming?: Array<ServerTimingEntry>
 }) {
+	if (input.previewDispatch) {
+		if (!hasLocalPackageAppRuntimeBridge())
+			return new Response('Preview unavailable.', { status: 404 })
+		return await servePreviewPackageApp(input, input.previewDispatch)
+	}
 	// Slim origin (production-worker / preview) does not export
 	// PackageAppRuntimeBridge (ADR 0034). HTTP package-app routes are already
 	// forwarded wholesale via isRuntimeWorkerOwnedRequest; this gate covers the

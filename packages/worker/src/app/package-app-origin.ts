@@ -63,6 +63,7 @@ import {
 import { logPackageAppSetCookieDomainStripped } from '#worker/package-runtime/package-app-set-cookie.ts'
 import { redirectToLoginWhenUnauthenticated } from '#app/auth-redirect.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
+import { handlePackagePreviewOrigin } from '#worker/package-previews/origin.ts'
 import {
 	getAuthSessionExpiresAtMs,
 	isSecureRequest,
@@ -2338,6 +2339,8 @@ async function dispatchPackageAppOriginRequest(
 	resolveCustomHostname: ResolveVerifiedCustomHostname = () =>
 		resolveVerifiedCustomHostnameIfEnabled(request, env),
 ) {
+	const preview = await handlePackagePreviewOrigin(request, env)
+	if (preview) return preview
 	const url = new URL(request.url)
 	const requestHost = parsePackageAppRequestHost({ env, url })
 	const packagePath = parsePackageAppPath(url.pathname)

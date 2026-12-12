@@ -20,6 +20,7 @@ import { refreshPackageOwnerErrorSpikesAndMaybeAlert } from '#app/package-owner-
 import { pruneRetention } from '#app/retention.ts'
 import { pruneUnverifiedAccounts } from '#worker/account/unverified-account-purge.ts'
 import { pruneSoftDeleted } from '#worker/orgs/purge.ts'
+import { purgePackagePreviews } from '#worker/package-previews/purge.ts'
 import { reconcileKitSubscribers } from '#worker/kit/subscriber-sync.ts'
 import { sendUserEntitlementWarningEmails } from '#worker/entitlements/user-entitlement-warning-emails.ts'
 import { sendUserErrorRateEmails } from '#app/user-error-rate-emails.ts'
@@ -195,6 +196,8 @@ export async function runScheduledLane(input: {
 				env: input.env,
 				now: input.scheduledAt,
 			})
+		case 'package_preview_purge':
+			return purgePackagePreviews(input.env, input.scheduledAt)
 		case 'usage_aggregation': {
 			const result = await aggregateUsageRollups(input.env, input.scheduledAt)
 			try {

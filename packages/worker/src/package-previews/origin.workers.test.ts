@@ -1,0 +1,168 @@
+import { applyD1Migrations, env, type D1Migration } from 'cloudflare:test'
+import { expect, test } from 'vitest'
+import { createPackageAppSessionCookie } from '#app/package-app-session.ts'
+import { hydrateKodyRuntimeModules } from '#worker/package-runtime/module-graph-hydration.ts'
+import { isRuntimeWorkerOwnedRequest } from '#worker/runtime-worker-routing.ts'
+import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
+import { seedAccount } from '#worker/test-support/workers-seed.ts'
+import { persistPackagePreviewArtifact } from './artifact.ts'
+import { handlePackagePreviewOrigin, packagePreviewOpenUrl } from './origin.ts'
+import { reservePackagePreview, revokePackagePreview } from './repo.ts'
+
+test('preview assets require a live member session scoped to the separate preview host', async () => {
+	const db = env.APP_DB
+	const { TEST_MIGRATIONS } = env as typeof env & {
+		TEST_MIGRATIONS: Array<D1Migration>
+	}
+	await applyD1Migrations(db, TEST_MIGRATIONS)
+	const config = {
+		...env,
+		APP_BASE_URL: 'https://app.kody.test',
+		PACKAGE_APP_BASE_URL: 'https://packages.isolated.test',
+		SENTRY_ENVIRONMENT: 'preview',
+		WRANGLER_IS_LOCAL_DEV: 'false',
+	} as unknown as Env
+	const email = 'preview-owner@example.com'
+	const orgId = testStableUserIdFromEmail(email)
+	const packageId = crypto.randomUUID()
+	const sourceId = crypto.randomUUID()
+	await seedAccount({ db, email, username: 'preview-owner' })
+	await db
+		.prepare(
+			'INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id) VALUES (?, ?, ?, ?, ?, ?)',
+		)
+		.bind(packageId, orgId, '@preview-owner/demo', 'demo', '', sourceId)
+		.run()
+	const id = crypto.randomUUID().replaceAll('-', '')
+	const build = { id, orgId, creatorUserId: orgId, sourceCommit: 'commit' }
+	expect(
+		await reservePackagePreview({
+			db,
+			...build,
+			sourcePackageId: packageId,
+			sourceId,
+		}),
+	).not.toBeNull()
+	const modules = {
+		'app.js': `export default {
+			fetch(request) { return new Response(request.headers.get('Cookie') ?? 'no cookies') },
+		}`,
+	}
+	await persistPackagePreviewArtifact({
+		env: config,
+		...build,
+		artifact: {
+			manifest: {
+				name: '@preview-owner/demo',
+				exports: {},
+				kody: {
+					id: 'demo',
+					description: 'Preview',
+					app: { entry: 'app.js', assets: 'public' },
+				},
+			},
+			bundle: {
+				mainModule: 'app.js',
+				modules,
+				dependencies: [],
+				hydrated: await hydrateKodyRuntimeModules({
+					env: config,
+					baseUrl: config.APP_BASE_URL,
+					userId: orgId,
+					modules,
+				}),
+			},
+			client: null,
+			sourceFiles: { 'public/example.txt': 'sealed asset' },
+		},
+	})
+	const origin = `https://preview---${id}.packages.isolated.test`
+	const request = (cookie?: string) =>
+		new Request(`${origin}/_assets/example.txt`, {
+			headers: cookie ? { Cookie: cookie } : {},
+		})
+	expect(isRuntimeWorkerOwnedRequest(request(), config)).toBe(true)
+	expect(
+		await handlePackagePreviewOrigin(
+			new Request(packagePreviewOpenUrl(config, id)!),
+			config,
+		),
+	).toMatchObject({ status: 403 })
+	expect(
+		packagePreviewOpenUrl(
+			{ ...config, PACKAGE_APP_BASE_URL: '' } as unknown as Env,
+			id,
+		),
+	).toBeNull()
+	expect(
+		await handlePackagePreviewOrigin(
+			new Request(`https://app.kody.test/_assets/example.txt`),
+			config,
+		),
+	).toBeNull()
+	expect(await handlePackagePreviewOrigin(request(), config)).toMatchObject({
+		status: 403,
+	})
+	const makeCookie = async (slug: string, stableUserId = orgId) =>
+		(
+			await createPackageAppSessionCookie({
+				env: config,
+				session: { stableUserId, username: orgId },
+				slug,
+				secure: true,
+				expiresAt: Date.now() + 60_000,
+			})
+		)[0]!.split(';')[0]!
+	const slug = `preview---${id}`
+	expect(
+		await handlePackagePreviewOrigin(request(await makeCookie('demo')), config),
+	).toMatchObject({ status: 403 })
+	const outsider = 'preview-outsider@example.com'
+	await seedAccount({ db, email: outsider, username: 'preview-outsider' })
+	expect(
+		await handlePackagePreviewOrigin(
+			request(await makeCookie(slug, testStableUserIdFromEmail(outsider))),
+			config,
+		),
+	).toMatchObject({ status: 403 })
+	const cookie = await makeCookie(slug)
+	expect(
+		await handlePackagePreviewOrigin(
+			new Request(origin, {
+				method: 'POST',
+				headers: { Cookie: cookie, Origin: 'https://app.kody.test' },
+			}),
+			config,
+		),
+	).toMatchObject({ status: 403 })
+	const served = await handlePackagePreviewOrigin(request(cookie), config)
+	expect(served?.status).toBe(200)
+	expect(served?.headers.get('X-Robots-Tag')).toBe('noindex')
+	expect(await served?.text()).toBe('sealed asset')
+	const app = await handlePackagePreviewOrigin(
+		new Request(origin, {
+			headers: { Cookie: `${cookie}; unrelated=not-visible` },
+		}),
+		config,
+	)
+	const body = await app?.text()
+	expect(app?.status, body).toBe(200)
+	expect(body).toBe('no cookies')
+	const connect = (callerOrigin = origin) =>
+		handlePackagePreviewOrigin(
+			new Request(`${origin}/ws`, {
+				headers: { Cookie: cookie, Upgrade: 'websocket', Origin: callerOrigin },
+			}),
+			config,
+		)
+	expect((await connect('https://app.kody.test'))?.status).toBe(403)
+	const upgrade = await connect()
+	expect(upgrade?.status).toBe(101)
+	upgrade?.webSocket?.accept()
+	upgrade?.webSocket?.close()
+	await revokePackagePreview({ db, id, orgId })
+	expect((await connect())?.status).toBe(404)
+	expect(
+		await handlePackagePreviewOrigin(request(cookie), config),
+	).toMatchObject({ status: 404 })
+})

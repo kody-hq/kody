@@ -1,0 +1,51 @@
+import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
+import { storageRunnerTransferStub } from '#worker/storage-runner.ts'
+import { deletePackagePreviewArtifact } from './artifact.ts'
+import {
+	deletePurgedPackagePreview,
+	deletePurgedPreviewBucket,
+	listPackagePreviewsForPurge,
+	listPreviewBucketsForPurge,
+} from './repo.ts'
+
+export async function purgePackagePreviews(env: Env, now: Date) {
+	const db = env.APP_DB
+	const cutoff = new Date(now.getTime() - 5 * 60_000).toISOString()
+	const deadline = Date.now() + 20_000
+	let clearedBuckets = 0
+	let failures = 0
+	for (const preview of await listPackagePreviewsForPurge(db, cutoff)) {
+		if (Date.now() >= deadline) break
+		try {
+			for (const bucket of await listPreviewBucketsForPurge(db, preview.id)) {
+				if (Date.now() >= deadline) break
+				const result = await withDeadline(
+					{ label: 'preview_storage.purge', timeoutMs: deadline - Date.now() },
+					() =>
+						storageRunnerTransferStub({
+							env,
+							userId: ownerIdFromStored(preview.org_id),
+							storageId: bucket.storage_id,
+						}).purgePreviewStorage(),
+				)
+				if (!result.purged)
+					throw new Error('Cannot purge active or non-preview storage.')
+				await deletePurgedPreviewBucket(db, preview.id, bucket.storage_id)
+				clearedBuckets++
+			}
+			if (Date.now() >= deadline) break
+			if (preview.artifact_digest) {
+				await withDeadline(
+					{ label: 'preview_artifact.purge', timeoutMs: deadline - Date.now() },
+					() => deletePackagePreviewArtifact(env, preview.id),
+				)
+			}
+			await deletePurgedPackagePreview(db, preview.id, cutoff)
+		} catch (error) {
+			failures++
+			console.warn('package-preview-purge-failed', { id: preview.id, error })
+		}
+	}
+	return { clearedBuckets, failures }
+}
