@@ -32,10 +32,11 @@ export function setMsPerRead(ms: number) {
 }
 export const slowClock = () => clockMs
 const kv = {
-	get: async (key: string, type?: string) => {
+	get: async (key: string, options?: string | { type?: string }) => {
 		kvGets.push(key)
 		clockMs += msPerRead
 		const value = kvValues.get(key) ?? null
+		const type = typeof options === 'string' ? options : options?.type
 		if (value !== null && type === 'stream') return new Blob([value]).stream()
 		if (value !== null && type === 'arrayBuffer')
 			return new Blob([value]).arrayBuffer()

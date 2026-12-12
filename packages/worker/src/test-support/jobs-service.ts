@@ -1092,9 +1092,10 @@ export function createStorageRunnerBinding() {
 export function createBundleArtifactsKv() {
 	const store = new Map<string, string>()
 	return {
-		async get(key: string, type?: 'text' | 'json') {
+		async get(key: string, options?: string | { type?: string }) {
 			const value = store.get(key) ?? null
 			if (value == null) return null
+			const type = typeof options === 'string' ? options : options?.type
 			if (type === 'json') {
 				return JSON.parse(value)
 			}

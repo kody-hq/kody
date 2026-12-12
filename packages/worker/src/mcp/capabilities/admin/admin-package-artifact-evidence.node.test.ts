@@ -200,9 +200,10 @@ function createTest() {
 		async list() {
 			return { keys: [], list_complete: true }
 		},
-		async get(key: string, type?: 'text' | 'json') {
+		async get(key: string, options?: string | { type?: string }) {
 			const value = kvStore.get(key)
 			if (value === undefined) return null
+			const type = typeof options === 'string' ? options : options?.type
 			return type === 'json' ? JSON.parse(value) : value
 		},
 		async put(key: string, value: string | ArrayBuffer | ArrayBufferView) {
