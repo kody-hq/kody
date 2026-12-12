@@ -1,6 +1,60 @@
 # Package app cold starts
 
-Local review of 8860b9614, Dec 11. Scope is a published app on its canonical wildcard host, anonymous GET / through first byte. All source references below start at packages/worker/ unless marked otherwise. This is a source audit. The timing samples came from the task brief. No production traces, bundle metafile, GratiText source or in-flight branches were measured here.
+Local review of 8860b9614, Dec 11. Scope is a published app on its canonical wildcard host, anonymous GET / through first byte. All source references below start at packages/worker/ unless marked otherwise. The original source audit follows the production measurements. Its estimates use the task brief and are superseded by the follow-up where available.
+
+## Production follow-up, Dec 11 Mountain time
+
+**Recommendation: combine verification and work start in one primary D1 batch.** Budget about 50–60 ms on the common path, subject to timing the replacement. Keep the rest of the authority protocol intact. The evidence supports a material warm penalty and a minority contribution to the reported cold regression. It does not support attributing seconds of typical cold latency to visit SQL.
+
+### Two clocks, very different costs
+
+Read-only Cloudflare GraphQL d1QueriesAdaptiveGroups for production database kody, query_like %package_app_visits%, databaseRole primary, Dec 11 UTC. Sentry project kody, dataset spans, same date through 23:59:59 UTC, grouped by span.description matching the table. Values are milliseconds. Counts are sampled Sentry results, not traffic totals.
+
+| Operation | D1 engine p50 | Worker span p50 | Worker p95 | Worker p99 | Sentry count |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Mint, purge + insert batch | 0.07 and 0.05 | 69.6 | 159 | 261 | 6,187 |
+| Live nonce SELECT | 0.08 | 57.1 | 175 | 269 | 30,507 |
+| Mark work started | 0.08 | 71.0 | 178 | 283 | 6,233 |
+| Mark response done batch | — | 73.1 | 169 | 258 | 5,793 |
+| Work settled batch | — | 70.2 | 168 | 278 | 5,926 |
+
+Both sources returned no matching visit queries on Dec 5 UTC. The SQL is cheap. The Worker waits on transport, primary coordination, queueing and write acknowledgement together. These measurements cannot apportion those components. Cleanup can affect completion, so exclude it from the normal streamed GET pre-handler budget.
+
+* **Started pair.** Take the latest 100 sampled Dec 11 jsrpc started UPDATE spans and match exactly one liveness SELECT by trace and parent_span. All 100 matched. The SELECT median was 52 ms, UPDATE 70 ms, and the per-pair sum was 121.5 ms median, 465 ms nearest-rank p95, 504 ms max. This measures serialized DB waits within one RPC, excluding the RPC envelope. It is a time-clustered cross-app sample.
+* **Storage.** Of the latest 100 sampled Dec 11 jsrpc kody.usage.durable_object_rows_read markers, seven shared trace and parent with a captured live SELECT (25, 43, 44, 44, 49, 102, 125 ms rounded). One also captured a sibling DO subrequest, 31 ms alongside 44 ms verification. Missing siblings do not imply zero cost. These markers include multiple read types. They do not identify a particular key, method or tenant. For a ticket-bearing bound get, budget one SELECT, about 44 ms in this small subset or 57 ms over all verifications. Source confirms the serial dependency in package-app.ts:2610–2644,3339–3371,3405. The direct path at 3276 does not incur that check. No evidence supports charging one SELECT to every GratiText config hit.
+* **GratiText.** Cloudflare Workers Observability events filtered by request URL, joined via metadata.traceId to seven Sentry GETs for the exact root URL over the six hours ending around 01:02 UTC Dec 12. Mint took 69, 78, 86, 72, 72, 84 and 84 ms (median 78). On the two longest outer HTTP traces (7,985 and 7,941 ms), the corresponding mint batches were 78 and 72 ms and nested child fetches were 6,014 and 6,262 ms. The bridge jsrpc spans have independent trace IDs. Do not infer an exact anonymous three-call total by joining on timestamps.
+
+### Anonymous cross-check and attribution
+
+Cookie-free GET https://gratitext--kentcdodds.kody.run/ with curl, new connection each time, no cache buster. Dec 12 UTC, 01:00–01:02. Grouped by CF-Ray colo and appIsolate marker. Warm rows all reported cached appBuild. Residual = entrypoint minus appIsolate, appUserModule and appHandler. It includes wrapper costs. appLoader includes mint plus other setup. These are checks on scale, not isolated D1 spans.
+
+| Warm cohort | n | appLoader median | Residual median | Median of per-request sum | Server total median | Client TTFB median |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| SLC | 16 | 70 | 136.5 | 210 | 221.5 | 305.5 |
+| MCI | 9 | 48 | 84 | 131 | 161 | 301 |
+
+An earlier SLC cold response (ray a688c9300a6b75e3) reported 4,287 ms server total, 1,520 isolate, 1,401 config, 966 limiter, 2,367 handler, 122 loader including 57 template, and 139 residual. Two MCI cold probes had 3,495 and 6,801 ms TTFB. The latter (a688cc2d6bda5031) reported 4,762 server total, 3,197 isolate, 146 config, 43 limiter and 1,218 residual. The other had **negative 83 ms residual**. Cross-isolate timestamps and unmeasured wrapper time make cold subtraction unreliable. Do not assign the 1,218 ms residual or the client/server gap to D1. These probes came from a different network than the original VM.
+
+**Scale against the supplied baseline.** A representative 70 ms mint plus 121.5 ms paired start gives ~192 ms before the handler. One bound read brings it to ~236–249 ms. That is roughly 2.8–3.7% of 6.8 s or 5.6–7.3% of the 3.4 s increase, assuming comparable placement and fully exposed serial waits. This is a modeled contribution from measured components, not a matched before/after effect. The bound check is already inside config if used. The original isolate (1.69 s) and limiter (1.86 s) are outside these three waits, and config (1.19 s) would still have about 1.13 s after subtracting a typical check. No matched Dec 5 component traces establish which phase caused the remaining increase. The larger practical impact is warm latency, where even the three waits alone can exceed the target.
+
+### Smallest patch to test, no authority changes made
+
+**Use the batch in step 4** in place of the single UPDATE in step 2. Steps 2–3 explain why the original RETURNING proposal needs that adjustment.
+
+1. In package-app-visit-ticket.ts:665–731 extract the existing local verification through audience matching into a private helper returning validated stored claims and the same now. Keep both ticket purposes, HMAC, decoding, claim shape, future-expiry bound, binding and audience checks. Preserve normal verify and its primary SELECT on all other paths. Do not reject solely because signed exp has passed while tracked work is live.
+2. In package-app.ts:2546–2564 keep the timing-safe package token and state checks. Only for started, require a nonempty ticket and trusted audience, call the private validation via a dedicated exported start helper, then execute the following on runOnD1Primary with stored nonce and now. Require a returned row via first(), otherwise throw PackageAppVisitTicketError. Propagate database failures. Avoid a second started UPDATE. Keep settled verification and cleanup unchanged.
+
+```sql
+UPDATE package_app_visits SET work_pending = 1
+WHERE nonce = ? AND live_until > ? AND response_done = 0
+RETURNING 1 AS started
+```
+
+3. The primary statement linearizes start against completion, preserves duplicate starts while open, never extends live_until and cannot resurrect a deleted nonce. A completed response with work still pending currently passes SELECT then silently updates zero rows. The proposed start rejects that late start explicitly. This is a stricter return behavior. Verify no legitimate late starts in HTTP and realtime before rollout. Existing pending work still uses normal verification until settlement or the fixed cap. Keep per-use grant checks, executor-only and anonymous treatment, streaming, HEAD, cancellation and waitUntil behavior unchanged.
+4. **Recommended for exact compatibility** — use a single primary D1 batch of the existing live SELECT and the UPDATE with both live_until and response_done predicates. Require SELECT success, allow zero updates only under the existing completed-response behavior. This preserves the old no-op response and one round trip without relying on RETURNING support. Prefer this variant when exact behavior is mandatory.
+5. Local in-memory SQLite with migrations 0392 and 0397 passed missing nonce, exact cap, past cap, open start, duplicate start, completed-but-pending refusal, unchanged deadline and deletion after settlement for the RETURNING form. A separate SQLite transaction test of the recommended SELECT plus guarded UPDATE preserved the expected live result and pending flag for expired, open, duplicate and both completed states. Source review covered package-app-visit-ticket.node.test.ts:76,137,310,424,455,483,526. Before implementation acceptance run both start/completion orders in workerd, test D1 result handling and failure, forged token, wrong audience, anonymous credential isolation, cross-isolate replay, realtime and disconnect. No runtime code or live D1 rows were changed. Repeat paired traces after a separately authorized rollout.
+
+## Original architectural ranking
 
 **First investigate the Dec 9 visit change. Also shrink the scripts running the DOs.** A tiny edge script can still wake the entire runtime behind a small read. A warm child can still pay multiple serialized trips to the D1 primary. Either can defeat the target independently.
 
