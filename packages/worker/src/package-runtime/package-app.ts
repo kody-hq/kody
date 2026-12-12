@@ -4683,8 +4683,14 @@ function packageAppVisitorOf(
  * `metaGetCurrentUser` from the platform visitor header when there is no
  * visit ticket (identity-only or anonymous). A ticket skips that shortcut.
  */
-function identityOnlyOrgSlugOf(runtime: { servingUsername?: string }): string {
-	return runtime.servingUsername ?? ''
+function identityOnlyOrgSlugOf(input: {
+	runtime: { servingUsername?: string }
+	savedPackage: { name: string }
+	preview?: PackagePreviewRuntimeIdentity
+}): string {
+	return input.preview
+		? getUsernameFromPackageName(input.savedPackage.name)
+		: (input.runtime.servingUsername ?? '')
 }
 
 function getUsernameFromPackageName(packageName: string) {
@@ -5358,7 +5364,7 @@ async function buildPackageAppWorkerOptionsUncached(
 			rewriteNullPackagesInvoke:
 				await modulesContainUnboundPackagesInvokeAccess(hydratedModules),
 			preloadMcpServerNames: modulesReferenceKodyMcp(bundled.modules),
-			identityOnlyOrgSlug: identityOnlyOrgSlugOf(input.runtime),
+			identityOnlyOrgSlug: identityOnlyOrgSlugOf(input),
 			packageAppApexHostnames: listPackageAppOrigins({
 				env: input.env,
 			}).map((origin) => origin.hostname),
@@ -5746,7 +5752,9 @@ export async function buildPackageAppWorker(input: {
 		})
 		const cacheKey = createPackageAppWorkerCacheKey({
 			userId: input.userId,
-			orgSlug: input.runtime.servingUsername ?? null,
+			orgSlug: input.preview
+				? identityOnlyOrgSlugOf(input)
+				: (input.runtime.servingUsername ?? null),
 			packageId: input.savedPackage.id,
 			kodyId: input.savedPackage.kodyId,
 			sourceId: input.savedPackage.sourceId,
