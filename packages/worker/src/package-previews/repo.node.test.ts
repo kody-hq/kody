@@ -18,17 +18,21 @@ import {
 } from './artifact.ts'
 import { purgePackagePreviews } from './purge.ts'
 import {
+	createPackagePreviewShare,
 	decidePackagePreviewGrantReview,
 	getActivePackagePreview,
+	getSharedPackagePreview,
 	listActivePackagePreviews,
 	listPackagePreviewsForPurge,
 	listPreviewRuns,
+	listPackagePreviewShares,
 	maxPreviewStorageBuckets,
 	recordPreviewRun,
 	registerActivePreviewStorage,
 	reservePackagePreview,
 	reservePackagePreviewRevision,
 	revokePackagePreview,
+	revokePackagePreviewShare,
 	sealPackagePreview,
 	activatePackagePreviewRevision,
 } from './repo.ts'
@@ -96,6 +100,15 @@ function fixture(createdAt = now) {
 			'utf8',
 		),
 	)
+	sqlite.exec(
+		readFileSync(
+			new URL(
+				'../../migrations/0411-package-preview-shares.sql',
+				import.meta.url,
+			),
+			'utf8',
+		),
+	)
 	return {
 		db,
 		sqlite,
@@ -115,6 +128,116 @@ function fixture(createdAt = now) {
 			getActivePackagePreview({ db, id, now: at }),
 	}
 }
+
+test('preview shares bind the bearer to one origin and sealed revision and honor revocation and expiry', async () => {
+	const { db, sqlite, reserve } = fixture()
+	const previewId = 'preview-share'
+	const orgId = 'org-a'
+	const artifactDigest = 'sealed'
+	const owner = { db, previewId, orgId, now }
+	const auth = {
+		db,
+		id: 'share-a',
+		origin: 'https://share.example.test',
+		tokenDigest: 'digest-a',
+		now,
+	}
+	try {
+		await reserve(previewId, 'app', 60)
+		await sealPackagePreview({
+			db,
+			id: previewId,
+			orgId,
+			creatorUserId: 'person-a',
+			sourceCommit: 'commit-a',
+			artifactDigest,
+			now,
+		})
+		expect(
+			await createPackagePreviewShare({
+				...owner,
+				...auth,
+				artifactDigest: 'stale',
+				expiresAt: new Date(now + 10_000).toISOString(),
+			}),
+		).toBeNull()
+		expect(
+			await createPackagePreviewShare({
+				...owner,
+				...auth,
+				artifactDigest,
+				expiresAt: new Date(now + 90_000).toISOString(),
+			}),
+		).toEqual({
+			id: auth.id,
+			created_at: new Date(now).toISOString(),
+			expires_at: new Date(now + 60_000).toISOString(),
+		})
+		expect(await listPackagePreviewShares(owner)).toEqual([
+			{
+				id: auth.id,
+				created_at: new Date(now).toISOString(),
+				expires_at: new Date(now + 60_000).toISOString(),
+			},
+		])
+		expect(
+			await listPackagePreviewShares({ ...owner, orgId: 'org-b' }),
+		).toEqual([])
+		expect(await getSharedPackagePreview(auth)).toMatchObject({ id: previewId })
+		expect(
+			await getSharedPackagePreview({ ...auth, tokenDigest: 'wrong' }),
+		).toBeNull()
+		expect(
+			await getSharedPackagePreview({
+				...auth,
+				origin: 'https://other.example.test',
+			}),
+		).toBeNull()
+		expect(
+			await getSharedPackagePreview({ ...auth, now: now + 60_000 }),
+		).toBeNull()
+		expect(
+			await revokePackagePreviewShare({
+				...owner,
+				id: auth.id,
+				orgId: 'org-b',
+			}),
+		).toBeNull()
+		expect(await revokePackagePreviewShare({ ...owner, id: auth.id })).toEqual({
+			id: auth.id,
+		})
+		expect(await getSharedPackagePreview(auth)).toBeNull()
+		const second = { ...auth, id: 'share-b', tokenDigest: 'digest-b' }
+		await createPackagePreviewShare({
+			...owner,
+			...second,
+			artifactDigest,
+			expiresAt: new Date(now + 10_000).toISOString(),
+		})
+		expect(
+			await getSharedPackagePreview({ ...second, now: now + 10_000 }),
+		).toBeNull()
+		sqlite
+			.prepare('UPDATE package_previews SET artifact_digest = ? WHERE id = ?')
+			.run('updated', previewId)
+		expect(await getSharedPackagePreview(second)).toBeNull()
+		expect(
+			await createPackagePreviewShare({
+				...owner,
+				...second,
+				id: 'share-c',
+				artifactDigest: 'updated',
+				expiresAt: new Date(now + 10_000).toISOString(),
+			}),
+		).not.toBeNull()
+		await revokePackagePreview({ db, id: previewId, orgId, now })
+		expect(
+			await getSharedPackagePreview({ ...second, id: 'share-c' }),
+		).toBeNull()
+	} finally {
+		sqlite.close()
+	}
+})
 
 test('preview logs start at the newest page and continue forward from a cursor', async () => {
 	const { db, sqlite, reserve } = fixture(Date.now())

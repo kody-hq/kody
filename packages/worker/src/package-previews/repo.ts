@@ -120,6 +120,117 @@ export async function getActivePackagePreview(input: {
 		.first<PackagePreviewRow>()
 }
 
+type PackagePreviewShare = {
+	id: string
+	created_at: string
+	expires_at: string
+}
+
+export async function createPackagePreviewShare(input: {
+	db: D1Database
+	id: string
+	previewId: string
+	orgId: string
+	artifactDigest: string
+	origin: string
+	tokenDigest: string
+	expiresAt: string
+	now?: number
+}) {
+	const now = new Date(input.now ?? Date.now()).toISOString()
+	return input.db
+		.prepare(
+			`INSERT INTO package_preview_shares (
+				id, preview_id, artifact_digest, origin, token_digest, created_at, expires_at
+			)
+			SELECT ?, p.id, p.artifact_digest, ?, ?, ?, min(?, p.expires_at)
+			FROM package_previews p
+			WHERE p.id = ? AND p.org_id = ? AND p.artifact_digest = ?
+				AND ? > ? AND ${activePreviewSql}
+			RETURNING id, created_at, expires_at`,
+		)
+		.bind(
+			input.id,
+			input.origin,
+			input.tokenDigest,
+			now,
+			input.expiresAt,
+			input.previewId,
+			input.orgId,
+			input.artifactDigest,
+			input.expiresAt,
+			now,
+			now,
+		)
+		.first<PackagePreviewShare>()
+}
+
+export async function listPackagePreviewShares(input: {
+	db: D1Database
+	previewId: string
+	orgId: string
+	now?: number
+}) {
+	const db = input.db.withSession?.('first-primary') ?? input.db
+	const now = new Date(input.now ?? Date.now()).toISOString()
+	const { results } = await db
+		.prepare(
+			`SELECT s.id, s.created_at, s.expires_at
+			FROM package_preview_shares s JOIN package_previews p ON p.id = s.preview_id
+			WHERE s.preview_id = ? AND p.org_id = ?
+				AND s.artifact_digest = p.artifact_digest
+				AND s.revoked_at IS NULL AND s.expires_at > ? AND ${activePreviewSql}
+			ORDER BY s.created_at DESC, s.id`,
+		)
+		.bind(input.previewId, input.orgId, now, now)
+		.all<PackagePreviewShare>()
+	return results
+}
+
+export async function revokePackagePreviewShare(input: {
+	db: D1Database
+	id: string
+	previewId: string
+	orgId: string
+	now?: number
+}) {
+	const now = new Date(input.now ?? Date.now()).toISOString()
+	return input.db
+		.prepare(
+			`UPDATE package_preview_shares SET revoked_at = ?
+			WHERE id = ? AND preview_id = ? AND revoked_at IS NULL
+				AND EXISTS (
+					SELECT 1 FROM package_previews p
+					WHERE p.id = package_preview_shares.preview_id AND p.org_id = ?
+						AND ${activePreviewSql}
+				)
+			RETURNING id`,
+		)
+		.bind(now, input.id, input.previewId, input.orgId, now)
+		.first<{ id: string }>()
+}
+
+export async function getSharedPackagePreview(input: {
+	db: D1Database
+	id: string
+	origin: string
+	tokenDigest: string
+	now?: number
+}) {
+	const db = input.db.withSession?.('first-primary') ?? input.db
+	const now = new Date(input.now ?? Date.now()).toISOString()
+	return db
+		.prepare(
+			`SELECT p.* FROM package_preview_shares s
+			JOIN package_previews p ON p.id = s.preview_id
+			WHERE s.id = ? AND s.origin = ? AND s.token_digest = ?
+				AND s.artifact_digest = p.artifact_digest
+				AND s.revoked_at IS NULL AND s.expires_at > ? AND ${activePreviewSql}`,
+		)
+		.bind(input.id, input.origin, input.tokenDigest, now, now)
+		.first<PackagePreviewRow>()
+}
+
 export async function recordPreviewRun(input: {
 	db: D1Database
 	id: string
