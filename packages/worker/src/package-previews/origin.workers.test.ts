@@ -335,14 +335,14 @@ test.each(['mock', 'prod'] as const)(
 		const sourceFiles = {
 			'package.json': JSON.stringify({
 				name: '@preview-dispatch/demo',
-				exports: { './seed': './handler.js' },
+				exports: { './seed': './handlers' },
 				kody: {
 					id: 'demo',
 					description: 'Preview dispatch fixture',
 					app: { entry: './app.js' },
 					jobs: {
 						seed: {
-							entry: './handler.js',
+							entry: './handlers/index',
 							schedule: { type: 'cron', expression: '0 * * * *' },
 						},
 					},
@@ -350,12 +350,14 @@ test.each(['mock', 'prod'] as const)(
 						{ name: 'test-hook', export: './seed', inputMode: 'request' },
 					],
 					subscriptions: {
-						'@preview-dispatch/demo.changed': { handler: './handler.js' },
+						'@preview-dispatch/demo.changed': {
+							handler: './handlers/index.js',
+						},
 					},
 				},
 			}),
 			'app.js': 'export default () => new Response("app")',
-			'handler.js': `import { packageStorage } from 'kody:runtime';
+			'handlers/index.ts': `import { packageStorage } from 'kody:runtime';
 			export default async function(params) {
 				const storage = packageStorage();
 				const prior = await storage.get('seed');
@@ -471,7 +473,7 @@ test.each(['mock', 'prod'] as const)(
 			}),
 		).toMatchObject({
 			status: 'dry_run',
-			handler: 'handler.js',
+			handler: 'handlers/index.ts',
 		})
 		expect(
 			await inspectPreviewStorage({ env: config, request: caller }, { id }),

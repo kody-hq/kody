@@ -8,6 +8,7 @@ import {
 	resolvePackageExportPath,
 } from '#worker/package-registry/manifest.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
+import { resolveWorkspaceSourceFilePath } from '#worker/package-runtime/module-graph-paths.ts'
 
 export const previewDispatchInputSchema = z
 	.object({
@@ -26,6 +27,8 @@ function previewDispatchTargets(
 	manifest: AuthoredPackageJson,
 	files: Record<string, string>,
 ) {
+	const resolve = (path: string) =>
+		resolveWorkspaceSourceFilePath({ files, path })
 	const exports = new Map<string, string>()
 	for (const key of Object.keys(manifest.exports)) {
 		let path: string
@@ -34,12 +37,13 @@ function previewDispatchTargets(
 		} catch {
 			continue
 		}
-		if (Object.hasOwn(files, path)) exports.set(key, path)
+		const resolved = resolve(path)
+		if (resolved) exports.set(key, resolved)
 	}
 	const jobs = new Map(
 		Object.entries(manifest.kody.jobs ?? {}).map(([name, job]) => [
 			name,
-			normalizePackageWorkspacePath(job.entry),
+			resolve(normalizePackageWorkspacePath(job.entry)),
 		]),
 	)
 	const webhooks = new Map(
@@ -51,7 +55,7 @@ function previewDispatchTargets(
 	const subscriptions = new Map(
 		listPackageSubscriptions(manifest).map(({ topic, handler }) => [
 			topic,
-			handler,
+			resolve(handler),
 		]),
 	)
 	const paths = [
@@ -60,7 +64,7 @@ function previewDispatchTargets(
 			...jobs.values(),
 			...subscriptions.values(),
 		]),
-	].filter((path) => Object.hasOwn(files, path))
+	].filter((path) => path !== null)
 	return { exports, jobs, webhooks, subscriptions, paths }
 }
 
