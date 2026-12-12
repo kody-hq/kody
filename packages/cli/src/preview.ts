@@ -175,12 +175,26 @@ export async function runPreview(input: {
 			await delay(1000)
 		}
 	}
-	if (action === 'fetch')
+	if (action === 'fetch') {
+		const body = input.bodyPath
+			? await readFile(input.bodyPath, 'utf8')
+			: undefined
+		const headers = (() => {
+			if (body === undefined) return undefined
+			try {
+				JSON.parse(body)
+				return { 'content-type': 'application/json' }
+			} catch {
+				return undefined
+			}
+		})()
 		return request('POST', `${item}/fetch`, {
 			path: rest[0],
 			method: input.method?.toUpperCase(),
-			body: input.bodyPath ? await readFile(input.bodyPath, 'utf8') : undefined,
+			body,
+			headers,
 		})
+	}
 	if (action === 'storage')
 		return request('GET', `${item}/storage`, undefined, {
 			bucket: rest[1],

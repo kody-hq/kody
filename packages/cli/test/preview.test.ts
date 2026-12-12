@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { runPreview } from '../src/preview.js'
@@ -223,6 +224,7 @@ test('preview fetch submits the method, preview path, and raw body file', async 
 			assert.equal(url.pathname, `/v1/package-previews/${id}/fetch`)
 			assert.equal(init.method, 'POST')
 			assert.match(JSON.parse(init.body as string).body, /^import assert/)
+			assert.equal(JSON.parse(init.body as string).headers, undefined)
 			assert.deepEqual(JSON.parse(init.body as string).path, '/example?param=1')
 			assert.deepEqual(JSON.parse(init.body as string).method, 'PATCH')
 			return Response.json({ status: 204 })
@@ -238,5 +240,30 @@ test('preview fetch submits the method, preview path, and raw body file', async 
 		}),
 		{ status: 204 },
 	)
+	assert.equal(fetch.mock.callCount(), 1)
+})
+
+test('preview fetch labels JSON bodies without changing the file contents', async (t) => {
+	const id = '1234567890abcdef1234567890abcdef'
+	const bodyFile = new URL('../package.json', import.meta.url)
+	const source = await readFile(bodyFile, 'utf8')
+	const fetch = t.mock.method(
+		globalThis,
+		'fetch',
+		async (_url: URL, init: RequestInit) => {
+			assert.equal(JSON.parse(init.body as string).body, source)
+			assert.deepEqual(JSON.parse(init.body as string).headers, {
+				'content-type': 'application/json',
+			})
+			return Response.json({ status: 204 })
+		},
+	)
+	await runPreview({
+		args: ['fetch', id, '/example'],
+		apiUrl: 'https://api.kody.codes',
+		method: 'post',
+		bodyPath: fileURLToPath(bodyFile),
+		token: async () => 'fixture',
+	})
 	assert.equal(fetch.mock.callCount(), 1)
 })
