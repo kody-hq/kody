@@ -1,3 +1,4 @@
+import { isPackagePreviewRunnable } from '#worker/package-previews/prod-review.ts'
 import { getSecretAuthorityScope } from '#mcp/secrets/secret-authority.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
@@ -613,7 +614,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 		if (
 			this.#previewPurged ||
 			!preview?.artifact_digest ||
-			preview.target !== 'mock' ||
+			!(await isPackagePreviewRunnable(this.env, preview)) ||
 			(preview.storage_generation ?? null) !== owner.storageGeneration ||
 			preview.org_id !== owner.orgId
 		) {

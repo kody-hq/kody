@@ -29,6 +29,7 @@ import {
 import { resolvePackageAppOwnerByStableUserId } from '#app/package-app-owner.ts'
 import { loadPackagePreviewArtifact } from './artifact.ts'
 import { getActivePackagePreview } from './repo.ts'
+import { isPackagePreviewRunnable } from './prod-review.ts'
 
 const previewIdPattern = /^[a-f0-9]{32}$/
 const openPath = '/-/package-preview/'
@@ -82,7 +83,8 @@ export async function handlePackagePreviewOrigin(request: Request, env: Env) {
 	if (!origin || (!opening && origin !== url.origin))
 		return opening ? unavailable() : null
 	const row = await getActivePackagePreview({ db: env.APP_DB, id })
-	if (!row?.artifact_digest || row.target !== 'mock') return unavailable()
+	if (!row?.artifact_digest || !(await isPackagePreviewRunnable(env, row)))
+		return unavailable()
 
 	const slug = `preview---${id}`
 	const scope = row.org_id

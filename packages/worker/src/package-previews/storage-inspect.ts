@@ -8,6 +8,7 @@ import { authorizePackageWrite } from '#worker/authorization/authorize.ts'
 import { invalidRequest, notFound } from '#worker/open-api/errors.ts'
 import { storageRunnerRpc } from '#worker/storage-runner.ts'
 import { getActivePackagePreview, listActivePreviewStorage } from './repo.ts'
+import { isPackagePreviewRunnable } from './prod-review.ts'
 import { previewIdFromRuntimeStorageId } from './runtime-identity.ts'
 
 export const previewStorageInspectSchema = z
@@ -29,7 +30,8 @@ export async function inspectPreviewStorage(
 		!orgId ||
 		!request.membership ||
 		row?.org_id !== orgId ||
-		!row.artifact_digest
+		!row.artifact_digest ||
+		!(await isPackagePreviewRunnable(env, row))
 	)
 		throw notFound('Preview not found.')
 	await authorizePackageWrite(ctx, { id: row.source_package_id, userId: orgId })

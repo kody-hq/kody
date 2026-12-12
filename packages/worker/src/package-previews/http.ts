@@ -34,6 +34,12 @@ import {
 import { dispatchPackagePreview } from './dispatch.ts'
 import { previewLogsSchema, readPreviewLogs } from './logs.ts'
 import {
+	decideProdPreviewReview,
+	prodPreviewReviewDecisionSchema,
+	readProdPreviewGrantReview,
+} from './prod-review.ts'
+import { computeProdPreviewGrantNeeds } from './prod-grant-needs.ts'
+import {
 	getActivePackagePreview,
 	getLatestPreviewRun,
 	listActivePackagePreviews,
@@ -46,8 +52,32 @@ import {
 } from './storage-inspect.ts'
 
 const collection = '/v1/package-previews'
+function previewBuildStatus(
+	row: NonNullable<Awaited<ReturnType<typeof getActivePackagePreview>>>,
+) {
+	if (!row.artifact_digest) return 'building'
+	return row.target === 'prod'
+		? (row.grant_review_status ?? 'building')
+		: 'ready'
+}
+
+function previewResult(
+	env: Env,
+	row: NonNullable<Awaited<ReturnType<typeof getActivePackagePreview>>>,
+) {
+	const { grant_review_json, preview_profile_id: _profileId, ...metadata } = row
+	return {
+		...metadata,
+		url: packagePreviewOpenUrl(env, row.id),
+		build_status: previewBuildStatus(row),
+		...(row.target === 'prod' && {
+			grant_review: readProdPreviewGrantReview(grant_review_json),
+		}),
+	}
+}
+
 const item =
-	/^\/v1\/package-previews\/([a-f0-9]{32})(?:\/(storage|fetch|logs|dispatch))?$/
+	/^\/v1\/package-previews\/([a-f0-9]{32})(?:\/(storage|fetch|logs|dispatch|approval))?$/
 const createSchema = z
 	.object({
 		packageId: z.string().min(1),
@@ -98,6 +128,22 @@ export async function handlePackagePreviewApi(
 			status,
 			headers: { 'Cache-Control': 'private, no-store' },
 		})
+	if (id && action === 'approval' && request.method === 'POST') {
+		const body = await readJsonBody(request)
+		const parsed =
+			body.kind === 'ok' && prodPreviewReviewDecisionSchema.safeParse(body.body)
+		if (!parsed || !parsed.success)
+			throw invalidRequest('Invalid preview approval request.')
+		return write('packagePreviewGrantReview', async () => {
+			const row = await decideProdPreviewReview({
+				env,
+				caller,
+				id,
+				decision: parsed.data,
+			})
+			return json(previewResult(env, row))
+		})
+	}
 	if (id && action === 'logs' && request.method === 'GET') {
 		const after = url.searchParams.get('after')
 		const parsed = previewLogsSchema.safeParse({
@@ -179,9 +225,7 @@ export async function handlePackagePreviewApi(
 			{ id: existing.source_package_id, userId: orgId },
 		)
 		return json({
-			...existing,
-			url: packagePreviewOpenUrl(env, existing.id),
-			build_status: existing.artifact_digest ? 'ready' : 'building',
+			...previewResult(env, existing),
 			latest_run: existing.artifact_digest
 				? await getLatestPreviewRun({
 						db,
@@ -214,8 +258,7 @@ export async function handlePackagePreviewApi(
 				if (!(error instanceof AuthorizationError)) throw error
 				continue
 			}
-			if (row.artifact_digest)
-				previews.push({ ...row, url: packagePreviewOpenUrl(env, row.id) })
+			if (row.artifact_digest) previews.push(previewResult(env, row))
 		}
 		return json({ previews })
 	}
@@ -248,11 +291,9 @@ export async function handlePackagePreviewApi(
 		throw invalidRequest(
 			'Preview storage reset requires explicit confirmation.',
 		)
-	const target = existing?.target ?? create?.target
-	if (target !== 'mock')
-		throw invalidRequest(
-			'Prod previews require explicit owner grant approval and are not available yet.',
-		)
+	const target = existing?.target ?? create?.target ?? 'mock'
+	if (target === 'prod' && mockModule)
+		throw invalidRequest('Mock modules are only supported for mock previews.')
 	const packageId = existing?.source_package_id ?? create?.packageId
 	if (!packageId) throw notFound('Source package not found.')
 	const pkg = await getSavedPackageById(db, { userId: orgId, packageId })
@@ -303,6 +344,7 @@ export async function handlePackagePreviewApi(
 					sourcePackageId: pkg.id,
 					sourceId: pkg.sourceId,
 					sourceCommit,
+					target,
 					ttlSeconds: create?.ttlSeconds,
 				}))
 			if (!reservation)
@@ -314,6 +356,10 @@ export async function handlePackagePreviewApi(
 			try {
 				const clientEntry = getPackageAppClientEntryPath(manifest)
 				const dispatchEntry = previewDispatchEntry(manifest, files, entryPoint)
+				const serverFiles = dispatchEntry
+					? { ...files, [dispatchEntry.entry]: dispatchEntry.source }
+					: files
+				const serverEntry = dispatchEntry?.entry ?? entryPoint
 				const [bundle, client] = await Promise.all([
 					buildKodyAppBundle({
 						env,
@@ -321,10 +367,8 @@ export async function handlePackagePreviewApi(
 						userId: orgId,
 						rootPackageId: pkg.id,
 						rootManifest: manifest,
-						sourceFiles: dispatchEntry
-							? { ...files, [dispatchEntry.entry]: dispatchEntry.source }
-							: files,
-						entryPoint: dispatchEntry?.entry ?? entryPoint,
+						sourceFiles: serverFiles,
+						entryPoint: serverEntry,
 					}),
 					clientEntry
 						? buildKodyAppClientBundle({
@@ -341,24 +385,44 @@ export async function handlePackagePreviewApi(
 					userId: orgId,
 					modules: bundle.modules,
 				})
+				const prod =
+					target === 'prod'
+						? await computeProdPreviewGrantNeeds({
+								env,
+								orgId,
+								packageId: pkg.id,
+								packageKodyId: pkg.kodyId,
+								sourceId: pkg.sourceId,
+								sourceCommit,
+								publisherId: creatorUserId,
+								baseUrl: appOrigin,
+								entryPoint: serverEntry,
+								manifest,
+								sourceFiles: serverFiles,
+								dependencies: bundle.dependencies,
+							})
+						: null
 				const artifactInput = {
 					env,
 					id: previewId,
 					orgId,
 					creatorUserId,
 					sourceCommit,
+					grantReviewJson: prod ? JSON.stringify(prod.review) : undefined,
 					artifact: {
 						manifest,
 						bundle: { ...bundle, hydrated },
 						client,
 						sourceFiles: files,
+						...(prod && { credentialNeeds: prod.credentialNeeds }),
 						...(dispatchEntry && { dispatch: true }),
-						...(mockModule && {
-							mocks: {
-								mainModule: 'mock.js',
-								modules: { 'mock.js': mockModule },
-							},
-						}),
+						...(target === 'mock' &&
+							mockModule && {
+								mocks: {
+									mainModule: 'mock.js',
+									modules: { 'mock.js': mockModule },
+								},
+							}),
 					},
 				}
 				const row = update
@@ -374,10 +438,7 @@ export async function handlePackagePreviewApi(
 						})
 					throw notFound('Preview reservation expired or was revoked.')
 				}
-				return json(
-					{ ...row, url: packagePreviewOpenUrl(env, previewId) },
-					update ? 200 : 201,
-				)
+				return json(previewResult(env, row), update ? 200 : 201)
 			} catch (error) {
 				if (!update) await revokePackagePreview({ db, id: previewId, orgId })
 				throw error

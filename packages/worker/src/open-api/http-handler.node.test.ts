@@ -50,9 +50,112 @@ test('preview routes require a scoped Open API token, not a CLI OAuth bearer', a
 		['GET', '/v1/package-previews'],
 		['POST', '/v1/package-previews'],
 		['DELETE', `/v1/package-previews/${'a'.repeat(32)}`],
+		['POST', `/v1/package-previews/${'a'.repeat(32)}/approval`],
 	] as const) {
 		expect((await api.call(method, path, { token })).status).toBe(401)
 	}
+})
+
+test('prod preview review binds the decision to the pending artifact and hides the preview profile', async () => {
+	const api = await createApi()
+	const token = await api.mint(['package:read', 'package:publish'])
+	const readToken = await api.mint(['package:read'])
+	const id = 'a'.repeat(32)
+	const rejectedId = 'b'.repeat(32)
+	const sourceCommit = 'c'.repeat(40)
+	const artifactDigest = 'd'.repeat(64)
+	const expiresAt = new Date(Date.now() + 60_000).toISOString()
+	const grantReview = {
+		publisherId: api.userId,
+		needs: [],
+		scan: { status: 'uncertain', reasons: ['Computed capability name.'] },
+		siteRole: null,
+	}
+	api.sqlite
+		.prepare(
+			`INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id)
+		 VALUES ('preview-source', ?, '@api-user/demo', 'demo', '', 'source')`,
+		)
+		.run(api.userId)
+	for (const previewId of [id, rejectedId]) {
+		api.sqlite
+			.prepare(
+				`INSERT INTO package_previews
+			 (id, org_id, creator_user_id, source_package_id, source_id, source_commit,
+			  target, artifact_digest, created_at, expires_at, grant_review_status, grant_review_json)
+			 VALUES (?, ?, ?, 'preview-source', 'source', ?, 'prod', ?, ?, ?, 'pending', ?)`,
+			)
+			.run(
+				previewId,
+				api.userId,
+				api.userId,
+				sourceCommit,
+				artifactDigest,
+				new Date().toISOString(),
+				expiresAt,
+				JSON.stringify(grantReview),
+			)
+	}
+	const item = `/v1/package-previews/${id}`
+	const approve = {
+		target: 'prod',
+		sourceCommit,
+		artifactDigest,
+		decision: 'approve',
+	}
+	const decide = (body: typeof approve, credential = token) =>
+		api.call('POST', `${item}/approval`, { token: credential, body })
+	expect(await api.call('GET', item, { token })).toMatchObject({
+		status: 200,
+		body: { build_status: 'pending', grant_review: grantReview },
+	})
+	expect((await decide({ ...approve, target: 'mock' })).status).toBe(400)
+	expect(
+		(await decide({ ...approve, sourceCommit: 'e'.repeat(40) })).status,
+	).toBe(409)
+	expect(
+		(await decide({ ...approve, artifactDigest: 'e'.repeat(64) })).status,
+	).toBe(409)
+	expect((await decide(approve, readToken)).status).toBe(403)
+	const approved = await decide(approve)
+	expect(approved).toMatchObject({
+		status: 200,
+		body: { build_status: 'approved' },
+	})
+	expect(approved.body).not.toHaveProperty('preview_profile_id')
+	expect(
+		api.sqlite
+			.prepare(
+				`SELECT pr.package_app_id, pr.expires_at, pr.acting_user_id
+		 FROM profiles pr JOIN package_previews p ON p.preview_profile_id = pr.id
+		 WHERE p.id = ?`,
+			)
+			.get(id),
+	).toMatchObject({
+		package_app_id: expect.stringMatching(
+			new RegExp(`^preview:${id}:${artifactDigest}:`),
+		),
+		expires_at: expiresAt,
+		acting_user_id: api.userId,
+	})
+	expect((await decide(approve)).status).toBe(409)
+	const rejected = await api.call(
+		'POST',
+		`/v1/package-previews/${rejectedId}/approval`,
+		{
+			token,
+			body: { ...approve, decision: 'reject' },
+		},
+	)
+	expect(rejected).toMatchObject({
+		status: 200,
+		body: { build_status: 'rejected' },
+	})
+	expect(
+		api.sqlite
+			.prepare('SELECT count(*) AS count FROM package_app_authority')
+			.get(),
+	).toEqual({ count: 0 })
 })
 
 test('preview fetch keeps runtime authorization errors separate from app responses', async () => {

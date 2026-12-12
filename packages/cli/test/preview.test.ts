@@ -61,17 +61,46 @@ test('preview logs follow prints runs and polls using the returned cursor', asyn
 	assert.deepEqual(lines, [`${JSON.stringify(run)}\n`])
 })
 
-test('preview refuses prod before resolving credentials', async () => {
+test('preview refuses an invalid target before resolving credentials', async () => {
 	await assert.rejects(
 		runPreview({
 			args: ['create', 'package-id'],
-			target: 'prod',
+			target: 'unknown',
 			apiUrl: 'https://api.kody.codes',
 			token: () => {
 				throw new Error('Unexpected credential lookup')
 			},
 		}),
-		/require explicit owner grant approval/,
+		/Preview target must be mock or prod/,
+	)
+})
+
+test('preview review posts a decision for exactly the supplied prod revision', async (t) => {
+	const id = 'a'.repeat(32)
+	const sourceCommit = 'b'.repeat(40)
+	const artifactDigest = 'c'.repeat(64)
+	const requests: Array<unknown> = []
+	t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
+		assert.equal(url.pathname, `/v1/package-previews/${id}/approval`)
+		assert.equal(init.method, 'POST')
+		requests.push(JSON.parse(String(init.body)))
+		return Response.json({})
+	})
+	for (const decision of ['approve', 'reject']) {
+		await runPreview({
+			args: [decision, id, sourceCommit, artifactDigest],
+			apiUrl: 'https://api.kody.codes',
+			token: async () => 'fixture',
+		})
+	}
+	assert.deepEqual(
+		requests,
+		['approve', 'reject'].map((decision) => ({
+			target: 'prod',
+			sourceCommit,
+			artifactDigest,
+			decision,
+		})),
 	)
 })
 

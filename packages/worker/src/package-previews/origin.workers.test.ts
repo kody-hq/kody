@@ -9,10 +9,13 @@ import {
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { createPackageAppSessionCookie } from '#app/package-app-session.ts'
 import { runWithDeferredWork } from '#worker/deferred-work.ts'
+import { persistIntegrationTokens } from '#worker/integrations/credentials.ts'
+import { upsertIntegration } from '#worker/integrations/service.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
+import { loadPackageAppRunsAs } from '#worker/package-runtime/package-app-authority.ts'
 import { buildKodyAppBundle } from '#worker/package-runtime/module-graph-bundle-builders.ts'
 import { hydrateKodyRuntimeModules } from '#worker/package-runtime/module-graph-hydration.ts'
 import { packageRealtimeSessionRpc } from '#worker/package-runtime/realtime-session.ts'
@@ -28,10 +31,12 @@ import { fetchPackagePreview } from './fetch.ts'
 import { readPreviewLogs } from './logs.ts'
 import { handlePackagePreviewOrigin, packagePreviewOpenUrl } from './origin.ts'
 import { purgePackagePreviews } from './purge.ts'
+import { computeProdPreviewGrantNeeds } from './prod-grant-needs.ts'
+import { decideProdPreviewReview } from './prod-review.ts'
 import { reservePackagePreview, revokePackagePreview } from './repo.ts'
 import { inspectPreviewStorage } from './storage-inspect.ts'
 
-test('sealed synthetic handlers share preview storage and report their run outcomes', async () => {
+test('approved prod preview authenticates hosted fetches and runs realtime until the profile is revoked', async () => {
 	silenceExpectedConsoleWarns([
 		/\[worker-bundler\] createWorker\(\): This package is experimental/,
 	])
@@ -40,49 +45,315 @@ test('sealed synthetic handlers share preview storage and report their run outco
 		TEST_MIGRATIONS: Array<D1Migration>
 	}
 	await applyD1Migrations(db, TEST_MIGRATIONS)
-	const email = 'preview-dispatch@example.com'
+	const config = {
+		...env,
+		APP_BASE_URL: 'https://app.kody.test',
+		PACKAGE_APP_BASE_URL: 'https://packages.isolated.test',
+		SENTRY_ENVIRONMENT: 'preview',
+		WRANGLER_IS_LOCAL_DEV: 'false',
+	} as unknown as Env
+	const username = 'prod-preview-owner'
+	const email = `${username}@example.com`
 	const orgId = testStableUserIdFromEmail(email)
+	const owner = ownerIdFromStored(orgId)
+	const person = personIdFromStored(orgId)
 	const packageId = crypto.randomUUID()
 	const sourceId = crypto.randomUUID()
-	await seedAccount({ db, email, username: 'preview-dispatch' })
+	const id = crypto.randomUUID().replaceAll('-', '')
+	const sourceCommit = 'a'.repeat(40)
+	await seedAccount({ db, email, username })
 	await db
 		.prepare(
 			'INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id) VALUES (?, ?, ?, ?, ?, ?)',
 		)
-		.bind(packageId, orgId, '@preview-dispatch/demo', 'demo', '', sourceId)
+		.bind(packageId, orgId, '@prod-preview-owner/demo', 'demo', '', sourceId)
 		.run()
-	const id = crypto.randomUUID().replaceAll('-', '')
-	const identity = { id, orgId, creatorUserId: orgId, sourceCommit: 'fixture' }
+	const identity = { id, orgId, creatorUserId: orgId, sourceCommit }
 	await reservePackagePreview({
 		db,
 		...identity,
 		sourcePackageId: packageId,
 		sourceId,
+		target: 'prod',
 	})
-	const sourceFiles = {
-		'package.json': JSON.stringify({
-			name: '@preview-dispatch/demo',
-			exports: { './seed': './handler.js' },
+	await upsertIntegration({
+		env: { ...config, IMAGES: undefined },
+		userId: orgId,
+		config: {
+			name: 'fixture',
+			clientId: 'test-client',
+			flow: 'pkce',
+			tokenUrl: 'https://upstream.example/token',
+			apiBaseUrl: 'https://upstream.example/v1/',
+			authorization: {
+				authorizeUrl: 'https://upstream.example/oauth',
+				scopes: [],
+			},
+		},
+		audit: null,
+	})
+	await persistIntegrationTokens({
+		env: config,
+		userId: owner,
+		name: 'fixture',
+		accessToken: 'test-access-token',
+		refreshPolicy: 'not_applicable',
+		audit: null,
+	})
+	const manifest = parseAuthoredPackageJson({
+		content: JSON.stringify({
+			name: '@prod-preview-owner/demo',
 			kody: {
 				id: 'demo',
-				description: 'Preview dispatch fixture',
-				app: { entry: './app.js' },
-				jobs: {
-					seed: {
-						entry: './handler.js',
-						schedule: { type: 'cron', expression: '0 * * * *' },
+				description: 'Prod preview fixture',
+				app: { entry: './app.js', capabilities: ['integrationGet'] },
+				credentials: {
+					fixture: {
+						kind: 'oauth',
+						provider: 'fixture',
+						description: 'Fixture integration',
 					},
-				},
-				webhooks: [
-					{ name: 'test-hook', export: './seed', inputMode: 'request' },
-				],
-				subscriptions: {
-					'@preview-dispatch/demo.changed': { handler: './handler.js' },
 				},
 			},
 		}),
-		'app.js': 'export default () => new Response("app")',
-		'handler.js': `import { packageStorage } from 'kody:runtime';
+	})
+	const sourceFiles = {
+		'app.js': `import { createAuthenticatedFetch } from 'kody:runtime'
+			async function read(path) {
+				const fetch = await createAuthenticatedFetch('fixture')
+				return await (await fetch(path)).text()
+			}
+			export default {
+				async fetch() {
+					try {
+						return new Response(await read('/item'))
+					} catch (error) {
+						return new Response(error.message, { status: 500 })
+					}
+				},
+			}
+			export async function handleRealtimeEvent({ event }) {
+				if (event === 'connect') {
+					await createAuthenticatedFetch('fixture')
+					return [{ type: 'subscribe', topic: 'approved' }]
+				}
+			}`,
+	}
+	const baseUrl = config.APP_BASE_URL
+	const bundle = await buildKodyAppBundle({
+		env: config,
+		baseUrl,
+		userId: orgId,
+		rootPackageId: packageId,
+		rootManifest: manifest,
+		sourceFiles,
+		entryPoint: 'app.js',
+	})
+	const { review, credentialNeeds } = await computeProdPreviewGrantNeeds({
+		env: config,
+		orgId,
+		packageId,
+		packageKodyId: 'demo',
+		sourceId,
+		sourceCommit,
+		publisherId: orgId,
+		baseUrl,
+		entryPoint: 'app.js',
+		manifest,
+		sourceFiles,
+		dependencies: bundle.dependencies,
+	})
+	const sealed = await persistPackagePreviewArtifact({
+		env: config,
+		...identity,
+		grantReviewJson: JSON.stringify(review),
+		artifact: {
+			manifest,
+			sourceFiles,
+			credentialNeeds,
+			client: null,
+			bundle: {
+				...bundle,
+				hydrated: await hydrateKodyRuntimeModules({
+					env: config,
+					baseUrl,
+					userId: orgId,
+					modules: bundle.modules,
+				}),
+			},
+		},
+	})
+	const artifactDigest = sealed!.artifact_digest!
+	const slug = `preview---${id}`
+	const origin = `https://${slug}.packages.isolated.test`
+	const cookie = (
+		await createPackageAppSessionCookie({
+			env: config,
+			session: { stableUserId: orgId, username: orgId },
+			slug,
+			secure: true,
+			expiresAt: Date.now() + 60_000,
+		})
+	)[0]!.split(';')[0]!
+	const hosted = (path: string, headers?: HeadersInit) =>
+		handlePackagePreviewOrigin(new Request(origin + path, { headers }), config)
+	const connect = () =>
+		hosted('/ws', { Cookie: cookie, Upgrade: 'websocket', Origin: origin })
+	expect((await hosted('/', { Cookie: cookie }))?.status).toBe(404)
+	expect((await connect())?.status).toBe(404)
+	const approved = await decideProdPreviewReview({
+		env: config,
+		id,
+		caller: {
+			actor: { userId: person, username },
+			org: { id: owner, slug: username },
+			attribution: { kind: 'user', userId: person },
+			membership: { role: 'owner' },
+			credential: {
+				kind: 'api-token',
+				id: null,
+				orgId: owner,
+				scopes: ['package:publish', 'integration:read', 'integration:use'],
+			},
+		},
+		decision: {
+			target: 'prod',
+			sourceCommit,
+			artifactDigest,
+			decision: 'approve',
+		},
+	})
+	expect((await hosted('/'))?.status).toBe(403)
+	const realFetch = globalThis.fetch
+	const upstream = vi.fn(
+		async (input: RequestInfo | URL, init?: RequestInit) => {
+			const request = new Request(input, init)
+			if (new URL(request.url).hostname !== 'upstream.example')
+				return realFetch(input, init)
+			expect(request.headers.get('Authorization')).toBe(
+				'Bearer test-access-token',
+			)
+			return new Response(new URL(request.url).pathname)
+		},
+	)
+	vi.stubGlobal('fetch', upstream)
+	try {
+		const response = await hosted('/', { Cookie: cookie })
+		const body = await response?.text()
+		expect({ status: response?.status, body }).toEqual({
+			status: 200,
+			body: '/v1/item',
+		})
+		const upgrade = await connect()
+		expect(upgrade?.status).toBe(101)
+		const socket = upgrade!.webSocket!
+		socket.accept()
+		try {
+			const realtime = packageRealtimeSessionRpc({
+				env: config,
+				userId: owner,
+				packageId,
+				kodyId: 'demo',
+				sourceId,
+				baseUrl,
+				preview: { id, artifactDigest, origin },
+			})
+			expect((await realtime.listSessions()).sessions).toMatchObject([
+				{ topics: ['approved'], visitor: { userId: orgId, role: 'owner' } },
+			])
+			const closed = new Promise<number>((resolve) => {
+				socket.addEventListener('close', (event) => resolve(event.code), {
+					once: true,
+				})
+			})
+			await db
+				.prepare('UPDATE profiles SET revoked_at = ? WHERE id = ?')
+				.bind(new Date().toISOString(), approved.preview_profile_id)
+				.run()
+			const namespace = env.PACKAGE_REALTIME_SESSION
+			await runInDurableObject(
+				namespace.get(
+					namespace.idFromName(
+						packageRealtimeSessionDurableObjectName({
+							userId: owner,
+							packageId: `preview:${id}`,
+						}),
+					),
+				),
+				(instance) => instance.alarm(),
+			)
+			await expect(closed).resolves.toBe(1008)
+			expect((await connect())?.status).toBe(404)
+			expect((await hosted('/', { Cookie: cookie }))?.status).toBe(404)
+		} finally {
+			socket.close()
+		}
+	} finally {
+		vi.unstubAllGlobals()
+	}
+})
+
+test.each(['mock', 'prod'] as const)(
+	'sealed %s synthetic handlers share preview storage and report their run outcomes',
+	async (target) => {
+		silenceExpectedConsoleWarns([
+			/\[worker-bundler\] createWorker\(\): This package is experimental/,
+		])
+		const db = env.APP_DB
+		const { TEST_MIGRATIONS } = env as typeof env & {
+			TEST_MIGRATIONS: Array<D1Migration>
+		}
+		await applyD1Migrations(db, TEST_MIGRATIONS)
+		const username = `preview-dispatch-${target}`
+		const email = `${username}@example.com`
+		const orgId = testStableUserIdFromEmail(email)
+		const packageId = crypto.randomUUID()
+		const sourceId = crypto.randomUUID()
+		await seedAccount({ db, email, username })
+		await db
+			.prepare(
+				'INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id) VALUES (?, ?, ?, ?, ?, ?)',
+			)
+			.bind(packageId, orgId, '@preview-dispatch/demo', 'demo', '', sourceId)
+			.run()
+		const id = crypto.randomUUID().replaceAll('-', '')
+		const identity = {
+			id,
+			orgId,
+			creatorUserId: orgId,
+			sourceCommit: 'a'.repeat(40),
+		}
+		await reservePackagePreview({
+			db,
+			...identity,
+			sourcePackageId: packageId,
+			sourceId,
+			target,
+		})
+		const sourceFiles = {
+			'package.json': JSON.stringify({
+				name: '@preview-dispatch/demo',
+				exports: { './seed': './handler.js' },
+				kody: {
+					id: 'demo',
+					description: 'Preview dispatch fixture',
+					app: { entry: './app.js' },
+					jobs: {
+						seed: {
+							entry: './handler.js',
+							schedule: { type: 'cron', expression: '0 * * * *' },
+						},
+					},
+					webhooks: [
+						{ name: 'test-hook', export: './seed', inputMode: 'request' },
+					],
+					subscriptions: {
+						'@preview-dispatch/demo.changed': { handler: './handler.js' },
+					},
+				},
+			}),
+			'app.js': 'export default () => new Response("app")',
+			'handler.js': `import { packageStorage } from 'kody:runtime';
 			export default async function(params) {
 				const storage = packageStorage();
 				const prior = await storage.get('seed');
@@ -90,139 +361,193 @@ test('sealed synthetic handlers share preview storage and report their run outco
 				console.info('seeded preview storage');
 				return { params, prior: prior ?? null };
 			}`,
-	}
-	const manifest = parseAuthoredPackageJson({
-		content: sourceFiles['package.json'],
-	})
-	const entry = previewDispatchEntry(manifest, sourceFiles, 'app.js')!
-	const config = env as unknown as Env
-	const baseUrl = 'https://app.kody.test'
-	const bundle = await buildKodyAppBundle({
-		env: config,
-		baseUrl,
-		userId: orgId,
-		rootPackageId: packageId,
-		rootManifest: manifest,
-		sourceFiles: { ...sourceFiles, [entry.entry]: entry.source },
-		entryPoint: entry.entry,
-	})
-	const hydrated = await hydrateKodyRuntimeModules({
-		env: config,
-		baseUrl,
-		userId: orgId,
-		modules: bundle.modules,
-	})
-	await persistPackagePreviewArtifact({
-		env: config,
-		...identity,
-		artifact: {
-			manifest,
-			bundle: { ...bundle, hydrated },
-			client: null,
-			sourceFiles,
-			dispatch: true,
-		},
-	})
-	const person = personIdFromStored(orgId)
-	const caller: RequestContext = {
-		actor: { userId: person, username: 'preview-dispatch' },
-		org: { id: ownerIdFromStored(orgId), slug: 'preview-dispatch' },
-		attribution: { kind: 'user', userId: person },
-		membership: { role: 'owner' },
-		credential: {
-			kind: 'api-token',
-			id: null,
-			orgId: ownerIdFromStored(orgId),
-			scopes: ['package:write'],
-		},
-	}
-	const dispatch = (
-		input: Omit<
-			Parameters<typeof dispatchPackagePreviewOnRuntime>[1]['dispatch'],
-			'id'
-		>,
-	) =>
-		dispatchPackagePreviewOnRuntime(config, {
-			dispatch: { ...input, id },
-			caller,
+		}
+		const manifest = parseAuthoredPackageJson({
+			content: sourceFiles['package.json'],
 		})
-	expect(
-		await dispatch({
-			surface: 'invoke',
-			name: 'seed',
-			body: '{"test":1}',
-			dryRun: true,
-		}),
-	).toMatchObject({
-		status: 'dry_run',
-		handler: 'handler.js',
-	})
-	expect(
-		await inspectPreviewStorage({ env: config, request: caller }, { id }),
-	).toMatchObject({ buckets: [] })
-	expect(
-		await dispatch({ surface: 'invoke', name: 'seed', body: '{"test":1}' }),
-	).toMatchObject({
-		status: 'success',
-		result: { params: { test: 1 }, prior: null },
-	})
-	const { buckets } = (await inspectPreviewStorage(
-		{ env: config, request: caller },
-		{ id },
-	)) as { buckets: Array<string> }
-	expect(buckets).toEqual([expect.stringContaining(`preview:${id}:`)])
-	expect(
-		await dispatch({
-			surface: 'webhook',
-			name: 'test-hook',
-			body: '{"test":2}',
-		}),
-	).toMatchObject({
-		status: 'success',
-		result: {
-			params: { synthetic: true, request: { json: { test: 2 } } },
-			prior: { test: 1 },
-		},
-	})
-	const event = '@preview-dispatch/demo.changed'
-	expect(
-		await dispatch({ surface: 'emit', name: event, body: '{"test":3}' }),
-	).toMatchObject({
-		status: 'success',
-		result: { params: { event, synthetic: true, test: 3 } },
-	})
-	const pending: Array<Promise<unknown>> = []
-	const accepted = await runWithDeferredWork(
-		(work) => pending.push(work),
-		() =>
-			dispatch({
-				surface: 'job',
-				name: 'seed',
-				body: '{"test":4}',
-				noWait: true,
+		const entry = previewDispatchEntry(manifest, sourceFiles, 'app.js')!
+		const config = env as unknown as Env
+		const baseUrl = 'https://app.kody.test'
+		const bundle = await buildKodyAppBundle({
+			env: config,
+			baseUrl,
+			userId: orgId,
+			rootPackageId: packageId,
+			rootManifest: manifest,
+			sourceFiles: { ...sourceFiles, [entry.entry]: entry.source },
+			entryPoint: entry.entry,
+		})
+		const hydrated = await hydrateKodyRuntimeModules({
+			env: config,
+			baseUrl,
+			userId: orgId,
+			modules: bundle.modules,
+		})
+		const sealed = await persistPackagePreviewArtifact({
+			env: config,
+			...identity,
+			...(target === 'prod' && {
+				grantReviewJson: JSON.stringify({
+					publisherId: orgId,
+					scan: { status: 'clean', capabilities: [] },
+					needs: [],
+					siteRole: null,
+				}),
 			}),
-	)
-	expect(accepted).toMatchObject({
-		status: 'accepted',
-		run_id: expect.any(String),
-	})
-	expect(pending).toHaveLength(1)
-	await Promise.all(pending)
-	expect(
-		await readPreviewLogs({ env: config, request: caller }, { id }),
-	).toMatchObject({
-		runs: [
-			{ surface: 'invoke', status: 'success' },
-			{ surface: 'webhook', status: 'success' },
-			{ surface: 'emit', status: 'success' },
-			{
-				surface: 'job',
-				status: 'success',
-				logs: [{ message: 'seeded preview storage' }],
+			artifact: {
+				manifest,
+				bundle: { ...bundle, hydrated },
+				client: null,
+				sourceFiles,
+				dispatch: true,
 			},
-		],
-	})
-})
+		})
+		const person = personIdFromStored(orgId)
+		const caller: RequestContext = {
+			actor: { userId: person, username: 'preview-dispatch' },
+			org: { id: ownerIdFromStored(orgId), slug: 'preview-dispatch' },
+			attribution: { kind: 'user', userId: person },
+			membership: { role: 'owner' },
+			credential: {
+				kind: 'api-token',
+				id: null,
+				orgId: ownerIdFromStored(orgId),
+				scopes: ['package:write', 'package:publish'],
+			},
+		}
+		const dispatch = (
+			input: Omit<
+				Parameters<typeof dispatchPackagePreviewOnRuntime>[1]['dispatch'],
+				'id'
+			>,
+		) =>
+			dispatchPackagePreviewOnRuntime(config, {
+				dispatch: { ...input, id },
+				caller,
+			})
+		if (target === 'prod') {
+			await expect(
+				dispatch({ surface: 'invoke', name: 'seed' }),
+			).rejects.toThrow('Preview not found.')
+			const approved = await decideProdPreviewReview({
+				env: config,
+				id,
+				caller,
+				decision: {
+					target,
+					sourceCommit: identity.sourceCommit,
+					artifactDigest: sealed!.artifact_digest!,
+					decision: 'approve',
+				},
+			})
+			const scope = {
+				orgId: ownerIdFromStored(orgId),
+				packageId,
+				preview: { id, artifactDigest: sealed!.artifact_digest!, target },
+			}
+			expect(await loadPackageAppRunsAs({ env: config, scope })).toMatchObject({
+				status: 'ready',
+				request: { credential: { profileId: approved.preview_profile_id } },
+			})
+			expect(
+				await loadPackageAppRunsAs({
+					env: config,
+					scope: {
+						...scope,
+						preview: { ...scope.preview, artifactDigest: '0'.repeat(64) },
+					},
+				}),
+			).toMatchObject({ status: 'unavailable', reason: 'profile-unavailable' })
+		}
+		expect(
+			await dispatch({
+				surface: 'invoke',
+				name: 'seed',
+				body: '{"test":1}',
+				dryRun: true,
+			}),
+		).toMatchObject({
+			status: 'dry_run',
+			handler: 'handler.js',
+		})
+		expect(
+			await inspectPreviewStorage({ env: config, request: caller }, { id }),
+		).toMatchObject({ buckets: [] })
+		expect(
+			await dispatch({ surface: 'invoke', name: 'seed', body: '{"test":1}' }),
+		).toMatchObject({
+			status: 'success',
+			result: { params: { test: 1 }, prior: null },
+		})
+		const { buckets } = (await inspectPreviewStorage(
+			{ env: config, request: caller },
+			{ id },
+		)) as { buckets: Array<string> }
+		expect(buckets).toEqual([expect.stringContaining(`preview:${id}:`)])
+		expect(
+			await dispatch({
+				surface: 'webhook',
+				name: 'test-hook',
+				body: '{"test":2}',
+			}),
+		).toMatchObject({
+			status: 'success',
+			result: {
+				params: { synthetic: true, request: { json: { test: 2 } } },
+				prior: { test: 1 },
+			},
+		})
+		const event = '@preview-dispatch/demo.changed'
+		expect(
+			await dispatch({ surface: 'emit', name: event, body: '{"test":3}' }),
+		).toMatchObject({
+			status: 'success',
+			result: { params: { event, synthetic: true, test: 3 } },
+		})
+		const pending: Array<Promise<unknown>> = []
+		const accepted = await runWithDeferredWork(
+			(work) => pending.push(work),
+			() =>
+				dispatch({
+					surface: 'job',
+					name: 'seed',
+					body: '{"test":4}',
+					noWait: true,
+				}),
+		)
+		expect(accepted).toMatchObject({
+			status: 'accepted',
+			run_id: expect.any(String),
+		})
+		expect(pending).toHaveLength(1)
+		await Promise.all(pending)
+		expect(
+			await readPreviewLogs({ env: config, request: caller }, { id }),
+		).toMatchObject({
+			runs: [
+				{ surface: 'invoke', status: 'success' },
+				{ surface: 'webhook', status: 'success' },
+				{ surface: 'emit', status: 'success' },
+				{
+					surface: 'job',
+					status: 'success',
+					logs: [{ message: 'seeded preview storage' }],
+				},
+			],
+		})
+		if (target === 'prod') {
+			await db
+				.prepare(
+					`UPDATE profiles SET revoked_at = ? WHERE id = (SELECT preview_profile_id FROM package_previews WHERE id = ?)`,
+				)
+				.bind(new Date().toISOString(), id)
+				.run()
+			await expect(
+				dispatch({ surface: 'invoke', name: 'seed' }),
+			).rejects.toThrow('Preview not found.')
+		}
+	},
+)
 
 test('preview assets require a live member session scoped to the separate preview host', async () => {
 	silenceExpectedConsoleWarns([

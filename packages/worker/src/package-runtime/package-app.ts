@@ -1,4 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { isPackagePreviewRunnable } from '#worker/package-previews/prod-review.ts'
+import { getLiveOrgMembership } from '#worker/orgs/org-members-list.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	captureReportedCallerSource,
@@ -189,6 +191,10 @@ import {
 	loadRunCredentialNeedEntries,
 } from '#worker/credentials/credential-client.ts'
 import { loadPublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
+import {
+	savedCredentialNeeds,
+	type CredentialNeed,
+} from '#worker/credentials/credential-needs.ts'
 import {
 	createCredentialClientRuntimeSource,
 	credentialClientToolNames,
@@ -395,6 +401,7 @@ const packageAppRuntimeBindingName = 'KODY_RUNTIME'
 function createPackageAppWorkerSource(input: {
 	mainModule: string
 	preview?: boolean
+	prodPreview?: boolean
 	previewDispatch?: boolean
 	rewriteNullPackagesInvoke: boolean
 	preloadMcpServerNames: boolean
@@ -1379,7 +1386,7 @@ function createRuntime(runtimeBridge, packageContext, packageApps, mcpServerName
 				}),
 		}),
 		createAuthenticatedFetch: createAuthenticatedFetchHelper(runtimeBridge),
-		${input.preview ? '__kodyPreviewAuthenticatedFetch: createAuthenticatedFetchHelper(runtimeBridge),' : ''}
+		${input.preview && !input.prodPreview ? '__kodyPreviewAuthenticatedFetch: createAuthenticatedFetchHelper(runtimeBridge),' : ''}
 		realtime: createRealtimeProxy(runtimeBridge),
 		packageSecrets,
 		credential: credentialRuntime.credential,
@@ -1963,14 +1970,14 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 		const runtime = createRuntime(runtimeBridge, this.env.__kodyPackageContext ?? null, this.env.__kodyPackageApps ?? null, ${mcpServerNamesExpr});
 		let result;
 		try {
-			result = await capture.run(() => __kodyRuntimeStorage.run(runtime, () => __kodyRunUserCode(this.env, async () => {
+			result = await capture.run(() => __kodyVisitStorage.run({ ticket: input.visitTicket ?? null }, () => __kodyRuntimeStorage.run(runtime, () => __kodyRunUserCode(this.env, async () => {
 				const module = await import(${JSON.stringify(`./${input.mainModule}`)});
 				const value = await module.__kodyPreviewDispatch(input.path, input.params);
 				const json = JSON.stringify(value ?? null);
 				if (!json || new TextEncoder().encode(json).length > 102400)
 					throw new Error('Preview result must be JSON under the size limit.');
 				return json;
-			})));
+			}))));
 		} catch (error) {
 			const serialized = serializeRuntimeError(error);
 			capture.recordError(serialized.name + ': ' + serialized.message);
@@ -2073,6 +2080,7 @@ type PackageAppRuntimeBridgeProps = {
 	baseUrl: string
 	preview?: PackagePreviewRuntimeIdentity
 	previewMocks?: SealedPackagePreviewMocks
+	previewCredentialNeeds?: ReadonlyArray<CredentialNeed>
 	/** The org that owns the app. */
 	userId: OwnerId
 	orgSlug: string | null
@@ -2234,7 +2242,8 @@ export class PackageAppRuntimeBridge {
 	async fetchPreviewMock(request: Request) {
 		const { preview, previewMocks } = this.ctx.props
 		try {
-			if (!preview) throw new Error('Preview runtime is unavailable.')
+			if (!preview || preview.target === 'prod')
+				throw new Error('Mock preview runtime is unavailable.')
 			await this.assertPreviewActive(preview)
 			return await fetchPackagePreviewMock({
 				loader: this.env.APP_LOADER,
@@ -2319,55 +2328,65 @@ export class PackageAppRuntimeBridge {
 					}
 					return { ok: true, value: { ok: true } }
 				}
-				if (method === 'packageSecretGet') {
-					const input = args[0] as { alias?: unknown } | undefined
-					return {
-						ok: true,
-						value: {
-							value: buildKodyDevMockSecret(String(input?.alias ?? '')),
-						},
-					}
-				}
-				if (method === 'packageSecretHas')
-					return { ok: true, value: { has: true } }
-				if (
-					!(
-						method.startsWith('storage') ||
-						method.startsWith('packageStorage') ||
-						method.startsWith('realtime') ||
-						method === 'packageRuntimeVisitWork' ||
-						method === 'authenticatedFetch' ||
-						method === 'packageBoundFetch'
-					) &&
-					method !== 'packageBoundCall'
-				) {
-					throw new Error('This operation is unavailable in mock previews.')
-				}
-				if (method === 'packageBoundCall') {
-					const input = args[0] as
-						| {
-								op?: unknown
-								alias?: unknown
-								token?: unknown
-								packageId?: unknown
-						  }
-						| undefined
-					if (input?.op !== 'packageStorage') {
-						await this.assertPackageBindingCapability(
-							input?.token,
-							input?.packageId,
-						)
-						if (input?.op === 'packageSecretGet') {
-							return {
-								ok: true,
-								value: {
-									value: buildKodyDevMockSecret(String(input.alias ?? '')),
-								},
-							}
+				if (preview.target === 'prod') {
+					if (
+						method === 'workflowCreate' ||
+						method === 'packageEventDispatch' ||
+						(method === 'packageBoundCall' &&
+							(args[0] as { op?: unknown } | undefined)?.op === 'packageEvent')
+					)
+						throw new Error('Production automation is unavailable in previews.')
+				} else {
+					if (method === 'packageSecretGet') {
+						const input = args[0] as { alias?: unknown } | undefined
+						return {
+							ok: true,
+							value: {
+								value: buildKodyDevMockSecret(String(input?.alias ?? '')),
+							},
 						}
-						if (input?.op === 'packageSecretHas')
-							return { ok: true, value: { has: true } }
+					}
+					if (method === 'packageSecretHas')
+						return { ok: true, value: { has: true } }
+					if (
+						!(
+							method.startsWith('storage') ||
+							method.startsWith('packageStorage') ||
+							method.startsWith('realtime') ||
+							method === 'packageRuntimeVisitWork' ||
+							method === 'authenticatedFetch' ||
+							method === 'packageBoundFetch'
+						) &&
+						method !== 'packageBoundCall'
+					) {
 						throw new Error('This operation is unavailable in mock previews.')
+					}
+					if (method === 'packageBoundCall') {
+						const input = args[0] as
+							| {
+									op?: unknown
+									alias?: unknown
+									token?: unknown
+									packageId?: unknown
+							  }
+							| undefined
+						if (input?.op !== 'packageStorage') {
+							await this.assertPackageBindingCapability(
+								input?.token,
+								input?.packageId,
+							)
+							if (input?.op === 'packageSecretGet') {
+								return {
+									ok: true,
+									value: {
+										value: buildKodyDevMockSecret(String(input.alias ?? '')),
+									},
+								}
+							}
+							if (input?.op === 'packageSecretHas')
+								return { ok: true, value: { has: true } }
+							throw new Error('This operation is unavailable in mock previews.')
+						}
 					}
 				}
 			}
@@ -2404,6 +2423,7 @@ export class PackageAppRuntimeBridge {
 		return {
 			orgId: this.ctx.props.userId,
 			packageId: this.ctx.props.packageId,
+			preview: this.ctx.props.preview,
 		}
 	}
 
@@ -2507,8 +2527,9 @@ export class PackageAppRuntimeBridge {
 		visitTicket: string | null | undefined
 		run: (callerContext: McpCallerContext) => Promise<T>
 	}): Promise<T> {
-		const runsAs = await this.requireRunsAs()
+		await this.requireProdPreviewVisit(input.visitTicket)
 		const billing = (await this.requireActingVisit(input.visitTicket))?.billing
+		const runsAs = await this.requireRunsAs()
 		try {
 			return await input.run(
 				this.createRunsAsCallerContext(runsAs, input.storageId, billing),
@@ -2535,11 +2556,31 @@ export class PackageAppRuntimeBridge {
 		if (!audience) {
 			throw new Error('Package app visit ticket is not valid.')
 		}
-		return await verifyPackageAppVisitTicket({
+		const claims = await verifyPackageAppVisitTicket({
 			env: this.env,
 			ticket,
 			audience,
 		})
+		if (
+			this.ctx.props.preview?.target === 'prod' &&
+			(!claims.visitor ||
+				claims.executorOnly ||
+				!(await getLiveOrgMembership(
+					this.env.APP_DB,
+					this.ctx.props.userId,
+					claims.visitor.userId,
+				)))
+		)
+			throw new Error('Prod preview authority requires an organization member.')
+		return claims
+	}
+
+	private async requireProdPreviewVisit(ticket: string | null | undefined) {
+		if (
+			this.ctx.props.preview?.target === 'prod' &&
+			!(await this.requireVisit(ticket))
+		)
+			throw new Error('Prod preview authority requires an organization member.')
 	}
 
 	/**
@@ -2986,9 +3027,12 @@ export class PackageAppRuntimeBridge {
 			token,
 			packageId,
 		)
-		if (this.ctx.props.preview) return await this.fetchPreviewMock(request)
+		if (this.ctx.props.preview && !this.ctx.props.preview.target)
+			return await this.fetchPreviewMock(request)
 		const gatewayProps = this.ctx.props.gatewayProps
 		if (!gatewayProps || !workerExports?.KodyFetchGateway) {
+			if (this.ctx.props.preview?.target === 'prod')
+				throw new Error('Prod preview fetch gateway is unavailable.')
 			return await withDeadline(
 				{ label: 'package_app.bound_fetch', timeoutMs: outboundFetchTimeoutMs },
 				(signal) =>
@@ -3162,6 +3206,23 @@ export class PackageAppRuntimeBridge {
 				new Error(`Package app capability "${input.name}" is not available.`)
 			)
 		}
+		if (
+			this.ctx.props.preview?.target === 'prod' &&
+			(capability.domain === 'storage' ||
+				(!capability.readOnly &&
+					(capability.contextRuns === 'deny' ||
+						[
+							'admin',
+							'apps',
+							'coding',
+							'community',
+							'jobs',
+							'packages',
+							'repo',
+							'webhooks',
+						].includes(capability.domain))))
+		)
+			throw new Error('This production operation is unavailable in previews.')
 		const invoke = () =>
 			capability.handler(input.args, { env: this.env, callerContext })
 		const grantedPackageIds = new Set(this.ctx.props.packageStorageGrantIds)
@@ -3932,7 +3993,7 @@ export class PackageAppRuntimeBridge {
 			input.relativeUrl ??
 			(request.url.startsWith('/') ? request.url : undefined)
 		const preview = this.ctx.props.preview
-		if (preview) {
+		if (preview && !preview.target) {
 			let url = request.url
 			if (relativeUrl) {
 				await this.assertPreviewActive(preview)
@@ -3965,6 +4026,25 @@ export class PackageAppRuntimeBridge {
 						}).packageStamp,
 					}),
 					input.providerName,
+					preview?.target === 'prod'
+						? {
+								fetch: async (resource, init) => {
+									const gatewayProps = this.ctx.props.gatewayProps
+									if (!gatewayProps || !workerExports?.KodyFetchGateway)
+										throw new Error(
+											'Prod preview fetch gateway is unavailable.',
+										)
+									return await workerExports
+										.KodyFetchGateway({ props: gatewayProps })
+										.fetch(
+											withPackageAppVisitTicket(
+												new Request(resource, init),
+												input.visitTicket!,
+											),
+										)
+								},
+							}
+						: undefined,
 				)
 				return request instanceof Request && !relativeUrl
 					? await authenticatedFetch(request)
@@ -4218,6 +4298,7 @@ export class PackageAppRuntimeBridge {
 	}
 
 	private grantScope(): PackageAppVisitorGrantScope | null {
+		if (this.ctx.props.preview) return null
 		const { orgSlug, kodyId } = this.ctx.props
 		return orgSlug ? { orgSlug, kodyId } : null
 	}
@@ -4278,12 +4359,25 @@ export class PackageAppRuntimeBridge {
 				typeof loadRunCredentialNeedEntries
 			> | null = null
 			const loadRunNeedEntries = () =>
-				(runNeedEntries ??= loadRunCredentialNeedEntries({
-					env: this.env,
-					orgId: this.ctx.props.userId,
-					packageIds: [this.ctx.props.packageId],
-					request: callerContext.request,
-				}))
+				(runNeedEntries ??= (async () => {
+					const { preview, previewCredentialNeeds, packageId, userId } =
+						this.ctx.props
+					if (!preview)
+						return await loadRunCredentialNeedEntries({
+							env: this.env,
+							orgId: userId,
+							packageIds: [packageId],
+							request: callerContext.request,
+						})
+					const needs = savedCredentialNeeds(previewCredentialNeeds ?? [])
+					return {
+						needs: new Map(needs.map((need) => [need.key, need])),
+						entries: {
+							packageIds: [packageId],
+							entryByKey: new Map(needs.map((need) => [need.key, packageId])),
+						},
+					}
+				})())
 			return createCredentialClientKodyTools({
 				env: this.env,
 				callerContext,
@@ -4336,6 +4430,7 @@ export class PackageAppRuntimeBridge {
 		input: { name: string; args?: unknown },
 		visitTicket?: string | null,
 	) {
+		await this.requireProdPreviewVisit(visitTicket)
 		const name = String(input.name ?? '').trim()
 		const allowed = new Set<string>(Object.values(credentialClientToolNames))
 		if (!allowed.has(name)) {
@@ -4498,6 +4593,12 @@ export class PackageAppRuntimeBridge {
 		credentialKey: string,
 		visitTicket: string | null | undefined,
 	): Promise<'publisher' | 'executor' | null> {
+		if (this.ctx.props.preview)
+			return (
+				this.ctx.props.previewCredentialNeeds?.find(
+					(need) => need.key === credentialKey,
+				)?.supplier ?? null
+			)
 		const callerContext = await this.createCallerContext(null, visitTicket)
 		const source = await getEntitySourceById(
 			this.env.APP_DB,
@@ -4606,11 +4707,12 @@ export function materializePackageAppWorkerOptions(
 			...template.options.env,
 			[packageAppRuntimeBindingName]: bridge,
 		},
-		globalOutbound: template.bridgeProps.preview
-			? template.bridgeProps.previewMocks
-				? bridge
-				: null
-			: (workerExports?.KodyFetchGateway?.({ props: gatewayProps }) ?? null),
+		globalOutbound:
+			template.bridgeProps.preview && !template.bridgeProps.preview.target
+				? template.bridgeProps.previewMocks
+					? bridge
+					: null
+				: (workerExports?.KodyFetchGateway?.({ props: gatewayProps }) ?? null),
 		...(tails && tails.length > 0 ? { tails } : {}),
 	} as PackageAppWorkerOptions
 }
@@ -4858,12 +4960,22 @@ function packageAppRuntimeId(input: {
 	return input.preview ? `preview:${input.preview.id}` : input.savedPackage.id
 }
 
+function packageAppVisitRuntimeId(
+	input: Parameters<typeof packageAppRuntimeId>[0],
+) {
+	const id = packageAppRuntimeId(input)
+	return input.preview?.target === 'prod'
+		? `${id}:${input.preview.artifactDigest}`
+		: id
+}
+
 export type SealedPackageAppPreview = PackagePreviewRuntimeIdentity & {
 	bundle: RuntimeBundle & { hydrated: HydratedKodyRuntimeModules }
 	client: PackageAppClientArtifact | null
 	manifest: AuthoredPackageJson
 	mocks?: SealedPackagePreviewMocks
 	dispatch?: boolean
+	credentialNeeds?: ReadonlyArray<CredentialNeed>
 }
 
 async function requirePackageAppPreview(input: {
@@ -4882,12 +4994,13 @@ async function requirePackageAppPreview(input: {
 	})
 	if (
 		!row ||
-		row.target !== 'mock' ||
+		row.target !== (input.preview.target ?? 'mock') ||
 		row.org_id !== input.userId ||
 		row.source_package_id !== input.savedPackage.id ||
 		row.source_id !== input.savedPackage.sourceId ||
 		row.source_commit !== input.savedPackage.publishedCommit ||
-		row.artifact_digest !== input.preview.artifactDigest
+		row.artifact_digest !== input.preview.artifactDigest ||
+		!(await isPackagePreviewRunnable(input.env, row))
 	) {
 		throw new Error('Preview runtime is unavailable.')
 	}
@@ -5458,6 +5571,7 @@ async function buildPackageAppWorkerOptionsUncached(
 		...(await withPackageAppWaitUntilModule(hydratedModules, mainModule)),
 		[mainModule]: createPackageAppWorkerSource({
 			preview: Boolean(input.preview),
+			prodPreview: input.preview?.target === 'prod',
 			previewDispatch: input.preview?.dispatch,
 			mainModule: bundled.mainModule,
 			packageBindingIds: packageStorageGrantIds,
@@ -5480,7 +5594,7 @@ async function buildPackageAppWorkerOptionsUncached(
 	const packageSecretRefKey = createPackageSecretRefKey()
 	const visitAudience: PackageAppVisitAudience = {
 		host: visitHostOf(publicContext.hostedUrl, input.baseUrl),
-		packageId: packageAppRuntimeId(input),
+		packageId: packageAppVisitRuntimeId(input),
 		kodyId: input.savedPackage.kodyId,
 		sourceId: input.savedPackage.sourceId,
 		publishedCommit: input.savedPackage.publishedCommit,
@@ -5511,8 +5625,18 @@ async function buildPackageAppWorkerOptionsUncached(
 		packageSecretRefKey,
 		visitAudience,
 		packageAppAuthority: {
-			scope: { orgId: input.userId, packageId: input.savedPackage.id },
-			grantScope: visitorGrantScope,
+			scope: {
+				orgId: input.userId,
+				packageId: input.savedPackage.id,
+				...(input.preview?.target === 'prod' && {
+					preview: {
+						id: input.preview.id,
+						artifactDigest: input.preview.artifactDigest,
+						target: input.preview.target,
+					},
+				}),
+			},
+			grantScope: input.preview ? null : visitorGrantScope,
 		},
 	}
 	// Fail the build (host-setup) when this script cannot mint the bridge,
@@ -5541,9 +5665,11 @@ async function buildPackageAppWorkerOptionsUncached(
 				preview: {
 					id: input.preview.id,
 					artifactDigest: input.preview.artifactDigest,
+					target: input.preview.target,
 					storageGeneration: input.preview.storageGeneration,
 				},
 				previewMocks: input.preview.mocks,
+				previewCredentialNeeds: input.preview.credentialNeeds,
 			}),
 			userId: input.userId,
 			orgSlug: packageAppVisitorOf(
@@ -5824,7 +5950,7 @@ export async function buildPackageAppWorker(input: {
 		}
 		const requestVisit = await createPackageAppRequestVisit({
 			env: input.env,
-			visitor: input.preview ? null : visitor,
+			visitor: input.preview && !input.preview.target ? null : visitor,
 			owner: {
 				userId: input.userId,
 				orgSlug,
@@ -5835,14 +5961,15 @@ export async function buildPackageAppWorker(input: {
 			},
 			audience: {
 				host: visitHostOf(publicContext.hostedUrl, input.baseUrl),
-				packageId: packageAppRuntimeId(input),
+				packageId: packageAppVisitRuntimeId(input),
 				kodyId: input.savedPackage.kodyId,
 				sourceId: input.savedPackage.sourceId,
 				publishedCommit: input.savedPackage.publishedCommit,
 			},
-			request: input.preview
-				? null
-				: (input.runtime.callerContext.request ?? null),
+			request:
+				input.preview && !input.preview.target
+					? null
+					: (input.runtime.callerContext.request ?? null),
 			grantId: visitorGrant?.id ?? input.runtime.executorVisit?.grantId ?? null,
 			scopes: visitorGrant?.scopes ??
 				input.runtime.executorVisit?.scopes ?? ['profile'],

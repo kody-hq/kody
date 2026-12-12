@@ -496,6 +496,8 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 			'kody preview create <package-id> [--target mock|prod]',
 			'kody preview list',
 			'kody preview status <preview-id>',
+			'kody preview approve <preview-id> <source-commit> <artifact-digest>',
+			'kody preview reject <preview-id> <source-commit> <artifact-digest>',
 			'kody preview storage <preview-id> inspect [bucket] [after]',
 			'kody preview fetch <preview-id> <path> [--method GET] [--body file.json]',
 			'kody preview logs <preview-id> [--follow]',
@@ -508,7 +510,7 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 			'kody preview delete <preview-id> [--yes]',
 		],
 		notes: [
-			'Run create from the local package checkout. The default is mock. Prod requires explicit owner grant approval and is not available yet.',
+			'Run create from the local package checkout. The default is mock. For prod, review the grant needs in preview status, then an org owner can approve or reject that exact revision.',
 		],
 		flags: [
 			['--target <mock|prod>', 'Select the preview target (default: mock)'],

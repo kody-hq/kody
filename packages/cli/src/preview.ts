@@ -63,6 +63,7 @@ export async function runPreview(input: {
 	token: () => Promise<string>
 }) {
 	const [action, id, ...rest] = input.args
+	const review = action === 'approve' || action === 'reject'
 	const dispatch =
 		action === 'seed'
 			? 'invoke'
@@ -73,6 +74,7 @@ export async function runPreview(input: {
 		(action === 'list' && !id) ||
 		(action === 'fetch' && id && rest.length === 1) ||
 		(action === 'logs' && id && rest.length === 0) ||
+		(review && id && rest.length === 2) ||
 		(dispatch && id && rest.length === 1) ||
 		(action === 'storage' && id && rest[0] === 'inspect' && rest.length <= 3) ||
 		(['create', 'delete', 'status', 'update'].includes(action ?? '') &&
@@ -80,7 +82,7 @@ export async function runPreview(input: {
 			rest.length === 0)
 	if (!valid)
 		throw new Error(
-			'Use kody preview create, list, status, storage, fetch, logs, invoke, seed, job, webhook, emit, update, or delete.',
+			'Use kody preview create, list, status, approve, reject, storage, fetch, logs, invoke, seed, job, webhook, emit, update, or delete.',
 		)
 	if (input.follow && action !== 'logs')
 		throw new Error('--follow is only used with kody preview logs.')
@@ -105,13 +107,10 @@ export async function runPreview(input: {
 	if (
 		action === 'create' &&
 		input.target !== undefined &&
-		input.target !== 'mock'
+		input.target !== 'mock' &&
+		input.target !== 'prod'
 	) {
-		throw new Error(
-			input.target === 'prod'
-				? 'Prod previews require explicit owner grant approval and are not available yet.'
-				: 'Preview target must be mock or prod.',
-		)
+		throw new Error('Preview target must be mock or prod.')
 	}
 	const request = async (
 		method: string,
@@ -133,6 +132,24 @@ export async function runPreview(input: {
 		throw new Error('Invalid preview ID.')
 	const item = `${collection}/${id}`
 	if (action === 'status') return request('GET', item)
+	if (review) {
+		const [sourceCommit, artifactDigest] = rest
+		if (
+			!sourceCommit ||
+			!artifactDigest ||
+			!/^[a-f0-9]{40}$/.test(sourceCommit) ||
+			!/^[a-f0-9]{64}$/.test(artifactDigest)
+		)
+			throw new Error(
+				'Preview review requires the source commit and artifact digest from preview status.',
+			)
+		return request('POST', `${item}/approval`, {
+			target: 'prod',
+			sourceCommit,
+			artifactDigest,
+			decision: action,
+		})
+	}
 	if (dispatch)
 		return request('POST', `${item}/dispatch`, {
 			surface: dispatch,
@@ -187,6 +204,7 @@ export async function runPreview(input: {
 		if (action === 'delete') return request('DELETE', item)
 	}
 	let digest: string | undefined
+	let target = input.target === 'prod' ? 'prod' : 'mock'
 	if (action === 'update') {
 		const status = await request('GET', item)
 		digest =
@@ -197,13 +215,20 @@ export async function runPreview(input: {
 				? status.artifact_digest
 				: undefined
 		if (!digest) throw new Error('Preview does not have an active revision.')
+		if (
+			status &&
+			typeof status === 'object' &&
+			'target' in status &&
+			status.target === 'prod'
+		)
+			target = 'prod'
 	}
 	const { root } = await loadPackageManifest()
 	const [{ stdout }, { files, binaryContents }, mockModule] = await Promise.all(
 		[
 			execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: root }),
 			collectPackageCheckFiles(root),
-			bundleMocks(root),
+			target === 'mock' ? bundleMocks(root) : undefined,
 		],
 	)
 	const artifact = {
@@ -221,6 +246,6 @@ export async function runPreview(input: {
 		: request('POST', collection, {
 				...artifact,
 				packageId: id,
-				target: 'mock',
+				target,
 			})
 }

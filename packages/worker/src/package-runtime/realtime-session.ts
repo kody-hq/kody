@@ -1,3 +1,4 @@
+import { isPackagePreviewRunnable } from '#worker/package-previews/prod-review.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { servingCommitForSource } from '#worker/repo/serving-commit.ts'
 import { DurableObject } from 'cloudflare:workers'
@@ -36,7 +37,10 @@ import {
 	loadPackageAppRunsAs,
 	PackageAppRunsAsUnavailableError,
 } from './package-app-authority.ts'
-import { buildPackageAppWorker } from './package-app.ts'
+import {
+	buildPackageAppWorker,
+	createPackageAppCallerContext,
+} from './package-app.ts'
 import { endPackageAppVisit } from './package-app-visit-ticket.ts'
 import { isWebSocketUpgradeRequest } from '#worker/package-runtime/websocket-upgrade.ts'
 import {
@@ -942,7 +946,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 				row?.org_id !== binding.userId ||
 				row.source_package_id !== binding.packageId ||
 				row.source_id !== binding.sourceId ||
-				row.target !== 'mock' ||
+				!(await isPackagePreviewRunnable(this.env, row)) ||
 				row.artifact_digest !== binding.preview.artifactDigest
 			)
 				throw new Error('Preview unavailable.')
@@ -984,6 +988,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 	private async getPackageAppWorker(
 		binding: PackageRealtimeBindingState,
 		requiredCommit: string | null,
+		visitor: PackageRealtimeVisitor | null,
 	) {
 		const cacheKey = await this.getResolvedPackageAppWorkerCacheKey(binding)
 		if (
@@ -1015,6 +1020,24 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		return await buildPackageAppWorker({
 			env: this.env,
 			...buildInput,
+			...(buildInput.preview?.target === 'prod' && {
+				runtime: {
+					...buildInput.runtime,
+					callerContext: await createPackageAppCallerContext({
+						baseUrl: binding.baseUrl,
+						owner: { userId: binding.userId, username: '', email: '' },
+						visitor: visitor
+							? await loadPreviewMember({
+									env: this.env,
+									orgId: binding.userId,
+									stableUserId: visitor.userId,
+									issuedAt: Date.now(),
+								})
+							: null,
+						packageId: binding.packageId,
+					}),
+				},
+			}),
 			surface: 'app_realtime',
 			waitUntil: (promise) => {
 				this.ctx.waitUntil(promise)
@@ -1226,6 +1249,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 			const appWorker = await this.getPackageAppWorker(
 				input.binding,
 				input.requiredCommit,
+				input.payload.visitor,
 			)
 			visitNonce = appWorker.visit.nonce
 			const entrypoint = appWorker.stub.getEntrypoint(
@@ -1465,7 +1489,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 				row.org_id !== binding.userId ||
 				row.source_package_id !== binding.packageId ||
 				row.source_id !== binding.sourceId ||
-				row.target !== 'mock' ||
+				!(await isPackagePreviewRunnable(this.env, row)) ||
 				row.artifact_digest !== binding.preview.artifactDigest ||
 				session.expiresAt <= Date.now()
 			)

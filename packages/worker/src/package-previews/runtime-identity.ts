@@ -3,6 +3,7 @@ export const previewStoragePrefix = 'preview:'
 export type PackagePreviewRuntimeIdentity = {
 	id: string
 	artifactDigest: string
+	target?: 'prod'
 	storageGeneration?: string
 }
 

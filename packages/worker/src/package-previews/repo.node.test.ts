@@ -18,14 +18,17 @@ import {
 } from './artifact.ts'
 import { purgePackagePreviews } from './purge.ts'
 import {
+	decidePackagePreviewGrantReview,
 	getActivePackagePreview,
 	listActivePackagePreviews,
 	listPackagePreviewsForPurge,
 	maxPreviewStorageBuckets,
 	registerActivePreviewStorage,
 	reservePackagePreview,
+	reservePackagePreviewRevision,
 	revokePackagePreview,
 	sealPackagePreview,
+	activatePackagePreviewRevision,
 } from './repo.ts'
 
 const now = Date.parse('2026-12-01T00:00:00Z')
@@ -34,6 +37,8 @@ function fixture(createdAt = now) {
 	const sqlite = new DatabaseSync(':memory:')
 	sqlite.exec(`
 		CREATE TABLE orgs (id TEXT PRIMARY KEY, deleted_at TEXT, suspended_at TEXT);
+		CREATE TABLE org_memberships (org_id TEXT, user_id TEXT, role TEXT, deleted_at TEXT);
+		INSERT INTO org_memberships VALUES ('org-a', 'owner', 'owner', NULL), ('org-a', 'member', 'member', NULL);
 		CREATE TABLE saved_packages (
 			id TEXT PRIMARY KEY, user_id TEXT, source_id TEXT, deleted_at TEXT, deleting_at TEXT,
 			name TEXT, kody_id TEXT, description TEXT, tags_json TEXT DEFAULT '[]',
@@ -71,6 +76,15 @@ function fixture(createdAt = now) {
 			'utf8',
 		),
 	)
+	sqlite.exec(
+		readFileSync(
+			new URL(
+				'../../migrations/0410-package-preview-grant-review.sql',
+				import.meta.url,
+			),
+			'utf8',
+		),
+	)
 	return {
 		db,
 		sqlite,
@@ -90,6 +104,82 @@ function fixture(createdAt = now) {
 			getActivePackagePreview({ db, id, now: at }),
 	}
 }
+
+test('prod revisions require their own grant review and clear earlier approval', async () => {
+	const { db, sqlite } = fixture(Date.now())
+	try {
+		const input = {
+			db,
+			id: 'prod-preview',
+			orgId: 'org-a',
+			creatorUserId: 'person-a',
+			sourcePackageId: 'app',
+			sourceId: 'source-a',
+			sourceCommit: 'commit-a',
+			target: 'prod' as const,
+		}
+		await reservePackagePreview(input)
+		const first = { ...input, artifactDigest: 'digest-a' }
+		expect(await sealPackagePreview(first)).toBeNull()
+		expect(
+			await sealPackagePreview({ ...first, grantReviewJson: '{}' }),
+		).toMatchObject({
+			target: 'prod',
+			source_commit: 'commit-a',
+			artifact_digest: 'digest-a',
+			grant_review_status: 'pending',
+		})
+		const decision = { ...first, ownerId: 'owner', profileId: 'profile-a' }
+		expect(
+			await decidePackagePreviewGrantReview({ ...decision, ownerId: 'member' }),
+		).toBeNull()
+		expect(
+			await decidePackagePreviewGrantReview({
+				...decision,
+				sourceCommit: 'stale',
+			}),
+		).toBeNull()
+		expect(await decidePackagePreviewGrantReview(decision)).toMatchObject({
+			grant_review_status: 'approved',
+			preview_profile_id: 'profile-a',
+		})
+		const update = {
+			...input,
+			expectedArtifactDigest: 'digest-a',
+			sourceCommit: 'commit-b',
+			artifactKey: 'revision-b',
+			artifactDigest: 'digest-b',
+			storageGeneration: null,
+			grantReviewJson: '{"needs":[]}',
+		}
+		expect(await reservePackagePreviewRevision(update)).toEqual({
+			artifact_key: 'revision-b',
+		})
+		expect(await activatePackagePreviewRevision(update)).toMatchObject({
+			source_commit: 'commit-b',
+			artifact_digest: 'digest-b',
+			grant_review_status: 'pending',
+			grant_review_json: update.grantReviewJson,
+			grant_reviewed_by: null,
+			grant_reviewed_at: null,
+			preview_profile_id: null,
+		})
+		expect(await activatePackagePreviewRevision(update)).toBeNull()
+		expect(await decidePackagePreviewGrantReview(decision)).toBeNull()
+		expect(
+			await decidePackagePreviewGrantReview({
+				...update,
+				ownerId: 'owner',
+				profileId: null,
+			}),
+		).toMatchObject({
+			grant_review_status: 'rejected',
+			preview_profile_id: null,
+		})
+	} finally {
+		sqlite.close()
+	}
+})
 
 test('seals preview artifacts, refuses replacement and tampering, and purges revoked artifacts', async () => {
 	const { db, sqlite, reserve } = fixture(Date.now())

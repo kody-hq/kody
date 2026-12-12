@@ -222,14 +222,18 @@ export async function insertProfile(
 		row: ProfileRow
 		/** `orgId` is the org that owns the resource; the profile's org when absent. */
 		grants: ReadonlyArray<RequestedProfileGrant & { orgId?: string }>
+		siteRole?: string | null
 	},
 ) {
 	const { row } = input
+	const packageAppColumns = row.package_app_id
+		? ', package_app_id, site_role'
+		: ''
 	const statements: Array<D1PreparedStatement> = [
 		db
 			.prepare(
-				`INSERT INTO profiles (${profileInsertColumns})
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				`INSERT INTO profiles (${profileInsertColumns}${packageAppColumns})
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${row.package_app_id ? ', ?, ?' : ''})`,
 			)
 			.bind(
 				row.id,
@@ -246,6 +250,9 @@ export async function insertProfile(
 				row.created_by_profile_id,
 				row.created_at,
 				row.updated_at,
+				...(row.package_app_id
+					? [row.package_app_id, input.siteRole ?? null]
+					: []),
 			),
 	]
 	for (const grant of input.grants) {

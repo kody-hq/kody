@@ -29,6 +29,7 @@ import {
 } from './dispatch-plan.ts'
 import { loadPreviewMember, packagePreviewOrigin } from './origin.ts'
 import { getActivePackagePreview, recordPreviewRun } from './repo.ts'
+import { endPackageAppVisit } from '#worker/package-runtime/package-app-visit-ticket.ts'
 
 function previewDispatchFailure(runId: string): RuntimePreviewDispatchResult {
 	return { status: 'error', run_id: runId }
@@ -88,6 +89,7 @@ export async function dispatchPackagePreviewOnRuntime(
 		}
 	const runId = crypto.randomUUID()
 	const execute = async (): Promise<RuntimePreviewDispatchResult> => {
+		let visitNonce: string | null = null
 		try {
 			const baseUrl = getCanonicalAppBaseUrl({ env })
 			const worker = await buildPackageAppWorker({
@@ -112,6 +114,7 @@ export async function dispatchPackagePreviewOnRuntime(
 					}),
 				},
 			})
+			visitNonce = worker.visit.nonce
 			const entrypoint = worker.stub.getEntrypoint(
 				worker.entrypointName,
 			) as unknown as {
@@ -120,6 +123,7 @@ export async function dispatchPackagePreviewOnRuntime(
 					params: unknown
 					runId: string
 					surface: string
+					visitTicket: string | null
 				}): Promise<{ status: 'success' | 'error'; result?: string }>
 			}
 			const output = await withDeadline(
@@ -133,6 +137,7 @@ export async function dispatchPackagePreviewOnRuntime(
 						params,
 						runId,
 						surface: dispatch.surface,
+						visitTicket: worker.visit.ticket,
 					}),
 			)
 			return {
@@ -158,6 +163,8 @@ export async function dispatchPackagePreviewOnRuntime(
 				],
 			})
 			return previewDispatchFailure(runId)
+		} finally {
+			if (visitNonce) await endPackageAppVisit(env.APP_DB, visitNonce)
 		}
 	}
 	if (!dispatch.noWait) return execute()

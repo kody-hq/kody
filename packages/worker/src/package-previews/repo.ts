@@ -18,7 +18,7 @@ const maxPreviewRevisions = 32
 const maxPreviewRuns = 64
 export const maxPreviewStorageBuckets = 128
 
-type PackagePreviewRow = {
+export type PackagePreviewRow = {
 	id: string
 	org_id: string
 	creator_user_id: string
@@ -29,6 +29,11 @@ type PackagePreviewRow = {
 	artifact_digest: string | null
 	artifact_key?: string | null
 	storage_generation?: string | null
+	grant_review_status?: 'pending' | 'approved' | 'rejected' | null
+	grant_review_json?: string | null
+	grant_reviewed_by?: string | null
+	grant_reviewed_at?: string | null
+	preview_profile_id?: string | null
 	created_at: string
 	expires_at: string
 	revoked_at: string | null
@@ -50,6 +55,7 @@ export async function reservePackagePreview(input: {
 	sourcePackageId: string
 	sourceId: string
 	sourceCommit: string
+	target?: PackagePreviewRow['target']
 	ttlSeconds?: number
 	now?: number
 }) {
@@ -66,7 +72,7 @@ export async function reservePackagePreview(input: {
 				id, org_id, creator_user_id, source_package_id, source_id, source_commit,
 				target, created_at, expires_at
 			)
-			SELECT ?, s.user_id, ?, s.id, s.source_id, ?, 'mock', ?, ?
+			SELECT ?, s.user_id, ?, s.id, s.source_id, ?, ?, ?, ?
 			FROM saved_packages s
 			WHERE s.id = ? AND s.user_id = ? AND s.source_id = ? AND ${liveSourceSql}
 				AND EXISTS (
@@ -86,6 +92,7 @@ export async function reservePackagePreview(input: {
 			input.id,
 			input.creatorUserId,
 			input.sourceCommit,
+			input.target ?? 'mock',
 			createdAt,
 			expiresAt,
 			input.sourcePackageId,
@@ -247,7 +254,8 @@ export async function registerActivePreviewStorage(input: {
 		.prepare(
 			`INSERT INTO package_preview_storage (preview_id, storage_id, storage_generation)
 			 SELECT p.id, ?, p.storage_generation FROM package_previews p
-			 WHERE p.id = ? AND p.org_id = ? AND p.target = 'mock'
+			 WHERE p.id = ? AND p.org_id = ?
+				AND (p.target = 'mock' OR (p.grant_review_status = 'approved' AND p.preview_profile_id IS NOT NULL))
 				AND p.artifact_digest = ? AND ${activePreviewSql}
 				AND p.storage_generation IS ?
 				AND (
@@ -313,20 +321,26 @@ export async function sealPackagePreview(input: {
 	creatorUserId: string
 	sourceCommit: string
 	artifactDigest: string
+	grantReviewJson?: string
 	now?: number
 }) {
 	return await input.db
 		.prepare(
-			`UPDATE package_previews AS p SET artifact_digest = ?
-			 WHERE p.id = ? AND p.org_id = ? AND p.creator_user_id = ? AND p.target = 'mock'
+			`UPDATE package_previews AS p SET artifact_digest = ?,
+				grant_review_status = CASE WHEN p.target = 'prod' THEN 'pending' END,
+				grant_review_json = ?
+			 WHERE p.id = ? AND p.org_id = ? AND p.creator_user_id = ?
+				AND p.target = ?
 				AND p.source_commit = ? AND p.artifact_digest IS NULL AND ${activePreviewSql}
 			 RETURNING *`,
 		)
 		.bind(
 			input.artifactDigest,
+			input.grantReviewJson ?? null,
 			input.id,
 			input.orgId,
 			input.creatorUserId,
+			input.grantReviewJson === undefined ? 'mock' : 'prod',
 			input.sourceCommit,
 			new Date(input.now ?? Date.now()).toISOString(),
 		)
@@ -339,12 +353,13 @@ export async function reservePackagePreviewRevision(input: {
 	orgId: string
 	expectedArtifactDigest: string
 	artifactKey: string
+	target?: PackagePreviewRow['target']
 }) {
 	return await input.db
 		.prepare(
 			`INSERT INTO package_preview_revisions (preview_id, artifact_key)
 			 SELECT p.id, ? FROM package_previews p
-			 WHERE p.id = ? AND p.org_id = ? AND p.target = 'mock'
+			 WHERE p.id = ? AND p.org_id = ? AND p.target = ?
 				AND p.artifact_digest = ? AND ${activePreviewSql}
 				AND (SELECT COUNT(*) FROM package_preview_revisions r WHERE r.preview_id = p.id) < ?
 			 RETURNING artifact_key`,
@@ -353,6 +368,7 @@ export async function reservePackagePreviewRevision(input: {
 			input.artifactKey,
 			input.id,
 			input.orgId,
+			input.target ?? 'mock',
 			input.expectedArtifactDigest,
 			new Date().toISOString(),
 			maxPreviewRevisions,
@@ -369,13 +385,17 @@ export async function activatePackagePreviewRevision(input: {
 	artifactDigest: string
 	sourceCommit: string
 	storageGeneration: string | null
+	grantReviewJson?: string
 }) {
 	return await input.db
 		.prepare(
 			`UPDATE package_previews AS p
 			 SET artifact_digest = ?, artifact_key = ?, source_commit = ?,
-				storage_generation = COALESCE(?, storage_generation)
-			 WHERE p.id = ? AND p.org_id = ? AND p.target = 'mock'
+				storage_generation = COALESCE(?, storage_generation),
+				grant_review_status = CASE WHEN p.target = 'prod' THEN 'pending' END,
+				grant_review_json = ?, grant_reviewed_by = NULL, grant_reviewed_at = NULL,
+				preview_profile_id = NULL
+			 WHERE p.id = ? AND p.org_id = ? AND p.target = ?
 				AND p.artifact_digest = ? AND ${activePreviewSql}
 				AND EXISTS (SELECT 1 FROM package_preview_revisions r
 					WHERE r.preview_id = p.id AND r.artifact_key = ?)
@@ -386,8 +406,10 @@ export async function activatePackagePreviewRevision(input: {
 			input.artifactKey,
 			input.sourceCommit,
 			input.storageGeneration,
+			input.grantReviewJson ?? null,
 			input.id,
 			input.orgId,
+			input.grantReviewJson === undefined ? 'mock' : 'prod',
 			input.expectedArtifactDigest,
 			new Date().toISOString(),
 			input.artifactKey,
@@ -406,6 +428,45 @@ export async function listPackagePreviewRevisionKeys(
 		.bind(id)
 		.all<{ artifact_key: string }>()
 	return results.map((row) => row.artifact_key)
+}
+
+export async function decidePackagePreviewGrantReview(input: {
+	db: D1Database
+	id: string
+	orgId: string
+	sourceCommit: string
+	artifactDigest: string
+	ownerId: string
+	profileId: string | null
+}) {
+	const now = new Date().toISOString()
+	return await input.db
+		.prepare(
+			`UPDATE package_previews AS p
+			 SET grant_review_status = ?, grant_reviewed_by = ?,
+				grant_reviewed_at = ?, preview_profile_id = ?
+			 WHERE p.id = ? AND p.org_id = ? AND p.target = 'prod'
+				AND p.source_commit = ? AND p.artifact_digest = ?
+				AND p.grant_review_status = 'pending' AND p.grant_review_json IS NOT NULL
+				AND ${activePreviewSql}
+				AND EXISTS (SELECT 1 FROM org_memberships m
+					WHERE m.org_id = p.org_id AND m.user_id = ? AND m.role = 'owner'
+					AND m.deleted_at IS NULL)
+			 RETURNING *`,
+		)
+		.bind(
+			input.profileId ? 'approved' : 'rejected',
+			input.ownerId,
+			now,
+			input.profileId,
+			input.id,
+			input.orgId,
+			input.sourceCommit,
+			input.artifactDigest,
+			now,
+			input.ownerId,
+		)
+		.first<PackagePreviewRow>()
 }
 
 export async function deletePackagePreviewRevisionKey(

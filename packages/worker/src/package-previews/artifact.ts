@@ -16,6 +16,7 @@ import {
 	sealPackagePreview,
 } from './repo.ts'
 import type { PackagePreviewRuntimeIdentity } from './runtime-identity.ts'
+import { isPackagePreviewRunnable } from './prod-review.ts'
 
 type EncodedModule =
 	| string
@@ -106,6 +107,7 @@ export async function persistPackagePreviewArtifact(input: {
 	orgId: string
 	creatorUserId: string
 	sourceCommit: string
+	grantReviewJson?: string
 	artifact: PackagePreviewArtifact
 }) {
 	const db = input.env.APP_DB
@@ -126,24 +128,36 @@ export async function loadPackagePreviewArtifact(input: {
 		db: input.env.APP_DB,
 		id: input.id,
 	})
-	if (row?.target !== 'mock' || !row.artifact_digest) return null
+	if (
+		!row?.artifact_digest ||
+		!(await isPackagePreviewRunnable(input.env, row))
+	)
+		return null
 	const text = await readPublishedPayloadText(
 		input.env.BUNDLE_ARTIFACTS_KV,
 		row.artifact_key ?? artifactKey(row.id),
 	)
 	if (text === null || (await sha256Hex(text)) !== row.artifact_digest)
 		return null
-	const { bundle, client, mocks, sourceFiles, manifest, dispatch } = JSON.parse(
-		text,
-	) as ReturnType<typeof encodeArtifact>
+	const {
+		bundle,
+		client,
+		mocks,
+		sourceFiles,
+		manifest,
+		dispatch,
+		credentialNeeds,
+	} = JSON.parse(text) as ReturnType<typeof encodeArtifact>
 	const preview: SealedPackageAppPreview = {
 		id: row.id,
 		artifactDigest: row.artifact_digest,
+		...(row.target === 'prod' && { target: row.target }),
 		...(row.storage_generation && {
 			storageGeneration: row.storage_generation,
 		}),
 		manifest,
 		dispatch,
+		credentialNeeds,
 		bundle: {
 			...bundle,
 			modules: decodeModules(bundle.modules),
@@ -165,6 +179,7 @@ export async function replacePackagePreviewArtifact(input: {
 	expectedArtifactDigest: string
 	sourceCommit: string
 	resetStorage: boolean
+	grantReviewJson?: string
 	artifact: PackagePreviewArtifact
 }) {
 	const db = input.env.APP_DB
@@ -176,6 +191,7 @@ export async function replacePackagePreviewArtifact(input: {
 		...input,
 		db,
 		artifactKey: key,
+		target: input.grantReviewJson === undefined ? 'mock' : 'prod',
 	})
 	if (!reserved) return null
 	await putPublishedPayload(input.env.BUNDLE_ARTIFACTS_KV, key, text)
