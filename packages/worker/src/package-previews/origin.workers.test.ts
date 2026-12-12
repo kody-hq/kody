@@ -8,6 +8,7 @@ import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import { createPackageAppSessionCookie } from '#app/package-app-session.ts'
 import { hydrateKodyRuntimeModules } from '#worker/package-runtime/module-graph-hydration.ts'
+import { runtimeModulePath } from '#worker/package-runtime/module-graph-paths.ts'
 import { packageRealtimeSessionRpc } from '#worker/package-runtime/realtime-session.ts'
 import { isRuntimeWorkerOwnedRequest } from '#worker/runtime-worker-routing.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
@@ -54,19 +55,24 @@ test('preview assets require a live member session scoped to the separate previe
 	).not.toBeNull()
 	const modules = {
 		'app.js': `import { waitUntil } from 'cloudflare:workers'
-		import { kody } from 'kody:runtime'
+		import { createAuthenticatedFetch } from './${runtimeModulePath}'
 		let releaseWork
 		export default {
 			async fetch(request) {
 				const path = new URL(request.url).pathname
 				if (path === '/authenticated-mock') {
-					const fetch = await kody.createAuthenticatedFetch('never-configured')
-					const matched = await fetch('https://upstream.example/matched')
 					try {
-						await fetch('https://upstream.example/unmatched')
-						return new Response('Unmatched mock unexpectedly succeeded')
+						const fetch = await createAuthenticatedFetch('never-configured')
+						const matched = await fetch('https://upstream.example/matched')
+						let unmatched
+						try {
+							await fetch('https://upstream.example/unmatched')
+						} catch (error) {
+							unmatched = error.message
+						}
+						return Response.json([await matched.text(), unmatched])
 					} catch (error) {
-						return Response.json([await matched.text(), error.message])
+						return new Response(error.message, { status: 500 })
 					}
 				}
 				if (path === '/release-work') {
@@ -112,7 +118,7 @@ test('preview assets require a live member session scoped to the separate previe
 				modules: {
 					'mock.js': `export default { fetch(request) {
 						if (new URL(request.url).pathname === '/matched') return new Response('mocked')
-						return Response.error()
+						return Response.redirect('https://outside.example/')
 					} }`,
 				},
 			},
@@ -189,7 +195,10 @@ test('preview assets require a live member session scoped to the separate previe
 		config,
 	)
 	const body = await app?.text()
-	expect(app?.status, body).toBe(200)
+	expect({ status: app?.status, body }).toEqual({
+		status: 200,
+		body: 'no cookies',
+	})
 	expect(body).toBe('no cookies')
 	const fetchApp = (path: string) =>
 		handlePackagePreviewOrigin(
@@ -203,8 +212,10 @@ test('preview assets require a live member session scoped to the separate previe
 			)
 			.first()
 	const mocked = await fetchApp('/authenticated-mock')
-	expect(mocked?.status).toBe(200)
-	expect(await mocked?.json()).toMatchObject(['mocked', expect.any(String)])
+	expect({ status: mocked?.status, body: await mocked?.text() }).toEqual({
+		status: 200,
+		body: JSON.stringify(['mocked', 'No mock matched this preview request.']),
+	})
 	try {
 		expect((await fetchApp('/wait-until'))?.status).toBe(204)
 		await expect.poll(pendingWork, { timeout: 5000 }).toEqual({
