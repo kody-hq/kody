@@ -1834,10 +1834,14 @@ async function servePackageAppRequestWithId(input: {
 					)
 				: null
 		if (executorGrant) {
-			await notePackageAppOauthGrantUse({
-				db: env.APP_DB,
-				grant: executorGrant,
-			})
+			scheduleWorkerWaitUntil(
+				notePackageAppOauthGrantUse({
+					db: env.APP_DB,
+					grant: executorGrant,
+				}).catch((error: unknown) => {
+					console.warn('package-app-grant-last-used-failed', error)
+				}),
+			)
 		}
 		const executorVisit =
 			identity && executorGrant
@@ -1956,9 +1960,11 @@ async function servePackageAppRequestWithId(input: {
 				{ key: need.key },
 			)
 		}
+		let openedCredentialClientCount = 0
 		for (const need of requiredExecutorNeeds) {
 			try {
 				await openRequiredNeed(need, needVisitor)
+				openedCredentialClientCount++
 			} catch (error) {
 				if (!(error instanceof CredentialClientError)) throw error
 				if (dispatch?.agent) {
@@ -2048,6 +2054,8 @@ async function servePackageAppRequestWithId(input: {
 					hostedOrigin: requestUrl.origin,
 					mount: packagePath.mount,
 					executorVisit,
+					openedCredentialClientCount,
+					hasDeclaredCredentialNeeds: visitorNeeds.length > 0,
 				},
 			}),
 		)

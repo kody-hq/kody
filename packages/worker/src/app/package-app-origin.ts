@@ -151,7 +151,7 @@ import {
 	deferPackageAppResponseRewrite,
 	runWithPackageAppResponseRewrite,
 } from '#worker/package-runtime/package-app-response-rewrite.ts'
-import { runWithDeferredWork } from '#worker/deferred-work.ts'
+import { deferWork, runWithDeferredWork } from '#worker/deferred-work.ts'
 import { wantsJson } from '#worker/utils.ts'
 import { resolvePublicPackageAppLocation } from '#worker/package-app-public-url.ts'
 
@@ -1412,7 +1412,9 @@ export async function resolvePackageAppIdentityOnlyVisitor(input: {
 		kodyId: input.kodyId ?? input.packagePath.kodyId,
 	})
 	if (!grant) return null
-	await notePackageAppOauthGrantUse({ db: input.env.APP_DB, grant })
+	void deferWork('package-app-grant-last-used-failed', () =>
+		notePackageAppOauthGrantUse({ db: input.env.APP_DB, grant }),
+	)
 	return input.authorized.person
 }
 

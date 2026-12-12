@@ -207,9 +207,7 @@ test(
 			{ [packageAppVisitorHeaderName]: forged },
 		]) {
 			const body = await t.serve({ visitor: null, inboundHeaders })
-			// An anonymous ticket scopes credential clients to this request
-			// and names nobody.
-			expect(body.ticketKind).toBe('kva1.')
+			expect(body.ticketKind).toBe('')
 			expect(body.header).toBeNull()
 			expect(body.me).toBeUndefined()
 			expect(String(body.meError)).toMatch(/Authenticated MCP user is required/)

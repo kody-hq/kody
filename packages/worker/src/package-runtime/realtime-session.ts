@@ -645,6 +645,7 @@ export async function resolvePackageAppWorkerBuildInput(input: {
 			manifestPath: packageSource.source.manifest_path,
 			sourceRoot: packageSource.source.source_root,
 		},
+		manifest: packageSource.manifest,
 		sourceFiles: packageSource.files,
 		runtime: {
 			callerContext,

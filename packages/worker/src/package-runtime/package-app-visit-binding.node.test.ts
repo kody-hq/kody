@@ -282,6 +282,7 @@ test('an anonymous request carries its own binding across RPC instances and stay
 			owner,
 			audience: visitAudience,
 			request: null,
+			requireAnonymousTicket: true,
 		})
 	const first = await visit()
 	const second = await visit()
@@ -366,7 +367,11 @@ test('a ticketless call still fails closed with no binding instead of reusing pr
 				baseUrl: 'https://example.com',
 				userId: ownerIdFromStored('org-1'),
 				orgSlug: 'example',
-				visitor: null,
+				visitor: {
+					userId: 'frozen-visitor',
+					username: 'frozen',
+					role: 'owner',
+				},
 				packageId: 'package-1',
 				kodyId: 'rooms',
 				sourceId: 'source-1',
@@ -392,9 +397,19 @@ test('a ticketless call still fails closed with no binding instead of reusing pr
 		bridge as unknown as { publishedCredentialSupplier: () => Promise<null> },
 		'publishedCredentialSupplier',
 	).mockResolvedValue(null)
-	await bridge.credentialClientCall({
-		name: credentialClientToolNames.open,
-		args: { key: 'webhook' },
-	})
-	expect(seenBindings).toEqual([''])
+	const context = await (
+		bridge as unknown as {
+			createCallerContext: (storageId: null, ticket: null) => Promise<unknown>
+		}
+	).createCallerContext(null, null)
+	expect(context).toMatchObject({ user: null, request: null })
+	for (const name of [
+		credentialClientToolNames.open,
+		credentialClientToolNames.sign,
+	]) {
+		await expect(
+			bridge.credentialClientCall({ name, args: { key: 'webhook' } }),
+		).rejects.toThrow('Package app credentials require an active visit.')
+	}
+	expect(seenBindings).toEqual([])
 })
