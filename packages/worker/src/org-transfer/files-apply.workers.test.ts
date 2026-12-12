@@ -516,7 +516,12 @@ test('reviews an exact room page and refuses edits that still need a checkpoint'
 	])
 })
 
-test('transfers a trashed room with its pending log and reserves the full restore checkpoint', async () => {
+test.each(['restore', 'delete'] as const)(
+	'transfers a trashed room with its pending log and reserves the full checkpoint until %s',
+	checkTrashedTransfer,
+)
+
+async function checkTrashedTransfer(action: 'restore' | 'delete') {
 	const f = await workflowFixture()
 	await f.fromStore.activateCollaboration(f.from, f.fileId)
 	const file = (await f.fromStore.metadata(f.from, f.fileId))!
@@ -615,6 +620,23 @@ test('transfers a trashed room with its pending log and reserves the full restor
 		expect(await storage.get('room')).toEqual({ ...roomState, ownerId: f.to })
 		expect(await storage.get(logKey)).toEqual(entry)
 	})
+	if (action === 'delete') {
+		expect(await f.toStore.remove(f.to, f.fileId)).toBe(true)
+		expect(await f.toStore.remove(f.to, f.fileId)).toBe(false)
+		expect(await f.toStore.transferQuota(f.to)).toMatchObject({
+			availableBytes: required,
+		})
+		const stub = env.FILE_STORE.get(
+			env.FILE_STORE.idFromName(fileStoreName(f.to)),
+		)
+		await runInDurableObject(stub, async (_instance, { storage }) => {
+			expect(await storage.get(`reservation:${f.fileId}`)).toBeUndefined()
+			expect(
+				await storage.get(`reservation-provider:${f.fileId}`),
+			).toBeUndefined()
+		})
+		return
+	}
 	await f.toStore.manage({
 		ownerId: f.to,
 		fileId: f.fileId,
@@ -633,7 +655,7 @@ test('transfers a trashed room with its pending log and reserves the full restor
 	expect(await f.toStore.transferQuota(f.to)).toMatchObject({
 		availableBytes: roomBytes,
 	})
-})
+}
 
 async function workflowFixture(withPackage = false) {
 	const f = await fixture()

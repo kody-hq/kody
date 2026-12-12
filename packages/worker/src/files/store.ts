@@ -1633,15 +1633,19 @@ export class FileStore extends DurableObject<Env> {
 			})
 			for (const [key, object] of pending)
 				if (object.fileId === fileId) await this.ctx.storage.delete(key)
-			await this.ctx.storage.put({
-				[`deleted:${fileId}`]: true,
-				[`delete-room:${fileId}`]: true,
+			await this.ctx.storage.transaction(async (tx) => {
+				await tx.put({
+					[`deleted:${fileId}`]: true,
+					[`delete-room:${fileId}`]: true,
+				})
+				this.catalog().remove(fileId)
+				await tx.delete([
+					`public:${fileId}`,
+					`asset-settings:${fileId}`,
+					`reservation:${fileId}`,
+					`reservation-provider:${fileId}`,
+				])
 			})
-			this.catalog().remove(fileId)
-			await this.ctx.storage.delete([
-				`public:${fileId}`,
-				`asset-settings:${fileId}`,
-			])
 			return { removed: true, collaboration: !!file.collaboration }
 		})
 		if (result.removed) {
