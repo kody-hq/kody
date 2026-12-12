@@ -5437,7 +5437,6 @@ async function buildPackageAppWorkerOptionsUncached(
 			preview: Boolean(input.preview),
 			previewDispatch: input.preview?.dispatch,
 			mainModule: bundled.mainModule,
-			preview: Boolean(input.preview),
 			packageBindingIds: packageStorageGrantIds,
 			packageBindingToken,
 			rewriteNullPackagesInvoke:
