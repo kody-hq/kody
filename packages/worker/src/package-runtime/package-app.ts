@@ -1972,8 +1972,11 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 		const capture = createConsoleLogCapture();
 		const runtime = createRuntime(runtimeBridge, this.env.__kodyPackageContext ?? null, this.env.__kodyPackageApps ?? null, ${mcpServerNamesExpr});
 		let result;
+		let visitWork;
 		try {
-			result = await capture.run(() => __kodyVisitStorage.run({ ticket: input.visitTicket ?? null }, () => __kodyRuntimeStorage.run(runtime, () => __kodyRunUserCode(this.env, async () => {
+			const ticket = input.visitTicket ?? null;
+			visitWork = await trackVisitWork(runtimeBridge, this.ctx, ticket);
+			result = await capture.run(() => __kodyVisitStorage.run({ ticket, waitUntil: visitWork.waitUntil }, () => __kodyRuntimeStorage.run(runtime, () => __kodyRunUserCode(this.env, async () => {
 				const module = await import(${JSON.stringify(`./${input.mainModule}`)});
 				const value = await module.__kodyPreviewDispatch(input.path, input.params);
 				const json = JSON.stringify(value ?? null);
@@ -1984,6 +1987,8 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 		} catch (error) {
 			const serialized = serializeRuntimeError(error);
 			capture.recordError(serialized.name + ': ' + serialized.message);
+		} finally {
+			visitWork?.finish();
 		}
 		const status = result === undefined ? 'error' : 'success';
 		await runBridge.packageRuntimeRunFinish({

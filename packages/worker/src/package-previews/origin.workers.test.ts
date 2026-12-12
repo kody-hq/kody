@@ -104,6 +104,7 @@ test('approved prod preview authenticates hosted fetches and runs realtime until
 	const manifest = parseAuthoredPackageJson({
 		content: JSON.stringify({
 			name: '@prod-preview-owner/demo',
+			exports: { './deferred': './deferred.js' },
 			kody: {
 				id: 'demo',
 				description: 'Prod preview fixture',
@@ -119,6 +120,16 @@ test('approved prod preview authenticates hosted fetches and runs realtime until
 		}),
 	})
 	const sourceFiles = {
+		'deferred.js': `import { waitUntil } from 'cloudflare:workers'
+			import { createAuthenticatedFetch } from 'kody:runtime'
+			export default function () {
+				waitUntil((async () => {
+					const fetch = await createAuthenticatedFetch('fixture')
+					await (await fetch('/dispatch-gate')).text()
+					await (await fetch('/dispatch-deferred')).text()
+				})())
+				return 'scheduled'
+			}`,
 		'app.js': `import { createAuthenticatedFetch } from 'kody:runtime'
 			async function read(path) {
 				const fetch = await createAuthenticatedFetch('fixture')
@@ -141,14 +152,15 @@ test('approved prod preview authenticates hosted fetches and runs realtime until
 			}`,
 	}
 	const baseUrl = config.APP_BASE_URL
+	const entry = previewDispatchEntry(manifest, sourceFiles, 'app.js')!
 	const bundle = await buildKodyAppBundle({
 		env: config,
 		baseUrl,
 		userId: orgId,
 		rootPackageId: packageId,
 		rootManifest: manifest,
-		sourceFiles,
-		entryPoint: 'app.js',
+		sourceFiles: { ...sourceFiles, [entry.entry]: entry.source },
+		entryPoint: entry.entry,
 	})
 	const { review, credentialNeeds } = await computeProdPreviewGrantNeeds({
 		env: config,
@@ -171,6 +183,7 @@ test('approved prod preview authenticates hosted fetches and runs realtime until
 		artifact: {
 			manifest,
 			sourceFiles,
+			dispatch: true,
 			mockIntegrationApiBaseUrls: {},
 			credentialNeeds,
 			client: null,
@@ -203,21 +216,27 @@ test('approved prod preview authenticates hosted fetches and runs realtime until
 		hosted('/ws', { Cookie: cookie, Upgrade: 'websocket', Origin: origin })
 	expect((await hosted('/', { Cookie: cookie }))?.status).toBe(404)
 	expect((await connect())?.status).toBe(404)
+	const caller: RequestContext = {
+		actor: { userId: person, username },
+		org: { id: owner, slug: username },
+		attribution: { kind: 'user', userId: person },
+		membership: { role: 'owner' },
+		credential: {
+			kind: 'api-token',
+			id: null,
+			orgId: owner,
+			scopes: [
+				'package:publish',
+				'package:write',
+				'integration:read',
+				'integration:use',
+			],
+		},
+	}
 	const approved = await decideProdPreviewReview({
 		env: config,
 		id,
-		caller: {
-			actor: { userId: person, username },
-			org: { id: owner, slug: username },
-			attribution: { kind: 'user', userId: person },
-			membership: { role: 'owner' },
-			credential: {
-				kind: 'api-token',
-				id: null,
-				orgId: owner,
-				scopes: ['package:publish', 'integration:read', 'integration:use'],
-			},
-		},
+		caller,
 		decision: {
 			target: 'prod',
 			sourceCommit,
@@ -227,6 +246,8 @@ test('approved prod preview authenticates hosted fetches and runs realtime until
 	})
 	expect((await hosted('/'))?.status).toBe(403)
 	const realFetch = globalThis.fetch
+	const dispatchGate = Promise.withResolvers<void>()
+	const deferredFetch = vi.fn()
 	const upstream = vi.fn(
 		async (input: RequestInfo | URL, init?: RequestInit) => {
 			const request = new Request(input, init)
@@ -235,7 +256,10 @@ test('approved prod preview authenticates hosted fetches and runs realtime until
 			expect(request.headers.get('Authorization')).toBe(
 				'Bearer test-access-token',
 			)
-			return new Response(new URL(request.url).pathname)
+			const path = new URL(request.url).pathname
+			if (path === '/v1/dispatch-gate') await dispatchGate.promise
+			if (path === '/v1/dispatch-deferred') deferredFetch()
+			return new Response(path)
 		},
 	)
 	vi.stubGlobal('fetch', upstream)
@@ -246,6 +270,13 @@ test('approved prod preview authenticates hosted fetches and runs realtime until
 			status: 200,
 			body: '/v1/item',
 		})
+		const dispatched = await dispatchPackagePreviewOnRuntime(config, {
+			dispatch: { id, surface: 'invoke', name: 'deferred' },
+			caller,
+		})
+		dispatchGate.resolve()
+		expect(dispatched).toMatchObject({ status: 'success', result: 'scheduled' })
+		await expect.poll(() => deferredFetch.mock.calls.length).toBe(1)
 		const upgrade = await connect()
 		expect(upgrade?.status).toBe(101)
 		const socket = upgrade!.webSocket!
