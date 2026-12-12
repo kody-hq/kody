@@ -36628,10 +36628,10 @@ export const capabilityManifest = {
 								}
 							},
 							"min_age_minutes": {
-								"description": "Minimum age in minutes before an unclaimed source is considered orphaned (default 60).",
+								"description": "Minimum age in minutes before an unclaimed source is considered orphaned (default 60, max 525600).",
 								"type": "integer",
 								"minimum": 1,
-								"maximum": 9007199254740991
+								"maximum": 525600
 							}
 						},
 						"additionalProperties": false
@@ -36701,7 +36701,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type AdminOrphanEntitySourcesCleanupInput = {\n\t/** When true, soft-delete the listed orphan entity_sources rows. Defaults to false (preview only). */\n\tapply?: boolean\n\t/** Max orphan entity_sources rows to preview or soft-delete in one call (default 100). */\n\tlimit?: number\n\t/** Optional entity_sources row ids to inspect (max 90). When set, only those ids that are true orphans are previewed or soft-deleted. */\n\tsource_ids?: Array<string>\n\t/** Minimum age in minutes before an unclaimed source is considered orphaned (default 60). */\n\tmin_age_minutes?: number\n}",
+					"inputTypeDefinition": "type AdminOrphanEntitySourcesCleanupInput = {\n\t/** When true, soft-delete the listed orphan entity_sources rows. Defaults to false (preview only). */\n\tapply?: boolean\n\t/** Max orphan entity_sources rows to preview or soft-delete in one call (default 100). */\n\tlimit?: number\n\t/** Optional entity_sources row ids to inspect (max 90). When set, only those ids that are true orphans are previewed or soft-deleted. */\n\tsource_ids?: Array<string>\n\t/** Minimum age in minutes before an unclaimed source is considered orphaned (default 60, max 525600). */\n\tmin_age_minutes?: number\n}",
 					"outputTypeDefinition": "type AdminOrphanEntitySourcesCleanupOutput = {\n\tapplied: boolean\n\tsoft_deleted_count: number\n\tskipped_count: number\n\torphans: Array<{\n\tid: string\n\tuser_id: string\n\tentity_id: string\n\thas_published_commit: boolean\n\thas_serving_commit: boolean\n\tcreated_at: string\n\tupdated_at: string\n}>\n}"
 				},
 				{

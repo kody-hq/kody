@@ -16,6 +16,7 @@ vi.mock('#worker/package-registry/orphan-entity-sources.ts', () => ({
 		mocks.cleanupOrphanedPackageEntitySources,
 	orphanedEntitySourcesDefaultMinAgeMinutes: 60,
 	orphanedEntitySourcesMaxLimit: 100,
+	orphanedEntitySourcesMaxMinAgeMinutes: 525_600,
 	orphanedEntitySourcesMaxSourceIds: 90,
 }))
 

@@ -9,6 +9,8 @@ export const orphanedEntitySourcesMaxLimit = 100
 export const orphanedEntitySourcesMaxSourceIds = 90
 /** Minimum age before an unclaimed source can be treated as orphaned (protects in-flight saves, forks, and copies). */
 export const orphanedEntitySourcesDefaultMinAgeMinutes = 60
+/** Upper bound (1 year) so `orphanCutoffIso` always produces a valid ISO timestamp. */
+export const orphanedEntitySourcesMaxMinAgeMinutes = 525_600
 
 export type OrphanedPackageEntitySource = {
 	id: string
@@ -31,9 +33,9 @@ type OrphanedPackageEntitySourceRow = {
 }
 
 function orphanCutoffIso(nowIso: string, minAgeMinutes?: number): string {
-	const minutes = Math.max(
-		minAgeMinutes ?? orphanedEntitySourcesDefaultMinAgeMinutes,
-		0,
+	const minutes = Math.min(
+		Math.max(minAgeMinutes ?? orphanedEntitySourcesDefaultMinAgeMinutes, 0),
+		orphanedEntitySourcesMaxMinAgeMinutes,
 	)
 	return new Date(Date.parse(nowIso) - minutes * 60_000).toISOString()
 }

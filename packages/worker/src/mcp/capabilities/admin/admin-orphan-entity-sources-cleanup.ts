@@ -3,6 +3,7 @@ import {
 	cleanupOrphanedPackageEntitySources,
 	orphanedEntitySourcesDefaultMinAgeMinutes,
 	orphanedEntitySourcesMaxLimit,
+	orphanedEntitySourcesMaxMinAgeMinutes,
 	orphanedEntitySourcesMaxSourceIds,
 } from '#worker/package-registry/orphan-entity-sources.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -67,9 +68,10 @@ export const adminOrphanEntitySourcesCleanupCapability = defineDomainCapability(
 				.number()
 				.int()
 				.min(1)
+				.max(orphanedEntitySourcesMaxMinAgeMinutes)
 				.optional()
 				.describe(
-					`Minimum age in minutes before an unclaimed source is considered orphaned (default ${orphanedEntitySourcesDefaultMinAgeMinutes}).`,
+					`Minimum age in minutes before an unclaimed source is considered orphaned (default ${orphanedEntitySourcesDefaultMinAgeMinutes}, max ${orphanedEntitySourcesMaxMinAgeMinutes}).`,
 				),
 		}),
 		outputSchema: z.object({
