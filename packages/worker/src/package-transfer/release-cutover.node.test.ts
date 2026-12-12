@@ -1083,12 +1083,11 @@ test('publishes 460 staged artifacts one at a time before committing their rows'
 			return get(key, ...options)
 		})
 		vi.spyOn(kv, 'put').mockImplementation(async (key, value, options) => {
-			if (publishedKeys.has(key)) {
-				if (++writes === artifactCount && failLastWrite)
-					throw new Error('Fixture artifact write failed')
-				pending--
-			}
+			const isPublishedArtifact = publishedKeys.has(key)
+			if (isPublishedArtifact && ++writes === artifactCount && failLastWrite)
+				throw new Error('Fixture artifact write failed')
 			await put(key, value, options)
+			if (isPublishedArtifact) pending--
 		})
 	})
 
