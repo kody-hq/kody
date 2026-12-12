@@ -432,6 +432,7 @@ test.each([{ packageIds: [] }, { packageIds: ['package'] }])(
 					grantGuards: [],
 					inviteGuards: [],
 					roomBatches: [],
+					checkpointReservations: {},
 					cleanupSteps: 3,
 				}
 			},
@@ -469,6 +470,7 @@ test.each([{ packageIds: [] }, { packageIds: ['package'] }])(
 			grantGuards: [],
 			inviteGuards: [],
 			roomBatches: [],
+			checkpointReservations: {},
 			cleanupSteps: 3,
 		})
 		expect(await entry.run(selection, cachingStep().step)).toMatchObject({
