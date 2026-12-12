@@ -76,6 +76,7 @@ import {
 	type StorageDeleteResult,
 	type StorageClearResult,
 	type StorageEstimateResult,
+	type StorageRunner,
 	assertCloneableStorageValue,
 	storageSqlNeedsWriteEntitlement,
 	assertStorageSqlAllowed,
