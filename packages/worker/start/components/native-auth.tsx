@@ -38,22 +38,7 @@ export function NativeAuth({
 		() => false,
 	)
 	if (!auth || (adding && !auth.supportsCliLogin)) return children
-	if (outdated && !preview)
-		return (
-			<AuthLayout
-				title="Update Kody to sign in"
-				description="This version of the Kody app can't finish browser sign-in."
-			>
-				<p>
-					If Kody already downloaded an update, choose Restart to update from
-					the Kody menu. Otherwise, download the latest version and replace this
-					one.
-				</p>
-				<Button variant="primary" size="md" href="/download">
-					Download Kody
-				</Button>
-			</AuthLayout>
-		)
+	if (outdated && !preview) return <NativeAuthUpdateRequired />
 	async function signIn(method: 'login' | 'signup' | 'cli') {
 		if (!auth) return
 		setBusy(method)
@@ -122,6 +107,24 @@ export function NativeAuth({
 				</Button>
 			)}
 			{error && <p role="alert">{error}</p>}
+		</AuthLayout>
+	)
+}
+
+/** Desktop builds before 0.1.270 cannot import the HTTPS session cookie. */
+export function NativeAuthUpdateRequired() {
+	return (
+		<AuthLayout
+			title="Update Kody to sign in"
+			description="This version of the Kody app can't finish browser sign-in."
+		>
+			<p>
+				If Kody already downloaded an update, choose File › Updates › Restart to
+				update. Otherwise, download the latest version and replace this one.
+			</p>
+			<Button variant="primary" size="md" href="/download">
+				Download Kody
+			</Button>
 		</AuthLayout>
 	)
 }
