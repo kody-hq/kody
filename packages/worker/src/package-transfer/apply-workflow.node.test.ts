@@ -53,6 +53,12 @@ vi.mock('#worker/identity/permissions-db.ts', () => ({
 vi.mock('#worker/org-transfer/files-inventory.ts', () => ({
 	reviewFilesInventory: vi.fn(),
 }))
+const { listJobsForUser } = vi.hoisted(() => ({
+	listJobsForUser: vi.fn<() => Promise<Array<unknown>>>(async () => []),
+}))
+vi.mock('#worker/jobs/jobs-data.ts', () => ({
+	jobsData: () => ({ listJobsForUser }),
+}))
 
 function dryRunEvent(timestamp = new Date()) {
 	return {
@@ -350,7 +356,9 @@ function ownedEnv() {
 									suspended_at: null,
 								},
 					all: async () => ({
-						results: [{ org_id: 'from' }, { org_id: 'to' }],
+						results: sql.includes('SELECT source_id FROM saved_packages')
+							? [{ source_id: 'moving-source' }]
+							: [{ org_id: 'from' }, { org_id: 'to' }],
 					}),
 				}),
 			}),
@@ -675,6 +683,39 @@ test('apply with a completed dry-run job does not repeat the plan before scannin
 		}),
 	).toMatchObject({ outcome: 'refused', refusals: [blocker] })
 	expect(steps.has('apply')).toBe(false)
+	expect(transfer).not.toHaveBeenCalled()
+})
+
+test('a running moving-package job refuses before the credential scan', async () => {
+	listJobsForUser.mockResolvedValueOnce([
+		{
+			id: 'fixture-job',
+			record: { sourceId: 'moving-source' },
+			claim_token: 'fixture-claim',
+		},
+	])
+	const { step, steps } = cachingStep()
+	const transfer = vi.fn<typeof runPackageTransfer>()
+	expect(
+		await runOrgTransferApply({
+			env: ownedEnv(),
+			instanceId: 'job',
+			payload: {
+				...combinedDryRun().payload,
+				expectedFingerprint: 'combined',
+				dryRunJobId: 'completed',
+			},
+			step,
+			transfer,
+		}),
+	).toMatchObject({
+		outcome: 'refused',
+		refusals: [
+			{ code: 'job_running', message: 'Job fixture-job is running; retry.' },
+		],
+		scan: { pages: 0 },
+	})
+	expect([...steps.keys()]).toEqual(['plan'])
 	expect(transfer).not.toHaveBeenCalled()
 })
 

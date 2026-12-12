@@ -12,7 +12,10 @@ import type {
 import { buildOrgTransferBackup, orgTransferBackupKey } from './backup.ts'
 import { logOrgTransferPhase } from './diagnostics.ts'
 import { buildOrgTransferStatements, pendingOAuthSourcesSql } from './batch.ts'
-import type { OrgTransferFinding } from './findings.ts'
+import {
+	runningTransferJobFinding,
+	type OrgTransferFinding,
+} from './findings.ts'
 import {
 	type EnablementTransferMode,
 	type OrgTransferLogoCopy,
@@ -633,6 +636,8 @@ async function applyUnderLease(input: {
 		storageCopies: plan.storageCopies.length,
 		bundleArtifacts: plan.moves.published_bundle_artifacts.length,
 	})
+	const runningJob = plan.jobs.find((job) => job.claim_token)
+	if (runningJob) refusals.push(runningTransferJobFinding(runningJob.id))
 	if (refusals.length === 0 && scope?.gate) {
 		const started = Date.now()
 		logOrgTransferPhase('under-lease scope gate start')

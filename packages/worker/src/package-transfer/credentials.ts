@@ -30,7 +30,10 @@ import {
 	scanPackagesCredentialUse,
 	workflowCredentialUsePageSize,
 } from './credential-use.ts'
-import type { CallerScopePaging } from './credential-caller-scopes.ts'
+import {
+	createCallerScopePass,
+	type CallerScopePaging,
+} from './credential-caller-scopes.ts'
 import {
 	filterTransferMappings,
 	type ScanMappingRow,
@@ -986,7 +989,7 @@ export function credentialSourceUsageDryRunRefusals(
 			message:
 				scan.next_cursor === cursor &&
 				isCallerScopesDeferral(scan.stopped_at?.reason)
-					? `The credential-use scan stopped at ${subject}: caller scopes did not finish computing in time. This is transient and not a complete consumer list. Run the dry run again with the same credentialUseCursor.`
+					? `The credential-use scan stopped at ${subject}: caller scopes did not finish computing in time (${scan.stopped_at?.reason}). This is transient and not a complete consumer list. Run the dry run again with the same credentialUseCursor.`
 					: scan.next_cursor === cursor
 						? `The credential-use scan made no progress at ${subject} (${scan.stopped_at?.reason ?? 'unknown reason'}). This is not a complete consumer list. Run a credential-only dry run to give the scan more time, or report the stalled cursor if that still stalls.`
 						: `The credential-use scan stopped at ${subject}. This is not a complete consumer list. Continue the dry run with credential_use_scan.next_cursor.`,
@@ -1019,6 +1022,7 @@ export function createCredentialSourceUsagePass(env: Env, ownerId: string) {
 		)
 	return {
 		readCredentials: () => (credentials ??= loadCredentials()),
+		callerScopes: createCallerScopePass(),
 		readOwnerMetadata: ownerMetadata.read,
 		async snapshotDigest() {
 			const metadata = await ownerMetadata.snapshotDigest()
@@ -1119,6 +1123,7 @@ export async function scanCredentialSourceUsage(input: {
 		digestsOnly: input.digestsOnly,
 		callerScopePaging: input.callerScopePaging,
 		readOwnerMetadata: input.pass?.readOwnerMetadata,
+		callerScopePass: input.pass?.callerScopes,
 	})
 	const deferredIndex = scanned.findIndex((usage) => usage.deferred)
 	const firstDeferred = deferredIndex < 0 ? undefined : scanned[deferredIndex]
@@ -1344,6 +1349,23 @@ export function callerScopesUnscannedFinding(slug: string): OrgTransferFinding {
 		table: 'saved_packages',
 		subject: `@${slug}`,
 	}
+}
+
+export async function credentialScopeStallPackage(
+	env: Env,
+	ownerId: string,
+	cursor: string,
+	movingPackageIds: Iterable<string>,
+) {
+	const row = await env.APP_DB.prepare(
+		`SELECT name FROM saved_packages
+		 WHERE user_id = ? AND deleted_at IS NULL AND source_id IS NOT NULL
+		   AND id >= ? AND id NOT IN (SELECT value FROM json_each(?))
+		 ORDER BY id LIMIT 1`,
+	)
+		.bind(ownerId, cursor, JSON.stringify([...movingPackageIds]))
+		.first<{ name: string }>()
+	return row?.name
 }
 
 export function credentialUseUnknownFinding(
