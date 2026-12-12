@@ -4,6 +4,38 @@ import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { runPreview } from '../src/preview.js'
 
+test('preview share commands bind creation to a revision and revoke by share ID', async (t) => {
+	const id = 'a'.repeat(32)
+	const shareId = 'b'.repeat(32)
+	const artifactDigest = 'c'.repeat(64)
+	const shares = `/v1/package-previews/${id}/shares`
+	const calls: Array<{ method?: string; path: string; body?: unknown }> = []
+	t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
+		calls.push({
+			method: init.method,
+			path: url.pathname,
+			body: init.body ? JSON.parse(String(init.body)) : undefined,
+		})
+		return Response.json({})
+	})
+	const input = {
+		apiUrl: 'https://api.kody.codes',
+		token: async () => 'fixture',
+	}
+	await assert.rejects(
+		runPreview({ ...input, args: ['share', id, 'create', 'wrong'] }),
+		/artifact digest/,
+	)
+	await runPreview({ ...input, args: ['share', id, 'create', artifactDigest] })
+	await runPreview({ ...input, args: ['share', id, 'list'] })
+	await runPreview({ ...input, args: ['share', id, 'revoke', shareId] })
+	assert.deepEqual(calls, [
+		{ method: 'POST', path: shares, body: { artifactDigest } },
+		{ method: 'GET', path: shares, body: undefined },
+		{ method: 'DELETE', path: `${shares}/${shareId}`, body: undefined },
+	])
+})
+
 test('preview dispatch sends the selected surface, payload, and flags', async (t) => {
 	const id = '1234567890abcdef1234567890abcdef'
 	const bodyPath = fileURLToPath(new URL('./preview.test.ts', import.meta.url))
