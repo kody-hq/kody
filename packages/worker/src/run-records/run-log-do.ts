@@ -5214,9 +5214,12 @@ class RunLogBase extends DurableObject<Env> {
 		return { buckets, countsSince }
 	}
 
-	async summarize(input: { since: string }): Promise<RunRecordSummary> {
+	async summarize(input: {
+		since: string
+		omitChildRuns?: boolean
+	}): Promise<RunRecordSummary> {
 		const since = input.since
-		const cacheKey = this.summarizeCacheKey(since)
+		const cacheKey = `${this.summarizeCacheKey(since)}:${input.omitChildRuns === true}`
 		if (this.summarizeMemo?.cacheKey === cacheKey) {
 			return { ...this.summarizeMemo.summary, since }
 		}
@@ -5241,6 +5244,7 @@ class RunLogBase extends DurableObject<Env> {
 				SUM(CASE WHEN status = 'running' THEN 1 ELSE 0 END) AS running
 			FROM runs
 			WHERE started_at >= ?
+				${input.omitChildRuns ? 'AND parent_run_id IS NULL' : ''}
 			GROUP BY surface
 			ORDER BY surface ASC`,
 				since,
@@ -6258,7 +6262,10 @@ export type RunLogRpc = DurableObjectPitrRpc & {
 		buckets: Array<WorkspaceRunBucket>
 		countsSince: string | null
 	}>
-	summarize: (input: { since: string }) => Promise<RunRecordSummary>
+	summarize: (input: {
+		since: string
+		omitChildRuns?: boolean
+	}) => Promise<RunRecordSummary>
 	listStorageIds: () => Promise<Array<string>>
 	exportRuns: (input: ExportRunsInput) => Promise<ExportRunsResult>
 	clearAll: () => Promise<{ ok: true }>

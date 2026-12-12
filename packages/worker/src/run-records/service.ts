@@ -1717,6 +1717,7 @@ export async function summarizeRunRecords(input: {
 	env: Env
 	userId: OwnerId
 	since?: string | null
+	omitChildRuns?: boolean
 }): Promise<RunRecordSummary> {
 	const since =
 		normalizeOptionalString(input.since) ?? new Date(0).toISOString()
@@ -1736,6 +1737,7 @@ export async function summarizeRunRecords(input: {
 		() =>
 			runLogRpc({ env: input.env, userId: input.userId }).summarize({
 				since,
+				...(input.omitChildRuns ? { omitChildRuns: true } : {}),
 			}),
 	)
 }

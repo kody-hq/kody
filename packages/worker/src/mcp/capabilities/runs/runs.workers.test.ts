@@ -14,7 +14,11 @@ import {
 } from '#worker/d1-retry.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
-import { beginRunRecord, finishRunRecord } from '#worker/run-records/service.ts'
+import {
+	beginRunRecord,
+	finishRunRecord,
+	summarizeRunRecords,
+} from '#worker/run-records/service.ts'
 import type {
 	RunRecordContext,
 	RunRecordHandle,
@@ -669,4 +673,48 @@ test.each(['job', 'subscription', 'webhook', 'workflow'] as const)(
 		})
 		expect(locationHistory.runs.map((run) => run.id)).toEqual([parent.id])
 	},
+)
+
+test(
+	'runSummary counts a failed context fire once and clears its open error when the parent is resolved',
+	async () => {
+		const owner = createTenant('context-error-summary')
+		const error = 'context handler failed'
+		const context = {
+			packageId: 'pkg-1',
+			metadata: { executionContext: { id: 'ec_box', name: 'build-box' } },
+		}
+		const parent = await owner.finishRun({
+			id: 'run-parent',
+			offsetMs: 0,
+			context: { ...context, jobId: 'job-1' },
+			error,
+		})
+		const child = await owner.finishRun({
+			id: 'run-child',
+			offsetMs: 1,
+			context: { ...context, parentRunId: parent.id },
+			error,
+		})
+		const rawSummary = () =>
+			summarizeRunRecords({ env, userId: ownerIdFromStored(owner.userId) })
+		expect(await rawSummary()).toMatchObject({ total: 2, errors: 2 })
+		expect(await owner.summary()).toMatchObject({
+			total: 1,
+			errors: 1,
+			resolved: 0,
+			by_surface: [{ surface: 'job', total: 1, errors: 1 }],
+		})
+		await owner.update({ run_id: parent.id, triage: 'resolved' })
+		expect((await owner.get(child.id)).run.error_triage).toBeNull()
+		expect((await owner.list({ status: 'error' })).runs).toEqual([])
+		expect(await owner.summary()).toMatchObject({
+			total: 1,
+			errors: 0,
+			resolved: 1,
+			by_surface: [{ surface: 'job', total: 1, errors: 0 }],
+		})
+		expect(await rawSummary()).toMatchObject({ total: 2, errors: 1 })
+	},
+	runLogSuiteTimeoutMs,
 )
