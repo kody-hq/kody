@@ -8,6 +8,12 @@ import { authorizeCapabilityStorageId } from './storage-access.ts'
 const packageId = 'b2fda105-005a-4e2b-9f22-1513b6752da2'
 const victimPackageId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
 
+test('ad hoc capability calls cannot address preview storage', () => {
+	expect(() => authorize(null, 'preview:review:package%3Aapp')).toThrow(
+		'Preview storage is not available through this capability.',
+	)
+})
+
 function createCallerContext(
 	callerPackageId: string | null,
 	boundStorageId?: string,

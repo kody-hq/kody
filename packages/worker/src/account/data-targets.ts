@@ -933,6 +933,13 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 			'Org hard purge deletes the Recent updates of follows owned by the org. Rows only describe public or readable follow targets and carry no person id, so they stay out of account export.',
 	},
 	{
+		kind: 'replace_user_column',
+		table: 'package_previews',
+		matchColumn: 'creator_user_id',
+		setColumn: 'creator_user_id',
+		value: 'deleted-user',
+	},
+	{
 		kind: 'community_listing_child',
 		table: 'community_reports',
 		listingColumn: 'listing_id',

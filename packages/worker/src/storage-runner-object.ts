@@ -3,6 +3,14 @@ import { DurableObject } from 'cloudflare:workers'
 import { getRecoveryBookmark, restoreToBookmark } from '#worker/dr/do-pitr.ts'
 import { buildSentryOptions } from '#worker/sentry-options.ts'
 import {
+	getActivePackagePreview,
+	isPackagePreviewStoragePurgeable,
+} from '#worker/package-previews/repo.ts'
+import {
+	previewIdFromRuntimeStorageId,
+	previewStoragePrefix,
+} from '#worker/package-previews/runtime-identity.ts'
+import {
 	countStorageSqlRows,
 	readStorageSqlRowsPage,
 	readStorageSqlSchema,
@@ -422,6 +430,49 @@ const storageTransferFreezeMaxMs = 5 * 60_000
 
 class StorageRunnerBase extends DurableObject<Env> {
 	#transferFreezeUntilMs = 0
+	#previewPurged = false
+
+	#previewStorageOwner() {
+		const name = this.ctx.id.name
+		if (!name?.includes(`,"${previewStoragePrefix}`)) return null
+		const [orgId, storageId] = JSON.parse(name) as [string, string]
+		const id = previewIdFromRuntimeStorageId(storageId)
+		return id ? { orgId, id } : null
+	}
+
+	async #assertPreviewStorageActive() {
+		const owner = this.#previewStorageOwner()
+		if (!owner) return
+		const preview = await getActivePackagePreview({
+			db: this.env.APP_DB,
+			id: owner.id,
+		})
+		if (
+			this.#previewPurged ||
+			!preview?.artifact_digest ||
+			preview.target !== 'mock' ||
+			preview.org_id !== owner.orgId
+		) {
+			throw new Error('Preview runtime is unavailable.')
+		}
+	}
+
+	async purgePreviewStorage() {
+		const owner = this.#previewStorageOwner()
+		if (
+			!owner ||
+			!(await isPackagePreviewStoragePurgeable({
+				db: this.env.APP_DB,
+				id: owner.id,
+				orgId: owner.orgId,
+			}))
+		) {
+			return { purged: false }
+		}
+		this.#previewPurged = true
+		await this.ctx.storage.deleteAll()
+		return { purged: true }
+	}
 
 	#assertNotFrozenForTransfer() {
 		if (Date.now() < this.#transferFreezeUntilMs) {
@@ -464,6 +515,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 
 	async getValue(input: { key: string; measureTiming?: true }) {
 		const enteredAt = input.measureTiming ? Date.now() : undefined
+		await this.#assertPreviewStorageActive()
 		const key = normalizeStorageKey(input.key)
 		return {
 			key,
@@ -483,6 +535,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 		key: string
 		value: unknown
 	}): Promise<StorageSetResult> {
+		await this.#assertPreviewStorageActive()
 		this.#assertNotFrozenForTransfer()
 		const key = normalizeStorageKey(input.key)
 		assertCloneableStorageValue(input.value)
@@ -497,6 +550,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 	async setValueWithinLimit(
 		input: LimitedSetPayload & { recordWriteTiming?: boolean },
 	): Promise<LimitedSetOutcome> {
+		await this.#assertPreviewStorageActive()
 		const enteredAt = input.recordWriteTiming ? Date.now() : undefined
 		this.#assertNotFrozenForTransfer()
 		const key = normalizeStorageKey(input.key)
@@ -531,6 +585,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 	}
 
 	async deleteValue(input: { key: string }): Promise<StorageDeleteResult> {
+		await this.#assertPreviewStorageActive()
 		this.#assertNotFrozenForTransfer()
 		const key = normalizeStorageKey(input.key)
 		const deleted = await this.ctx.storage.delete(key)
@@ -542,6 +597,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 	}
 
 	async clearStorage(): Promise<StorageClearResult> {
+		await this.#assertPreviewStorageActive()
 		this.#assertNotFrozenForTransfer()
 		return await this.clearStorageForTransfer()
 	}
@@ -561,6 +617,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 		pageSize?: number
 		startAfter?: string | null
 	}): Promise<StorageListResult> {
+		await this.#assertPreviewStorageActive()
 		this.#assertNotFrozenForTransfer()
 		return this.#listEntries(input)
 	}
@@ -751,6 +808,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 		params?: Array<unknown>
 		writable?: boolean
 	}): Promise<StorageSqlQueryOutcome> {
+		await this.#assertPreviewStorageActive()
 		this.#assertNotFrozenForTransfer()
 		try {
 			return execStorageSqlQuery(this.ctx.storage, input)
@@ -766,6 +824,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 		params?: Array<unknown>
 		maxDatabaseBytes: number
 	}): Promise<StorageSqlQueryWithinLimitOutcome> {
+		await this.#assertPreviewStorageActive()
 		this.#assertNotFrozenForTransfer()
 		try {
 			return runWithinDatabaseLimit(
@@ -788,6 +847,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 	async sqlBatchWithinLimit(
 		input: StorageSqlBatchPayload,
 	): Promise<StorageSqlBatchOutcome> {
+		await this.#assertPreviewStorageActive()
 		this.#assertNotFrozenForTransfer()
 		const statements = normalizeStorageSqlBatch(input.statements)
 		let rowsRead = 0

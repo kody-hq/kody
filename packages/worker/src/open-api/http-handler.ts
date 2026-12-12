@@ -59,6 +59,7 @@ import {
 	isPublishBuildRoute,
 } from '#worker/publish-offload/http.ts'
 import { servePublishBuilderArtifact } from '#worker/publish-offload/builder-artifact.ts'
+import { handlePackagePreviewApi } from '#worker/package-previews/http.ts'
 import {
 	buildOpenApiDocument,
 	kodyApiVersion,
@@ -755,6 +756,8 @@ export async function handleOpenApiRequest(input: {
 		if (isPublishBuildRoute(input.request.method, url.pathname)) {
 			return await handlePublishBuildRoute({ ...input, url })
 		}
+		const preview = await handlePackagePreviewApi({ ...input, url })
+		if (preview) return preview
 		if (url.pathname.startsWith('/v1/publish-builders/')) {
 			const artifact = await servePublishBuilderArtifact(
 				input.request,
