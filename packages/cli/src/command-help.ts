@@ -495,13 +495,17 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 		usage: [
 			'kody preview create <package-id> [--target mock|prod]',
 			'kody preview list',
-			'kody preview delete <preview-id>',
+			'kody preview delete <preview-id> [--yes]',
 		],
 		notes: [
 			'Run create from the local package checkout. The default is mock. Prod requires explicit owner grant approval and is not available yet.',
 		],
 		flags: [
 			['--target <mock|prod>', 'Select the preview target (default: mock)'],
+			[
+				'--yes',
+				'Confirm deletion without prompting (required for unattended deletion)',
+			],
 		],
 	},
 	{

@@ -1971,6 +1971,8 @@ async function dispatch(
 		}
 		case 'preview': {
 			const { runPreview } = await import('./preview.js')
+			const { terminalConfirm } =
+				await import('./execution-context/service-commands.js')
 			const apiUrlFlag = parsed.values['api-url']
 			const targetFlag = parsed.values.target
 			const apiUrl = apiUrlFrom(
@@ -1980,6 +1982,10 @@ async function dispatch(
 			)
 			const result = await runPreview({
 				args: parsed.positionals,
+				yes: parsed.values.yes === true,
+				confirm: parsed.values.json
+					? undefined
+					: (terminalConfirm() ?? undefined),
 				target:
 					typeof targetFlag === 'string'
 						? targetFlag

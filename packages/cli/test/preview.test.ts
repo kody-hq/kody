@@ -34,9 +34,12 @@ test('preview lists and revokes against the selected API and organization', asyn
 		token: async () => 'fixture',
 	}
 	assert.deepEqual(await runPreview({ ...input, args: ['list'] }), { ok: true })
-	assert.deepEqual(await runPreview({ ...input, args: ['delete', id] }), {
-		ok: true,
-	})
+	assert.deepEqual(
+		await runPreview({ ...input, args: ['delete', id], yes: true }),
+		{
+			ok: true,
+		},
+	)
 	assert.deepEqual(calls, [
 		[
 			'https://api.kody.codes/v1/package-previews?org=demo',
@@ -49,4 +52,27 @@ test('preview lists and revokes against the selected API and organization', asyn
 			'Bearer fixture',
 		],
 	])
+})
+
+test('preview delete without confirmation never looks up credentials', async () => {
+	const id = '1234567890abcdef1234567890abcdef'
+	const input = {
+		args: ['delete', id],
+		apiUrl: 'https://api.kody.codes',
+		token: () => {
+			throw new Error('Unexpected credential lookup')
+		},
+	}
+	await assert.rejects(runPreview(input), /Use --yes/)
+	assert.deepEqual(
+		await runPreview({
+			...input,
+			confirm: async (question, defaultYes) => {
+				assert.match(question, new RegExp(id))
+				assert.equal(defaultYes, false)
+				return false
+			},
+		}),
+		{ id, revoked: false },
+	)
 })

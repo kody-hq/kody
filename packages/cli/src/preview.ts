@@ -48,6 +48,8 @@ async function bundleMocks(root: string) {
 export async function runPreview(input: {
 	args: Array<string>
 	target?: string
+	yes?: boolean
+	confirm?: (question: string, defaultYes: boolean) => Promise<boolean>
 	apiUrl: string
 	org?: string
 	token: () => Promise<string>
@@ -62,6 +64,8 @@ export async function runPreview(input: {
 		)
 	if (input.target && action !== 'create')
 		throw new Error('--target is only used with kody preview create.')
+	if (input.yes && action !== 'delete')
+		throw new Error('--yes is only used with kody preview delete.')
 	if (
 		action === 'create' &&
 		input.target !== undefined &&
@@ -90,6 +94,14 @@ export async function runPreview(input: {
 	if (action === 'delete') {
 		if (!id || !/^[a-f0-9]{32}$/.test(id))
 			throw new Error('Invalid preview ID.')
+		if (!input.yes) {
+			if (!input.confirm)
+				throw new Error(
+					'Use --yes to confirm preview deletion without a prompt.',
+				)
+			if (!(await input.confirm(`Delete preview ${id}?`, false)))
+				return { id, revoked: false }
+		}
 		return request('DELETE', `${collection}/${id}`)
 	}
 	const { root } = await loadPackageManifest()
