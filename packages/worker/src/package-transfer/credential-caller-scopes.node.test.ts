@@ -12,6 +12,7 @@ import {
 	addPackage,
 	cacheValues,
 	fakeStep,
+	gammaDependency,
 	insertArtifact,
 	scanUsage,
 	seedCredential,
@@ -421,10 +422,14 @@ test('the apply gate reuses validated caller scopes even when scope-cache writes
 	}
 })
 
-test('the 103-package apply gate loads and verifies owner metadata once in each pass', async () => {
+test('the 101-package apply gate bounds D1 queries and verifies owner metadata once per pass', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()
-	for (let index = 0; index < 100; index++)
-		addPackage(sqlite, `fixture-${index}`, 'export default () => 1')
+	for (let index = 0; index < 98; index++) {
+		const kodyId = `fixture-${index}`
+		addPackage(sqlite, kodyId, 'export default () => 1')
+		insertArtifact(sqlite, { kodyId, dependencies: [gammaDependency] })
+	}
+	let digestQueries = 0
 	const planned = await transfer({
 		db,
 		from: src,
@@ -462,11 +467,12 @@ test('the 103-package apply gate loads and verifies owner metadata once in each 
 					applying &&
 					sql.includes('source_id AS sourceId FROM saved_packages')
 				) {
-					expect(sql).toContain('LIMIT 2')
 					pass = sql.includes('json_each(?4)') ? 'recheck' : 'digest'
+					expect(sql).toContain(pass === 'digest' ? 'LIMIT 5' : 'LIMIT 2')
 					counts[pass].pages++
 				}
 				if (pass) {
+					if (pass === 'digest') digestQueries++
 					if (
 						sql.includes('SELECT stable_user_id, username FROM active_people')
 					)
@@ -507,12 +513,12 @@ test('the 103-package apply gate loads and verifies owner metadata once in each 
 	expect(result).toMatchObject({
 		outcome: 'refused',
 		applied: false,
-		scan: { scanned: 103, rechecked: 2 },
+		scan: { scanned: 101, rechecked: 2 },
 		refusals: [expect.objectContaining({ code: 'credential_used_in_source' })],
 	})
 	expect(counts).toEqual({
 		digest: {
-			pages: 103,
+			pages: 26,
 			sources: 2,
 			redirects: 2,
 			keys: 2,
@@ -528,12 +534,15 @@ test('the 103-package apply gate loads and verifies owner metadata once in each 
 			callerInputs: 2,
 		},
 	})
+	expect(digestQueries).toBeLessThanOrEqual(182)
 })
 
 test.each(['between pages', 'before commit'])(
 	'the apply gate refuses a package Key rename %s',
 	async (when) => {
 		const { sqlite, db, credentialId } = await seedCredential()
+		addPackage(sqlite, 'fixture-extra-1', 'export default () => 1')
+		addPackage(sqlite, 'fixture-extra-2', 'export default () => 1')
 		sqlite
 			.prepare(
 				`INSERT INTO secret_buckets (id, user_id, scope, binding_key)
@@ -604,7 +613,7 @@ test.each(['between pages', 'before commit'])(
 			step,
 		})
 		expect(renamed).toBe(true)
-		expect(pages).toBe(3)
+		expect(pages).toBe(2)
 		expect(result).toMatchObject({
 			outcome: 'refused',
 			applied: false,

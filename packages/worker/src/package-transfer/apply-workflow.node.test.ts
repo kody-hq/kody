@@ -11,6 +11,7 @@ import {
 	scanPackageTransferSourceReferences,
 } from './run.ts'
 import {
+	applyCredentialDigestPageSize,
 	callerScopesDeferredReason,
 	workflowCredentialUseBudget,
 	workflowCredentialUsePageSize,
@@ -722,7 +723,7 @@ test('a running moving-package job refuses before the credential scan', async ()
 })
 
 test.each([13, 103])(
-	'apply rechecks %i staying packages with one package of metadata in flight',
+	'apply rechecks %i staying packages with one metadata page in flight',
 	async (total) => {
 		const packageIds = Array.from(
 			{ length: 9 },
@@ -753,7 +754,11 @@ test.each([13, 103])(
 				expect([...moving]).toEqual(packageIds)
 				expect([...credentials]).toEqual(credentialIds)
 				expect(maxPackages).toBe(
-					digestsOnly || onlyPackageIds ? 1 : workflowCredentialUsePageSize,
+					digestsOnly
+						? applyCredentialDigestPageSize
+						: onlyPackageIds
+							? 1
+							: workflowCredentialUsePageSize,
 				)
 				if (onlyPackageIds) {
 					expect([...onlyPackageIds]).toEqual([`package-${total - 1}`])
@@ -813,9 +818,9 @@ test.each([13, 103])(
 			scan: { scanned: total, rechecked: 1 },
 		})
 		expect(scan.mock.calls.filter(([page]) => page.digestsOnly)).toHaveLength(
-			total,
+			Math.ceil(total / applyCredentialDigestPageSize),
 		)
-		expect(peakPendingBytes).toBe(metadataBytes)
+		expect(peakPendingBytes).toBe(applyCredentialDigestPageSize * metadataBytes)
 		expect(pendingBytes).toBe(0)
 	},
 )

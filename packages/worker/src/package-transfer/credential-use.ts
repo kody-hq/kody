@@ -45,6 +45,7 @@ export const packageTransferCredentialUseBudget = {
 } as const
 
 export const workflowCredentialUsePageSize = 8
+export const applyCredentialDigestPageSize = 4
 export const workflowCredentialUseBudget = {
 	...packageTransferCredentialUseBudget,
 	concurrency: 2,
@@ -514,6 +515,10 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 	)
 	const laterDependencySourceIds = new Set<string>()
 	for (const dependency of dependencyKeys.values()) {
+		if (input.digestsOnly) {
+			leadDependencySourceIds.add(dependency.sourceId)
+			continue
+		}
 		if (!leadDependencySourceIds.has(dependency.sourceId)) {
 			laterDependencySourceIds.add(dependency.sourceId)
 		}
