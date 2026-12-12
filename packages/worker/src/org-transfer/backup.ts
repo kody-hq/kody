@@ -1,4 +1,5 @@
 import type { OrgTransferPlan } from './plan.ts'
+import { logOrgTransferPhase } from './diagnostics.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
@@ -103,4 +104,5 @@ export async function writeOrgTransferBackup(input: {
 		() => input.bucket.head(input.key),
 	)
 	if (!head) throw new Error('Org transfer backup was not written.')
+	logOrgTransferPhase('backup written', { payloadBytes: head.size })
 }

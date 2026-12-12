@@ -123,17 +123,8 @@ function record() {
 	console.log('Recorded the successful production Worker tuple.')
 }
 
-async function rollback() {
-	if (
-		process.env.PRODUCTION_WORKER_OPERATION !== 'rollback' ||
-		!process.env.CLOUDFLARE_API_TOKEN
-	)
-		throw new Error(
-			'Rollback must run in the approved production Worker operations job.',
-		)
-	const tip = stateTip(ledgerRef)
-	if (!tip) throw new Error('No successful production tuple has been recorded.')
-	const inputs = Object.fromEntries(
+function productionWorkerInputs(tag: string) {
+	return Object.fromEntries(
 		releaseWorkers.map((worker) => [
 			worker,
 			{
@@ -145,10 +136,66 @@ async function rollback() {
 					'--name',
 					releaseWorkerNames[worker],
 				],
-				tag: 'approved-rollback',
+				tag,
 			},
 		]),
 	)
+}
+
+export function assertLivePackageAppLimiter(
+	workerName: string,
+	binding: Awaited<
+		ReturnType<typeof readLiveWorkerVersion>
+	>['packageAppLimiter'],
+	useAppStateLimiter: boolean,
+) {
+	const expected = useAppStateLimiter
+		? { className: 'PackageAppRateLimitBucketV2', scriptName: 'kody-app-state' }
+		: {
+				className: 'PackageAppRateLimitBucket',
+				scriptName: releaseWorkerNames.platform,
+			}
+	if (
+		binding?.className !== expected.className ||
+		(binding.scriptName ?? workerName) !== expected.scriptName
+	)
+		throw new Error(
+			`Live package-app limiter binding on ${workerName} does not match KODY_USE_APP_STATE_LIMITER. Use a coordinated production Deploy to change limiter targets.`,
+		)
+}
+
+async function checkLivePackageAppLimiter() {
+	if (
+		!['migrate-runtime', 'migrate-platform'].includes(
+			process.env.PRODUCTION_WORKER_OPERATION ?? '',
+		) ||
+		!process.env.CLOUDFLARE_API_TOKEN
+	)
+		throw new Error(
+			'Limiter preflight must run in the approved production migration job.',
+		)
+	const inputs = productionWorkerInputs('approved-migration')
+	for (const worker of releaseWorkers) {
+		const { packageAppLimiter } = await readLiveWorkerVersion(inputs[worker]!)
+		assertLivePackageAppLimiter(
+			releaseWorkerNames[worker],
+			packageAppLimiter,
+			process.env.KODY_USE_APP_STATE_LIMITER === 'true',
+		)
+	}
+}
+
+async function rollback() {
+	if (
+		process.env.PRODUCTION_WORKER_OPERATION !== 'rollback' ||
+		!process.env.CLOUDFLARE_API_TOKEN
+	)
+		throw new Error(
+			'Rollback must run in the approved production Worker operations job.',
+		)
+	const tip = stateTip(ledgerRef)
+	if (!tip) throw new Error('No successful production tuple has been recorded.')
+	const inputs = productionWorkerInputs('approved-rollback')
 	const live = readLedgerTuple(
 		Object.fromEntries(
 			await Promise.all(
@@ -198,6 +245,10 @@ if (isExecutedDirectly(import.meta.url)) {
 	const [operation] = process.argv.slice(2)
 	if (operation === 'record') record()
 	else if (operation === 'rollback') await rollback()
+	else if (operation === 'check-package-app-limiter')
+		await checkLivePackageAppLimiter()
 	else
-		throw new Error('Expected production-worker-ledger.ts record or rollback.')
+		throw new Error(
+			'Expected production-worker-ledger.ts record, rollback, or check-package-app-limiter.',
+		)
 }

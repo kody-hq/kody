@@ -3,6 +3,11 @@ export function downloadBlob(blob: Blob, name: string) {
 	const link = document.createElement('a')
 	link.href = url
 	link.download = name
+	link.style.display = 'none'
+	document.body.append(link)
 	link.click()
-	window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+	globalThis.setTimeout(() => {
+		link.remove()
+		URL.revokeObjectURL(url)
+	}, 1000)
 }

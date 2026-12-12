@@ -6,8 +6,15 @@ import {
 	type WorkflowStepConfig,
 } from 'cloudflare:workers'
 import type { OrgTransferFinding } from '#worker/org-transfer/findings.ts'
-import { runOrgResourceTransfer } from '#worker/org-transfer/apply.ts'
+import {
+	resolveOrg,
+	runOrgResourceTransfer,
+} from '#worker/org-transfer/apply.ts'
 import { defaultOrgTransferEffects } from '#worker/org-transfer/effects.ts'
+import {
+	logOrgTransferPhase,
+	observeOrgTransferStep,
+} from '#worker/org-transfer/diagnostics.ts'
 import { reviewFilesInventory } from '#worker/org-transfer/files-inventory.ts'
 import type { ReviewedFiles } from '#worker/org-transfer/files-apply.ts'
 import {
@@ -27,6 +34,11 @@ import {
 	workflowCredentialUsePageSize,
 } from './credential-use.ts'
 import {
+	withCallerScopePages,
+	type CallerScopeCheckpoint,
+	type CallerScopeEvidence,
+} from './credential-caller-scopes.ts'
+import {
 	callerScopesUnscannedFinding,
 	credentialSourceUsageDryRunRefusals,
 	credentialSourceUsagePage,
@@ -34,6 +46,7 @@ import {
 	orgTransferApplyMaxScanPages,
 	workflowCredentialUseMaxPages,
 	scanCredentialSourceUsage,
+	type CredentialSourceUsagePage,
 	type CredentialSourceUsageScan,
 } from './credentials.ts'
 import type { PackageTransferDetails } from './review.ts'
@@ -50,6 +63,7 @@ import { McpCallerError } from '#mcp/caller-error.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import {
 	DeadlineExceededError,
+	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 import {
@@ -105,6 +119,33 @@ async function readDryRunCheckpoint<T>(
 	return JSON.parse(stored)
 }
 
+async function readCredentialUseCheckpoint<T>(
+	env: Env,
+	result: DryRunCheckpoint,
+): Promise<T> {
+	if ('completed' in result) return JSON.parse(result.completed)
+	for (let attempt = 0; attempt < 3; attempt++) {
+		try {
+			return await withDeadline(
+				{
+					label: 'package_transfer.credential_use_checkpoint',
+					timeoutMs: outboundTimeoutMs.kv,
+				},
+				() =>
+					readDryRunCheckpoint<T>(
+						env,
+						result,
+						() => new Error(callerScopesDeferredReason),
+					),
+			)
+		} catch (error) {
+			if (attempt === 2)
+				reportHandledError('transfer-credential-use-checkpoint', error)
+		}
+	}
+	throw new Error(callerScopesDeferredReason)
+}
+
 /** Transfer selection and review metadata; credentials are referenced by ID. */
 export type OrgTransferApplyPayload = {
 	actor: { userId: string; username: string | null }
@@ -155,6 +196,7 @@ type DryRunCredentialUseScan = Pick<
  */
 async function pageDryRunCredentialUse(input: {
 	env: Env
+	instanceId: string
 	step: Pick<WorkflowStep, 'do'>
 	from: { id: string; slug: string }
 	credentialIds: ReadonlySet<string>
@@ -182,8 +224,11 @@ async function pageDryRunCredentialUse(input: {
 		const cursor: string = page.next_cursor
 		from = cursor
 		const previous = page
-		page = await input.step
-			.do(`credential use page ${pages + 1}`, scanStepConfig, async () => {
+		page = await withCallerScopePages({
+			env: input.env,
+			name: `credential use page ${pages + 1}`,
+			checkpoint: scanPageCheckpoint(input),
+			work: async (callerScopePaging) => {
 				const scanned = {
 					...(await scanCredentialSourceUsage({
 						env: input.env,
@@ -191,6 +236,7 @@ async function pageDryRunCredentialUse(input: {
 						credentialIds: input.credentialIds,
 						packageIds: input.packageIds,
 						cursor,
+						callerScopePaging,
 						budget: workflowCredentialUseBudget,
 						maxPackages: workflowCredentialUsePageSize,
 					})),
@@ -203,26 +249,26 @@ async function pageDryRunCredentialUse(input: {
 				)
 					throw new Error(callerScopesDeferredReason)
 				return scanned
-			})
-			.catch((error: unknown): CredentialSourceUsageScan => {
-				if (!(error instanceof Error) || !isCallerScopesDeferral(error.message))
-					throw error
-				return {
-					scanned: 0,
-					next_cursor: cursor,
-					source_users: [],
-					unknown: [],
-					blockers: [],
-					warnings: [],
-					digests: [],
-					cached: 0,
-					cache_bound: previous.cache_bound,
-					stopped_at: previous.stopped_at && {
-						...previous.stopped_at,
-						reason: callerScopesDeferredReason,
-					},
-				}
-			})
+			},
+		}).catch((error: unknown): CredentialSourceUsageScan => {
+			if (!(error instanceof Error) || !isCallerScopesDeferral(error.message))
+				throw error
+			return {
+				scanned: 0,
+				next_cursor: cursor,
+				source_users: [],
+				unknown: [],
+				blockers: [],
+				warnings: [],
+				digests: [],
+				cached: 0,
+				cache_bound: previous.cache_bound,
+				stopped_at: previous.stopped_at && {
+					...previous.stopped_at,
+					reason: callerScopesDeferredReason,
+				},
+			}
+		})
 		pages += 1
 		scanned += page.scanned
 		blockers.push(...page.blockers)
@@ -374,7 +420,7 @@ export async function runPackageTransferDryRunJob(input: {
 		)
 		if (denied) throw new McpCallerError(denied.message)
 		const checkpointWith =
-			(config: WorkflowStepConfig, label: string) =>
+			(config: WorkflowStepConfig, label: 'staging' | 'credential use') =>
 			async <T>(name: string, work: () => Promise<T>) => {
 				const result = await step.do(name, config, async () => {
 					const denial = await actorDenied(env, payload)
@@ -389,17 +435,24 @@ export async function runPackageTransferDryRunJob(input: {
 				})
 				if ('refused' in result)
 					throw new TransferCheckpointRefused(result.refused)
-				const value = await readDryRunCheckpoint<T>(
-					env,
-					result,
-					() =>
-						new TransferCheckpointRefused(
-							`Transfer refused: an oversized ${label} checkpoint is missing or changed. No fingerprint was issued.`,
-						),
-				)
+				const value =
+					label === 'credential use'
+						? await readCredentialUseCheckpoint<T>(env, result)
+						: await readDryRunCheckpoint<T>(
+								env,
+								result,
+								() =>
+									new TransferCheckpointRefused(
+										`Transfer refused: an oversized ${label} checkpoint is missing or changed. No fingerprint was issued.`,
+									),
+							)
 				windows.checkpointCompleted()
 				return value
 			}
+		const credentialUseCheckpoint = checkpointWith(
+			scanStepConfig,
+			'credential use',
+		)
 		const plan = await runPackageTransfer({
 			...payload,
 			env,
@@ -421,10 +474,7 @@ export async function runPackageTransferDryRunJob(input: {
 					},
 					'staging',
 				),
-				credentialUseCheckpoint: checkpointWith(
-					scanStepConfig,
-					'credential use',
-				),
+				credentialUseCheckpoint,
 			},
 		})
 		const scope = plan.summary.scope as PackageTransferDetails | undefined
@@ -443,6 +493,7 @@ export async function runPackageTransferDryRunJob(input: {
 		const credentialUseScan = plan.credentialUseScan
 			? await pageDryRunCredentialUse({
 					env,
+					instanceId,
 					step,
 					from: plan.summary.from,
 					credentialIds: new Set(
@@ -516,13 +567,20 @@ export async function runPackageTransferDryRunJob(input: {
 		const timedOut =
 			error instanceof DeadlineExceededError &&
 			error.label === authorizationLabel
-		if (!timedOut && !(error instanceof McpCallerError)) throw error
+		const incompleteScopes =
+			error instanceof Error && isCallerScopesDeferral(error.message)
+		if (!timedOut && !incompleteScopes && !(error instanceof McpCallerError))
+			throw error
 		return {
 			...review,
 			outcome: 'refused' as const,
 			reason: timedOut
 				? 'Transfer refused: authorization did not complete within the background planning budget. No fingerprint was issued.'
-				: error.message,
+				: incompleteScopes
+					? 'Incomplete scan evidence: credential caller scopes could not be determined.'
+					: error instanceof McpCallerError
+						? error.message
+						: null,
 			plan: null,
 			...((timedOut || error instanceof PackageTransferPlanningDeadline) && {
 				progress: timings.stagingProgress(new Set(payload.packageIds).size),
@@ -554,6 +612,38 @@ const scanStepConfig = {
 	timeout: '3 minutes',
 } as const
 
+function scanPageCheckpoint(input: {
+	env: Env
+	instanceId: string
+	step: Pick<WorkflowStep, 'do'>
+}): CallerScopeCheckpoint {
+	const { env, instanceId, step } = input
+	return async <T>(name: string, work: () => Promise<T>) => {
+		const result = await step.do(
+			name,
+			scanStepConfig,
+			observeOrgTransferStep(name, async () => {
+				const value = await work()
+				if (
+					name.includes(' caller scopes ') ||
+					(value && typeof value === 'object' && 'callerScopeRequest' in value)
+				)
+					return {
+						scopeCheckpoint: await storeDryRunCheckpoint(
+							env,
+							instanceId,
+							value,
+						),
+					}
+				return value as CredentialSourceUsagePage
+			}),
+		)
+		if ('scopeCheckpoint' in result)
+			return readCredentialUseCheckpoint<T>(env, result.scopeCheckpoint)
+		return result as unknown as T
+	}
+}
+
 /** Do not retry the move; a replay checks the instance's commit record. */
 const applyStepConfig = {
 	retries: { limit: 0, delay: '1 second' },
@@ -564,6 +654,11 @@ const reconcileStepConfig = {
 	retries: { limit: 2, delay: '1 second', backoff: 'exponential' },
 	timeout: '2 minutes',
 } as const
+
+// Reserve steps for plan, apply, reconciliation and its failure handler.
+const applyScanStepLimit = 10_000 - 4
+
+class ApplyScanStepLimitReached extends Error {}
 
 type TransferCompletion = Required<
 	Pick<OrgTransferApplyOutput, 'post_commit_warnings' | 'mcp_connections'>
@@ -604,9 +699,15 @@ export async function runOrgTransferApply(input: {
 	payload: OrgTransferApplyPayload
 	step: Pick<WorkflowStep, 'do'>
 	nowMs?: () => number
+	maxScanSteps?: number
 	transfer?: typeof runPackageTransfer
 }): Promise<OrgTransferApplyOutput> {
 	const { env, payload, step } = input
+	logOrgTransferPhase('workflow input', {
+		payloadBytes: new TextEncoder().encode(JSON.stringify(payload)).byteLength,
+		packages: payload.packageIds.length,
+		credentials: payload.credentialIds.length,
+	})
 	const transfer =
 		input.transfer ??
 		(payload.wholeOrg
@@ -628,6 +729,7 @@ export async function runOrgTransferApply(input: {
 						transferId: args.transferId,
 						applyGate: args.applyGate,
 						addCutoverStatements: args.addCutoverStatements,
+						deferStorageCheck: args.deferStorageCheck,
 					})
 			: runPackageTransfer)
 	const credentialIds = new Set(payload.credentialIds)
@@ -670,7 +772,18 @@ export async function runOrgTransferApply(input: {
 		backup_key: null,
 		scan,
 	})
-	const planned = await step.do('plan', scanStepConfig, async () => {
+	const planTransfer = async () => {
+		if (payload.dryRunJobId && !payload.wholeOrg) {
+			// The starter verified the completed dry run. The full plan and
+			// fingerprint are rechecked under the leases before any write.
+			const from = await resolveOrg(env.APP_DB, payload.fromOrgId, 'source')
+			const denied = await actorDenied(env, payload)
+			return {
+				from,
+				fingerprint: filesFingerprint,
+				refusals: denied ? [denied] : [],
+			}
+		}
 		const result = await transfer({
 			env,
 			baseUrl: payload.baseUrl,
@@ -687,17 +800,31 @@ export async function runOrgTransferApply(input: {
 			dryRunJobId: payload.dryRunJobId,
 			stagingTtlSeconds: backgroundTransferStagingTtlSeconds,
 			skipScans: true,
+			deferStorageCheck: true,
 		})
 		return {
 			fingerprint: result.fingerprint,
 			refusals: result.refusals,
 			from: { id: result.summary.from.id, slug: result.summary.from.slug },
 		}
-	})
+	}
+	const planned = await step.do(
+		'plan',
+		scanStepConfig,
+		observeOrgTransferStep('plan', planTransfer),
+	)
 	const scan = { pages: 0, scanned: 0, cached: 0, rechecked: 0 }
 	if (planned.refusals.length > 0) {
 		return refused(planned.refusals, planned.fingerprint, scan)
 	}
+	let remainingScanSteps = input.maxScanSteps ?? applyScanStepLimit
+	const scanCheckpoint = scanPageCheckpoint(input)
+	const checkpoint: CallerScopeCheckpoint = (name, work) => {
+		if (remainingScanSteps <= 0) throw new ApplyScanStepLimitReached()
+		remainingScanSteps--
+		return scanCheckpoint(name, work)
+	}
+	let callerScopeEvidence: CallerScopeEvidence | undefined
 	const scanned =
 		credentialIds.size > 0
 			? await driveCredentialSourceUsageScan({
@@ -705,10 +832,15 @@ export async function runOrgTransferApply(input: {
 					maxPages: workflowCredentialUseMaxPages,
 					runPage: async (from, index) => {
 						try {
-							return await step.do(
-								`scan page ${index + 1}`,
-								scanStepConfig,
-								async () => {
+							return await withCallerScopePages({
+								env,
+								name: `scan page ${index + 1}`,
+								checkpoint,
+								evidence: callerScopeEvidence,
+								onEvidence: (evidence) => {
+									callerScopeEvidence = evidence
+								},
+								work: async (callerScopePaging) => {
 									const page = credentialSourceUsagePage(
 										await scanCredentialSourceUsage({
 											env,
@@ -716,6 +848,7 @@ export async function runOrgTransferApply(input: {
 											credentialIds,
 											packageIds,
 											cursor: from,
+											callerScopePaging,
 											budget: workflowCredentialUseBudget,
 											maxPackages: workflowCredentialUsePageSize,
 											nowMs: input.nowMs,
@@ -729,17 +862,30 @@ export async function runOrgTransferApply(input: {
 										throw new Error(callerScopesDeferredReason)
 									return page
 								},
-							)
+							})
 						} catch (error) {
+							const stepLimitReached =
+								error instanceof ApplyScanStepLimitReached
 							if (
-								!(error instanceof Error) ||
-								!isCallerScopesDeferral(error.message)
+								!stepLimitReached &&
+								(!(error instanceof Error) ||
+									!isCallerScopesDeferral(error.message))
 							)
 								throw error
 							return {
 								next_cursor: null,
 								scanned: 0,
-								blockers: [callerScopesUnscannedFinding(planned.from.slug)],
+								blockers: [
+									stepLimitReached
+										? {
+												code: 'credential_use_unscanned',
+												message:
+													'The credential-use scan reached the workflow step limit before finishing. Nothing moved.',
+												table: 'saved_packages',
+												subject: from ?? undefined,
+											}
+										: callerScopesUnscannedFinding(planned.from.slug),
+								],
 								unknown: [],
 								digests: [],
 								cached: 0,
@@ -848,7 +994,7 @@ export async function runOrgTransferApply(input: {
 	const applyFingerprint = payload.reviewedFiles
 		? payload.expectedFingerprint
 		: planned.fingerprint
-	const applied = step.do('apply', applyStepConfig, async () => {
+	const applyTransfer = async () => {
 		// Steps run at least once: a replay after this instance's commit
 		// finds the package_transfers record the commit batch wrote.
 		const committed = await committedResult(applyFingerprint)
@@ -891,6 +1037,10 @@ export async function runOrgTransferApply(input: {
 								packageIds,
 								cursor,
 								digestsOnly: true,
+								callerScopePaging: {
+									mode: 'reuse',
+									evidence: callerScopeEvidence,
+								},
 							}),
 						),
 				})
@@ -928,6 +1078,10 @@ export async function runOrgTransferApply(input: {
 								packageIds,
 								cursor,
 								onlyPackageIds: changed,
+								callerScopePaging: {
+									mode: 'reuse',
+									evidence: callerScopeEvidence,
+								},
 								budget: {
 									...budget,
 									budgetMs: Math.min(budget.budgetMs, left),
@@ -978,7 +1132,12 @@ export async function runOrgTransferApply(input: {
 			...completion,
 			scan: { ...scan, rechecked },
 		} satisfies OrgTransferApplyOutput
-	})
+	}
+	const applied = step.do(
+		'apply',
+		applyStepConfig,
+		observeOrgTransferStep('apply', applyTransfer),
+	)
 	const result = await applied.catch(async (error: unknown) => {
 		const committed = await committedResult(applyFingerprint).catch(
 			(receiptError: unknown) => {
@@ -1005,7 +1164,9 @@ async function reconcileApplyReleases(
 		const parked = await step.do(
 			'reconcile staged releases',
 			reconcileStepConfig,
-			() => reconcileTransferReleases(env, instanceId),
+			observeOrgTransferStep('reconcile staged releases', () =>
+				reconcileTransferReleases(env, instanceId),
+			),
 		)
 		return parked.length === 0 ? result : { ...result, parked_releases: parked }
 	} catch (error) {
@@ -1021,7 +1182,7 @@ async function reconcileApplyReleases(
 			parked = await step.do(
 				'park unresolved releases',
 				reconcileStepConfig,
-				async () => {
+				observeOrgTransferStep('park unresolved releases', async () => {
 					await env.APP_DB.prepare(
 						`UPDATE package_transfer_staged_releases SET state = 'parked', reason = ?
 					 WHERE transfer_id = ? AND state = 'pending'`,
@@ -1035,7 +1196,7 @@ async function reconcileApplyReleases(
 						.bind(instanceId)
 						.all<{ source_id: string; reason: string }>()
 					return rows.results
-				},
+				}),
 			)
 		} catch (parkError) {
 			reportHandledError('transfer-park-unresolved-releases', parkError)

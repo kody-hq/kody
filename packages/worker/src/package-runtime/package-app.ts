@@ -645,7 +645,8 @@ function __kodySettledBridge(raw) {
 						? 'limiterRpc'
 						: null;
 				const call = () => __kodyReflectApplyCaptured(settle, raw,
-					timed === 'storageRpc' ? [name, args, true] : [name, args]);
+					timed === 'storageRpc' ? [name, args, true] :
+					timed === 'limiterRpc' ? [name, args, 'limiter'] : [name, args]);
 				let outcome;
 				if (timed) {
 					timing[timed] = null;
@@ -654,6 +655,7 @@ function __kodySettledBridge(raw) {
 						timing, timed, call,
 					);
 					if (timed === 'storageRpc') timing.storage = outcome?.storageTiming;
+					if (timed === 'limiterRpc') timing.limiterLease = outcome?.limiterLease;
 				} else {
 					outcome = await call();
 				}
@@ -1721,7 +1723,8 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 				(cold && __kodyModuleEvalStartedAt > 0 && startedAt >= __kodyModuleEvalStartedAt
 					? startedAt - __kodyModuleEvalStartedAt : '') + ',' +
 				(diagnostics.storageRpc ?? '') + ',' + (diagnostics.storage?.bridgeToDoMs ?? '') + ',' +
-				(diagnostics.storage?.doReadMs ?? '') + ',' + (diagnostics.limiterRpc ?? ''),
+				(diagnostics.storage?.doReadMs ?? '') + ',' + (diagnostics.limiterRpc ?? '') +
+				',' + (diagnostics.limiterLease ?? ''),
 			);
 			return tagged;
 		} catch {
@@ -2095,6 +2098,9 @@ type PackageAppStorageTiming = { bridgeToDoMs: number; doReadMs: number }
 const packageAppStorageTiming = new AsyncLocalStorage<{
 	timing?: PackageAppStorageTiming
 }>()
+const packageAppLimiterTiming = new AsyncLocalStorage<{
+	lease?: 'hit' | 'miss'
+}>()
 
 /** Keep the Worker RPC surface separate from the in-process implementation. */
 export class PackageAppRuntimeBridgeRpc extends WorkerEntrypoint<
@@ -2103,8 +2109,8 @@ export class PackageAppRuntimeBridgeRpc extends WorkerEntrypoint<
 > {
 	#bridge = new PackageAppRuntimeBridge(this.ctx, this.env)
 
-	settle(method: string, args: Array<unknown>, measureStorage?: boolean) {
-		return this.#bridge.settle(method, args, measureStorage)
+	settle(method: string, args: Array<unknown>, measure?: boolean | 'limiter') {
+		return this.#bridge.settle(method, args, measure)
 	}
 }
 
@@ -2133,9 +2139,14 @@ export class PackageAppRuntimeBridge {
 	async settle(
 		method: string,
 		args: Array<unknown>,
-		measureStorage?: boolean,
+		measure?: boolean | 'limiter',
 	): Promise<
-		| { ok: true; value: unknown; storageTiming?: PackageAppStorageTiming }
+		| {
+				ok: true
+				value: unknown
+				storageTiming?: PackageAppStorageTiming
+				limiterLease?: 'hit' | 'miss'
+		  }
 		| { ok: false; error: unknown }
 	> {
 		if (!isPackageAppSandboxBridgeMethod(method)) {
@@ -2148,12 +2159,22 @@ export class PackageAppRuntimeBridge {
 			const call = this[method] as (...input: Array<unknown>) => unknown
 			const invoke = () => call.apply(this, Array.isArray(args) ? args : [])
 			if (
-				measureStorage === true &&
+				measure === true &&
 				(method === 'packageStorageGet' || method === 'packageBoundCall')
 			) {
 				const measurement: { timing?: PackageAppStorageTiming } = {}
 				const value = await packageAppStorageTiming.run(measurement, invoke)
 				return { ok: true, value, storageTiming: measurement.timing }
+			}
+			if (
+				measure === 'limiter' &&
+				(method === 'appRateLimit' ||
+					method === 'callCapability' ||
+					method === 'packageBoundCall')
+			) {
+				const measurement: { lease?: 'hit' | 'miss' } = {}
+				const value = await packageAppLimiterTiming.run(measurement, invoke)
+				return { ok: true, value, limiterLease: measurement.lease }
 			}
 			return {
 				ok: true,
@@ -3303,12 +3324,18 @@ export class PackageAppRuntimeBridge {
 		limit?: unknown
 		windowSeconds?: unknown
 	}) {
+		const measurement = packageAppLimiterTiming.getStore()
 		return await checkPackageAppRateLimit({
 			buckets: this.env.PACKAGE_APP_RATE_LIMIT_BUCKET,
 			packageId: this.ctx.props.packageId,
 			key: input?.key,
 			limit: input?.limit,
 			windowSeconds: input?.windowSeconds,
+			onLease:
+				measurement &&
+				((lease) => {
+					measurement.lease = lease
+				}),
 		})
 	}
 

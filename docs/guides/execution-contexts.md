@@ -33,14 +33,8 @@ Credential-bearing requests leave through Kody cloud. See the
 [execution context protocol](../contributing/architecture/execution-contexts.md)
 for what stays in the cloud and what the machine can do with a run.
 
-Saved-package jobs, subscription handlers, webhook handlers, and
-workflow-invoked exports can use
-[`runtime.realtime`](./package-apps.md#realtime-from-package-runs) for their own
-app. Calls go through Kody cloud, which verifies that the calling module belongs
-to the automation's entry package and checks the run's app permissions. Ad hoc
-execute and imported dependencies cannot use this package binding. If the entry
-package cannot be verified on the machine, set `execution: { context: "cloud" }`
-on the automation to run it on Kody cloud.
+For app notifications from a saved-package automation, see
+[Realtime from package runs](./package-apps.md#realtime-from-package-runs).
 
 ### Storage on a machine
 
@@ -358,10 +352,8 @@ line says it too: `Ran on my-laptop (your machine), 0 worker units.`
 cloud. In `runGet` and `runList`, job, subscription, webhook, and workflow run
 records show where they ran in `metadata.ranOn`.
 
-A job on a machine can appear as two records in `runList`, but it ran only once.
-The execution context owns the child record, which has `parent_run_id` set and
-`job_id: null`. The parent has the job ID and holds the job logs. To list only
-the parent records for a particular job, filter by `job_id`.
+One job execution on a machine can have both a job record and a context run
+record. Filter `runList` by `job_id` to find the job records with their logs.
 
 ## Cancel a run
 

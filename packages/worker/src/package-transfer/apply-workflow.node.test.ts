@@ -341,6 +341,11 @@ function ownedEnv() {
 		APP_DB: {
 			prepare: () => ({
 				bind: () => ({
+					first: async () => ({
+						id: 'from',
+						slug: 'source',
+						suspended_at: null,
+					}),
 					all: async () => ({
 						results: [{ org_id: 'from' }, { org_id: 'to' }],
 					}),
@@ -641,6 +646,33 @@ test('apply scans beyond 4000 staying packages without widening credential pages
 		scan: { pages: 501, scanned: total, cached: total },
 	})
 	expect(steps.has('apply')).toBe(false)
+})
+
+test('apply with a completed dry-run job does not repeat the plan before scanning', async () => {
+	const blocker = {
+		code: 'credential_used_in_source',
+		message: 'A staying package uses the credential.',
+	} as const
+	vi.mocked(scanCredentialSourceUsage).mockResolvedValueOnce(
+		usagePage(null, { blockers: [blocker] }),
+	)
+	const transfer = vi.fn<typeof runPackageTransfer>()
+	const { step, steps } = cachingStep()
+	expect(
+		await runOrgTransferApply({
+			env: ownedEnv(),
+			instanceId: 'job',
+			payload: {
+				...combinedDryRun().payload,
+				expectedFingerprint: 'combined',
+				dryRunJobId: 'completed',
+			},
+			step,
+			transfer,
+		}),
+	).toMatchObject({ outcome: 'refused', refusals: [blocker] })
+	expect(steps.has('apply')).toBe(false)
+	expect(transfer).not.toHaveBeenCalled()
 })
 
 test('a combined dry-run job stops paging when the scan stalls and reports it unscanned', async () => {
