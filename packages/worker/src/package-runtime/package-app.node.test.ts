@@ -463,10 +463,13 @@ function createPackageAppRuntimeBridgeForTest(input?: {
 
 test('anonymous worker preparation loads the cold template while the visit is registering', async () => {
 	const { env, loader } = createPackageAppTestEnv()
-	const registration = Promise.withResolvers<Array<D1Result<unknown>>>()
+	const registration = Promise.withResolvers<void>()
 	const registered = vi
 		.spyOn(env.APP_DB, 'batch')
-		.mockImplementation(() => registration.promise)
+		.mockImplementation(async () => {
+			await registration.promise
+			return []
+		})
 	const template = vi.mocked(
 		packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity,
 	)
@@ -487,7 +490,7 @@ test('anonymous worker preparation loads the cold template while the visit is re
 		})
 		expect(loader.get).not.toHaveBeenCalled()
 	} finally {
-		registration.resolve([])
+		registration.resolve()
 		await built
 	}
 	expect(loader.get).toHaveBeenCalledTimes(1)
