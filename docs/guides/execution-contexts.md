@@ -36,10 +36,9 @@ for what stays in the cloud and what the machine can do with a run.
 Saved-package jobs, subscription handlers, webhook handlers, and
 workflow-invoked exports can use
 [`runtime.realtime`](./package-apps.md#realtime-from-package-runs) for their own
-app. Calls go through Kody cloud, which verifies that the calling module belongs
-to the automation's entry package and checks the run's app permissions. Ad hoc
-execute and imported dependencies cannot use this package binding. If the entry
-package cannot be verified on the machine, set `execution: { context: "cloud" }`
+app through Kody cloud. See the
+[realtime binding checks](../use/execution-contexts.md#realtime-from-automations).
+If Kody cannot verify the entry package, set `execution: { context: "cloud" }`
 on the automation to run it on Kody cloud.
 
 ### Storage on a machine

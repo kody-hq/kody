@@ -1059,14 +1059,17 @@ needs the socket; for `1008`, see
 The same helper supports `broadcast({ data, topic?, facet? })`,
 `emit(sessionId, data)`, `listSessions({ topic?, facet? })`, and
 `disconnect(sessionId, { code?, reason? })`. There is no package ID argument.
-The host binds the helper to the saved package's app. Listing requires
-`app:read`; sending and disconnecting require `app:execute` on that app. The
-run's profile and credential scopes still apply.
+The
+[host authorizes each call](../../packages/worker/src/package-runtime/package-run-realtime.ts)
+against the saved package's app. Listing requires `app:read`; sending and
+disconnecting require `app:execute`. The
+[run's profile and credential scopes](../../packages/worker/src/package-runtime/realtime-session.workers.test.ts)
+still apply.
 
-If the saved package has no `kody.app.entry`, the call fails. Ad hoc execute,
-plain `kody execute --local`, and imported dependencies do not get the
-automation's app binding. If Kody cannot verify the entry package on an
-execution context, pin the automation with `execution: { context: "cloud" }`.
+The
+[host requires a saved package with an app](../../packages/worker/src/package-runtime/package-run-realtime.ts).
+For machines, see
+[realtime from automations](../use/execution-contexts.md#realtime-from-automations).
 
 ### Realtime hooks and topics
 

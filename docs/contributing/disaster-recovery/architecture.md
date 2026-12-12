@@ -129,8 +129,17 @@ Contract: `packages/shared/src/backup-staging.ts`.
      OOM issue; when the RPC dies the jobs worker reads
      `JobsHost.readD1PacedRestoreDrillCheckpoint`. Graduated restore and the
      drill replay the same schema-v3 chains;
-     [status endpoint](../../../packages/worker/src/dr/d1-paced-status.ts)
-     reports freshness and the latest drill.
+     [paced status endpoint](../../../packages/worker/src/dr/d1-paced-status.ts)
+     reports per-source binding and staging/sealed manifest presence, plus the
+     latest drill's per-source progress.
+   - **Seal inspection:** `adminDrSealStatus({ day })` defaults to today UTC and
+     [requires the site admin role](../../../packages/worker/src/mcp/capabilities/admin/admin-dr-seal-status.node.test.ts).
+     It reads known object keys for the day's paced manifests and walk and seal
+     cursor frontiers, plus the sealed full manifest and latest drill summary.
+     `fullManifest.valid` means the manifest parses and matches the
+     [expected schema](../../../packages/shared/src/backup-full-manifest.ts); it
+     does not report signature verification. If reading or parsing the full
+     manifest fails, its `error` field describes the failure.
 
 2. **Other canonical stores (production worker, `dr/exporter.ts`)**, when
    `DR_EXPORT_ENABLED=true` with DR S3 credentials:
