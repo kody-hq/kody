@@ -1081,11 +1081,11 @@ async function servePreviewPackageApp(
 	input: ServePackageAppRequestInput,
 	{ sealed, savedPackage }: PreviewDispatch,
 ) {
-	const { env, request, packagePath, owner } = input
+	const { env, request, packagePath, owner, visitor } = input
 	const { row, preview, sourceFiles } = sealed
 	const active = await getActivePackagePreview({ db: env.APP_DB, id: row.id })
 	if (
-		!input.visitor ||
+		!visitor ||
 		!active ||
 		active.org_id !== owner.userId ||
 		active.target !== 'mock' ||
@@ -1179,9 +1179,19 @@ async function servePreviewPackageApp(
 				() =>
 					worker.stub.getEntrypoint(worker.entrypointName).fetch(
 						withPackageAppVisitTicket(
-							createPackageCodeRequest(request, url, {
-								cookiePrefix: prefix,
-							}),
+							withPackageAppVisitorHeader(
+								createPackageCodeRequest(request, url, {
+									cookiePrefix: prefix,
+								}),
+								{
+									visitor: {
+										userId: visitor.userId,
+										username: visitor.username,
+										role: visitor.role,
+									},
+									scopes: [],
+								},
+							),
 							worker.visit.ticket,
 						),
 					),

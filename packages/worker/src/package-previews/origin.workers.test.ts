@@ -84,6 +84,15 @@ test('preview assets require a live member session scoped to the separate previe
 		export default {
 			async fetch(request) {
 				const path = new URL(request.url).pathname
+				if (path === '/visitor') {
+					const visitor = await kody.metaGetCurrentUser()
+					try {
+						await kody.integrationGet({ name: 'relative' })
+					} catch (error) {
+						return Response.json({ visitor, denied: error.message })
+					}
+					return new Response('Live capability unexpectedly succeeded', { status: 500 })
+				}
 				if (path === '/authenticated-mock-bodies') {
 					try {
 						const fetch = await createAuthenticatedFetch('relative')
@@ -269,6 +278,23 @@ test('preview assets require a live member session scoped to the separate previe
 		body: 'no cookies',
 	})
 	expect(body).toBe('no cookies')
+	const memberIdentity = await handlePackagePreviewOrigin(
+		new Request(origin + '/visitor', {
+			headers: {
+				Cookie: cookie,
+				'X-Kody-Visitor': JSON.stringify({
+					userId: 'forged',
+					username: 'forged',
+				}),
+			},
+		}),
+		config,
+	)
+	expect(memberIdentity?.status).toBe(200)
+	expect(await memberIdentity?.json()).toMatchObject({
+		visitor: { user_id: orgId, email: '', scopes: [], profile: null },
+		denied: 'This operation is unavailable in mock previews.',
+	})
 	const fetchApp = (path: string) =>
 		handlePackagePreviewOrigin(
 			new Request(origin + path, { headers: { Cookie: cookie } }),
