@@ -31,12 +31,14 @@ import { buildSentryOptions } from '#worker/sentry-options.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OrgTransferMcpConnection } from '#worker/org-transfer/post-commit-result.ts'
 import {
+	applyCredentialDigestPageSize,
 	callerScopesDeferredReason,
 	isCallerScopesDeferral,
 	packageTransferCredentialUseBudget,
 	workflowCredentialUseBudget,
 	workflowCredentialUsePageSize,
 } from './credential-use.ts'
+import { createCredentialScanD1 } from './credential-scan-d1.ts'
 import {
 	withCallerScopePages,
 	type CallerScopeCheckpoint,
@@ -691,11 +693,46 @@ async function observeGatePage(
 	phase: string,
 	index: number,
 	work: () => Promise<CredentialSourceUsagePage>,
+	d1: ReturnType<typeof createCredentialScanD1>,
+	fromSlug: string,
+	remainingMs?: () => number,
 ) {
 	const started = Date.now()
 	const page = index + 1
 	logOrgTransferPhase(`${phase} start`, { page })
-	const result = await work()
+	d1.begin(remainingMs)
+	const result = await work().catch((error: unknown) => {
+		if (!d1.failure()) throw error
+		return null
+	})
+	const failure = d1.failure()
+	if (failure) {
+		console.warn(
+			JSON.stringify({
+				message: 'org transfer credential scan D1 retry exhausted',
+				phase,
+				page,
+				...failure,
+			}),
+		)
+		return {
+			next_cursor: null,
+			scanned: 0,
+			cached: 0,
+			cache_bound: true,
+			digests: [],
+			unknown: [],
+			stopped_at: null,
+			blockers: [
+				{
+					code: 'credential_use_unscanned',
+					message: `The credential-use scan of @${fromSlug} could not finish page ${page} because D1 remained unavailable after retrying. Nothing moved. Apply again.`,
+					table: 'saved_packages',
+				},
+			],
+		} satisfies CredentialSourceUsagePage
+	}
+	if (!result) throw new Error('Credential scan failed without D1 diagnostics')
 	logOrgTransferPhase(`${phase} complete`, {
 		page,
 		durationMs: Date.now() - started,
@@ -1083,6 +1120,8 @@ export async function runOrgTransferApply(input: {
 		const committed = await committedResult(applyFingerprint)
 		if (committed) return committed
 		let rechecked = 0
+		const scanD1 = createCredentialScanD1(env.APP_DB)
+		const scanEnv = { ...env, APP_DB: scanD1.db }
 		let ownerMetadataDigest: string | null = null
 		let callerScopePass: OwnerMetadataPass['callerScopes'] | undefined
 		const ownerMetadataRefusal = (): OrgTransferFinding => ({
@@ -1091,13 +1130,19 @@ export async function runOrgTransferApply(input: {
 			table: 'saved_packages',
 		})
 		type OwnerMetadataPass = ReturnType<typeof createCredentialSourceUsagePass>
-		const readCurrentOwnerDigest = (pass: OwnerMetadataPass) =>
-			withDeadline(
-				{
-					label: 'package_transfer.verify_owner_credential_metadata',
-					timeoutMs: outboundTimeoutMs.d1,
+		const verifyMetadata = <T>(label: string, read: () => Promise<T>) => {
+			const deadline = Date.now() + outboundTimeoutMs.d1
+			return withDeadline(
+				{ label, timeoutMs: outboundTimeoutMs.d1 },
+				(signal) => {
+					scanD1.begin(() => deadline - Date.now(), signal)
+					return read()
 				},
-				() => pass.currentDigest(),
+			)
+		}
+		const readCurrentOwnerDigest = (pass: OwnerMetadataPass) =>
+			verifyMetadata('package_transfer.verify_owner_credential_metadata', () =>
+				pass.currentDigest(),
 			).catch((error: unknown) => {
 				reportHandledError(
 					'package-transfer-verify-owner-credential-metadata',
@@ -1106,12 +1151,8 @@ export async function runOrgTransferApply(input: {
 				return null
 			})
 		const verifyCallerScopes = (pass: OwnerMetadataPass['callerScopes']) =>
-			withDeadline(
-				{
-					label: 'package_transfer.verify_caller_scopes',
-					timeoutMs: outboundTimeoutMs.d1,
-				},
-				() => pass.unchanged(),
+			verifyMetadata('package_transfer.verify_caller_scopes', () =>
+				pass.unchanged(),
 			).catch((error: unknown) => {
 				reportHandledError('package-transfer-verify-caller-scopes', error)
 				return false
@@ -1138,7 +1179,7 @@ export async function runOrgTransferApply(input: {
 			transferId: input.instanceId,
 			beforeCommit: async () => {
 				if (ownerMetadataDigest === null) return null
-				const pass = createCredentialSourceUsagePass(env, planned.from.id)
+				const pass = createCredentialSourceUsagePass(scanEnv, planned.from.id)
 				return (await readCurrentOwnerDigest(pass)) === ownerMetadataDigest &&
 					(!callerScopePass || (await verifyCallerScopes(callerScopePass)))
 					? null
@@ -1159,7 +1200,10 @@ export async function runOrgTransferApply(input: {
 				const digestStartedAt = Date.now()
 				logOrgTransferPhase('under-lease credential digest scan start')
 				const changed = new Set<string>()
-				const digestPass = createCredentialSourceUsagePass(env, planned.from.id)
+				const digestPass = createCredentialSourceUsagePass(
+					scanEnv,
+					planned.from.id,
+				)
 				callerScopePass = digestPass.callerScopes
 				const now = await driveCredentialSourceUsageScan({
 					from: planned.from,
@@ -1176,12 +1220,12 @@ export async function runOrgTransferApply(input: {
 							async () =>
 								credentialSourceUsagePage(
 									await scanCredentialSourceUsage({
-										env,
+										env: scanEnv,
 										from: planned.from,
 										credentialIds,
 										packageIds,
 										cursor,
-										maxPackages: 1,
+										maxPackages: applyCredentialDigestPageSize,
 										digestsOnly: true,
 										pass: digestPass,
 										callerScopePaging: {
@@ -1190,6 +1234,8 @@ export async function runOrgTransferApply(input: {
 										},
 									}),
 								),
+							scanD1,
+							planned.from.slug,
 						),
 				})
 				logOrgTransferPhase('under-lease credential digest scan complete', {
@@ -1256,7 +1302,7 @@ export async function runOrgTransferApply(input: {
 					}
 				}
 				const recheckPass = createCredentialSourceUsagePass(
-					env,
+					scanEnv,
 					planned.from.id,
 				)
 				const recheck = await driveCredentialSourceUsageScan({
@@ -1275,7 +1321,7 @@ export async function runOrgTransferApply(input: {
 								const left = Math.max(1, remainingMs())
 								return credentialSourceUsagePage(
 									await scanCredentialSourceUsage({
-										env,
+										env: scanEnv,
 										from: planned.from,
 										credentialIds,
 										packageIds,
@@ -1296,6 +1342,9 @@ export async function runOrgTransferApply(input: {
 									}),
 								)
 							},
+							scanD1,
+							planned.from.slug,
+							remainingMs,
 						),
 				})
 				if (
