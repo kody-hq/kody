@@ -33,6 +33,7 @@ import {
 	serializeCredentialFillPlacement,
 } from '#worker/credentials/fill-placement.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import { normalizeProviderKey } from '@kody-internal/shared/url-hosts.ts'
 import { deferWork } from '#worker/deferred-work.ts'
 import {
 	grantedScopesSourceValues,
@@ -253,6 +254,25 @@ export async function getJoinedIntegrationByName(input: {
 		.bind(input.userId, input.name)
 		.first<JoinedIntegrationRow>()
 	return row ? mapJoinedRow(row) : null
+}
+
+export async function getOrgIntegrationApiBaseUrl(input: {
+	db: D1Database
+	orgId: string
+	name: string
+}) {
+	const row = await input.db
+		.prepare(
+			`SELECT CASE WHEN i.platform_app_slug IS NOT NULL THEN p.api_base_url
+			             ELSE a.api_base_url END AS api_base_url
+			 ${joinedFromClause}
+			 WHERE i.user_id = ? AND i.name = ?${andLiveDeletedAtSql('i')}
+			 AND (i.platform_app_slug IS NOT NULL OR ${integrationAppOwnerSql('i')} = i.user_id)
+			 LIMIT 1`,
+		)
+		.bind(input.orgId, normalizeProviderKey(input.name))
+		.first<{ api_base_url: string | null }>()
+	return row?.api_base_url ?? null
 }
 
 export async function getOauthAppBySlug(input: {

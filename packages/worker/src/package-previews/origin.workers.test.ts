@@ -37,6 +37,20 @@ test('preview assets require a live member session scoped to the separate previe
 	const packageId = crypto.randomUUID()
 	const sourceId = crypto.randomUUID()
 	await seedAccount({ db, email, username: 'preview-owner' })
+	await db.batch([
+		db
+			.prepare(
+				`INSERT INTO user_oauth_apps (user_id, slug, provider, client_id, token_url, api_base_url, flow)
+			 VALUES (?, 'relative', 'relative', 'test-client', 'https://upstream.example/token', 'https://upstream.example/v1/', 'pkce')`,
+			)
+			.bind(orgId),
+		db
+			.prepare(
+				`INSERT INTO user_integrations (user_id, name, app_slug, app_owner_id)
+			 VALUES (?, 'relative', 'relative', ?)`,
+			)
+			.bind(orgId, orgId),
+	])
 	await db
 		.prepare(
 			'INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id) VALUES (?, ?, ?, ?, ?, ?)',
@@ -64,13 +78,15 @@ test('preview assets require a live member session scoped to the separate previe
 					try {
 						const fetch = await createAuthenticatedFetch('never-configured')
 						const matched = await fetch('https://upstream.example/matched')
+						const fetchRelative = await createAuthenticatedFetch('relative')
+						const relative = await fetchRelative('/matched?limit=1')
 						let unmatched
 						try {
 							await fetch('https://upstream.example/unmatched')
 						} catch (error) {
 							unmatched = error.message
 						}
-						return Response.json([await matched.text(), unmatched])
+						return Response.json([await matched.text(), await relative.text(), unmatched])
 					} catch (error) {
 						return new Response(error.message, { status: 500 })
 					}
@@ -118,6 +134,7 @@ test('preview assets require a live member session scoped to the separate previe
 				modules: {
 					'mock.js': `export default { fetch(request) {
 						if (new URL(request.url).pathname === '/matched') return new Response('mocked')
+						if (request.url === 'https://upstream.example/v1/matched?limit=1') return new Response('relative mock')
 						return Response.redirect('https://outside.example/')
 					} }`,
 				},
@@ -214,7 +231,11 @@ test('preview assets require a live member session scoped to the separate previe
 	const mocked = await fetchApp('/authenticated-mock')
 	expect({ status: mocked?.status, body: await mocked?.text() }).toEqual({
 		status: 200,
-		body: JSON.stringify(['mocked', 'No mock matched this preview request.']),
+		body: JSON.stringify([
+			'mocked',
+			'relative mock',
+			'No mock matched this preview request.',
+		]),
 	})
 	try {
 		expect((await fetchApp('/wait-until'))?.status).toBe(204)
