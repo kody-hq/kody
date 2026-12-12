@@ -130,14 +130,17 @@ test('approved prod preview authenticates hosted fetches and runs realtime until
 				})())
 				return 'scheduled'
 			}`,
-		'app.js': `import { createAuthenticatedFetch } from 'kody:runtime'
+		'app.js': `import { createAuthenticatedFetch, kody } from 'kody:runtime'
 			async function read(path) {
 				const fetch = await createAuthenticatedFetch('fixture')
 				return await (await fetch(path)).text()
 			}
 			export default {
-				async fetch() {
+				async fetch(request) {
 					try {
+						if (new URL(request.url).pathname === '/workspace') {
+							return new Response((await kody.metaGetCurrentUser()).org.slug)
+						}
 						return new Response(await read('/item'))
 					} catch (error) {
 						return new Response(error.message, { status: 500 })
@@ -147,7 +150,7 @@ test('approved prod preview authenticates hosted fetches and runs realtime until
 			export async function handleRealtimeEvent({ event }) {
 				if (event === 'connect') {
 					await createAuthenticatedFetch('fixture')
-					return [{ type: 'subscribe', topic: 'approved' }]
+					return [{ type: 'subscribe', topic: 'approved:' + (await kody.metaGetCurrentUser()).org.slug }]
 				}
 			}`,
 	}
@@ -270,6 +273,9 @@ test('approved prod preview authenticates hosted fetches and runs realtime until
 			status: 200,
 			body: '/v1/item',
 		})
+		expect(await (await hosted('/workspace', { Cookie: cookie }))?.text()).toBe(
+			username,
+		)
 		const dispatched = await dispatchPackagePreviewOnRuntime(config, {
 			dispatch: { id, surface: 'invoke', name: 'deferred' },
 			caller,
@@ -292,7 +298,10 @@ test('approved prod preview authenticates hosted fetches and runs realtime until
 				preview: { id, artifactDigest, origin },
 			})
 			expect((await realtime.listSessions()).sessions).toMatchObject([
-				{ topics: ['approved'], visitor: { userId: orgId, role: 'owner' } },
+				{
+					topics: [`approved:${username}`],
+					visitor: { userId: orgId, role: 'owner' },
+				},
 			])
 			const closed = new Promise<number>((resolve) => {
 				socket.addEventListener('close', (event) => resolve(event.code), {

@@ -5976,7 +5976,10 @@ export async function buildPackageAppWorker(input: {
 			visitor: input.preview && !input.preview.target ? null : visitor,
 			owner: {
 				userId: input.userId,
-				orgSlug,
+				orgSlug:
+					input.preview?.target === 'prod'
+						? identityOnlyOrgSlugOf(input)
+						: orgSlug,
 				email: input.runtime.callerContext.user?.email ?? '',
 				displayName:
 					input.runtime.callerContext.user?.displayName ??
