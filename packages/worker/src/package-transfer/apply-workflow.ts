@@ -1186,6 +1186,12 @@ export async function runOrgTransferApply(input: {
 							},
 						),
 				})
+				if (
+					recheck.refusals.some(
+						({ code }) => code === 'credential_use_unscanned',
+					)
+				)
+					return recheck.refusals
 				if (ownerMetadataDigest !== null) {
 					const snapshot = await recheckPass.snapshotDigest()
 					if (
