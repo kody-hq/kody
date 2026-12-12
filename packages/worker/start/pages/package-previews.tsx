@@ -21,7 +21,6 @@ import { getPackageTreeHref } from '#universal/package-files.ts'
 import {
 	AccountManagementMessage,
 	AccountManagementPanel,
-	TimestampValue,
 } from './account-management-components.tsx'
 import {
 	listCss,
@@ -31,6 +30,31 @@ import {
 } from './package-collaborators-parts.tsx'
 
 type PreviewAction = 'share' | 'promote' | 'delete'
+
+const previewExpiryDate = new Intl.DateTimeFormat('en-US', {
+	month: 'short',
+	day: 'numeric',
+	year: 'numeric',
+	timeZone: 'UTC',
+})
+const previewExpiryTime = new Intl.DateTimeFormat('en-GB', {
+	hour: '2-digit',
+	minute: '2-digit',
+	timeZone: 'UTC',
+})
+
+function PreviewExpiry({ value }: { value: string }) {
+	const expiry = new Date(value)
+	return (
+		<span css={{ whiteSpace: 'nowrap' }}>
+			Expires{' '}
+			<time dateTime={value}>
+				{previewExpiryDate.format(expiry)}, {previewExpiryTime.format(expiry)}{' '}
+				UTC
+			</time>
+		</span>
+	)
+}
 
 export function PackagePreviewsPage({
 	data,
@@ -103,9 +127,8 @@ export function PackagePreviewsPage({
 					) : null}
 					{share ? (
 						<AccountManagementMessage tone="info">
-							<TextLink href={share.url}>Open friend link</TextLink>
-							{' · Expires '}
-							<TimestampValue value={share.expires_at} />
+							<TextLink href={share.url}>Open friend link</TextLink>{' '}
+							<PreviewExpiry value={share.expires_at} />
 						</AccountManagementMessage>
 					) : null}
 					{liveUrl ? (
@@ -125,13 +148,15 @@ export function PackagePreviewsPage({
 							{data.previews.map((preview) => (
 								<li key={preview.preview_id} css={rowCss}>
 									<span css={rowTextCss}>
+										<span>
+											{preview.deployment_digest
+												? 'Ready to review'
+												: 'Upload pending'}
+										</span>
+										<PreviewExpiry value={preview.expires_at} />
 										{preview.deployment_digest ? (
 											<TextLink href={preview.url}>Open preview</TextLink>
-										) : (
-											'Upload pending'
-										)}
-										{' · Expires '}
-										<TimestampValue value={preview.expires_at} />
+										) : null}
 									</span>
 									<span css={rowActionsCss}>
 										{preview.kind === 'static' && preview.deployment_digest ? (
