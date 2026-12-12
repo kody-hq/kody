@@ -1130,13 +1130,19 @@ export async function runOrgTransferApply(input: {
 			table: 'saved_packages',
 		})
 		type OwnerMetadataPass = ReturnType<typeof createCredentialSourceUsagePass>
-		const readCurrentOwnerDigest = (pass: OwnerMetadataPass) =>
-			withDeadline(
-				{
-					label: 'package_transfer.verify_owner_credential_metadata',
-					timeoutMs: outboundTimeoutMs.d1,
+		const verifyMetadata = <T>(label: string, read: () => Promise<T>) => {
+			const deadline = Date.now() + outboundTimeoutMs.d1
+			return withDeadline(
+				{ label, timeoutMs: outboundTimeoutMs.d1 },
+				(signal) => {
+					scanD1.begin(() => deadline - Date.now(), signal)
+					return read()
 				},
-				() => pass.currentDigest(),
+			)
+		}
+		const readCurrentOwnerDigest = (pass: OwnerMetadataPass) =>
+			verifyMetadata('package_transfer.verify_owner_credential_metadata', () =>
+				pass.currentDigest(),
 			).catch((error: unknown) => {
 				reportHandledError(
 					'package-transfer-verify-owner-credential-metadata',
@@ -1145,12 +1151,8 @@ export async function runOrgTransferApply(input: {
 				return null
 			})
 		const verifyCallerScopes = (pass: OwnerMetadataPass['callerScopes']) =>
-			withDeadline(
-				{
-					label: 'package_transfer.verify_caller_scopes',
-					timeoutMs: outboundTimeoutMs.d1,
-				},
-				() => pass.unchanged(),
+			verifyMetadata('package_transfer.verify_caller_scopes', () =>
+				pass.unchanged(),
 			).catch((error: unknown) => {
 				reportHandledError('package-transfer-verify-caller-scopes', error)
 				return false
@@ -1177,7 +1179,6 @@ export async function runOrgTransferApply(input: {
 			transferId: input.instanceId,
 			beforeCommit: async () => {
 				if (ownerMetadataDigest === null) return null
-				scanD1.begin()
 				const pass = createCredentialSourceUsagePass(scanEnv, planned.from.id)
 				return (await readCurrentOwnerDigest(pass)) === ownerMetadataDigest &&
 					(!callerScopePass || (await verifyCallerScopes(callerScopePass)))

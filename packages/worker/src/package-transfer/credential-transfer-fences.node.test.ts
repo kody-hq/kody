@@ -10,6 +10,7 @@ import {
 } from '#worker/test-support/credential-transfer.ts'
 import { expect, test, vi } from 'vitest'
 import { d1DbOverloadedResourceWindowMessage } from '#worker/d1-retry.ts'
+import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
 import {
 	createCredentialSourceUsagePass,
 	scanCredentialSourceUsage,
@@ -370,6 +371,86 @@ test.each([false, true])(
 		}
 	},
 	30_000,
+)
+
+test.each([false, true])(
+	'before-commit D1 overload does not retry past its deadline (in-flight at expiry: %s)',
+	async (inFlightAtExpiry) => {
+		const { sqlite, db, credentialId } = await seedCredential()
+		const planned = await transfer({
+			db,
+			from: src,
+			to: dst,
+			credentialIds: [credentialId],
+			mode: 'dry-run',
+		})
+		expect(planned.refusals).toEqual([])
+		const started = Promise.withResolvers<void>()
+		const finishRead = Promise.withResolvers<void>()
+		let beforeCommit = false
+		let reads = 0
+		const observedDb = new Proxy(db, {
+			get(target, key) {
+				if (key === 'prepare')
+					return (sql: string) => {
+						if (
+							sql.includes(
+								'staying package source changed during credential transfer',
+							)
+						)
+							beforeCommit = true
+						if (!beforeCommit || !sql.includes('b.binding_key AS package_id'))
+							return target.prepare(sql)
+						return {
+							bind: () => ({
+								all: async () => {
+									if (++reads === 1) {
+										started.resolve()
+										await finishRead.promise
+									}
+									throw new Error(
+										`D1_ERROR: ${d1DbOverloadedResourceWindowMessage}.`,
+									)
+								},
+							}),
+						}
+					}
+				const value = Reflect.get(target, key)
+				return typeof value === 'function' ? value.bind(target) : value
+			},
+		})
+		vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+		try {
+			const pending = startWorkflow({
+				db: observedDb,
+				credentialId,
+				expectedFingerprint: planned.fingerprint,
+				step: fakeStep().step,
+			})
+			await Promise.race([started.promise, pending])
+			expect(reads).toBe(1)
+			await vi.advanceTimersByTimeAsync(outboundTimeoutMs.d1 - 100)
+			if (!inFlightAtExpiry) finishRead.resolve()
+			await vi.advanceTimersByTimeAsync(100)
+			expect(await pending).toMatchObject({
+				applied: false,
+				outcome: 'refused',
+				backup_key: expect.any(String),
+				refusals: [
+					expect.objectContaining({ code: 'credential_use_unscanned' }),
+				],
+			})
+			finishRead.resolve()
+			await vi.advanceTimersByTimeAsync(1_000)
+			expect(reads).toBe(1)
+			expect(
+				sqlite.prepare('SELECT COUNT(*) AS count FROM package_transfers').get(),
+			).toEqual({ count: 0 })
+		} finally {
+			finishRead.resolve()
+			vi.useRealTimers()
+		}
+	},
 )
 
 test('later package dependency metadata budget exhaustion still lets the lead package advance the cursor', async () => {

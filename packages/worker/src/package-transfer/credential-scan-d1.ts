@@ -5,11 +5,23 @@ export function createCredentialScanD1(db: D1Database) {
 	let backoffLeftMs = 24_000
 	let lastFailure: { error: string; kind: string } | undefined
 	let remainingMs: (() => number) | undefined
+	let signal: AbortSignal | undefined
 	const retry = async <T>(work: () => Promise<T>) => {
+		const remaining = remainingMs
+		const abort = signal
 		let lastError: unknown
 		try {
 			return await runD1WithRetry(
 				async () => {
+					abort?.throwIfAborted()
+					if (
+						(abort || lastError !== undefined) &&
+						(remaining?.() ?? Infinity) <= 0
+					)
+						throw (
+							lastError ??
+							new Error('Credential scan D1 read deadline exceeded')
+						)
 					try {
 						return await work()
 					} catch (error) {
@@ -22,7 +34,11 @@ export function createCredentialScanD1(db: D1Database) {
 					baseDelayMs: 700,
 					jitter: true,
 					onRetry(delayMs) {
-						if (delayMs > Math.min(backoffLeftMs, remainingMs?.() ?? Infinity))
+						abort?.throwIfAborted()
+						if (
+							delayMs > backoffLeftMs ||
+							delayMs >= (remaining?.() ?? Infinity)
+						)
 							throw lastError
 						backoffLeftMs -= delayMs
 					},
@@ -62,9 +78,10 @@ export function createCredentialScanD1(db: D1Database) {
 				return typeof value === 'function' ? value.bind(target) : value
 			},
 		}),
-		begin(deadline?: () => number) {
+		begin(deadline?: () => number, abort?: AbortSignal) {
 			lastFailure = undefined
 			remainingMs = deadline
+			signal = abort
 		},
 		failure: () => lastFailure,
 	}
