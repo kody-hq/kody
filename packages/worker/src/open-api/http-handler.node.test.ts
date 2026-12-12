@@ -329,6 +329,12 @@ test('preview deletion revokes under the caller account write lease', async () =
 	expect((await api.call('GET', sharesPath, { token })).body).toEqual({
 		shares: [],
 	})
+	expect(
+		await api.call('POST', '/v1/package-previews/share', {
+			token,
+			body: { id, operation: 'list' },
+		}),
+	).toMatchObject({ status: 200, body: { shares: [] } })
 	const storage = `/v1/package-previews/${id}/storage`
 	const inventory = await api.call('GET', storage, { token })
 	expect(inventory.status).toBe(200)
