@@ -1139,7 +1139,18 @@ async function servePreviewPackageApp(
 				}).connect(
 					createPackageCodeRequest(request, url, { cookiePrefix: prefix }),
 					realtime.facet,
-					{ visitSession: input.visitSession },
+					{
+						access: 'member',
+						visitor: input.visitor && {
+							userId: input.visitor.userId,
+							username: input.visitor.username,
+							role: input.visitor.role,
+							...(input.visitor.profile
+								? { profile: input.visitor.profile }
+								: {}),
+						},
+						visitSession: input.visitSession,
+					},
 				),
 		)
 	} else {

@@ -1548,6 +1548,12 @@ test('buildPackageAppWorker mints request-bound loopback bindings on every loade
 
 test('sealed mock preview builds use distinct loader and cookie identities and never resolve live modules', async () => {
 	const { env, loader } = createPackageAppTestEnv()
+	const usageModule = await import('#worker/usage/dynamic-worker-day.ts')
+	const breaker = await import('./package-app-usage-breaker.ts')
+	const recordDay = vi.spyOn(usageModule, 'recordUniqueDynamicWorkerDay')
+	const liveUsageGate = vi
+		.spyOn(breaker, 'gatePackageAppUsage')
+		.mockRejectedValue(new Error('Live app usage breaker is open'))
 	const input = makeBuildInput(env, 'preview-worker')
 	const previewFor = (id: string) => ({
 		id,
@@ -1587,8 +1593,19 @@ test('sealed mock preview builds use distinct loader and cookie identities and n
 	packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity.mockClear()
 	packageAppRuntimeMock.hydrateKodyRuntimeModules.mockClear()
 
-	await buildPackageAppWorker({ ...input, preview: previewFor('first') })
-	await buildPackageAppWorker({ ...input, preview: previewFor('second') })
+	try {
+		await expect(buildPackageAppWorker(input)).rejects.toThrow(
+			'Live app usage breaker is open',
+		)
+		liveUsageGate.mockClear()
+		await buildPackageAppWorker({ ...input, preview: previewFor('first') })
+		await buildPackageAppWorker({ ...input, preview: previewFor('second') })
+		expect(recordDay).not.toHaveBeenCalled()
+		expect(liveUsageGate).not.toHaveBeenCalled()
+	} finally {
+		recordDay.mockRestore()
+		liveUsageGate.mockRestore()
+	}
 	const calls: ReadonlyArray<ReadonlyArray<unknown>> = loader.get.mock.calls
 	expect(calls[0]?.[0]).not.toBe(calls[1]?.[0])
 	const first = loaderWorkerOptions(loader)

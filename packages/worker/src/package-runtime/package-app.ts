@@ -2204,10 +2204,7 @@ export class PackageAppRuntimeBridge {
 				args = Array.isArray(args) ? args : []
 				if (method === 'packageRuntimeRunStart')
 					return { ok: true, value: null }
-				if (
-					method === 'packageRuntimeRunFinish' ||
-					method === 'packageRuntimeVisitWork'
-				) {
+				if (method === 'packageRuntimeRunFinish') {
 					return { ok: true, value: { ok: true } }
 				}
 				if (method === 'packageSecretGet') {
@@ -2226,6 +2223,7 @@ export class PackageAppRuntimeBridge {
 						method.startsWith('storage') ||
 						method.startsWith('packageStorage') ||
 						method.startsWith('realtime') ||
+						method === 'packageRuntimeVisitWork' ||
 						method === 'packageBoundFetch'
 					) &&
 					method !== 'packageBoundCall'
@@ -5279,7 +5277,7 @@ async function buildPackageAppWorkerOptionsUncached(
 			})
 		: createRandomPackageBindingToken()
 	let billingWorkerId: string | null = null
-	if (bindingCacheKey && input.savedPackage.publishedCommit) {
+	if (!input.preview && bindingCacheKey && input.savedPackage.publishedCommit) {
 		const { [mainModule]: _mainModule, ...userModules } =
 			stripKodyRuntimeModules(hydratedModules)
 		billingWorkerId = await createPackageAppBillingId({
@@ -5600,9 +5598,6 @@ export async function buildPackageAppWorker(input: {
 	 */
 	serverTiming?: Array<ServerTimingEntry>
 }) {
-	if (input.preview) {
-		await requirePackageAppPreview({ ...input, preview: input.preview })
-	}
 	// Apps run package code and read package storage without a daily counter,
 	// so they take the include → credits → stop gate. The breaker runs it after
 	// the response and refuses only once a denial has opened it.
@@ -5611,29 +5606,32 @@ export async function buildPackageAppWorker(input: {
 	// org's usage, since that org pays for its metered work (ADR 0095).
 	const billing = request?.billing ?? null
 	const billedOrgId = billedOrgIdOf(request, input.userId)
-	await pushServerTiming(input.serverTiming, 'usageGate', async () => {
-		await gatePackageAppUsage({
-			env: input.env,
-			ownerId: billedOrgId,
-			actorId: request?.actor?.userId ?? null,
-			...(input.usageRead && { prefetched: input.usageRead }),
-			waitUntil: input.waitUntil ?? scheduleWorkerWaitUntil,
-			check: () =>
-				assertWithinComputeInclude({
-					db: input.env.APP_DB,
-					env: input.env,
-					userId: billedOrgId,
-					orgBudget: request
-						? {
-								orgId: billing ? billedOrgId : request.org.id,
-								orgSlug: billing ? null : request.org.slug,
-								actorUserId: request.actor?.userId ?? null,
-								actorUsername: request.actor?.username ?? null,
-							}
-						: undefined,
-				}),
+	if (input.preview) {
+		await requirePackageAppPreview({ ...input, preview: input.preview })
+	} else
+		await pushServerTiming(input.serverTiming, 'usageGate', async () => {
+			await gatePackageAppUsage({
+				env: input.env,
+				ownerId: billedOrgId,
+				actorId: request?.actor?.userId ?? null,
+				...(input.usageRead && { prefetched: input.usageRead }),
+				waitUntil: input.waitUntil ?? scheduleWorkerWaitUntil,
+				check: () =>
+					assertWithinComputeInclude({
+						db: input.env.APP_DB,
+						env: input.env,
+						userId: billedOrgId,
+						orgBudget: request
+							? {
+									orgId: billing ? billedOrgId : request.org.id,
+									orgSlug: billing ? null : request.org.slug,
+									actorUserId: request.actor?.userId ?? null,
+									actorUsername: request.actor?.username ?? null,
+								}
+							: undefined,
+					}),
+			})
 		})
-	})
 	return await pushServerTiming(input.serverTiming, 'appLoader', async () => {
 		const publicContext = await buildPackageAppPublicContext(input)
 		const { orgSlug, visitor } = packageAppVisitorOf(
@@ -5750,11 +5748,13 @@ export async function buildPackageAppWorker(input: {
 		// Sampled CPU for Activity rides a tail on the isolate. Gated like the
 		// execute tail: local workerd reports zero CPU. The tail changes the
 		// WorkerCode, so it gets its own loader id; billing keeps build.workerId.
-		const usageTailProps = packageAppUsageTailProps({
-			userId: input.userId,
-			workerId: build.workerId,
-			savedPackage: input.savedPackage,
-		})
+		const usageTailProps = input.preview
+			? null
+			: packageAppUsageTailProps({
+					userId: input.userId,
+					workerId: build.workerId,
+					savedPackage: input.savedPackage,
+				})
 		const warmLoaderId =
 			build.workerId && usageTailProps
 				? `${build.workerId}${packageAppUsageTailLoaderIdSuffix}`
@@ -5789,7 +5789,7 @@ export async function buildPackageAppWorker(input: {
 					),
 				})
 		const billedWorkerId = build.template.billingWorkerId ?? build.workerId
-		if (billedWorkerId) {
+		if (!input.preview && billedWorkerId) {
 			schedulePackageAppUniqueWorkerDay({
 				env: input.env,
 				userId: input.userId,

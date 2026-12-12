@@ -2,6 +2,7 @@ import { applyD1Migrations, env, type D1Migration } from 'cloudflare:test'
 import { expect, test } from 'vitest'
 import { createPackageAppSessionCookie } from '#app/package-app-session.ts'
 import { hydrateKodyRuntimeModules } from '#worker/package-runtime/module-graph-hydration.ts'
+import { packageRealtimeSessionRpc } from '#worker/package-runtime/realtime-session.ts'
 import { isRuntimeWorkerOwnedRequest } from '#worker/runtime-worker-routing.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { seedAccount } from '#worker/test-support/workers-seed.ts'
@@ -44,11 +45,25 @@ test('preview assets require a live member session scoped to the separate previe
 		}),
 	).not.toBeNull()
 	const modules = {
-		'app.js': `export default {
-			fetch(request) { return new Response(request.headers.get('Cookie') ?? 'no cookies') },
+		'app.js': `import { waitUntil } from 'cloudflare:workers'
+		let releaseWork
+		export default {
+			fetch(request) {
+				const path = new URL(request.url).pathname
+				if (path === '/release-work') {
+					releaseWork?.()
+				} else if (path === '/wait-until') {
+					waitUntil(new Promise((resolve) => {
+						const fallback = setTimeout(resolve, 30_000)
+						releaseWork = () => { clearTimeout(fallback); resolve() }
+					}))
+					return new Response(null, { status: 204 })
+				}
+				return new Response(request.headers.get('Cookie') ?? 'no cookies')
+			},
 		}`,
 	}
-	await persistPackagePreviewArtifact({
+	const sealed = await persistPackagePreviewArtifact({
 		env: config,
 		...build,
 		artifact: {
@@ -148,6 +163,27 @@ test('preview assets require a live member session scoped to the separate previe
 	const body = await app?.text()
 	expect(app?.status, body).toBe(200)
 	expect(body).toBe('no cookies')
+	const fetchApp = (path: string) =>
+		handlePackagePreviewOrigin(
+			new Request(origin + path, { headers: { Cookie: cookie } }),
+			config,
+		)
+	const pendingWork = () =>
+		db
+			.prepare(
+				'SELECT work_pending, response_done FROM package_app_visits WHERE work_pending = 1',
+			)
+			.first()
+	try {
+		expect((await fetchApp('/wait-until'))?.status).toBe(204)
+		await expect.poll(pendingWork, { timeout: 5000 }).toEqual({
+			work_pending: 1,
+			response_done: 1,
+		})
+	} finally {
+		await (await fetchApp('/release-work'))?.text()
+	}
+	await expect.poll(pendingWork, { timeout: 5000 }).toBeNull()
 	const connect = (callerOrigin = origin) =>
 		handlePackagePreviewOrigin(
 			new Request(`${origin}/ws`, {
@@ -159,7 +195,22 @@ test('preview assets require a live member session scoped to the separate previe
 	const upgrade = await connect()
 	expect(upgrade?.status).toBe(101)
 	upgrade?.webSocket?.accept()
-	upgrade?.webSocket?.close()
+	try {
+		const realtime = packageRealtimeSessionRpc({
+			env: config,
+			userId: orgId,
+			packageId,
+			kodyId: 'demo',
+			sourceId,
+			baseUrl: config.APP_BASE_URL,
+			preview: { id, artifactDigest: sealed!.artifact_digest!, origin },
+		})
+		expect((await realtime.listSessions()).sessions).toMatchObject([
+			{ anonymous: false, visitor: { userId: orgId, role: 'owner' } },
+		])
+	} finally {
+		upgrade?.webSocket?.close()
+	}
 	await revokePackagePreview({ db, id, orgId })
 	expect((await connect())?.status).toBe(404)
 	expect(
