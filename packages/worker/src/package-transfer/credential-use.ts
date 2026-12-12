@@ -659,6 +659,7 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 	const callerScopesStartedAt = nowMs()
 	const callerScopes = await readCredentialCallerScopes({
 		env: input.env,
+		cache,
 		ownerId: input.ownerId,
 		packageIds:
 			input.callerScopePackageIds ?? input.packages.map((pkg) => pkg.id),

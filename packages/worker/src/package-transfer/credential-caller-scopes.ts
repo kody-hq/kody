@@ -57,6 +57,7 @@ type CachedCallerScopes = {
 
 type ScopeInput = {
 	env: Env
+	cache?: KVNamespace
 	ownerId: string
 	/**
 	 * The packages scanned. With `excludedAppPackageIds` (a source scan), the
@@ -169,8 +170,7 @@ export async function readCredentialCallerScopes(
 		reportHandledError('package-transfer-credential-use-caller-scopes', error)
 		return null
 	}
-	const { env, ownerId, keyPackageIds, concurrency, timeoutMs } = input
-	const cache = env.CREDENTIAL_USE_CACHE_KV
+	const { cache, ownerId, keyPackageIds, concurrency, timeoutMs } = input
 	const cacheKey = `credential-caller-scopes:v${callerScopesCacheVersion}:${await sha256Hex(
 		JSON.stringify({
 			owner: input.ownerId,
