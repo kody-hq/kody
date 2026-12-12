@@ -109,6 +109,15 @@ function fixture(createdAt = now) {
 			'utf8',
 		),
 	)
+	sqlite.exec(
+		readFileSync(
+			new URL(
+				'../../migrations/0412-package-preview-promotion-base.sql',
+				import.meta.url,
+			),
+			'utf8',
+		),
+	)
 	return {
 		db,
 		sqlite,
@@ -286,6 +295,7 @@ test('prod revisions require their own grant review and clear earlier approval',
 			sourcePackageId: 'app',
 			sourceId: 'source-a',
 			sourceCommit: 'commit-a',
+			promotionBaseCommit: 'main-at-creation',
 			target: 'prod' as const,
 		}
 		await reservePackagePreview(input)
@@ -315,6 +325,7 @@ test('prod revisions require their own grant review and clear earlier approval',
 		})
 		const update = {
 			...input,
+			promotionBaseCommit: 'main-at-update',
 			expectedArtifactDigest: 'digest-a',
 			sourceCommit: 'commit-b',
 			artifactKey: 'revision-b',
@@ -327,6 +338,7 @@ test('prod revisions require their own grant review and clear earlier approval',
 		})
 		expect(await activatePackagePreviewRevision(update)).toMatchObject({
 			source_commit: 'commit-b',
+			promotion_base_commit: 'main-at-creation',
 			artifact_digest: 'digest-b',
 			grant_review_status: 'pending',
 			grant_review_json: update.grantReviewJson,

@@ -22,6 +22,8 @@ import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import { buildKodyAppBundle } from '#worker/package-runtime/module-graph-bundle-builders.ts'
 import { buildKodyAppClientBundle } from '#worker/package-runtime/module-graph-client-bundle.ts'
 import { hydrateKodyRuntimeModules } from '#worker/package-runtime/module-graph-hydration.ts'
+import { resolveArtifactSourceBranchTip } from '#worker/repo/artifacts.ts'
+import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import {
 	persistPackagePreviewArtifact,
 	replacePackagePreviewArtifact,
@@ -376,6 +378,12 @@ export async function handlePackagePreviewApi(
 		update ? 'packagePreviewUpdate' : 'packagePreviewCreate',
 		async () => {
 			const previewId = existing?.id ?? crypto.randomUUID().replaceAll('-', '')
+			const source = existing
+				? null
+				: await getEntitySourceById(db, pkg.sourceId)
+			const promotionBaseCommit = source
+				? await resolveArtifactSourceBranchTip(env, source.repo_id, 'main')
+				: null
 			const reservation =
 				existing ??
 				(await reservePackagePreview({
@@ -386,6 +394,7 @@ export async function handlePackagePreviewApi(
 					sourcePackageId: pkg.id,
 					sourceId: pkg.sourceId,
 					sourceCommit,
+					promotionBaseCommit,
 					target,
 					ttlSeconds: create?.ttlSeconds,
 				}))

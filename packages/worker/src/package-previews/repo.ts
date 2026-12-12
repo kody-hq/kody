@@ -25,6 +25,7 @@ export type PackagePreviewRow = {
 	source_package_id: string
 	source_id: string
 	source_commit: string
+	promotion_base_commit: string | null
 	target: 'mock' | 'prod'
 	artifact_digest: string | null
 	artifact_key?: string | null
@@ -55,6 +56,7 @@ export async function reservePackagePreview(input: {
 	sourcePackageId: string
 	sourceId: string
 	sourceCommit: string
+	promotionBaseCommit?: string | null
 	target?: PackagePreviewRow['target']
 	ttlSeconds?: number
 	now?: number
@@ -70,9 +72,9 @@ export async function reservePackagePreview(input: {
 		.prepare(
 			`INSERT INTO package_previews (
 				id, org_id, creator_user_id, source_package_id, source_id, source_commit,
-				target, created_at, expires_at
+				promotion_base_commit, target, created_at, expires_at
 			)
-			SELECT ?, s.user_id, ?, s.id, s.source_id, ?, ?, ?, ?
+			SELECT ?, s.user_id, ?, s.id, s.source_id, ?, ?, ?, ?, ?
 			FROM saved_packages s
 			WHERE s.id = ? AND s.user_id = ? AND s.source_id = ? AND ${liveSourceSql}
 				AND EXISTS (
@@ -92,6 +94,7 @@ export async function reservePackagePreview(input: {
 			input.id,
 			input.creatorUserId,
 			input.sourceCommit,
+			input.promotionBaseCommit ?? null,
 			input.target ?? 'mock',
 			createdAt,
 			expiresAt,
