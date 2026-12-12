@@ -490,6 +490,21 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 		],
 	},
 	{
+		name: 'preview',
+		summary: 'Create and manage hosted package app previews',
+		usage: [
+			'kody preview create <package-id> [--target mock|prod]',
+			'kody preview list',
+			'kody preview delete <preview-id>',
+		],
+		notes: [
+			'Run create from the local package checkout. The default is mock. Prod requires explicit owner grant approval and is not available yet.',
+		],
+		flags: [
+			['--target <mock|prod>', 'Select the preview target (default: mock)'],
+		],
+	},
+	{
 		name: 'dev',
 		summary: 'Serve and test an unpublished package locally',
 		usage: ['kody dev [serve] [flags]', 'kody dev <command> [flags]'],

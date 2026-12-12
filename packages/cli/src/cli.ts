@@ -121,6 +121,7 @@ export type CommandName =
 	| 'package'
 	| 'execute'
 	| 'dev'
+	| 'preview'
 	| 'app'
 	| 'billing'
 	| 'install'
@@ -148,6 +149,7 @@ const orgScopedCommands = new Set<CommandName>([
 	'package',
 	'execute',
 	'dev',
+	'preview',
 	'app',
 	'billing',
 	'auth',
@@ -200,6 +202,7 @@ function commandUsesStoredActiveOrg(input: {
 		case 'package':
 		case 'execute':
 		case 'dev':
+		case 'preview':
 		case 'app':
 		case 'billing':
 		case 'auth':
@@ -372,6 +375,7 @@ export function resolveCommand(argv: Array<string>): {
 		case 'package':
 		case 'execute':
 		case 'dev':
+		case 'preview':
 		case 'app':
 		case 'billing':
 		case 'install':
@@ -661,7 +665,7 @@ async function dispatch(
 		typeof parsed.values.org === 'string' ? parsed.values.org : undefined
 	if (orgFlag !== undefined && !orgScopedCommands.has(parsed.command)) {
 		throw new Error(
-			`\`--org\` is not used with \`kody ${parsed.command}\`. Use it with login, logout, whoami, search, api, package, execute, dev, app, auth, secret, or run.`,
+			`\`--org\` is not used with \`kody ${parsed.command}\`. Use it with login, logout, whoami, search, api, package, execute, dev, preview, app, auth, secret, or run.`,
 		)
 	}
 	// Version checks must work without opening the user's keychain.
@@ -1964,6 +1968,36 @@ async function dispatch(
 				: await runBillingManageLink({ json, call })
 			write(output)
 			return exitCode
+		}
+		case 'preview': {
+			const { runPreview } = await import('./preview.js')
+			const apiUrlFlag = parsed.values['api-url']
+			const targetFlag = parsed.values.target
+			const apiUrl = apiUrlFrom(
+				{ apiUrl: typeof apiUrlFlag === 'string' ? apiUrlFlag : undefined },
+				process.env,
+				mcpUrl,
+			)
+			const result = await runPreview({
+				args: parsed.positionals,
+				target:
+					typeof targetFlag === 'string'
+						? targetFlag
+						: parsed.positionals[0] === 'create'
+							? process.env.KODY_TARGET
+							: undefined,
+				apiUrl,
+				org,
+				token: () =>
+					accessTokenForOpenApi({
+						tokenValues: tokenFlagValues(parsed.values),
+						apiUrl,
+						mcpUrl,
+						org,
+					}),
+			})
+			write(`${JSON.stringify(result, null, 2)}\n`)
+			return 0
 		}
 		case 'dev': {
 			const { resolveTarget } = await import('./target.js')
