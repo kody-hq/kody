@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	captureReportedCallerSource,
@@ -408,6 +409,8 @@ import * as __kodyWorkers from 'cloudflare:workers';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { channel as __kodyDiagnosticsChannel } from 'node:diagnostics_channel';
 const __kodyTimingNow = Date.now.bind(Date);
+const __kodyModuleEvalStartedAt = __kodyTimingNow();
+const __kodyDispatchDiagnostics = new AsyncLocalStorage();
 ${kodyDevClockShimSource(input.clockOffsetMs ?? 0)}
 // CPU sampling for Activity: the first fetch on this isolate (cold) and about
 // ${packageAppWarmCpuSampleRate * 100}% of later ones publish a marker; the host tail stores only
@@ -627,7 +630,33 @@ function __kodySettledBridge(raw) {
 				return undefined;
 			}
 			return async (...args) => {
-				const outcome = await __kodyReflectApplyCaptured(settle, raw, [name, args]);
+				const timing = __kodyDispatchDiagnostics.getStore();
+				const storageGet = name === 'packageStorageGet' || (
+					name === 'packageBoundCall' && args[0]?.op === 'packageStorage' &&
+					args[0]?.name === 'packageStorageGet'
+				);
+				const limiterCall = name === 'appRateLimit' || (
+					(name === 'packageBoundCall' && args[0]?.op === 'capability' || name === 'callCapability') &&
+					args[0]?.name === 'appRateLimit'
+				);
+				const timed = timing && storageGet && timing.storageRpc === undefined
+					? 'storageRpc'
+					: timing && limiterCall && timing.limiterRpc === undefined
+						? 'limiterRpc'
+						: null;
+				const call = () => __kodyReflectApplyCaptured(settle, raw,
+					timed === 'storageRpc' ? [name, args, true] : [name, args]);
+				let outcome;
+				if (timed) {
+					timing[timed] = null;
+					outcome = await __kodyTimeAppPhase(
+						timed === 'storageRpc' ? 'kody.app.storage.first_get' : 'kody.app.limiter.first_call',
+						timing, timed, call,
+					);
+					if (timed === 'storageRpc') timing.storage = outcome?.storageTiming;
+				} else {
+					outcome = await call();
+				}
 				if (outcome?.ok === true) return outcome.value;
 				throw outcome?.error;
 			};
@@ -1673,13 +1702,14 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 		__kodyIsolateServedFetch = true;
 		__kodyMarkCpuSample(request, cold);
 		const timing = { userModule: null, handler: null };
+		const diagnostics = {};
 		const response = await __kodyTraceAppPhase('kody.app.request', (span) => {
 			if (span?.isTraced) {
 				span.setAttribute('kody.app.cold', cold);
 				const requestId = request.headers.get(${JSON.stringify(packageAppRequestIdHeader)});
 				if (requestId) span.setAttribute('kody.request_id', requestId);
 			}
-			return this.#serveAppRequest(request, timing);
+			return __kodyDispatchDiagnostics.run(diagnostics, () => this.#serveAppRequest(request, timing));
 		});
 		if (!response || response.webSocket || response.status === 101) return response;
 		try {
@@ -1687,7 +1717,11 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 			tagged.headers.set(
 				${JSON.stringify(packageAppDispatchTimingHeader)},
 				(cold ? '1,' : '0,') + startedAt + ',' +
-					(timing.userModule ?? '') + ',' + (timing.handler ?? ''),
+				(timing.userModule ?? '') + ',' + (timing.handler ?? '') + ';' +
+				(cold && __kodyModuleEvalStartedAt > 0 && startedAt >= __kodyModuleEvalStartedAt
+					? startedAt - __kodyModuleEvalStartedAt : '') + ',' +
+				(diagnostics.storageRpc ?? '') + ',' + (diagnostics.storage?.bridgeToDoMs ?? '') + ',' +
+				(diagnostics.storage?.doReadMs ?? '') + ',' + (diagnostics.limiterRpc ?? ''),
 			);
 			return tagged;
 		} catch {
@@ -2057,6 +2091,11 @@ export function buildKodyDevMockSecret(alias: string) {
 	return `kody-dev-mock-secret:${alias.trim()}`
 }
 
+type PackageAppStorageTiming = { bridgeToDoMs: number; doReadMs: number }
+const packageAppStorageTiming = new AsyncLocalStorage<{
+	timing?: PackageAppStorageTiming
+}>()
+
 /** Keep the Worker RPC surface separate from the in-process implementation. */
 export class PackageAppRuntimeBridgeRpc extends WorkerEntrypoint<
 	Env,
@@ -2064,8 +2103,8 @@ export class PackageAppRuntimeBridgeRpc extends WorkerEntrypoint<
 > {
 	#bridge = new PackageAppRuntimeBridge(this.ctx, this.env)
 
-	settle(method: string, args: Array<unknown>) {
-		return this.#bridge.settle(method, args)
+	settle(method: string, args: Array<unknown>, measureStorage?: boolean) {
+		return this.#bridge.settle(method, args, measureStorage)
 	}
 }
 
@@ -2094,7 +2133,11 @@ export class PackageAppRuntimeBridge {
 	async settle(
 		method: string,
 		args: Array<unknown>,
-	): Promise<{ ok: true; value: unknown } | { ok: false; error: unknown }> {
+		measureStorage?: boolean,
+	): Promise<
+		| { ok: true; value: unknown; storageTiming?: PackageAppStorageTiming }
+		| { ok: false; error: unknown }
+	> {
 		if (!isPackageAppSandboxBridgeMethod(method)) {
 			return {
 				ok: false,
@@ -2103,9 +2146,18 @@ export class PackageAppRuntimeBridge {
 		}
 		try {
 			const call = this[method] as (...input: Array<unknown>) => unknown
+			const invoke = () => call.apply(this, Array.isArray(args) ? args : [])
+			if (
+				measureStorage === true &&
+				(method === 'packageStorageGet' || method === 'packageBoundCall')
+			) {
+				const measurement: { timing?: PackageAppStorageTiming } = {}
+				const value = await packageAppStorageTiming.run(measurement, invoke)
+				return { ok: true, value, storageTiming: measurement.timing }
+			}
 			return {
 				ok: true,
-				value: await call.apply(this, Array.isArray(args) ? args : []),
+				value: await invoke(),
 			}
 		} catch (error) {
 			return { ok: false, error }
@@ -3402,14 +3454,24 @@ export class PackageAppRuntimeBridge {
 		)
 		// Provenance-granted package: buckets intentionally bypass the app
 		// namespace lock on raw storage* (assertAppOwnedStorageId).
-		return await this.getStorageRunner(
+		const measurement = packageAppStorageTiming.getStore()
+		const doStartedAt = measurement ? Date.now() : 0
+		const { timing, ...result } = await this.getStorageRunner(
 			buildPackageStorageId(packageId),
 			input.packageAppVisitorUserId,
 			input.billedOrgId,
 			input.packageAppVisitorProfileId,
 		).getValue({
 			key: input.key,
+			...(measurement && { measureTiming: true }),
 		})
+		if (measurement && timing) {
+			measurement.timing = {
+				bridgeToDoMs: Math.max(0, timing.enteredAt - doStartedAt),
+				doReadMs: timing.doReadMs,
+			}
+		}
+		return result
 	}
 
 	private async packageStorageListAs(

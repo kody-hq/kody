@@ -924,7 +924,8 @@ function recordPackageAppDispatchTiming(
 ) {
 	if (response.webSocket || response.status === 101) return
 	const value = response.headers.get(packageAppDispatchTimingHeader)
-	const match = value?.match(
+	const [dispatch, diagnostics] = value?.split(';', 2) ?? []
+	const match = dispatch?.match(
 		/^([01]),([0-9]{1,15}),([0-9]{0,15}),([0-9]{0,15})$/,
 	)
 	if (!match) return
@@ -949,6 +950,26 @@ function recordPackageAppDispatchTiming(
 			name: 'appHandler',
 			durationMs: Math.min(dispatchMs, Number(handlerMs)),
 		})
+	}
+	const measured = diagnostics?.match(
+		/^([0-9]{0,15}),([0-9]{0,15}),([0-9]{0,15}),([0-9]{0,15}),([0-9]{0,15})$/,
+	)
+	if (measured) {
+		const [, evalToFetch, storageRpc, bridgeToDo, doRead, limiterRpc] = measured
+		for (const [name, rawDuration] of [
+			['appModuleToFetch', evalToFetch],
+			['appStorageRpc', storageRpc],
+			['appStorageBridgeToDo', bridgeToDo],
+			['appStorageDoRead', doRead],
+			['appLimiterRpc', limiterRpc],
+		] as const) {
+			if (rawDuration) {
+				timings.push({
+					name,
+					durationMs: Math.min(dispatchMs, Number(rawDuration)),
+				})
+			}
+		}
 	}
 }
 
