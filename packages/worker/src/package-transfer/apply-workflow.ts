@@ -770,6 +770,26 @@ export async function runOrgTransferApply(input: {
 			return false
 		}
 	}
+	const finishApply = async (result: OrgTransferApplyOutput) => {
+		const cleaned = await cleanFiles()
+		return reconcileApplyReleases(
+			env,
+			step,
+			input.instanceId,
+			!cleaned && result.applied
+				? {
+						...result,
+						post_commit_warnings: [
+							...(result.post_commit_warnings ?? []),
+							{
+								code: 'post_commit_step_failed',
+								message: 'Files moved, but post-commit cleanup did not finish.',
+							},
+						],
+					}
+				: result,
+		)
+	}
 	const committedResult = async (
 		fingerprint: string,
 	): Promise<OrgTransferApplyOutput | null> => {
@@ -811,8 +831,7 @@ export async function runOrgTransferApply(input: {
 		} catch (error) {
 			reportHandledError('files-transfer-stage-refused', error)
 			const committed = await committedResult(payload.expectedFingerprint)
-			if (committed)
-				return reconcileApplyReleases(env, step, input.instanceId, committed)
+			if (committed) return finishApply(committed)
 			await cleanFiles()
 			return refused(
 				[
@@ -963,24 +982,7 @@ export async function runOrgTransferApply(input: {
 		await cleanFiles()
 		throw error
 	})
-	const cleaned = await cleanFiles()
-	return reconcileApplyReleases(
-		env,
-		step,
-		input.instanceId,
-		!cleaned && result.applied
-			? {
-					...result,
-					post_commit_warnings: [
-						...(result.post_commit_warnings ?? []),
-						{
-							code: 'post_commit_step_failed',
-							message: 'Files moved, but post-commit cleanup did not finish.',
-						},
-					],
-				}
-			: result,
-	)
+	return finishApply(result)
 }
 
 async function reconcileApplyReleases(

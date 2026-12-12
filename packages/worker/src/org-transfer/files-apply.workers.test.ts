@@ -1015,6 +1015,34 @@ test('preserves a staging refusal and releases fences when blob cleanup fails', 
 	}
 })
 
+test('cleans committed Files staging when the cutover checkpoint is missing on replay', async () => {
+	const f = await workflowFixture()
+	const cleanupStep = `Discard Files item staging ${f.fileId}`
+	const result = await f.apply(
+		workflowSteps(f.steps, {
+			before: async (name) => {
+				if (name === cleanupStep) throw new Error('Cleanup interrupted.')
+			},
+		}),
+	)
+	expect(result).toMatchObject({
+		applied: true,
+		post_commit_warnings: [
+			expect.objectContaining({ code: 'post_commit_step_failed' }),
+		],
+	})
+	expect(f.steps.has(cleanupStep)).toBe(false)
+	f.steps.set('Cutover Files source items 1', {
+		key: 'expired-test-checkpoint',
+		digest: 'missing',
+	})
+	expect(await f.apply(workflowSteps(f.steps))).toMatchObject({
+		applied: true,
+		post_commit_warnings: [],
+	})
+	expect(f.steps.has(cleanupStep)).toBe(true)
+})
+
 test.each(['staging', 'cleanup'] as const)(
 	'resumes after the workflow is interrupted during %s',
 	async (phase) => {
