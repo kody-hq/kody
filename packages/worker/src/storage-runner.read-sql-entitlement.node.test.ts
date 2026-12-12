@@ -351,13 +351,13 @@ function writeWithinLimit(
 	options: Pick<
 		Parameters<typeof writeStorageWithinEntitlement<string>>[0],
 		'cache' | 'write'
-	> & { legacyWrite?: () => Promise<string> },
+	> & { legacyWrite?: () => Promise<string>; storageId?: string },
 ) {
 	return writeStorageWithinEntitlement<string>({
 		env: createEstimateEnv(),
 		userId: ownerIdFromStored('user-1'),
 		email: null,
-		storageId: 'package:skills',
+		storageId: options.storageId ?? 'package:skills',
 		cache: options.cache,
 		method: 'sqlQueryWithinLimit',
 		legacyRequested: () => 1,
@@ -370,6 +370,31 @@ const olderRunnerError = () =>
 	new TypeError(
 		'The RPC receiver does not implement the method "sqlQueryWithinLimit".',
 	)
+
+test('preview writes do not read or charge the live storage allowance', async () => {
+	clearCalls()
+	mockModule.readStorageBytesFromUserMeter.mockResolvedValueOnce(
+		planLimits.free.maxStorageBytes,
+	)
+	const cache = createStorageBytesEntitlementRunCache()
+	const write = vi.fn(async (_maxDatabaseBytes: number) => ({
+		withinLimit: true as const,
+		result: 'written',
+		databaseBytes: 2_000,
+		previousDatabaseBytes: 1_000,
+	}))
+	await expect(
+		writeWithinLimit({
+			storageId: 'preview:preview-id:package%3Askills',
+			cache,
+			write,
+		}),
+	).resolves.toBe('written')
+	expect(cache.bucketBytes.size).toBe(0)
+	expect(mockModule.readStorageBytesFromUserMeter).not.toHaveBeenCalled()
+	await writeWithinLimit({ cache, write })
+	expect(write).toHaveBeenLastCalledWith(0)
+})
 
 test('in-write check sends the room left outside the target bucket', async () => {
 	clearCalls()

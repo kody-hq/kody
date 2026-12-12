@@ -2067,6 +2067,12 @@ export async function writeStorageWithinEntitlement<T>(input: {
 	legacyRequested?: () => Promise<number> | number
 	legacyWrite?: () => Promise<T>
 }): Promise<T> {
+	if (input.storageId.startsWith(previewStoragePrefix)) {
+		const limited = await input.write(Number.MAX_SAFE_INTEGER)
+		if (!limited.withinLimit)
+			throw new Error('Preview storage exceeds the maximum database size.')
+		return limited.result
+	}
 	const cache = input.cache ?? createStorageBytesEntitlementRunCache()
 	const limit = await pushServerTiming(
 		input.serverTiming,
