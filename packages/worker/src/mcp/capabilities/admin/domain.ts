@@ -38,6 +38,7 @@ import { adminOrgRestoreCapability } from './admin-org-restore.ts'
 import { adminPackageAppCustomHostnameRemoveCapability } from './admin-package-app-custom-hostname-remove.ts'
 import { adminCommunityListingLicenseBackfillCapability } from './admin-community-listing-license-backfill.ts'
 import { adminCommunityOrphanForksCleanupCapability } from './admin-community-orphan-forks-cleanup.ts'
+import { adminOrphanEntitySourcesCleanupCapability } from './admin-orphan-entity-sources-cleanup.ts'
 import { adminOrphanPackageStorageCleanupCapability } from './admin-orphan-package-storage-cleanup.ts'
 import { adminFeatureFlagDeleteStaleCapability } from './admin-feature-flag-delete-stale.ts'
 import { adminFeatureFlagListCapability } from './admin-feature-flag-list.ts'
@@ -381,6 +382,7 @@ export const adminDomain = defineDomain({
 		adminCommunityActivityListCapability,
 		adminCommunityOrphanForksCleanupCapability,
 		adminCommunityListingLicenseBackfillCapability,
+		adminOrphanEntitySourcesCleanupCapability,
 		adminOrphanPackageStorageCleanupCapability,
 		adminOrgResourceTransferCapability,
 		adminPackageTransferCapability,
