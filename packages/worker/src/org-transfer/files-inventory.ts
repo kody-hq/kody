@@ -112,7 +112,8 @@ export async function reviewFilesInventory(input: {
 						FROM grant_permissions p WHERE p.grant_id = g.id), '[]') AS transfer_permissions,
 						EXISTS(SELECT 1 FROM org_memberships m
 							JOIN users u ON u.stable_user_id = m.user_id${andLiveDeletedAtSql('u')}
-							WHERE m.org_id = ? AND m.user_id = g.subject_id${andLiveDeletedAtSql('m')})
+							WHERE m.org_id = ? AND m.user_id = g.subject_id${andLiveDeletedAtSql('m')}
+								AND u.suspended_at IS NULL AND u.deleting_at IS NULL)
 							AS transfer_target_member
 					FROM grants g WHERE g.org_id = ? AND g.resource_type = 'file'
 						${andLiveDeletedAtSql('g')} AND (g.expires_at IS NULL OR g.expires_at > ?)
@@ -124,6 +125,7 @@ export async function reviewFilesInventory(input: {
 					resource_id: string
 					subject_type: string
 					subject_id: string
+					expires_at: string | null
 					transfer_permissions: string
 					transfer_target_member: number
 				}>()
@@ -140,6 +142,8 @@ export async function reviewFilesInventory(input: {
 						subjectId: grant.subject_id,
 						active: true,
 						targetMember: transfer_target_member === 1,
+						permissions,
+						expiresAt: grant.expires_at,
 						digest: await sha256Hex(JSON.stringify([grant, permissions])),
 					}
 				}),
@@ -181,7 +185,7 @@ export async function reviewFilesInventory(input: {
 			() => target.storageUsage(to),
 		),
 	)
-	return planFilesTransfer({
+	const reviewed = await planFilesTransfer({
 		fromOrgId,
 		toOrgId,
 		selection: input.selection,
@@ -200,4 +204,66 @@ export async function reviewFilesInventory(input: {
 			({ complete }) => complete,
 		),
 	})
+	const guard = {
+		targetQuota: quota.includedBytes,
+		grantGuards: grants.rows.filter(({ id }) =>
+			reviewed.mappedGrantIds.includes(id),
+		),
+	}
+	const roomRecords: Array<{
+		fileId: string
+		key: string
+		digest: string
+		cursor: string | null
+	}> = []
+	if (reviewed.fingerprint !== null) {
+		for (const { id, collaboration } of reviewed.items) {
+			if (!collaboration) continue
+			const { fileRoomRpc } = await import('#worker/files/room.ts')
+			const room = fileRoomRpc(env, from, id)
+			const records = await collectPages(
+				checkpoint,
+				`Files collaboration ${id}`,
+				(cursor: string | null) =>
+					withDeadline(
+						{
+							label: 'files.transfer.room_review',
+							timeoutMs: outboundTimeoutMs.durableObject,
+						},
+						() => room.transferReviewRecord(from, id, cursor),
+					),
+				maxPages,
+			)
+			if (!records.complete) {
+				reviewed.report.refusals.push({
+					code: 'files_inventory_incomplete',
+					subject: id,
+					message: 'The collaboration evidence did not finish.',
+				})
+				return { ...reviewed, ...guard, fingerprint: null, roomRecords }
+			}
+			roomRecords.push(
+				...records.rows.map((record) => ({ fileId: id, ...record })),
+			)
+		}
+	}
+	return {
+		...reviewed,
+		...guard,
+		fingerprint:
+			reviewed.fingerprint === null
+				? null
+				: await sha256Hex(
+						JSON.stringify([
+							'files-collaboration-v1',
+							reviewed.fingerprint,
+							roomRecords.map(({ fileId, key, digest }) => [
+								fileId,
+								key,
+								digest,
+							]),
+						]),
+					),
+		roomRecords,
+	}
 }

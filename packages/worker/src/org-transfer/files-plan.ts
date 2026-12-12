@@ -12,11 +12,21 @@ export type FilesTransferSelection = z.infer<
 	typeof filesTransferSelectionSchema
 >
 
+export function combinedFilesFingerprint(
+	packageFingerprint: string,
+	fingerprint: string | null,
+) {
+	return sha256Hex(
+		JSON.stringify(['org-transfer-files-v1', packageFingerprint, fingerprint]),
+	)
+}
+
 type FileTransferItem = {
 	id: string
 	name: string
 	parentId?: string
 	mediaType: string
+	collaboration?: boolean
 	trashedAt?: string
 	accessMode?: 'inherit' | 'restricted'
 	revisionId?: string | null
@@ -267,6 +277,10 @@ export async function planFilesTransfer(input: {
 		report,
 		fingerprint,
 		itemIds: moved.map(({ id }) => id),
+		ancestorIds: [...ancestors].sort(),
 		mappedGrantIds,
+		items: moved,
+		revisions,
+		shareEvidence: grants,
 	}
 }

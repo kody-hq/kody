@@ -9,7 +9,11 @@ import type { OrgTransferFinding } from '#worker/org-transfer/findings.ts'
 import { runOrgResourceTransfer } from '#worker/org-transfer/apply.ts'
 import { defaultOrgTransferEffects } from '#worker/org-transfer/effects.ts'
 import { reviewFilesInventory } from '#worker/org-transfer/files-inventory.ts'
-import type { FilesTransferSelection } from '#worker/org-transfer/files-plan.ts'
+import type { ReviewedFiles } from '#worker/org-transfer/files-apply.ts'
+import {
+	combinedFilesFingerprint,
+	type FilesTransferSelection,
+} from '#worker/org-transfer/files-plan.ts'
 import type { EnablementTransferMode } from '#worker/org-transfer/plan.ts'
 import { isActiveSiteAdmin } from '#worker/identity/permissions-db.ts'
 import { buildSentryOptions } from '#worker/sentry-options.ts'
@@ -115,11 +119,16 @@ export type OrgTransferApplyPayload = {
 	expectedFingerprint: string
 	dryRunJobId?: string
 	wholeOrg?: { skipOrphans: boolean }
+	reviewedFiles?: ReviewedFiles
 }
 
 export type PackageTransferDryRunPayload = Omit<
 	OrgTransferApplyPayload,
-	'credentialIds' | 'expectedFingerprint' | 'wholeOrg' | 'dryRunJobId'
+	| 'credentialIds'
+	| 'expectedFingerprint'
+	| 'wholeOrg'
+	| 'dryRunJobId'
+	| 'reviewedFiles'
 > & {
 	dryRun: true
 	files?: FilesTransferSelection
@@ -329,7 +338,7 @@ async function pageDryRunSourceReferences(input: {
 	}
 }
 
-async function runPackageTransferDryRunJob(input: {
+export async function runPackageTransferDryRunJob(input: {
 	env: Env
 	instanceId: string
 	payload: PackageTransferDryRunPayload
@@ -472,13 +481,7 @@ async function runPackageTransferDryRunJob(input: {
 			(!files || files.fingerprint !== null)
 		const fingerprint = files
 			? complete
-				? await sha256Hex(
-						JSON.stringify([
-							'org-transfer-files-v1',
-							plan.fingerprint,
-							files.fingerprint,
-						]),
-					)
+				? await combinedFilesFingerprint(plan.fingerprint, files.fingerprint)
 				: ''
 			: plan.fingerprint
 		return {
@@ -487,6 +490,15 @@ async function runPackageTransferDryRunJob(input: {
 			reason: incomplete.length
 				? `Incomplete scan evidence: ${incomplete.join('; ')}.`
 				: null,
+			...(complete &&
+				files?.fingerprint &&
+				payload.files && {
+					reviewedFiles: {
+						selection: payload.files,
+						fingerprint: files.fingerprint,
+						packageFingerprint: plan.fingerprint,
+					} satisfies ReviewedFiles,
+				}),
 			// Its pages are folded into credential_use_scan, without digests.
 			plan: {
 				...plan,
@@ -612,10 +624,35 @@ export async function runOrgTransferApply(input: {
 						expectedFingerprint: args.expectedFingerprint,
 						transferId: args.transferId,
 						applyGate: args.applyGate,
+						addCutoverStatements: args.addCutoverStatements,
 					})
 			: runPackageTransfer)
 	const credentialIds = new Set(payload.credentialIds)
 	const packageIds = new Set(payload.packageIds)
+	const filesFingerprint =
+		payload.reviewedFiles?.packageFingerprint ?? payload.expectedFingerprint
+	const files =
+		payload.reviewedFiles &&
+		(await import('#worker/org-transfer/files-apply.ts')).filesTransferApply({
+			env,
+			transferId: input.instanceId,
+			fromOrgId: payload.fromOrgId,
+			toOrgId: payload.toOrgId,
+			review: payload.reviewedFiles,
+			checkpoint: async (name, work) => {
+				const stored = await step.do(name, scanStepConfig, async () =>
+					storeDryRunCheckpoint(env, input.instanceId, await work()),
+				)
+				return readDryRunCheckpoint(
+					env,
+					stored,
+					() =>
+						new Error(
+							'Files transfer checkpoint evidence is missing or changed.',
+						),
+				)
+			},
+		})
 	const refused = (
 		refusals: Array<OrgTransferFinding>,
 		fingerprint: string,
@@ -642,7 +679,7 @@ export async function runOrgTransferApply(input: {
 			dependencyRewrites: payload.dependencyRewrites,
 			enablements: payload.enablements,
 			mode: 'dry-run',
-			expectedFingerprint: payload.expectedFingerprint,
+			expectedFingerprint: filesFingerprint,
 			dryRunJobId: payload.dryRunJobId,
 			stagingTtlSeconds: backgroundTransferStagingTtlSeconds,
 			skipScans: true,
@@ -716,7 +753,45 @@ export async function runOrgTransferApply(input: {
 	if (scanned.refusals.length > 0) {
 		return refused(scanned.refusals, planned.fingerprint, scan)
 	}
-	const result = await step.do('apply', applyStepConfig, async () => {
+	let evidence:
+		| Awaited<ReturnType<NonNullable<typeof files>['review']>>
+		| undefined
+	let finalEvidence: typeof evidence
+	if (files && payload.reviewedFiles) {
+		try {
+			if (
+				(await combinedFilesFingerprint(
+					planned.fingerprint,
+					payload.reviewedFiles.fingerprint,
+				)) !== payload.expectedFingerprint
+			)
+				throw new Error(
+					'The Files review fingerprint does not match this transfer.',
+				)
+			const denied = await step.do(
+				'Authorize Files apply',
+				scanStepConfig,
+				() => actorDenied(env, payload),
+			)
+			if (denied) return refused([denied], payload.expectedFingerprint, scan)
+			evidence = await files.review()
+			finalEvidence = await files.stage(evidence)
+		} catch (error) {
+			if (evidence) await files.clean(evidence)
+			reportHandledError('files-transfer-stage-refused', error)
+			return refused(
+				[
+					{
+						code: 'plan_drifted',
+						message: error instanceof Error ? error.message : String(error),
+					},
+				],
+				payload.expectedFingerprint,
+				scan,
+			)
+		}
+	}
+	const applied = step.do('apply', applyStepConfig, async () => {
 		// Steps run at least once: a replay after this instance's commit
 		// finds the package_transfers record the commit batch wrote.
 		const committed = await committedTransfer(env, input.instanceId)
@@ -724,7 +799,9 @@ export async function runOrgTransferApply(input: {
 			return {
 				outcome: 'applied',
 				applied: true,
-				fingerprint: planned.fingerprint,
+				fingerprint: payload.reviewedFiles
+					? payload.expectedFingerprint
+					: planned.fingerprint,
 				refusals: [],
 				failure: null,
 				backup_key: committed.backup_key,
@@ -747,7 +824,11 @@ export async function runOrgTransferApply(input: {
 			dependencyRewrites: payload.dependencyRewrites,
 			enablements: payload.enablements,
 			mode: 'apply',
-			expectedFingerprint: payload.expectedFingerprint,
+			expectedFingerprint: filesFingerprint,
+			addCutoverStatements:
+				files && finalEvidence
+					? (now) => files.cutover(finalEvidence!, planned.from.slug, now)
+					: undefined,
 			dryRunJobId: payload.dryRunJobId,
 			stagingTtlSeconds: backgroundTransferStagingTtlSeconds,
 			transferId: input.instanceId,
@@ -843,7 +924,9 @@ export async function runOrgTransferApply(input: {
 						? 'failed'
 						: 'refused',
 			applied: result.applied,
-			fingerprint: result.fingerprint,
+			fingerprint: payload.reviewedFiles
+				? payload.expectedFingerprint
+				: result.fingerprint,
 			refusals: result.refusals,
 			failure: result.failure && {
 				failed_step: result.failure.failed_step,
@@ -854,6 +937,11 @@ export async function runOrgTransferApply(input: {
 			scan: { ...scan, rechecked },
 		} satisfies OrgTransferApplyOutput
 	})
+	const result = await applied.catch(async (error: unknown) => {
+		if (files && evidence) await files.clean(evidence)
+		throw error
+	})
+	if (files && evidence) await files.clean(evidence)
 	if (!result.applied || !env.BUNDLE_ARTIFACTS_KV || !env.REPO_SESSION)
 		return result
 	try {

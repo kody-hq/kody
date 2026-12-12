@@ -14,6 +14,7 @@ export async function copyManagedFileRevisionObject(input: {
 	fileId: string
 	revision: FileRevision
 	object: 'content' | 'collaboration'
+	transferId?: string
 }) {
 	const { bucket, from, to, fileId, revision } = input
 	if (from === to || revision.storageId)
@@ -65,6 +66,9 @@ export async function copyManagedFileRevisionObject(input: {
 				onlyIf: { etagDoesNotMatch: '*' },
 				httpMetadata,
 				sha256: digest,
+				...(input.transferId && {
+					customMetadata: { filesTransferId: input.transferId },
+				}),
 			})
 			if (!stored) await verified(targetKey)
 			return { bytes, digest }

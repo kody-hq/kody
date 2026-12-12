@@ -537,6 +537,7 @@ export async function runOrgResourceTransfer(input: {
 	scope?: OrgTransferScope
 	transferId?: string
 	applyGate?: () => Promise<Array<OrgTransferFinding>>
+	addCutoverStatements?: (now: string) => Array<D1PreparedStatement>
 	planningSignal?: AbortSignal
 	timings?: PackageTransferTimings
 }): Promise<OrgTransferResult> {
@@ -606,6 +607,7 @@ async function applyUnderLease(input: {
 	scope?: OrgTransferScope
 	transferId?: string
 	applyGate?: () => Promise<Array<OrgTransferFinding>>
+	addCutoverStatements?: (now: string) => Array<D1PreparedStatement>
 }): Promise<OrgTransferResult> {
 	const { db, effects, from, to, scope } = input
 	const cleanupOrphans = input.skipOrphans || scope?.cleanupOrphans === true
@@ -855,7 +857,10 @@ async function applyUnderLease(input: {
 				fenceIntegrationRefresh: scope?.fenceIntegrationRefresh === true,
 				auditStatements: audit.statements,
 				pinnedWipeStatements: pinnedWipes.statements,
-				releaseStatements: cutover?.statements,
+				releaseStatements: [
+					...(cutover?.statements ?? []),
+					...(input.addCutoverStatements?.(input.now().toISOString()) ?? []),
+				],
 				scopeStatements:
 					!scope && input.transferId
 						? [

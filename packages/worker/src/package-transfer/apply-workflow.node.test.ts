@@ -424,6 +424,13 @@ test.each([{ packageIds: [] }, { packageIds: ['package'] }])(
 					report,
 					mappedGrantIds: [],
 					itemIds: ['file'],
+					ancestorIds: [],
+					items: [],
+					revisions: [],
+					shareEvidence: [],
+					targetQuota: 0,
+					grantGuards: [],
+					roomRecords: [],
 				}
 			},
 		)
@@ -452,6 +459,13 @@ test.each([{ packageIds: [] }, { packageIds: ['package'] }])(
 			report,
 			mappedGrantIds: [],
 			itemIds: ['file'],
+			ancestorIds: [],
+			items: [],
+			revisions: [],
+			shareEvidence: [],
+			targetQuota: 0,
+			grantGuards: [],
+			roomRecords: [],
 		})
 		expect(await entry.run(selection, cachingStep().step)).toMatchObject({
 			outcome: 'refused',

@@ -265,7 +265,9 @@ export const adminPackageTransferCapability = defineDomainCapability(
 				.array(z.string().min(1))
 				.min(1)
 				.max(100)
+				.optional()
 				.describe('Saved package ids (saved_packages.id) to move together.'),
+			files: filesTransferSelectionSchema.optional(),
 			mode: z
 				.enum(['dry-run', 'apply'])
 				.describe(
@@ -345,21 +347,33 @@ export const adminPackageTransferCapability = defineDomainCapability(
 					})
 					const apply = args.mode === 'apply'
 					const actor = { userId: admin.stableUserId, username: admin.username }
-					const packageIds = [...new Set(args.packageIds)]
+					const packageIds = [...new Set(args.packageIds ?? [])]
+					if (!packageIds.length && !args.files)
+						throw new McpCallerError('Select packages, Files, or both.')
+					if (args.files && (!apply || !args.dryRunJobId))
+						throw new McpCallerError(
+							'Files transfers need a completed background dry run. Use adminPackageTransferDryRunJob.',
+						)
 					if (apply && !args.expectedFingerprint) {
 						throw new McpCallerError(
 							'Apply needs a reviewed plan. Run a fresh dry run.',
 						)
 					}
-					if (args.dryRunJobId) {
-						if (!apply)
-							throw new McpCallerError('dryRunJobId is only valid for apply.')
-						await verifyCompletedDryRunJob(ctx.env, admin.stableUserId, {
-							dryRunJobId: args.dryRunJobId,
-							expectedFingerprint: args.expectedFingerprint,
-							enablements: args.enablements,
-						})
-					}
+					const dryRunJobId = args.dryRunJobId
+					const reviewedFiles = dryRunJobId
+						? await (async () => {
+								if (!apply)
+									throw new McpCallerError(
+										'dryRunJobId is only valid for apply.',
+									)
+								return verifyCompletedDryRunJob(ctx.env, admin.stableUserId, {
+									dryRunJobId,
+									expectedFingerprint: args.expectedFingerprint,
+									enablements: args.enablements,
+									files: args.files,
+								})
+							})()
+						: undefined
 					const result = await runPackageTransfer({
 						env: ctx.env,
 						baseUrl,
@@ -372,7 +386,8 @@ export const adminPackageTransferCapability = defineDomainCapability(
 						enablements: args.enablements,
 						mode: 'dry-run',
 						skipScans: apply,
-						expectedFingerprint: args.expectedFingerprint,
+						expectedFingerprint:
+							reviewedFiles?.packageFingerprint ?? args.expectedFingerprint,
 						dryRunJobId: args.dryRunJobId,
 						sourceReferenceCursor: args.sourceReferenceCursor,
 					})
@@ -396,12 +411,14 @@ export const adminPackageTransferCapability = defineDomainCapability(
 								credentialIds: [],
 								expectedFingerprint: args.expectedFingerprint!,
 								dryRunJobId: args.dryRunJobId,
+								...(reviewedFiles && { reviewedFiles }),
 							},
 						})
 					}
 					const scan = result.sourceReferenceScan
 					return {
 						...output,
+						...(reviewedFiles && { fingerprint: args.expectedFingerprint! }),
 						timings: result.timings,
 						...(apply
 							? {
@@ -456,12 +473,18 @@ export async function verifyCompletedDryRunJob(
 		dryRunJobId: string
 		expectedFingerprint: string | undefined
 		enablements: z.infer<typeof enablementTransferModeSchema> | undefined
+		files?: z.infer<typeof filesTransferSelectionSchema>
 	},
 ) {
 	const job = await readDryRunJob(env, actorId, input.dryRunJobId)
 	const plan = job.output as {
 		outcome?: string
 		enablements?: unknown
+		reviewedFiles?: {
+			selection: z.infer<typeof filesTransferSelectionSchema>
+			fingerprint: string
+			packageFingerprint: string
+		}
 		plan?: {
 			fingerprint?: string
 			files?: unknown
@@ -473,8 +496,6 @@ export async function verifyCompletedDryRunJob(
 			unknown?: Array<unknown>
 		} | null
 	} | null
-	if (plan?.plan?.files !== undefined)
-		throw new McpCallerError('This apply capability does not move Files.')
 	if (
 		plan?.plan?.sourceReferenceScan?.next_cursor != null ||
 		plan?.credential_use_scan?.next_cursor != null ||
@@ -489,7 +510,8 @@ export async function verifyCompletedDryRunJob(
 	if (
 		job.status !== 'complete' ||
 		plan?.outcome !== 'complete' ||
-		plan.plan?.fingerprint !== input.expectedFingerprint
+		!plan.plan ||
+		plan.plan.fingerprint !== input.expectedFingerprint
 	)
 		throw new McpCallerError(
 			'Apply needs the fingerprint of the completed dry-run job.',
@@ -498,6 +520,18 @@ export async function verifyCompletedDryRunJob(
 		throw new McpCallerError(
 			'Apply needs the same enablements mode as the completed dry-run job.',
 		)
+	const selectionKey = (selection: typeof input.files) =>
+		selection === 'all'
+			? 'all'
+			: selection && JSON.stringify([...new Set(selection.rootIds)].sort())
+	if (
+		(plan.plan.files !== undefined && !plan.reviewedFiles) ||
+		selectionKey(plan.reviewedFiles?.selection) !== selectionKey(input.files)
+	)
+		throw new McpCallerError(
+			'Apply needs the same Files selection and complete evidence from the dry-run job.',
+		)
+	return plan.reviewedFiles
 }
 
 async function readDryRunJob(env: Env, actorId: string, instanceId: string) {
@@ -545,7 +579,7 @@ export const adminPackageTransferDryRunJobCapability = defineDomainCapability(
 		name: 'adminPackageTransferDryRunJob',
 		contextRuns: 'deny',
 		description:
-			'Start a checkpointed transfer dry run or poll an existing job. Never applies a transfer. Start with both org IDs and package IDs, a Files selection, or both; poll with instanceId. Optional credentialIds plan the combined batch of adminCredentialTransfer: the job pages the credential-use scan of packages that stay in the source in durable steps and reports it as result.credential_use_scan. Apply a completed package-only job with adminCredentialTransfer (or adminPackageTransfer without credentials), passing dryRunJobId, the job fingerprint and the same selection, subscriptionRepoints, dependencyRewrites and enablements. Files apply is not available yet.',
+			'Start a checkpointed transfer dry run or poll an existing job. Never applies a transfer. Start with both org IDs and package IDs, a Files selection, or both; poll with instanceId. Optional credentialIds plan the combined batch of adminCredentialTransfer: the job pages the credential-use scan of packages that stay in the source in durable steps and reports it as result.credential_use_scan. Apply a completed job with adminCredentialTransfer when moving credentials or adminPackageTransfer otherwise. Pass dryRunJobId, the job fingerprint, and the same selection, subscriptionRepoints, dependencyRewrites and enablements.',
 		keywords: ['admin', 'package', 'transfer', 'dry-run', 'workflow'],
 		inputSchema: z.object({
 			instanceId: z.string().min(1).optional(),
