@@ -6,6 +6,7 @@ import {
 	type D1Migration,
 } from 'cloudflare:test'
 import { beforeAll, expect, test } from 'vitest'
+import * as Y from 'yjs'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { workspaceDirectoryMediaType } from '#universal/workspace-page.ts'
@@ -507,6 +508,100 @@ test('reviews an exact room page and refuses edits that still need a checkpoint'
 	])
 })
 
+test('transfers a trashed room with pending edits and counts its state and log against quota', async () => {
+	const f = await workflowFixture()
+	await f.fromStore.activateCollaboration(f.from, f.fileId)
+	const file = (await f.fromStore.metadata(f.from, f.fileId))!
+	await f.fromStore.manage({
+		ownerId: f.from,
+		fileId: f.fileId,
+		operationId: crypto.randomUUID(),
+		expectedVersion: file.metadataVersion ?? 0,
+		action: 'trash',
+		allowedIds: [f.fileId],
+		writableParents: [],
+		canCreate: true,
+	})
+	const doc = new Y.Doc()
+	const text = doc.getText('content')
+	text.insert(0, 'Example')
+	const state = Y.encodeStateAsUpdate(doc)
+	const vector = Y.encodeStateVector(doc)
+	text.insert(text.length, ' edit')
+	const update = Y.encodeStateAsUpdate(doc, vector)
+	doc.destroy()
+	const head = {
+		revisionId: f.revisionId,
+		sequence: 0,
+		updatedAt: new Date().toISOString(),
+		author: 'Writer',
+		actorId: f.user,
+		profileId: null,
+	}
+	const roomState = {
+		...head,
+		ownerId: f.from,
+		fileId: f.fileId,
+		mediaType: 'text/plain',
+		state,
+		checkpointId: f.revisionId,
+		hash: await sha256Hex('Example'),
+		bytes: 7,
+	}
+	const logKey = 'room-log:0000000000000001'
+	const entry = {
+		updates: [update],
+		head: { ...head, revisionId: crypto.randomUUID(), sequence: 1 },
+	}
+	const roomStub = (ownerId: typeof f.from) =>
+		env.FILE_ROOM.get(
+			env.FILE_ROOM.idFromName(`${ownerId}:file:${f.fileId}:v1`),
+		)
+	await runInDurableObject(roomStub(f.from), async (_instance, { storage }) => {
+		await storage.put({ room: roomState, [logKey]: entry })
+	})
+	const updateQuota = (bytes: number) =>
+		f.db
+			.prepare(
+				'UPDATE file_storage_quota_overrides SET included_bytes = ? WHERE org_id = ?',
+			)
+			.bind(bytes, f.to)
+			.run()
+	const { roomBytes } = await fileRoomRpc(
+		env,
+		f.from,
+		f.fileId,
+	).transferReviewRecord(f.from, f.fileId, null)
+	expect(roomBytes).toBeGreaterThanOrEqual(state.byteLength + update.byteLength)
+	const required = file.revisions[0]!.bytes + roomBytes
+	await updateQuota(required - 1)
+	const refused = await f.review()
+	expect(refused.fingerprint).toBeNull()
+	expect(refused.report).toMatchObject({
+		bytes: required,
+		refusals: [expect.objectContaining({ code: 'files_target_quota' })],
+	})
+	await updateQuota(required)
+	const reviewed = await f.review()
+	expect(reviewed.report).toMatchObject({
+		bytes: required,
+		trash: 1,
+		refusals: [],
+	})
+	expect(reviewed.fingerprint).not.toBeNull()
+	const transfer = f.prepare(reviewed.fingerprint!)
+	const evidence = await transfer.review()
+	const final = await transfer.stage(evidence)
+	await f.db.batch(transfer.cutover(final, f.from, new Date().toISOString()))
+	expect((await f.toStore.metadata(f.to, f.fileId))?.trashedAt).toBeTruthy()
+	await transfer.clean(evidence)
+	expect(await runDurableObjectAlarm(roomStub(f.to))).toBe(true)
+	await runInDurableObject(roomStub(f.to), async (_instance, { storage }) => {
+		expect(await storage.get('room')).toEqual({ ...roomState, ownerId: f.to })
+		expect(await storage.get(logKey)).toEqual(entry)
+	})
+})
+
 async function workflowFixture(withPackage = false) {
 	const f = await fixture()
 	const bindings = {
@@ -850,6 +945,7 @@ test.each(['alarm', 'resumed cleanup'] as const)(
 				rows: [],
 				nextCursor: null,
 				pendingCheckpoint: false,
+				roomBytes: 0,
 			},
 		)
 		expect(await f.fromStore.metadata(f.from, f.fileId)).not.toBeNull()

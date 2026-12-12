@@ -250,6 +250,7 @@ export async function reviewFilesInventory(input: {
 		fileId: string
 		records: Array<{ key: string; digest: string }>
 	}> = []
+	let trashedRoomBytes = 0
 	const roomCount = reviewed.items.filter(
 		({ collaboration }) => collaboration,
 	).length
@@ -285,12 +286,13 @@ export async function reviewFilesInventory(input: {
 	}
 	if (reviewed.fingerprint !== null) {
 		if (projectedApplySteps() > filesWorkflowStepLimit) return budgetExceeded()
-		for (const { id, collaboration } of reviewed.items) {
+		for (const { id, collaboration, trashedAt } of reviewed.items) {
 			if (!collaboration) continue
 			const { fileRoomRpc } = await import('#worker/files/room.ts')
 			const room = fileRoomRpc(env, from, id)
 			let cursor: string | null = null
 			let complete = false
+			let pendingCheckpoint = false
 			for (let index = 0; index < maxPages; index++) {
 				const page = await checkpoint(
 					`Files collaboration ${id} ${index + 1}`,
@@ -303,7 +305,8 @@ export async function reviewFilesInventory(input: {
 							() => room.transferReviewRecord(from, id, cursor),
 						),
 				)
-				if (page.pendingCheckpoint) {
+				pendingCheckpoint ||= page.pendingCheckpoint
+				if (pendingCheckpoint && !trashedAt) {
 					reviewed.report.refusals.push({
 						code: 'files_pending_checkpoint',
 						subject: id,
@@ -313,6 +316,7 @@ export async function reviewFilesInventory(input: {
 					reviewed.fingerprint = null
 					break
 				}
+				if (pendingCheckpoint) trashedRoomBytes += page.roomBytes
 				if (page.rows.length)
 					roomBatches.push({ fileId: id, records: page.rows })
 				if (projectedApplySteps() > filesWorkflowStepLimit)
@@ -340,6 +344,17 @@ export async function reviewFilesInventory(input: {
 				}
 			}
 		}
+	}
+	reviewed.report.bytes += trashedRoomBytes
+	if (
+		reviewed.fingerprint !== null &&
+		reviewed.report.bytes > quota.availableBytes
+	) {
+		reviewed.report.refusals.push({
+			code: 'files_target_quota',
+			message: `Files need ${reviewed.report.bytes} bytes but the destination has ${quota.availableBytes} bytes available.`,
+		})
+		reviewed.fingerprint = null
 	}
 	return {
 		...reviewed,

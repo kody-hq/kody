@@ -2480,27 +2480,31 @@ export class FileRoom extends DurableObject<Env> {
 			const rows: Array<{ key: string; digest: string }> = []
 			let lastKey = cursor
 			let bytes = 0
+			let roomBytes = 0
 			let scanned = 0
+			const page = (nextCursor: string | null) => ({
+				rows,
+				nextCursor,
+				pendingCheckpoint,
+				roomBytes,
+			})
 			for (const [key, value] of entries) {
-				if (scanned++ === transferRecordKeyLimit)
-					return { rows, nextCursor: lastKey, pendingCheckpoint }
+				if (scanned++ === transferRecordKeyLimit) return page(lastKey)
 				if (isTransferRecordKey(key)) {
 					const encoded = transferRecordBytes(key, value)
 					if (
 						rows.length > 0 &&
 						bytes + encoded.byteLength > transferRecordByteBudget
 					)
-						return { rows, nextCursor: lastKey, pendingCheckpoint }
+						return page(lastKey)
 					bytes += encoded.byteLength
+					if (key === 'room' || key.startsWith(roomLogPrefix))
+						roomBytes += encoded.byteLength
 					rows.push({ key, digest: await sha256Hex(encoded) })
 				}
 				lastKey = key
 			}
-			return {
-				rows,
-				nextCursor: null,
-				pendingCheckpoint,
-			}
+			return page(null)
 		}, true)
 	}
 	async transferInstallRecords(input: {
@@ -2599,6 +2603,24 @@ export class FileRoom extends DurableObject<Env> {
 		return this.serial(() => this.checkpointNow())
 	}
 	private async checkpointNow() {
+		const scope = await this.roomScope()
+		if (
+			scope &&
+			(
+				await withDeadline(
+					{
+						label: 'store.metadata',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						fileStoreRpc(this.env, scope.ownerId).metadata(
+							scope.ownerId,
+							scope.fileId,
+						),
+				)
+			)?.trashedAt
+		)
+			return
 		const state = await this.room()
 		if (!state || state.checkpointId === state.revisionId) return
 		return withAccountWriteLease({
