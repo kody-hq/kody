@@ -366,7 +366,7 @@ test('the apply gate reuses validated caller scopes even when scope-cache writes
 	}
 })
 
-test('the 103-package apply gate reads owner metadata once in each pass', async () => {
+test('the 103-package apply gate loads and verifies owner metadata once in each pass', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()
 	for (let index = 0; index < 100; index++)
 		addPackage(sqlite, `fixture-${index}`, 'export default () => 1')
@@ -438,10 +438,102 @@ test('the 103-package apply gate reads owner metadata once in each pass', async 
 		refusals: [expect.objectContaining({ code: 'credential_used_in_source' })],
 	})
 	expect(counts).toEqual({
-		digest: { pages: 103, sources: 1, redirects: 1, keys: 1, reachable: 1 },
-		recheck: { pages: 2, sources: 1, redirects: 1, keys: 1, reachable: 1 },
+		digest: { pages: 103, sources: 2, redirects: 2, keys: 2, reachable: 2 },
+		recheck: { pages: 2, sources: 2, redirects: 2, keys: 2, reachable: 2 },
 	})
 })
+
+test.each(['between pages', 'before commit'])(
+	'the apply gate refuses a package Key rename %s',
+	async (when) => {
+		const { sqlite, db, credentialId } = await seedCredential()
+		sqlite
+			.prepare(
+				`INSERT INTO secret_buckets (id, user_id, scope, binding_key)
+			 VALUES ('fixture-package-bucket', ?, 'package', ?)`,
+			)
+			.run(src, pkgB)
+		sqlite
+			.prepare(
+				`INSERT INTO secret_entries (bucket_id, name, encrypted_value)
+			 SELECT 'fixture-package-bucket', name, encrypted_value FROM secret_entries WHERE id = ?`,
+			)
+			.run(credentialId)
+		insertArtifact(sqlite, {
+			kodyId: 'beta',
+			code: `const token = '{{secret:API_KEY}}'`,
+		})
+		const planned = await transfer({
+			db,
+			from: src,
+			to: dst,
+			credentialIds: [credentialId],
+			mode: 'dry-run',
+		})
+		expect(planned.refusals).toEqual([])
+		let applying = false
+		let pages = 0
+		let renamed = false
+		const observedDb = new Proxy(db, {
+			get(target, property) {
+				const value = Reflect.get(target, property)
+				if (property !== 'prepare')
+					return typeof value === 'function' ? value.bind(target) : value
+				return (sql: string) => {
+					if (
+						applying &&
+						sql.includes('source_id AS sourceId FROM saved_packages')
+					)
+						pages++
+					if (
+						applying &&
+						!renamed &&
+						(when === 'between pages'
+							? pages === 2
+							: sql.includes(
+									'staying package source changed during credential transfer',
+								))
+					) {
+						sqlite
+							.prepare(
+								`UPDATE secret_entries SET name = 'RENAMED_KEY' WHERE bucket_id = 'fixture-package-bucket'`,
+							)
+							.run()
+						renamed = true
+					}
+					return target.prepare(sql)
+				}
+			},
+		})
+		const { step } = fakeStep({
+			before: (name) => {
+				applying = name === 'apply'
+			},
+		})
+		const result = await startWorkflow({
+			db: observedDb,
+			credentialId,
+			expectedFingerprint: planned.fingerprint,
+			step,
+		})
+		expect(renamed).toBe(true)
+		expect(pages).toBe(3)
+		expect(result).toMatchObject({
+			outcome: 'refused',
+			applied: false,
+			refusals: [
+				expect.objectContaining({
+					code: 'credential_use_unscanned',
+					message: expect.stringContaining('metadata'),
+				}),
+			],
+			backup_key: when === 'before commit' ? expect.any(String) : null,
+		})
+		expect(
+			sqlite.prepare('SELECT COUNT(*) AS count FROM package_transfers').get(),
+		).toEqual({ count: 0 })
+	},
+)
 
 test('the apply fallback enumerates one caller batch at a time and preserves digests and conflicts', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()

@@ -347,6 +347,7 @@ export function packageTransferScope(input: {
 	nowMs?: () => number
 	/** Replaces the whole-source credential-use gate (the apply workflow's recheck). */
 	applyGate?: () => Promise<Array<OrgTransferFinding>>
+	beforeCommit?: OrgTransferScope['beforeCommit']
 }): OrgTransferScope {
 	const { env } = input
 	const packageIds = new Set(input.packageIds)
@@ -608,6 +609,7 @@ export function packageTransferScope(input: {
 						)
 					},
 		fenceIntegrationRefresh: credentialIds.size > 0,
+		beforeCommit: input.beforeCommit,
 		cleanupOrphans: true,
 		keepInternetVisibility: false,
 		statements: ({
@@ -796,6 +798,7 @@ type PackageTransferInput = {
 	/** The dry-run workflow runs the source reference scan in durable pages. */
 	deferSourceReferenceScan?: boolean
 	applyGate?: () => Promise<Array<OrgTransferFinding>>
+	beforeCommit?: OrgTransferScope['beforeCommit']
 	addCutoverStatements?: (now: string) => Array<D1PreparedStatement>
 	/** The package_transfers record id; the apply workflow passes its instance id. */
 	transferId?: string
@@ -875,6 +878,7 @@ async function runPackageTransferPlan(
 			enablements: input.enablements,
 			transferId,
 			applyGate: input.applyGate,
+			beforeCommit: input.beforeCommit,
 		}),
 	})
 	signal?.throwIfAborted()

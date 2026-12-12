@@ -1023,6 +1023,27 @@ export async function runOrgTransferApply(input: {
 		const committed = await committedResult(applyFingerprint)
 		if (committed) return committed
 		let rechecked = 0
+		let ownerMetadataDigest: string | null = null
+		const ownerMetadataRefusal = (): OrgTransferFinding => ({
+			code: 'credential_use_unscanned',
+			message: `Credential-use metadata in @${planned.from.slug} changed or could not be verified under the write lease; nothing moved. Apply again.`,
+			table: 'saved_packages',
+		})
+		type OwnerMetadataPass = ReturnType<typeof createCredentialSourceUsagePass>
+		const readCurrentOwnerDigest = (pass: OwnerMetadataPass) =>
+			withDeadline(
+				{
+					label: 'package_transfer.verify_owner_credential_metadata',
+					timeoutMs: outboundTimeoutMs.d1,
+				},
+				() => pass.currentDigest(),
+			).catch((error: unknown) => {
+				reportHandledError(
+					'package-transfer-verify-owner-credential-metadata',
+					error,
+				)
+				return null
+			})
 		const result = await transfer({
 			env,
 			baseUrl: payload.baseUrl,
@@ -1043,6 +1064,13 @@ export async function runOrgTransferApply(input: {
 			dryRunJobId: payload.dryRunJobId,
 			stagingTtlSeconds: backgroundTransferStagingTtlSeconds,
 			transferId: input.instanceId,
+			beforeCommit: async () => {
+				if (ownerMetadataDigest === null) return null
+				const pass = createCredentialSourceUsagePass(env, planned.from.id)
+				return (await readCurrentOwnerDigest(pass)) === ownerMetadataDigest
+					? null
+					: ownerMetadataRefusal()
+			},
 			applyGate: async () => {
 				// Under both write leases: the actor may have lost admin or
 				// ownership since the request that started this instance.
@@ -1097,6 +1125,12 @@ export async function runOrgTransferApply(input: {
 					refusals: now.refusals.length,
 				})
 				if (now.refusals.length > 0) return now.refusals
+				ownerMetadataDigest = await digestPass.snapshotDigest()
+				if (
+					ownerMetadataDigest !== null &&
+					(await readCurrentOwnerDigest(digestPass)) !== ownerMetadataDigest
+				)
+					return [ownerMetadataRefusal()]
 				rechecked = changed.size
 				if (changed.size === 0) return []
 				const nowMs = input.nowMs ?? Date.now
@@ -1152,6 +1186,14 @@ export async function runOrgTransferApply(input: {
 							},
 						),
 				})
+				if (ownerMetadataDigest !== null) {
+					const snapshot = await recheckPass.snapshotDigest()
+					if (
+						snapshot !== ownerMetadataDigest ||
+						(await readCurrentOwnerDigest(recheckPass)) !== ownerMetadataDigest
+					)
+						return [...recheck.refusals, ownerMetadataRefusal()]
+				}
 				if (recheck.refusals.length > 0) return recheck.refusals
 				const pastDeadline = expired()
 				return pastDeadline ? [pastDeadline] : []

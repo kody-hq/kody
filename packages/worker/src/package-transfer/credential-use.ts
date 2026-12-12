@@ -296,10 +296,40 @@ async function readCredentialUseOwnerMetadata(
 	}
 }
 
-export function createCredentialUseOwnerMetadataReader(ownerId: string) {
+function ownerMetadataDigest(
+	metadata: Awaited<ReturnType<typeof readCredentialUseOwnerMetadata>>,
+) {
+	return sha256Hex(
+		JSON.stringify([metadata.publishedSourcesDigest, metadata.packageKeyRows]),
+	)
+}
+
+export function createCredentialUseOwnerMetadataReader(
+	db: D1Database,
+	ownerId: string,
+) {
 	let metadata: ReturnType<typeof readCredentialUseOwnerMetadata> | undefined
-	return (rows: ReturnType<typeof metadataReader>) =>
-		(metadata ??= readCredentialUseOwnerMetadata(ownerId, rows))
+	let digest: Promise<string> | undefined
+	return {
+		read(rows: ReturnType<typeof metadataReader>) {
+			return (metadata ??= readCredentialUseOwnerMetadata(ownerId, rows).then(
+				async (value) => {
+					digest = ownerMetadataDigest(value)
+					await digest
+					return value
+				},
+			))
+		},
+		snapshotDigest: () => digest,
+		async currentDigest() {
+			return ownerMetadataDigest(
+				await readCredentialUseOwnerMetadata(
+					ownerId,
+					metadataReader(db, () => true),
+				),
+			)
+		},
+	}
 }
 
 /** Scan source-org credential use; report unfinished packages as unknown. */
@@ -339,7 +369,9 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 	digestsOnly?: boolean
 	callerScopePackageIds?: ReadonlyArray<string>
 	callerScopePaging?: CallerScopePaging
-	readOwnerMetadata?: ReturnType<typeof createCredentialUseOwnerMetadataReader>
+	readOwnerMetadata?: ReturnType<
+		typeof createCredentialUseOwnerMetadataReader
+	>['read']
 }): Promise<Array<PackageCredentialUse>> {
 	const budget = input.budget ?? packageTransferCredentialUseBudget
 	const nowMs = input.nowMs ?? Date.now

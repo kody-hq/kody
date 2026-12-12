@@ -997,14 +997,41 @@ export function credentialSourceUsageDryRunRefusals(
 
 /** Owner-wide metadata shared by pages of a single pass under the write leases. */
 export function createCredentialSourceUsagePass(env: Env, ownerId: string) {
+	const loadCredentials = () =>
+		listOrgReachableCredentials({
+			db: env.APP_DB,
+			orgId: ownerId as OwnerId,
+		})
+	const ownerMetadata = createCredentialUseOwnerMetadataReader(
+		env.APP_DB,
+		ownerId,
+	)
 	let credentials: ReturnType<typeof listOrgReachableCredentials> | undefined
+	const digest = (
+		metadata: string,
+		descriptors: Awaited<NonNullable<typeof credentials>>,
+	) =>
+		sha256Hex(
+			JSON.stringify([
+				metadata,
+				descriptors.toSorted((a, b) => a.id.localeCompare(b.id)),
+			]),
+		)
 	return {
-		readCredentials: () =>
-			(credentials ??= listOrgReachableCredentials({
-				db: env.APP_DB,
-				orgId: ownerId as OwnerId,
-			})),
-		readOwnerMetadata: createCredentialUseOwnerMetadataReader(ownerId),
+		readCredentials: () => (credentials ??= loadCredentials()),
+		readOwnerMetadata: ownerMetadata.read,
+		async snapshotDigest() {
+			const metadata = await ownerMetadata.snapshotDigest()
+			return metadata && credentials
+				? digest(metadata, await credentials)
+				: null
+		},
+		async currentDigest() {
+			return digest(
+				await ownerMetadata.currentDigest(),
+				await loadCredentials(),
+			)
+		},
 	}
 }
 

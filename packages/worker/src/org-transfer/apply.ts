@@ -189,6 +189,7 @@ export type OrgTransferScope = {
 		plan: OrgTransferPlan
 		details: Record<string, unknown>
 	}): Promise<Array<OrgTransferFinding>>
+	beforeCommit?(): Promise<OrgTransferFinding | null>
 	/** Freeze each copied StorageRunner for the copy and commit. */
 	freezeStorage?: {
 		freeze(input: { userId: OwnerId; storageId: string }): Promise<void>
@@ -476,6 +477,7 @@ function notApplied(input: {
 	fingerprint: string
 	refusals: Array<OrgTransferFinding>
 	failure?: OrgTransferFailure
+	backupKey?: string | null
 }): OrgTransferResult {
 	return {
 		mode: input.mode,
@@ -485,7 +487,7 @@ function notApplied(input: {
 		fingerprint: input.fingerprint,
 		refusals: input.refusals,
 		failure: input.failure ?? null,
-		backupKey: input.failure?.backup_key ?? null,
+		backupKey: input.backupKey ?? input.failure?.backup_key ?? null,
 		storage: [],
 		leftovers: {},
 		postCommitWarnings: [],
@@ -935,6 +937,27 @@ async function applyUnderLease(input: {
 							now: input.now().toISOString(),
 						}),
 		})
+		const commitRefusal = await scope?.beforeCommit?.()
+		if (commitRefusal) {
+			const failedUndo = await runCompensations(compensations)
+			return notApplied({
+				mode: 'apply',
+				outcome: 'refused',
+				summary,
+				fingerprint,
+				refusals: [commitRefusal],
+				backupKey,
+				...(failedUndo.length > 0 && {
+					failure: {
+						committed: false,
+						failed_step: step,
+						failed_undo: failedUndo,
+						backup_key: backupKey,
+						message: commitRefusal.message,
+					},
+				}),
+			})
+		}
 		logOrgTransferPhase('commit batch start', {
 			statements: statements.length,
 			buildDurationMs: Date.now() - batchBuildStarted,
