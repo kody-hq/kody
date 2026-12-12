@@ -545,7 +545,7 @@ export const packagePreviewPromoteCapability = defineDomainCapability(
 						packageId: target.id,
 						sourceId: source.id,
 						expectedCommit: commit,
-						expectedPublishAttempt: source.publish_attempt_seq,
+						expectedPublishAttempt: source.publish_attempt_seq ?? 0,
 					}))
 				)
 					throw new McpCallerError(
