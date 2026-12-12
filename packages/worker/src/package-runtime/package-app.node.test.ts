@@ -1558,6 +1558,7 @@ test('sealed mock preview builds use distinct loader and cookie identities and n
 	const previewFor = (id: string) => ({
 		id,
 		artifactDigest: 'sealed-digest',
+		mockIntegrationApiBaseUrls: {},
 		manifest: createPackageAppTestManifest(),
 		bundle: {
 			...freshBundle,
