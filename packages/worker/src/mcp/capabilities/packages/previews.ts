@@ -44,7 +44,12 @@ import {
 	type PackagePreviewRow,
 } from '#worker/package-previews/repo.ts'
 import { readDirectDeploymentAsset } from '#worker/package-previews/assets.ts'
-import { getPackageAppEntryPath } from '#worker/package-registry/manifest.ts'
+import {
+	fullStackPreviewsUnavailable,
+	isStaticPreviewSource,
+	staticEntry,
+	staticEntryPath,
+} from '#worker/package-previews/static-source.ts'
 import {
 	getPackageNameLeaf,
 	normalizePackageNameInput,
@@ -166,7 +171,7 @@ export const packagePreviewCreateCapability = defineDomainCapability(
 		orgPermission: ['package:write', 'package:create'],
 		walletGuard: 'publish',
 		description:
-			'Start a private static preview upload from built files, then finalize the preview with the sealed build ID. No Git commit is needed.',
+			'Start a private static preview upload from built files, then finalize it with the sealed build ID. No Git commit is needed. Full-stack package apps are not supported.',
 		keywords: ['package', 'preview', 'deploy', 'assets'],
 		readOnly: false,
 		idempotent: false,
@@ -228,6 +233,18 @@ export const packagePreviewCreateCapability = defineDomainCapability(
 				throw new McpCallerError('Use either from or name, not both.')
 			if (!source && !args.name)
 				throw new McpCallerError('Provide from or a destination package name.')
+			if (
+				source &&
+				!isStaticPreviewSource(
+					await loadServingPackageSourceBySourceId({
+						env: ctx.env,
+						baseUrl: ctx.callerContext.baseUrl,
+						userId: owner.ownerUserId,
+						sourceId: source.sourceId,
+					}),
+				)
+			)
+				throw new McpCallerError(fullStackPreviewsUnavailable)
 			const destinationLeaf = source
 				? getPackageNameLeaf(source.name)
 				: normalizePackageNameInput({
@@ -373,10 +390,6 @@ export const packagePreviewShareCapability = defineDomainCapability(
 	},
 )
 
-const staticEntryPath = 'src/static-app.ts'
-const staticEntry =
-	"export default () => new Response('Not found', { status: 404 })\n"
-
 export const packagePreviewPromoteCapability = defineDomainCapability(
 	capabilityDomainNames.packages,
 	{
@@ -400,7 +413,7 @@ export const packagePreviewPromoteCapability = defineDomainCapability(
 			const operation = await previewContext(ctx)
 			const preview = await requireManagedPreview(operation, args.preview_id)
 			if (preview.kind !== 'static')
-				throw new McpCallerError('This preview cannot be promoted.')
+				throw new McpCallerError(fullStackPreviewsUnavailable)
 			if (preview.source_package_id) {
 				await authorizePackageWrite(
 					operation,
@@ -509,10 +522,7 @@ export const packagePreviewPromoteCapability = defineDomainCapability(
 					sourceId: source.id,
 					commit,
 				})
-				if (
-					getPackageAppEntryPath(loaded.manifest) !== staticEntryPath ||
-					loaded.files[staticEntryPath] !== staticEntry
-				)
+				if (!isStaticPreviewSource(loaded))
 					throw new McpCallerError(
 						'A static preview cannot replace a full-stack app.',
 					)

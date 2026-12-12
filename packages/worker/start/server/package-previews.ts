@@ -15,11 +15,15 @@ export const loadPackagePreviews = createServerFn({ method: 'GET' })
 			{ loadPackagePage, packagePageIsPrivate },
 			{ callCapabilityAsWebsite },
 			{ packagePreviewListCapability },
+			{ fullStackPreviewsUnavailable, isStaticPreviewSource },
+			{ loadServingPackageSourceBySourceId },
 		] = await Promise.all([
 			import('./mutation-context.ts'),
 			import('../../src/app/package-page.ts'),
 			import('../../src/app/website-capability.ts'),
 			import('../../src/mcp/capabilities/packages/previews.ts'),
+			import('../../src/package-previews/static-source.ts'),
+			import('../../src/package-registry/source.ts'),
 		])
 		setResponseHeader('X-Robots-Tag', 'noindex, nofollow')
 		const href = routes.communityPackagePreviews.href(data)
@@ -42,11 +46,23 @@ export const loadPackagePreviews = createServerFn({ method: 'GET' })
 					page.username,
 				)
 				if (!orgBinding) throw notFound()
-				const { previews } = await callCapabilityAsWebsite(
-					{ ...context, orgBinding },
-					packagePreviewListCapability,
-					{ from: page.kodyId },
+				const sourceId = page.ownerPackage?.sourceId
+				if (!sourceId) throw notFound()
+				const eligible = isStaticPreviewSource(
+					await loadServingPackageSourceBySourceId({
+						env: context.env,
+						baseUrl: new URL(context.request.url).origin,
+						userId: orgBinding.org.id,
+						sourceId,
+					}),
 				)
+				const { previews } = eligible
+					? await callCapabilityAsWebsite(
+							{ ...context, orgBinding },
+							packagePreviewListCapability,
+							{ from: page.kodyId },
+						)
+					: { previews: [] }
 				return {
 					username: page.username,
 					kodyId: page.kodyId,
@@ -62,6 +78,7 @@ export const loadPackagePreviews = createServerFn({ method: 'GET' })
 					ownerProfilePublic: page.ownerProfilePublic,
 					listingId: page.listing?.listing?.id ?? null,
 					defaultBranch: page.listing?.listing?.defaultBranch ?? null,
+					unavailableReason: eligible ? null : fullStackPreviewsUnavailable,
 					previews,
 				}
 			})

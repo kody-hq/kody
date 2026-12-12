@@ -137,7 +137,9 @@ export function PackagePreviewsPage({
 							<TextLink href={liveUrl}>Open live app</TextLink>
 						</AccountManagementMessage>
 					) : null}
-					{data.previews.length === 0 ? (
+					{data.unavailableReason ? (
+						<p>{data.unavailableReason}</p>
+					) : data.previews.length === 0 ? (
 						<p>
 							No active previews. Use{' '}
 							<code>kody preview --from {data.kodyId}</code> with your built

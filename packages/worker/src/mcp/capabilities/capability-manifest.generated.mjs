@@ -79118,7 +79118,7 @@ export const capabilityManifest = {
 				{
 					"name": "packagePreviewCreate",
 					"domain": "packages",
-					"description": "Start a private static preview upload from built files, then finalize the preview with the sealed build ID. No Git commit is needed.",
+					"description": "Start a private static preview upload from built files, then finalize it with the sealed build ID. No Git commit is needed. Full-stack package apps are not supported.",
 					"keywords": [
 						"package",
 						"preview",

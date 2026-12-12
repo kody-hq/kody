@@ -14,7 +14,7 @@ vi.mock('../components/package-repo-nav.tsx', () => ({
 vi.mock('../components/text-link.tsx', () => ({ TextLink: 'a' }))
 vi.mock('../use-submitter-scope.ts', () => ({ useSubmitterScope: vi.fn() }))
 
-test('preview rows label readiness and keep the expiry label with its UTC timestamp', () => {
+function renderPreviews(unavailableReason: string | null) {
 	const preview = {
 		preview_id: 'preview',
 		source_package_id: 'site',
@@ -24,7 +24,7 @@ test('preview rows label readiness and keep the expiry label with its UTC timest
 		url: 'https://example.test/',
 		deployment_digest: null,
 	}
-	const html = renderToStaticMarkup(
+	return renderToStaticMarkup(
 		<QueryClientProvider client={new QueryClient()}>
 			<PackagePreviewsPage
 				queryKey={['previews']}
@@ -43,6 +43,7 @@ test('preview rows label readiness and keep the expiry label with its UTC timest
 					ownerProfilePublic: false,
 					listingId: null,
 					defaultBranch: null,
+					unavailableReason,
 					previews: [
 						preview,
 						{ ...preview, preview_id: 'ready', deployment_digest: 'digest' },
@@ -51,7 +52,10 @@ test('preview rows label readiness and keep the expiry label with its UTC timest
 			/>
 		</QueryClientProvider>,
 	)
+}
 
+test('preview rows label readiness and keep the expiry label with its UTC timestamp', () => {
+	const html = renderPreviews(null)
 	expect(html).toContain('>Upload pending</span>')
 	expect(html).toContain('>Ready to review</span>')
 	expect(
@@ -59,4 +63,13 @@ test('preview rows label readiness and keep the expiry label with its UTC timest
 	).toHaveLength(2)
 	expect(html).not.toContain('· Expires')
 	expect(html.match(/>Open preview<\/a>/g)).toHaveLength(1)
+})
+
+test('an unsupported app shows the refusal instead of preview actions or upload guidance', () => {
+	const reason = 'Full-stack package app previews are not supported yet.'
+	const html = renderPreviews(reason)
+	expect(html).toContain(reason)
+	expect(html).not.toContain('Open preview')
+	expect(html).not.toContain('Promote')
+	expect(html).not.toContain('kody preview --from')
 })

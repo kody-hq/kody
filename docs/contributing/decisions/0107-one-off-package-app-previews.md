@@ -27,8 +27,13 @@ platform-served static previews only. Each pass identifies one preview, binds to
 its exact origin, expires, and permits only GET and HEAD.
 [Pass requests](../../../packages/worker/src/package-previews/serve.workers.test.ts)
 do not start an app runtime or assume the publisher's identity. Usage is
-attributed to the workspace that created the preview. Code-running previews must
-remain private and isolate their runtime state from the source app.
+attributed to the workspace that created the preview.
+
+This release supports static assets only. Full-stack package apps cannot be
+previewed, and the unpublished commit picker does not create previews.
+Full-stack previews are planned separately. They must remain private, isolate
+runtime state from the source app, and preserve the approval boundaries in
+[ADR 0104](./0104-package-apps-act-as-a-publisher-profile.md).
 
 ## Consequences
 

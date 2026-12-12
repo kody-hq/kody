@@ -28,7 +28,10 @@ import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidenta
 import { createMswWorkerServer } from '#worker/test-support/msw-worker-server.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { seedAccount } from '#worker/test-support/workers-seed.ts'
-import { packagePreviewPromoteCapability } from './previews.ts'
+import {
+	packagePreviewCreateCapability,
+	packagePreviewPromoteCapability,
+} from './previews.ts'
 import { savePackageCapability } from './save-package.ts'
 
 const username = 'snapshot-tester'
@@ -272,6 +275,49 @@ test(
 			}),
 		).toEqual({ build_id: buildId, deployment_digest: digest })
 		await expect(promote()).rejects.toThrow('already exists')
+		expect(
+			await packagePreviewCreateCapability.handler({ from: name }, ctx),
+		).toMatchObject({
+			preview: { kind: 'static', source_package_id: published.package_id },
+			upload: { build_id: expect.any(String) },
+		})
+
+		const fullStackName = 'full-stack-app'
+		const fullStack = await savePackageCapability.handler(
+			{
+				files: [
+					...paletteFiles('./colors.js').filter(
+						(file) => file.path !== 'package.json',
+					),
+					{
+						path: 'package.json',
+						content: JSON.stringify({
+							name: `@${username}/${fullStackName}`,
+							exports: { '.': './palette.js' },
+							kody: {
+								description: 'Serves an app response.',
+								app: { entry: './app.js' },
+							},
+						}),
+					},
+					{ path: 'colors.js', content: "export const color = 'indigo'\n" },
+					{
+						path: 'app.js',
+						content: "export default () => new Response('Hello')\n",
+					},
+				],
+			},
+			ctx,
+		)
+		await expect(
+			packagePreviewCreateCapability.handler({ from: fullStackName }, ctx),
+		).rejects.toThrow('Full-stack package app previews are not supported yet')
+		expect(
+			await db
+				.prepare('SELECT id FROM package_previews WHERE source_package_id = ?')
+				.bind(fullStack.package_id)
+				.first(),
+		).toBeNull()
 	},
 )
 

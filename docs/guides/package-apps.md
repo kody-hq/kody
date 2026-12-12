@@ -38,10 +38,13 @@ app uses the [session handoff](#session-handoff).
 
 Use `kody preview dist/` to get a cloud preview of a built static site without
 starting a local server or pushing a Git commit. Add `--from <app>` to associate
-it with an existing app. The URL requires access to that app or, for a
-standalone preview, the creator's signed-in session in the workspace. Use
-`kody preview list` to find previews and `kody preview delete <id>` to revoke
-one.
+it with a static app created by promoting a standalone preview. The URL requires
+access to that app or, for a standalone preview, the creator's signed-in session
+in the workspace. Use `kody preview list` to find previews and
+`kody preview delete <id>` to revoke one. Full-stack package app previews are
+coming in a later release. To preview only built static assets from such an app,
+upload the output directory without `--from`. Unpublished commits cannot be
+previewed from the publishing panel yet.
 
 When the site is ready, choose **Promote** in the app's Previews tab or run
 `kody preview promote <id>`. Kody puts the exact previewed assets live without
