@@ -203,14 +203,38 @@ jobs:
                 }),
               )
             } else {
-              await githubApi('issues.createComment', () =>
-                github.rest.issues.createComment({
+              let firstCreateAttempt = true
+              await githubApi('issues.createComment', async () => {
+                if (!firstCreateAttempt) {
+                  const latest = await github.paginate(
+                    github.rest.issues.listComments,
+                    {
+                      owner: context.repo.owner,
+                      repo: context.repo.repo,
+                      issue_number: context.payload.pull_request.number,
+                      per_page: 100,
+                    },
+                  )
+                  const created = latest.find((comment) =>
+                    comment.body?.includes(marker),
+                  )
+                  if (created) {
+                    return github.rest.issues.updateComment({
+                      owner: context.repo.owner,
+                      repo: context.repo.repo,
+                      comment_id: created.id,
+                      body,
+                    })
+                  }
+                }
+                firstCreateAttempt = false
+                return github.rest.issues.createComment({
                   owner: context.repo.owner,
                   repo: context.repo.repo,
                   issue_number: context.payload.pull_request.number,
                   body,
-                }),
-              )
+                })
+              })
             }
 
       - name: ❌ Fail when unsigned

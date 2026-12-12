@@ -265,3 +265,33 @@ test('withGithubApiRetry stops before sleeping past deadlineAtMs', async () => {
 	expect(calls).toBe(2)
 	expect(delays).toEqual([70_000])
 })
+
+test('withGithubApiRetry uses injected now() for x-ratelimit-reset classification', async () => {
+	let clock = 2_000_000_000_000
+	const delays: Array<number> = []
+	let calls = 0
+	await expect(
+		withGithubApiRetry(
+			async () => {
+				calls += 1
+				if (calls === 1) {
+					throw rateLimitError(403, {
+						'x-ratelimit-remaining': '0',
+						'x-ratelimit-reset': String(Math.floor(clock / 1_000) + 30),
+					})
+				}
+				return 'ok'
+			},
+			{
+				maxRateLimitWaitMs: 60_000,
+				now: () => clock,
+				sleep: async (ms) => {
+					delays.push(ms)
+					clock += ms
+				},
+			},
+		),
+	).resolves.toBe('ok')
+	expect(calls).toBe(2)
+	expect(delays).toEqual([30_000])
+})

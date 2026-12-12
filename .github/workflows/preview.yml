@@ -1204,6 +1204,7 @@ jobs:
           ref: ${{ github.workflow_sha }}
           sparse-checkout: |
             tools/ci/preview-request.ts
+            tools/ci/github-api-retry.cjs
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
@@ -1230,12 +1231,15 @@ jobs:
         with:
           script: |
             const path = require("node:path");
+            const helperRoot = context.eventName === "workflow_dispatch"
+              ? path.join(process.env.GITHUB_WORKSPACE, ".preview-workflow")
+              : process.env.GITHUB_WORKSPACE;
             const {
               githubApiErrorStatus,
               isGithubRateLimitError,
               withGithubApiRetry,
             } = require(path.join(
-              process.env.GITHUB_WORKSPACE,
+              helperRoot,
               "tools/ci/github-api-retry.cjs",
             ));
 
@@ -1253,9 +1257,6 @@ jobs:
               });
             }
 
-            const helperRoot = context.eventName === "workflow_dispatch"
-              ? path.join(process.env.GITHUB_WORKSPACE, ".preview-workflow")
-              : process.env.GITHUB_WORKSPACE;
             const { findPreviewComment, previewUrlMarker: marker, readPreviewRequest, writePreviewDispatchRun, writePreviewRequest } =
               require(path.join(helperRoot, "tools/ci/preview-request.ts"));
             const previewUrl = process.env.PREVIEW_URL;

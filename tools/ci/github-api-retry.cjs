@@ -89,7 +89,7 @@ function isGithubRateLimitError(error) {
 
 function isRetryableGithubApiError(error, options = {}) {
 	const limitWaitMs = options.maxRateLimitWaitMs ?? maxRateLimitWaitMs
-	const rateLimitWaitMs = githubRateLimitWaitMs(error)
+	const rateLimitWaitMs = githubRateLimitWaitMs(error, options.nowMs)
 	if (rateLimitWaitMs !== undefined) {
 		return rateLimitWaitMs <= limitWaitMs
 	}
@@ -129,7 +129,10 @@ async function withGithubApiRetry(run, options = {}) {
 	const isRetryable =
 		options.isRetryable ??
 		((error) =>
-			isRetryableGithubApiError(error, { maxRateLimitWaitMs: limitWaitMs }))
+			isRetryableGithubApiError(error, {
+				maxRateLimitWaitMs: limitWaitMs,
+				nowMs: now(),
+			}))
 	const onRetry = options.onRetry
 
 	/** @type {unknown} */
