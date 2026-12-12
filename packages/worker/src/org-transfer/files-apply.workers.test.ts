@@ -2,6 +2,7 @@ import {
 	applyD1Migrations,
 	env,
 	runInDurableObject,
+	runDurableObjectAlarm,
 	type D1Migration,
 } from 'cloudflare:test'
 import { beforeAll, expect, test } from 'vitest'
@@ -85,12 +86,12 @@ async function fixture() {
 			checkpoint: (_name, work) => work(),
 		})
 	const transferId = crypto.randomUUID()
-	const prepare = (fingerprint: string) =>
+	const prepare = (fingerprint: string, attemptId = transferId) =>
 		filesTransferApply({
 			env,
 			fromOrgId: from,
 			toOrgId: to,
-			transferId,
+			transferId: attemptId,
 			review: {
 				selection: 'all',
 				fingerprint,
@@ -354,105 +355,118 @@ test('cuts over 135 live items, two trash items, and 491 revisions with exact ma
 	).toBe(0)
 }, 180_000)
 
-test('copies room and comment records privately and rolls back when a new share appears at cutover', async () => {
-	const f = await fixture()
-	const fileId = crypto.randomUUID()
-	const revisionId = crypto.randomUUID()
-	await f.fromStore.write({
-		ownerId: f.from,
-		fileId,
-		writeId: revisionId,
-		baseRevisionId: null,
-		content: 'Example',
-		actorId: f.user,
-		profileId: null,
-		author: 'Writer',
-		maxBytes: 100_000,
-		create: { name: 'Example.txt', mediaType: 'text/plain' },
-	})
-	await f.fromStore.activateCollaboration(f.from, fileId)
-	const sourceStub = env.FILE_ROOM.get(
-		env.FILE_ROOM.idFromName(`${f.from}:file:${fileId}:v1`),
-	)
-	const threadId = crypto.randomUUID()
-	const commentId = crypto.randomUUID()
-	await runInDurableObject(sourceStub, async (_instance, { storage }) => {
-		await storage.put('room', {
+test.each(['share', 'invite'] as const)(
+	'copies room records privately and rolls back when a new %s appears at cutover',
+	async (change) => {
+		const f = await fixture()
+		const fileId = crypto.randomUUID()
+		const revisionId = crypto.randomUUID()
+		await f.fromStore.write({
 			ownerId: f.from,
 			fileId,
-			mediaType: 'text/plain',
-			state: Uint8Array.of(0, 0),
-			revisionId,
-			checkpointId: revisionId,
+			writeId: revisionId,
+			baseRevisionId: null,
+			content: 'Example',
+			actorId: f.user,
+			profileId: null,
+			author: 'Writer',
+			maxBytes: 100_000,
+			create: { name: 'Example.txt', mediaType: 'text/plain' },
 		})
-		await new CommentLedger(storage).command({
-			command: {
-				kind: 'create',
-				operationId: crypto.randomUUID(),
-				threadId,
-				commentId,
-				anchor: { kind: 'file' },
-				body: 'Example note',
-			},
-			actor: {
-				id: f.user,
-				personId: f.user,
-				kind: 'person',
-				name: 'Writer',
-				profileId: null,
-				runId: null,
-			},
-			access: { read: true, write: true, comment: true, manage: true },
-			fileId,
-			revisionId,
-			sequence: 0,
-		})
-	})
-	const preview = await f.review()
-	expect(
-		preview.roomBatches.flatMap(({ records }) => records.map(({ key }) => key)),
-	).toEqual(
-		expect.arrayContaining([
-			`comment:${threadId}:${commentId}`,
-			`thread:${threadId}`,
-			'room',
-		]),
-	)
-	const transfer = f.prepare(preview.fingerprint!)
-	const evidence = await transfer.review()
-	const final = await transfer.stage(evidence)
-	const targetStub = env.FILE_ROOM.get(
-		env.FILE_ROOM.idFromName(`${f.to}:file:${fileId}:v1`),
-	)
-	await runInDurableObject(targetStub, async (_instance, { storage }) => {
-		expect(await storage.get('room')).toMatchObject({
-			ownerId: f.to,
-			state: Uint8Array.of(0, 0),
-		})
-		expect(
-			(await new CommentLedger(storage).listComments(threadId)).comments,
-		).toMatchObject([{ id: commentId, body: 'Example note' }])
-	})
-	await f.db
-		.prepare(
-			"INSERT INTO grants (id, org_id, resource_type, resource_id, subject_type, subject_id, created_by_user_id, created_at, updated_at) VALUES (?, ?, 'file', ?, 'user', ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+		await f.fromStore.activateCollaboration(f.from, fileId)
+		const sourceStub = env.FILE_ROOM.get(
+			env.FILE_ROOM.idFromName(`${f.from}:file:${fileId}:v1`),
 		)
-		.bind(crypto.randomUUID(), f.from, fileId, f.user, f.user)
-		.run()
-	await expect(
-		f.db.batch(transfer.cutover(final, f.from, new Date().toISOString())),
-	).rejects.toThrow('CHECK constraint')
-	await transfer.clean(evidence)
-	await transfer.clean(evidence)
-	expect((await f.fromStore.read(f.from, fileId)).content).toBe('Example')
-	expect(await f.toStore.metadata(f.to, fileId)).toBeNull()
-	expect(
-		await env.FILE_BLOBS.head(fileBlobKey(f.to, fileId, revisionId)),
-	).toBeNull()
-	expect(
-		await fileRoomRpc(env, f.to, fileId).exportMetadata(f.to, fileId),
-	).toBeNull()
-})
+		const threadId = crypto.randomUUID()
+		const commentId = crypto.randomUUID()
+		await runInDurableObject(sourceStub, async (_instance, { storage }) => {
+			await storage.put('room', {
+				ownerId: f.from,
+				fileId,
+				mediaType: 'text/plain',
+				state: Uint8Array.of(0, 0),
+				revisionId,
+				checkpointId: revisionId,
+			})
+			await new CommentLedger(storage).command({
+				command: {
+					kind: 'create',
+					operationId: crypto.randomUUID(),
+					threadId,
+					commentId,
+					anchor: { kind: 'file' },
+					body: 'Example note',
+				},
+				actor: {
+					id: f.user,
+					personId: f.user,
+					kind: 'person',
+					name: 'Writer',
+					profileId: null,
+					runId: null,
+				},
+				access: { read: true, write: true, comment: true, manage: true },
+				fileId,
+				revisionId,
+				sequence: 0,
+			})
+		})
+		const preview = await f.review()
+		expect(
+			preview.roomBatches.flatMap(({ records }) =>
+				records.map(({ key }) => key),
+			),
+		).toEqual(
+			expect.arrayContaining([
+				`comment:${threadId}:${commentId}`,
+				`thread:${threadId}`,
+				'room',
+			]),
+		)
+		const transfer = f.prepare(preview.fingerprint!)
+		const evidence = await transfer.review()
+		const final = await transfer.stage(evidence)
+		const targetStub = env.FILE_ROOM.get(
+			env.FILE_ROOM.idFromName(`${f.to}:file:${fileId}:v1`),
+		)
+		await runInDurableObject(targetStub, async (_instance, { storage }) => {
+			expect(await storage.get('room')).toMatchObject({
+				ownerId: f.to,
+				state: Uint8Array.of(0, 0),
+			})
+			expect(
+				(await new CommentLedger(storage).listComments(threadId)).comments,
+			).toMatchObject([{ id: commentId, body: 'Example note' }])
+		})
+		if (change === 'share')
+			await f.db
+				.prepare(
+					"INSERT INTO grants (id, org_id, resource_type, resource_id, subject_type, subject_id, created_by_user_id, created_at, updated_at) VALUES (?, ?, 'file', ?, 'user', ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+				)
+				.bind(crypto.randomUUID(), f.from, fileId, f.user, f.user)
+				.run()
+		else
+			await f.db
+				.prepare(
+					"INSERT INTO invites (id, org_id, kind, resource_type, resource_id, token_hash, status, invited_by_user_id, expires_at, created_at) VALUES (?, ?, 'grant', 'file', ?, ?, 'pending', ?, '2999-01-01', CURRENT_TIMESTAMP)",
+				)
+				.bind(crypto.randomUUID(), f.from, fileId, crypto.randomUUID(), f.user)
+				.run()
+		await expect(
+			f.db.batch(transfer.cutover(final, f.from, new Date().toISOString())),
+		).rejects.toThrow('CHECK constraint')
+		await transfer.clean(evidence)
+		await transfer.clean(evidence)
+		expect((await f.fromStore.read(f.from, fileId)).content).toBe('Example')
+		expect(await f.toStore.metadata(f.to, fileId)).toBeNull()
+		expect(
+			await env.FILE_BLOBS.head(fileBlobKey(f.to, fileId, revisionId)),
+		).toBeNull()
+		expect(
+			await fileRoomRpc(env, f.to, fileId).exportMetadata(f.to, fileId),
+		).toBeNull()
+	},
+)
 
 async function workflowFixture(withPackage = false) {
 	const f = await fixture()
@@ -693,73 +707,108 @@ test('moves a selected package and Files in the same workflow cutover', async ()
 	})
 })
 
-test('refuses an over-budget Files review and recovers both workspaces after a staged attempt expires', async () => {
-	const f = await workflowFixture(true)
-	const evidence = await f.review()
-	const exhausted = await reviewFilesInventory({
-		env,
-		fromOrgId: f.from,
-		toOrgId: f.to,
-		selection: 'all',
-		otherApplySteps: 9_800,
-		checkpoint: (_name, work) => work(),
-	})
-	expect(exhausted.fingerprint).toBeNull()
-	expect(exhausted.report.refusals).toEqual([
-		expect.objectContaining({ code: 'files_workflow_step_limit' }),
-	])
-	expect(
-		await f.db
-			.prepare('SELECT state FROM file_transfer_attempts WHERE id=?')
-			.bind(f.transferId)
-			.first(),
-	).toBeNull()
-	const transfer = f.prepare(evidence.fingerprint!)
-	const final = await transfer.stage(await transfer.review())
-	expect(await f.toStore.metadata(f.to, f.fileId)).toBeNull()
-	await f.db
-		.prepare('UPDATE file_transfer_attempts SET expires_at=0 WHERE id=?')
-		.bind(f.transferId)
-		.run()
-	await expect(
-		f.db.batch(transfer.cutover(final, f.from, new Date().toISOString())),
-	).rejects.toThrow()
-	for (const [ownerId, store] of [
-		[f.from, f.fromStore],
-		[f.to, f.toStore],
-	] as const) {
-		const result = await store.write({
-			ownerId,
-			fileId: crypto.randomUUID(),
-			writeId: crypto.randomUUID(),
-			baseRevisionId: null,
-			content: 'New content',
-			actorId: f.user,
-			profileId: null,
-			author: 'Writer',
-			maxBytes: 100_000,
-			create: { name: 'New.txt', mediaType: 'text/plain' },
+test.each(['alarm', 'resumed cleanup'] as const)(
+	'recovers expired staging through %s and allows a new attempt',
+	async (cleanup) => {
+		const f = await workflowFixture(true)
+		const evidence = await f.review()
+		const exhausted = await reviewFilesInventory({
+			env,
+			fromOrgId: f.from,
+			toOrgId: f.to,
+			selection: 'all',
+			otherApplySteps: 9_800,
+			checkpoint: (_name, work) => work(),
 		})
-		expect(result).toMatchObject({ ok: true })
-	}
-	const sourceRoom = fileRoomRpc(env, f.from, f.fileId)
-	const targetRoom = fileRoomRpc(env, f.to, f.fileId)
-	expect(
-		(await sourceRoom.transferReviewRecord(f.from, f.fileId, null)).rows.length,
-	).toBeGreaterThan(0)
-	expect(await targetRoom.transferReviewRecord(f.to, f.fileId, null)).toEqual({
-		rows: [],
-		nextCursor: null,
-	})
-	expect(await f.fromStore.metadata(f.from, f.fileId)).not.toBeNull()
-	expect(await f.toStore.metadata(f.to, f.fileId)).toBeNull()
-	expect(
+		expect(exhausted.fingerprint).toBeNull()
+		expect(exhausted.report.refusals).toEqual([
+			expect.objectContaining({ code: 'files_workflow_step_limit' }),
+		])
+		expect(
+			await f.db
+				.prepare('SELECT state FROM file_transfer_attempts WHERE id=?')
+				.bind(f.transferId)
+				.first(),
+		).toBeNull()
+		const transfer = f.prepare(evidence.fingerprint!)
+		const final = await transfer.stage(await transfer.review())
+		expect(await f.toStore.metadata(f.to, f.fileId)).toBeNull()
+		const stagedKey = fileBlobKey(f.to, f.fileId, f.revisionId)
+		expect(
+			(await env.FILE_BLOBS.head(stagedKey))?.customMetadata?.filesTransferId,
+		).toBe(f.transferId)
 		await f.db
-			.prepare('SELECT state FROM file_transfer_attempts WHERE id=?')
+			.prepare('UPDATE file_transfer_attempts SET expires_at=0 WHERE id=?')
 			.bind(f.transferId)
-			.first(),
-	).toEqual({ state: 'aborted' })
-})
+			.run()
+		await expect(
+			f.db.batch(transfer.cutover(final, f.from, new Date().toISOString())),
+		).rejects.toThrow()
+		for (const [ownerId, store] of [
+			[f.from, f.fromStore],
+			[f.to, f.toStore],
+		] as const) {
+			const result = await store.write({
+				ownerId,
+				fileId: crypto.randomUUID(),
+				writeId: crypto.randomUUID(),
+				baseRevisionId: null,
+				content: 'New content',
+				actorId: f.user,
+				profileId: null,
+				author: 'Writer',
+				maxBytes: 100_000,
+				create: { name: 'New.txt', mediaType: 'text/plain' },
+			})
+			expect(result).toMatchObject({ ok: true })
+		}
+		const sourceRoom = fileRoomRpc(env, f.from, f.fileId)
+		const targetRoom = fileRoomRpc(env, f.to, f.fileId)
+		expect(
+			(await sourceRoom.transferReviewRecord(f.from, f.fileId, null)).rows
+				.length,
+		).toBeGreaterThan(0)
+		expect(await targetRoom.transferReviewRecord(f.to, f.fileId, null)).toEqual(
+			{
+				rows: [],
+				nextCursor: null,
+			},
+		)
+		expect(await f.fromStore.metadata(f.from, f.fileId)).not.toBeNull()
+		expect(await f.toStore.metadata(f.to, f.fileId)).toBeNull()
+		const targetStore = env.FILE_STORE.get(
+			env.FILE_STORE.idFromName(fileStoreName(f.to)),
+		)
+		if (cleanup === 'alarm') {
+			await runDurableObjectAlarm(targetStore)
+			expect(await env.FILE_BLOBS.head(stagedKey)).toBeNull()
+		}
+		await transfer.clean(evidence)
+		expect(await env.FILE_BLOBS.head(stagedKey)).toBeNull()
+		expect(
+			await env.FILE_BLOBS.head(fileBlobKey(f.from, f.fileId, f.revisionId)),
+		).not.toBeNull()
+		expect(
+			await f.db
+				.prepare('SELECT state FROM file_transfer_attempts WHERE id=?')
+				.bind(f.transferId)
+				.first(),
+		).toEqual({ state: 'aborted' })
+		f.steps.clear()
+		const retry = f.prepare(
+			(await f.review()).fingerprint!,
+			crypto.randomUUID(),
+		)
+		const retryEvidence = await retry.review()
+		const retryFinal = await retry.stage(retryEvidence)
+		await f.db.batch(
+			retry.cutover(retryFinal, f.from, new Date().toISOString()),
+		)
+		await retry.clean(retryEvidence)
+		await runDurableObjectAlarm(targetStore)
+		expect((await f.toStore.read(f.to, f.fileId)).content).toBe('Example')
+	},
+)
 
 test.each(['staging', 'cleanup'] as const)(
 	'resumes after the workflow is interrupted during %s',
@@ -771,21 +820,28 @@ test.each(['staging', 'cleanup'] as const)(
 				: `Discard Files item staging ${f.fileId}`
 		const stopped = new Error('Workflow terminated')
 		let terminated = false
-		await expect(
-			f.apply(
-				workflowSteps(f.steps, {
-					// A terminated run cannot start catch-path cleanup checkpoints.
-					before: async () => {
-						if (terminated) throw stopped
-					},
-					after: (name) => {
-						if (name !== interruptedStep) return
-						terminated = true
-						throw stopped
-					},
-				}),
-			),
-		).rejects.toThrow(stopped.message)
+		const interrupted = f.apply(
+			workflowSteps(f.steps, {
+				// A terminated run cannot start catch-path cleanup checkpoints.
+				before: async () => {
+					if (terminated) throw stopped
+				},
+				after: (name) => {
+					if (name !== interruptedStep) return
+					terminated = true
+					throw stopped
+				},
+			}),
+		)
+		if (phase === 'staging')
+			await expect(interrupted).rejects.toThrow(stopped.message)
+		else
+			await expect(interrupted).resolves.toMatchObject({
+				applied: true,
+				post_commit_warnings: expect.arrayContaining([
+					expect.objectContaining({ code: 'post_commit_step_failed' }),
+				]),
+			})
 		expect(terminated).toBe(true)
 		expect(f.steps.has(interruptedStep)).toBe(false)
 		const state = () =>

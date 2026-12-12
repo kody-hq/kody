@@ -104,6 +104,7 @@ test('reviews persistent pages and refuses a share after target membership is re
 		'Files source shares 1',
 		'Files pending invites 1',
 		'Files target quota',
+		'Files source pending uploads',
 	])
 	const target = fileStoreRpc(env, to)
 	const roomId = crypto.randomUUID()
@@ -137,6 +138,18 @@ test('reviews persistent pages and refuses a share after target membership is re
 		await storage.delete(`pending:${writeId}`)
 	})
 	expect((await review()).fingerprint).toBe(first.fingerprint)
+	const sourceStub = env.FILE_STORE.get(
+		env.FILE_STORE.idFromName(fileStoreName(from)),
+	)
+	await runInDurableObject(sourceStub, async (_instance, { storage }) => {
+		await storage.put(`pending:${writeId}`, { fileId })
+	})
+	expect((await review()).report.refusals).toEqual([
+		expect.objectContaining({ code: 'files_pending_upload', subject: fileId }),
+	])
+	await runInDurableObject(sourceStub, async (_instance, { storage }) => {
+		await storage.delete(`pending:${writeId}`)
+	})
 	await db
 		.prepare(
 			'UPDATE org_memberships SET deleted_at = CURRENT_TIMESTAMP WHERE org_id = ? AND user_id = ?',

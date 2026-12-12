@@ -57,6 +57,7 @@ type FilesTransferFinding = {
 		| 'files_external_revision'
 		| 'files_target_collision'
 		| 'files_target_quota'
+		| 'files_pending_upload'
 		| 'files_inventory_incomplete'
 		| 'files_workflow_step_limit'
 	subject?: string

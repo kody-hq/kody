@@ -71,6 +71,15 @@ type PendingObject = {
 	sha256: string
 	checkpointBytes?: number
 }
+type TransferObject = {
+	fileId: string
+	revisionId: string
+	key: string
+	retryAfter: number
+}
+
+const transferObjectPrefix = (id: string) => `transfer-object:${id}:`
+const transferGcPrefix = 'transfer-gc:'
 export type FileStoreRpc = Pick<
 	FileStore,
 	| 'objectProvider'
@@ -105,6 +114,7 @@ export type FileStoreRpc = Pick<
 	| 'transferCopyObject'
 	| 'transferDiscardObjects'
 	| 'transferQuota'
+	| 'transferPendingFileIds'
 	| 'transferRevisionPage'
 	| 'transferExportItem'
 	| 'transferStageItem'
@@ -171,6 +181,7 @@ export class FileStore extends DurableObject<Env> {
 				if (current?.id !== fence.id) return
 				this.catalog().concludeTransfer(fence.id, fence.role === 'source')
 				await tx.delete('transfer-fence')
+				await this.queueTransferObjectCleanup(tx, fence)
 			})
 	}
 	private async writable(ownerId: OwnerId) {
@@ -244,32 +255,111 @@ export class FileStore extends DurableObject<Env> {
 	) {
 		return this.serial(async () => {
 			await this.scope(ownerId)
-			const current =
-				await this.ctx.storage.get<FilesTransferFence>('transfer-fence')
 			if (
 				fence.role !== 'target' ||
-				current?.id !== fence.id ||
-				current.role !== 'target'
+				(await filesTransferState(this.env.APP_DB, ownerId, fence)) !==
+					'aborted'
 			)
 				return
-			if ((await this.assertTransferFence(ownerId, fence)) !== 'aborted') return
 			const key = blobKey(ownerId, fileId, revisionId)
+			const current =
+				await this.ctx.storage.get<FilesTransferFence>('transfer-fence')
 			for (const objectKey of collaboration ? [key, key + '/yjs'] : [key]) {
-				const metadata = await withDeadline(
+				const entry = transferObjectPrefix(fence.id) + objectKey
+				const object = await this.ctx.storage.get<TransferObject>(entry)
+				if (object)
+					await this.discardTransferObject(fence.id, entry, object, current)
+			}
+		})
+	}
+	private async discardTransferObject(
+		attemptId: string,
+		entry: string,
+		object: TransferObject,
+		current?: FilesTransferFence,
+	) {
+		if (
+			object.retryAfter > Date.now() ||
+			(current?.role === 'target' && current.id !== attemptId)
+		)
+			return
+		const catalog = this.catalog()
+		const referenced =
+			catalog.revision(object.fileId, object.revisionId, true) &&
+			!(
+				current?.id === attemptId &&
+				catalog.transferOwnsItem(object.fileId, attemptId)
+			)
+		const pending = await this.ctx.storage.get<PendingObject>(
+			`pending:${object.revisionId}`,
+		)
+		if (
+			!referenced &&
+			(pending?.fileId !== object.fileId || pending.storageId)
+		) {
+			const metadata = await withDeadline(
+				{
+					label: 'files.transfer.head_staged_blob',
+					timeoutMs: outboundTimeoutMs.r2,
+				},
+				() => this.env.FILE_BLOBS.head(object.key),
+			)
+			if (metadata?.customMetadata?.filesTransferId === attemptId)
+				await withDeadline(
 					{
-						label: 'files.transfer.head_staged_blob',
+						label: 'files.transfer.discard_staged_blob',
 						timeoutMs: outboundTimeoutMs.r2,
 					},
-					() => this.env.FILE_BLOBS.head(objectKey),
+					() => this.env.FILE_BLOBS.delete(object.key),
 				)
-				if (metadata?.customMetadata?.filesTransferId === fence.id)
-					await withDeadline(
-						{
-							label: 'files.transfer.discard_staged_blob',
-							timeoutMs: outboundTimeoutMs.r2,
-						},
-						() => this.env.FILE_BLOBS.delete(objectKey),
-					)
+		}
+		await this.ctx.storage.delete(entry)
+	}
+	private async queueTransferObjectCleanup(
+		tx: DurableObjectTransaction,
+		fence: FilesTransferFence,
+	) {
+		if (fence.role !== 'target') return
+		if (
+			!(await tx.list({ prefix: transferObjectPrefix(fence.id), limit: 1 }))
+				.size
+		)
+			return
+		await tx.put(transferGcPrefix + fence.id, true)
+		if ((await tx.getAlarm()) === null) await tx.setAlarm(Date.now())
+	}
+	private async cleanTransferObjects(ownerId: OwnerId) {
+		await this.serial(async () => {
+			await this.scope(ownerId)
+			const queue = await this.ctx.storage.list({
+				prefix: transferGcPrefix,
+				limit: 1,
+			})
+			const marker = queue.keys().next().value
+			if (!marker) return
+			await this.ctx.storage.setAlarm(Date.now() + 5000)
+			const id = marker.slice(transferGcPrefix.length)
+			const current =
+				await this.ctx.storage.get<FilesTransferFence>('transfer-fence')
+			const attempt = await filesTransferState(this.env.APP_DB, ownerId, {
+				id,
+				role: 'target',
+			})
+			const objects = await this.ctx.storage.list<TransferObject>({
+				prefix: transferObjectPrefix(id),
+				limit: 8,
+			})
+			if (objects.size === 0) await this.ctx.storage.delete(marker)
+			else if (attempt === 'committed')
+				await this.ctx.storage.delete([...objects.keys()])
+			else if (attempt === 'aborted') {
+				const outcomes = await Promise.allSettled(
+					[...objects].map(([entry, object]) =>
+						this.discardTransferObject(id, entry, object, current),
+					),
+				)
+				for (const outcome of outcomes)
+					if (outcome.status === 'rejected') throw outcome.reason
 			}
 		})
 	}
@@ -291,7 +381,18 @@ export class FileStore extends DurableObject<Env> {
 				throw new Error('The Files transfer is not staging.')
 			const { copyManagedFileRevisionObject } =
 				await import('#worker/org-transfer/files-blob-copy.ts')
-			return copyManagedFileRevisionObject({
+			const key =
+				blobKey(input.ownerId, input.fileId, input.revision.id) +
+				(input.object === 'collaboration' ? '/yjs' : '')
+			const entry = transferObjectPrefix(input.fence.id) + key
+			const object = {
+				fileId: input.fileId,
+				revisionId: input.revision.id,
+				key,
+				retryAfter: Date.now() + 120_000,
+			}
+			await this.ctx.storage.put(entry, object)
+			const copied = await copyManagedFileRevisionObject({
 				bucket: this.env.FILE_BLOBS,
 				from: input.source,
 				to: input.ownerId,
@@ -300,6 +401,8 @@ export class FileStore extends DurableObject<Env> {
 				revision: input.revision,
 				object: input.object,
 			})
+			await this.ctx.storage.put(entry, { ...object, retryAfter: 0 })
+			return copied
 		})
 	}
 	async transferPrepareItem(
@@ -379,6 +482,7 @@ export class FileStore extends DurableObject<Env> {
 		await this.ctx.storage.transaction(async (tx) => {
 			this.catalog().concludeTransfer(fence.id, false)
 			await tx.delete('transfer-fence')
+			await this.queueTransferObjectCleanup(tx, fence)
 		})
 	}
 	private async files() {
@@ -531,6 +635,13 @@ export class FileStore extends DurableObject<Env> {
 		return this.serial(async () => {
 			await this.scope(ownerId)
 			if (
+				(await this.assertTransferFence(ownerId, {
+					id: transferId,
+					role: 'target',
+				})) !== 'staging'
+			)
+				throw new Error('The Files transfer is not staging.')
+			if (
 				this.hasTransferCollision(
 					fileId,
 					await this.ctx.storage.get(`deleted:${fileId}`),
@@ -579,30 +690,19 @@ export class FileStore extends DurableObject<Env> {
 				this.catalog().transferMetadata(fileId)
 			)
 				throw new Error('The target file is not privately staged.')
-			const key = `transfer-revision:${transferId}:${fileId}:${revision.id}`
 			const serialized = JSON.stringify(revision)
-			if (this.catalog().transferOwnsItem(fileId, transferId)) {
-				if (
-					(await this.assertTransferFence(ownerId, {
-						id: transferId,
-						role: 'target',
-					})) !== 'staging'
-				)
-					throw new Error('The Files transfer is not staging.')
-				const previous = this.catalog().revision(fileId, revision.id, true)
-				if (previous && JSON.stringify(previous) !== serialized)
-					throw new Error('The staged revision does not match this transfer.')
-				if (!previous) this.catalog().putRevision(fileId, revision)
-				return {
-					fileId,
-					revisionId: revision.id,
-					digest: await sha256Hex(serialized),
-				}
-			}
-			const previous = await this.ctx.storage.get<string>(key)
-			if (previous && previous !== serialized)
+			if (
+				(await this.assertTransferFence(ownerId, {
+					id: transferId,
+					role: 'target',
+				})) !== 'staging' ||
+				!this.catalog().transferOwnsItem(fileId, transferId)
+			)
+				throw new Error('The target file is not privately staged.')
+			const previous = this.catalog().revision(fileId, revision.id, true)
+			if (previous && JSON.stringify(previous) !== serialized)
 				throw new Error('The staged revision does not match this transfer.')
-			if (!previous) await this.ctx.storage.put(key, serialized)
+			if (!previous) this.catalog().putRevision(fileId, revision)
 			return {
 				fileId,
 				revisionId: revision.id,
@@ -674,6 +774,15 @@ export class FileStore extends DurableObject<Env> {
 				includedBytes,
 				availableBytes: Math.max(0, includedBytes - committedBytes),
 			}
+		})
+	}
+	async transferPendingFileIds(ownerId: OwnerId) {
+		return this.serial(async () => {
+			await this.scope(ownerId)
+			const pending = await this.ctx.storage.list<PendingObject>({
+				prefix: 'pending:',
+			})
+			return [...new Set([...pending.values()].map(({ fileId }) => fileId))]
 		})
 	}
 	async storageStatus(ownerId: OwnerId) {
@@ -1273,7 +1382,15 @@ export class FileStore extends DurableObject<Env> {
 						input.writeId,
 						workspacePageFileReferences(page.blocks),
 					)
-				await transaction.delete(`pending:${input.writeId}`)
+				await transaction.delete(
+					input.collaborationState
+						? [
+								`pending:${input.writeId}`,
+								`reservation:${input.fileId}`,
+								`reservation-provider:${input.fileId}`,
+							]
+						: [`pending:${input.writeId}`],
+				)
 			})
 			return {
 				ok: true as const,
@@ -1604,6 +1721,7 @@ export class FileStore extends DurableObject<Env> {
 	async alarm() {
 		const owner = await this.ctx.storage.get<OwnerId>('owner')
 		if (!owner) return
+		await this.cleanTransferObjects(owner)
 		try {
 			await this.cleanupStorageProbes(owner)
 		} catch (error) {

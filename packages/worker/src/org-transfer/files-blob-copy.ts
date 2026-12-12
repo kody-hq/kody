@@ -59,9 +59,11 @@ export async function copyManagedFileRevisionObject(input: {
 		{
 			label: 'files.transfer.copy_revision_object',
 			timeoutMs: outboundTimeoutMs.r2,
+			drainMs: 5_000,
 		},
-		async () => {
+		async (signal) => {
 			const { data, httpMetadata } = await verified(sourceKey)
+			signal.throwIfAborted()
 			const stored = await bucket.put(targetKey, data, {
 				onlyIf: { etagDoesNotMatch: '*' },
 				httpMetadata,

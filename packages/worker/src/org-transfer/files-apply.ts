@@ -1,5 +1,6 @@
 import { fileStoreRpc } from '#worker/files/client.ts'
 import { fileRoomRpc } from '#worker/files/room.ts'
+import { normalizeFileStorageQuota } from '#worker/files/quota.ts'
 import {
 	filesTransferFenceSeconds,
 	type FilesTransferFence,
@@ -259,7 +260,23 @@ export function filesTransferApply(input: {
 							WHERE g.org_id=?2 AND g.resource_type='file' AND g.deleted_at IS NULL
 							AND (g.expires_at IS NULL OR g.expires_at>?6)
 							AND g.resource_id IN (SELECT value FROM json_each(?7))
-							AND NOT EXISTS(SELECT 1 FROM json_each(?8) expected WHERE json_extract(expected.value,'$.id')=g.id)
+							AND g.id NOT IN (SELECT json_extract(value,'$.id') FROM json_each(?8))
+						)
+						AND NOT EXISTS(
+							SELECT id, resource_id FROM invites
+							WHERE org_id=?2 AND resource_type='file' AND kind='grant'
+								AND status='pending' AND expires_at>?6
+								AND resource_id IN (SELECT value FROM json_each(?9))
+							EXCEPT SELECT json_extract(value,'$.id'), json_extract(value,'$.resourceId')
+							FROM json_each(?10)
+						)
+						AND NOT EXISTS(
+							SELECT json_extract(value,'$.id'), json_extract(value,'$.resourceId')
+							FROM json_each(?10)
+							EXCEPT SELECT id, resource_id FROM invites
+							WHERE org_id=?2 AND resource_type='file' AND kind='grant'
+								AND status='pending' AND expires_at>?6
+								AND resource_id IN (SELECT value FROM json_each(?9))
 						)
 						AND NOT EXISTS(
 							SELECT 1 FROM grants g
@@ -293,12 +310,13 @@ export function filesTransferApply(input: {
 						transferId,
 						source,
 						target,
-						Number(env.FILES_INCLUDED_BYTES ?? 0) || 0,
+						normalizeFileStorageQuota(Number(env.FILES_INCLUDED_BYTES ?? 0)),
 						evidence.targetQuota,
 						now,
 						sourceAccess,
 						shares,
 						items,
+						JSON.stringify(evidence.inviteGuards),
 					),
 				moveReviewedFileGrantsStatement(db, source, target, shares),
 				db

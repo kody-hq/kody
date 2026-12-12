@@ -1,5 +1,11 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 
+export function normalizeFileStorageQuota(fallbackBytes: number) {
+	return Number.isSafeInteger(fallbackBytes) && fallbackBytes > 0
+		? fallbackBytes
+		: 0
+}
+
 export async function readFileStorageQuota(
 	db: D1Database,
 	fallbackBytes: number,
@@ -14,10 +20,7 @@ export async function readFileStorageQuota(
 		.bind(orgId ?? null)
 		.first<{ defaultBytes: number | null; overrideBytes: number | null }>()
 	const defaultBytes =
-		row?.defaultBytes ??
-		(Number.isSafeInteger(fallbackBytes) && fallbackBytes > 0
-			? fallbackBytes
-			: 0)
+		row?.defaultBytes ?? normalizeFileStorageQuota(fallbackBytes)
 	const overrideBytes = row?.overrideBytes ?? null
 	return {
 		defaultBytes,

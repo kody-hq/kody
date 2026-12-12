@@ -430,6 +430,7 @@ test.each([{ packageIds: [] }, { packageIds: ['package'] }])(
 					shareEvidence: [],
 					targetQuota: 0,
 					grantGuards: [],
+					inviteGuards: [],
 					roomBatches: [],
 					cleanupSteps: 3,
 				}
@@ -466,6 +467,7 @@ test.each([{ packageIds: [] }, { packageIds: ['package'] }])(
 			shareEvidence: [],
 			targetQuota: 0,
 			grantGuards: [],
+			inviteGuards: [],
 			roomBatches: [],
 			cleanupSteps: 3,
 		})

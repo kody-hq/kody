@@ -2620,13 +2620,6 @@ export class FileRoom extends DurableObject<Env> {
 			await tx.delete('checkpoint-outbox')
 			await tx.delete('must-checkpoint')
 		})
-		await withDeadline(
-			{
-				label: 'store.release_collaboration',
-				timeoutMs: outboundTimeoutMs.durableObject,
-			},
-			() => store.releaseCollaboration(state.ownerId, state.fileId),
-		)
 	}
 	async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
 		if (this.ctx.getTags(ws).length) {

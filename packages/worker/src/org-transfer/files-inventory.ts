@@ -217,9 +217,34 @@ export async function reviewFilesInventory(input: {
 	})
 	const guard = {
 		targetQuota: quota.includedBytes,
+		inviteGuards: invites.rows.filter(({ resourceId }) =>
+			reviewed.itemIds.includes(resourceId),
+		),
 		grantGuards: grants.rows.filter(({ id }) =>
 			reviewed.mappedGrantIds.includes(id),
 		),
+	}
+	if (reviewed.fingerprint !== null) {
+		const pending = new Set(
+			await checkpoint('Files source pending uploads', () =>
+				withDeadline(
+					{
+						label: 'files.transfer.pending_uploads',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() => source.transferPendingFileIds(from),
+				),
+			),
+		)
+		for (const item of reviewed.items) {
+			if (!pending.has(item.id)) continue
+			reviewed.report.refusals.push({
+				code: 'files_pending_upload',
+				subject: item.id,
+				message: `Finish the pending upload for "${item.name}" before rerunning the dry run.`,
+			})
+			reviewed.fingerprint = null
+		}
 	}
 	const roomBatches: Array<{
 		fileId: string

@@ -193,6 +193,14 @@ test('transfer staging keeps the destination catalog private and rejects stale s
 	const page = await source.store.transferItemPage(source.ownerId, null)
 	const expectedDigest = page.items[0]!.digest
 	const transferId = crypto.randomUUID()
+	const fence = { id: transferId, role: 'target' } as const
+	await env.APP_DB.prepare(`INSERT INTO file_transfer_attempts (id, source_org_id, target_org_id, state, expires_at)
+		VALUES (?, ?, ?, 'staging', unixepoch()+60)`)
+		.bind(transferId, source.ownerId, target.ownerId)
+		.run()
+	expect(await target.store.transferAcquireFence(target.ownerId, fence)).toBe(
+		true,
+	)
 	const staging = {
 		ownerId: target.ownerId,
 		source: source.ownerId,
@@ -209,6 +217,7 @@ test('transfer staging keeps the destination catalog private and rejects stale s
 		null,
 	)
 	const revision = revisions[0]!.revision
+	await target.store.transferPrepareItem(target.ownerId, fence, fileId)
 	expect(
 		await target.store.transferStageRevision({
 			ownerId: target.ownerId,
@@ -244,6 +253,21 @@ test('transfer staging keeps the destination catalog private and rejects stale s
 	expect(await target.store.transferStageItem(staging)).toEqual({
 		ok: false,
 		reason: 'The source file changed after review.',
+	})
+	await env.APP_DB.prepare(
+		"UPDATE file_transfer_attempts SET state='aborted' WHERE id=?",
+	)
+		.bind(transferId)
+		.run()
+	const current = (await source.store.transferItemPage(source.ownerId, null))
+		.items[0]!
+	await runInDurableObject(stub, async (instance: FileStore) => {
+		await expect(
+			instance.transferStageItem({
+				...staging,
+				expectedDigest: current.digest,
+			}),
+		).rejects.toThrow('The Files transfer is not staging.')
 	})
 })
 
@@ -829,6 +853,15 @@ test('live storage quotas apply to new writes and preserve an admitted checkpoin
 				collaborationState: new Uint8Array([1]),
 			}),
 		).toMatchObject({ ok: true })
+		const stub = env.FILE_STORE.get(
+			env.FILE_STORE.idFromName(fileStoreName(ownerId)),
+		)
+		await runInDurableObject(stub, async (_instance, { storage }) => {
+			expect(await storage.get(`reservation:${input.fileId}`)).toBeUndefined()
+			expect(
+				await storage.get(`reservation-provider:${input.fileId}`),
+			).toBeUndefined()
+		})
 		await expectWriteError(
 			{
 				...input,

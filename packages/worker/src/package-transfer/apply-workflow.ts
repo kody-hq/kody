@@ -941,11 +941,30 @@ export async function runOrgTransferApply(input: {
 			scan: { ...scan, rechecked },
 		} satisfies OrgTransferApplyOutput
 	})
-	const result = await applied.catch(async (error: unknown) => {
-		if (files && evidence) await files.clean(evidence)
-		throw error
-	})
-	if (files && evidence) await files.clean(evidence)
+	let result: OrgTransferApplyOutput = await applied.catch(
+		async (error: unknown) => {
+			if (files && evidence) await files.clean(evidence)
+			throw error
+		},
+	)
+	if (files && evidence) {
+		try {
+			await files.clean(evidence)
+		} catch (error) {
+			if (!result.applied) throw error
+			reportHandledError('files-transfer-post-commit-cleanup', error)
+			result = {
+				...result,
+				post_commit_warnings: [
+					...(result.post_commit_warnings ?? []),
+					{
+						code: 'post_commit_step_failed',
+						message: 'Files moved, but post-commit cleanup did not finish.',
+					},
+				],
+			}
+		}
+	}
 	if (!result.applied || !env.BUNDLE_ARTIFACTS_KV || !env.REPO_SESSION)
 		return result
 	try {
