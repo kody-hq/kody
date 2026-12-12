@@ -3,9 +3,19 @@ import {
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
+import { applyD1Migrations, type D1Migration } from 'cloudflare:test'
 import { expect, test } from 'vitest'
+import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
+import {
+	listActivePackagePreviews,
+	reservePackagePreview,
+} from '#worker/package-previews/repo.ts'
 import { ensureSoftDeleteTestColumns } from '#worker/soft-delete/test-schema.ts'
-import { insertSavedPackage, searchSavedPackagesByUserId } from './repo.ts'
+import {
+	insertSavedPackage,
+	listSavedPackagesByUserId,
+	searchSavedPackagesByUserId,
+} from './repo.ts'
 
 const userId = ownerIdFromStored('search-user-1')
 const otherUserId = ownerIdFromStored('search-user-2')
@@ -28,6 +38,7 @@ async function ensureSchema(db: D1Database) {
 				is_private INTEGER NOT NULL DEFAULT 1 CHECK (is_private IN (0, 1)),
 				is_internet_visible INTEGER NOT NULL DEFAULT 0,
 				locked_at TEXT,
+				deleting_at TEXT,
 				codemods_opted_out_at TEXT,
 				redirect_page_to_app INTEGER NOT NULL DEFAULT 0,
 				created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
@@ -177,4 +188,69 @@ test('searchSavedPackagesByUserId scopes, sorts, queries, filters, and pages', a
 			ids: result.items.map((i) => i.id),
 		}).toEqual({ input, total, ids })
 	}
+})
+
+test('active previews are not discoverable in package lists or search', async () => {
+	const db = env.APP_DB
+	const { TEST_MIGRATIONS } = env as Env & {
+		TEST_MIGRATIONS: Array<D1Migration>
+	}
+	await ensureSchema(db)
+	await ensureOrgsTestSchema(db)
+	await db
+		.prepare(
+			'CREATE TABLE IF NOT EXISTS entity_sources (id TEXT PRIMARY KEY, serving_commit TEXT)',
+		)
+		.run()
+	await applyD1Migrations(
+		db,
+		TEST_MIGRATIONS.filter(({ name }) => /^(0247|0401|0402)-/.test(name)),
+	)
+	const now = Date.now()
+	const stamp = new Date(now).toISOString()
+	await db
+		.prepare(
+			'INSERT INTO orgs (id, slug, created_at, updated_at) VALUES (?, ?, ?, ?)',
+		)
+		.bind(userId, userId, stamp, stamp)
+		.run()
+	const live = buildRow({
+		id: 'live-site',
+		name: '@user/live-site',
+		kodyId: 'live-site',
+		hasApp: true,
+		createdAt: stamp,
+		updatedAt: stamp,
+	})
+	await insertSavedPackage(db, live)
+	for (const source of [
+		null,
+		{ packageId: live.id, sourceId: live.source_id },
+	]) {
+		const destinationLeaf = source ? 'live-site' : 'unlisted-preview'
+		await reservePackagePreview({
+			db,
+			id: `preview-${destinationLeaf}`,
+			orgId: userId,
+			creatorUserId: 'publisher',
+			source,
+			destinationLeaf,
+			hostLabel: `p-${destinationLeaf}--test`,
+			kind: 'static',
+			now,
+		})
+	}
+	expect(
+		await listActivePackagePreviews({ db, orgId: userId, now }),
+	).toHaveLength(2)
+	expect(
+		(await listSavedPackagesByUserId(db, { userId })).map(({ id }) => id),
+	).toEqual([live.id])
+	const search = (query: string) =>
+		searchSavedPackagesByUserId(db, { userId, query, limit: 10, offset: 0 })
+	expect(await search('unlisted-preview')).toEqual({ total: 0, items: [] })
+	expect(await search('live-site')).toMatchObject({
+		total: 1,
+		items: [{ id: live.id }],
+	})
 })
