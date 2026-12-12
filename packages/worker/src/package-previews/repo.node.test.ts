@@ -19,6 +19,8 @@ import { purgePackagePreviews } from './purge.ts'
 import {
 	getActivePackagePreview,
 	listActivePackagePreviews,
+	listPackagePreviewsForPurge,
+	maxPreviewStorageBuckets,
 	registerActivePreviewStorage,
 	reservePackagePreview,
 	revokePackagePreview,
@@ -46,6 +48,15 @@ function fixture(createdAt = now) {
 	sqlite.exec(
 		readFileSync(
 			new URL('../../migrations/0401-package-previews.sql', import.meta.url),
+			'utf8',
+		),
+	)
+	sqlite.exec(
+		readFileSync(
+			new URL(
+				'../../migrations/0402-package-preview-purge-retries.sql',
+				import.meta.url,
+			),
 			'utf8',
 		),
 	)
@@ -154,6 +165,35 @@ test('seals preview artifacts, refuses replacement and tampering, and purges rev
 	}
 })
 
+test('preview bucket registration caps new buckets without disabling existing ones', async () => {
+	const { db, sqlite, reserve } = fixture(Date.now())
+	try {
+		await reserve('bounded')
+		await sealPackagePreview({
+			db,
+			id: 'bounded',
+			orgId: 'org-a',
+			creatorUserId: 'person-a',
+			sourceCommit: 'commit-a',
+			artifactDigest: 'digest',
+		})
+		const register = (index: number) =>
+			registerActivePreviewStorage({
+				db,
+				id: 'bounded',
+				orgId: 'org-a',
+				artifactDigest: 'digest',
+				storageId: `preview:bounded:${index}`,
+			})
+		for (let i = 0; i < maxPreviewStorageBuckets; i++)
+			expect(await register(i)).toEqual({ storage_id: `preview:bounded:${i}` })
+		expect(await register(maxPreviewStorageBuckets)).toBeNull()
+		expect(await register(0)).toEqual({ storage_id: 'preview:bounded:0' })
+	} finally {
+		sqlite.close()
+	}
+})
+
 test('purge retries failed preview bucket clears and never clears an active preview', async () => {
 	consoleWarn.mockImplementation(() => {})
 	const { db, sqlite, reserve } = fixture()
@@ -204,6 +244,12 @@ test('purge retries failed preview bucket clears and never clears an active prev
 		).toEqual([{ id: 'active' }, { id: 'revoked' }])
 		fail = false
 		expect(await purgePackagePreviews(env, at)).toEqual({
+			clearedBuckets: 0,
+			failures: 0,
+		})
+		expect(
+			await purgePackagePreviews(env, new Date(at.getTime() + 5 * 60_000)),
+		).toEqual({
 			clearedBuckets: 1,
 			failures: 0,
 		})
@@ -211,6 +257,58 @@ test('purge retries failed preview bucket clears and never clears an active prev
 		expect(sqlite.prepare('SELECT id FROM package_previews').all()).toEqual([
 			{ id: 'active' },
 		])
+	} finally {
+		sqlite.close()
+	}
+})
+
+test('failed purge candidates yield to an eligible preview beyond the batch limit', async () => {
+	consoleWarn.mockImplementation(() => {})
+	const { db, sqlite } = fixture()
+	try {
+		for (let i = 0; i < 11; i++) {
+			const id = String(i).padStart(2, '0')
+			sqlite
+				.prepare(`INSERT INTO package_previews
+				(id, org_id, creator_user_id, source_package_id, source_id, source_commit, target, created_at, expires_at)
+				VALUES (?, 'org-a', 'person-a', 'app', 'source-a', 'commit-a', 'mock', ?, ?)`)
+				.run(
+					id,
+					new Date(now).toISOString(),
+					new Date(now + 1000).toISOString(),
+				)
+			if (i < 10)
+				sqlite
+					.prepare('INSERT INTO package_preview_storage VALUES (?, ?)')
+					.run(id, `preview:${id}:bucket`)
+		}
+		const at = new Date(now + 6 * 60_000)
+		const env = {
+			APP_DB: db,
+			STORAGE_RUNNER: {
+				idFromName: (name: string) => name,
+				get: () => ({
+					purgePreviewStorage: async () => {
+						throw new Error('storage is unavailable')
+					},
+				}),
+			},
+		} as unknown as Env
+		expect((await purgePackagePreviews(env, at)).failures).toBe(10)
+		const next = new Date(at.getTime() + 5 * 60_000)
+		expect(
+			(
+				await listPackagePreviewsForPurge(
+					db,
+					at.toISOString(),
+					next.toISOString(),
+				)
+			)[0]?.id,
+		).toBe('10')
+		await purgePackagePreviews(env, next)
+		expect(
+			sqlite.prepare("SELECT id FROM package_previews WHERE id = '10'").get(),
+		).toBeUndefined()
 	} finally {
 		sqlite.close()
 	}

@@ -3,6 +3,7 @@ import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 import { storageRunnerTransferStub } from '#worker/storage-runner.ts'
 import { deletePackagePreviewArtifact } from './artifact.ts'
 import {
+	deferPackagePreviewPurge,
 	deletePurgedPackagePreview,
 	deletePurgedPreviewBucket,
 	listPackagePreviewsForPurge,
@@ -12,16 +13,26 @@ import {
 export async function purgePackagePreviews(env: Env, now: Date) {
 	const db = env.APP_DB
 	const cutoff = new Date(now.getTime() - 5 * 60_000).toISOString()
+	const retryAt = new Date(now.getTime() + 5 * 60_000).toISOString()
 	const deadline = Date.now() + 20_000
 	let clearedBuckets = 0
 	let failures = 0
-	for (const preview of await listPackagePreviewsForPurge(db, cutoff)) {
+	for (const preview of await listPackagePreviewsForPurge(
+		db,
+		cutoff,
+		now.toISOString(),
+	)) {
 		if (Date.now() >= deadline) break
+		const previewDeadline = Math.min(deadline, Date.now() + 3_000)
 		try {
+			await deferPackagePreviewPurge(db, preview.id, retryAt)
 			for (const bucket of await listPreviewBucketsForPurge(db, preview.id)) {
-				if (Date.now() >= deadline) break
+				if (Date.now() >= previewDeadline) break
 				const result = await withDeadline(
-					{ label: 'preview_storage.purge', timeoutMs: deadline - Date.now() },
+					{
+						label: 'preview_storage.purge',
+						timeoutMs: previewDeadline - Date.now(),
+					},
 					() =>
 						storageRunnerTransferStub({
 							env,
@@ -34,10 +45,13 @@ export async function purgePackagePreviews(env: Env, now: Date) {
 				await deletePurgedPreviewBucket(db, preview.id, bucket.storage_id)
 				clearedBuckets++
 			}
-			if (Date.now() >= deadline) break
+			if (Date.now() >= previewDeadline) continue
 			if (preview.artifact_digest) {
 				await withDeadline(
-					{ label: 'preview_artifact.purge', timeoutMs: deadline - Date.now() },
+					{
+						label: 'preview_artifact.purge',
+						timeoutMs: previewDeadline - Date.now(),
+					},
 					() => deletePackagePreviewArtifact(env, preview.id),
 				)
 			}

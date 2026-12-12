@@ -9,6 +9,7 @@ const defaultTtlSeconds = 7 * daySeconds
 const maxTtlSeconds = 30 * daySeconds
 const maxPreviewsPerApp = 5
 const maxPreviewsPerOrg = 20
+export const maxPreviewStorageBuckets = 128
 
 type PackagePreviewRow = {
 	id: string
@@ -133,6 +134,10 @@ export async function registerActivePreviewStorage(input: {
 			 SELECT p.id, ? FROM package_previews p
 			 WHERE p.id = ? AND p.org_id = ? AND p.target = 'mock'
 				AND p.artifact_digest = ? AND ${activePreviewSql}
+				AND (
+					EXISTS (SELECT 1 FROM package_preview_storage WHERE preview_id = p.id AND storage_id = ?)
+					OR (SELECT COUNT(*) FROM package_preview_storage WHERE preview_id = p.id) < ?
+				)
 			 ON CONFLICT (preview_id, storage_id) DO UPDATE SET storage_id = excluded.storage_id
 			 RETURNING storage_id`,
 		)
@@ -142,6 +147,8 @@ export async function registerActivePreviewStorage(input: {
 			input.orgId,
 			input.artifactDigest,
 			new Date().toISOString(),
+			input.storageId,
+			maxPreviewStorageBuckets,
 		)
 		.first<{ storage_id: string }>()
 }
@@ -209,17 +216,30 @@ export async function revokePackagePreview(input: {
 export async function listPackagePreviewsForPurge(
 	db: D1Database,
 	cutoff: string,
+	now: string,
 ) {
 	const { results } = await db
 		.prepare(
 			`SELECT id, org_id, artifact_digest FROM package_previews
-			 WHERE expires_at <= ? OR revoked_at <= ?
-			 ORDER BY min(expires_at, coalesce(revoked_at, expires_at)), id
+			 WHERE (expires_at <= ? OR revoked_at <= ?)
+			 AND (purge_retry_at IS NULL OR purge_retry_at <= ?)
+			 ORDER BY coalesce(purge_retry_at, min(expires_at, coalesce(revoked_at, expires_at))), id
 			 LIMIT 10`,
 		)
-		.bind(cutoff, cutoff)
+		.bind(cutoff, cutoff, now)
 		.all<Pick<PackagePreviewRow, 'id' | 'org_id' | 'artifact_digest'>>()
 	return results
+}
+
+export async function deferPackagePreviewPurge(
+	db: D1Database,
+	id: string,
+	retryAt: string,
+) {
+	await db
+		.prepare('UPDATE package_previews SET purge_retry_at = ? WHERE id = ?')
+		.bind(retryAt, id)
+		.run()
 }
 
 export async function listPreviewBucketsForPurge(db: D1Database, id: string) {
