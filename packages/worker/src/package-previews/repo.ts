@@ -4,13 +4,17 @@ import {
 } from '#worker/soft-delete/live-sql.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { storageRunnerDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
-import { previewIdFromRuntimeStorageId } from './runtime-identity.ts'
+import {
+	generationFromPreviewStorageId,
+	previewIdFromRuntimeStorageId,
+} from './runtime-identity.ts'
 
 const daySeconds = 24 * 60 * 60
 const defaultTtlSeconds = 7 * daySeconds
 const maxTtlSeconds = 30 * daySeconds
 const maxPreviewsPerApp = 5
 const maxPreviewsPerOrg = 20
+const maxPreviewRevisions = 32
 export const maxPreviewStorageBuckets = 128
 
 type PackagePreviewRow = {
@@ -22,6 +26,8 @@ type PackagePreviewRow = {
 	source_commit: string
 	target: 'mock' | 'prod'
 	artifact_digest: string | null
+	artifact_key?: string | null
+	storage_generation?: string | null
 	created_at: string
 	expires_at: string
 	revoked_at: string | null
@@ -110,14 +116,22 @@ export async function isPackagePreviewStoragePurgeable(input: {
 	db: D1Database
 	id: string
 	orgId: string
+	storageGeneration?: string | null
 }) {
 	const db = input.db.withSession?.('first-primary') ?? input.db
 	const retained = await db
 		.prepare(
 			`SELECT id FROM package_previews
-			 WHERE id = ? AND (org_id != ? OR (revoked_at IS NULL AND expires_at > ?))`,
+			 WHERE id = ? AND (org_id != ? OR (revoked_at IS NULL AND expires_at > ?
+				AND (? = 0 OR storage_generation IS ?)))`,
 		)
-		.bind(input.id, input.orgId, new Date().toISOString())
+		.bind(
+			input.id,
+			input.orgId,
+			new Date().toISOString(),
+			input.storageGeneration === undefined ? 0 : 1,
+			input.storageGeneration ?? null,
+		)
 		.first<{ id: string }>()
 	return retained === null
 }
@@ -138,10 +152,11 @@ export async function registerActivePreviewStorage(input: {
 		throw new Error('Preview storage ID is too long.')
 	return await input.db
 		.prepare(
-			`INSERT INTO package_preview_storage (preview_id, storage_id)
-			 SELECT p.id, ? FROM package_previews p
+			`INSERT INTO package_preview_storage (preview_id, storage_id, storage_generation)
+			 SELECT p.id, ?, p.storage_generation FROM package_previews p
 			 WHERE p.id = ? AND p.org_id = ? AND p.target = 'mock'
 				AND p.artifact_digest = ? AND ${activePreviewSql}
+				AND p.storage_generation IS ?
 				AND (
 					EXISTS (SELECT 1 FROM package_preview_storage WHERE preview_id = p.id AND storage_id = ?)
 					OR (SELECT COUNT(*) FROM package_preview_storage WHERE preview_id = p.id) < ?
@@ -155,6 +170,7 @@ export async function registerActivePreviewStorage(input: {
 			input.orgId,
 			input.artifactDigest,
 			new Date().toISOString(),
+			generationFromPreviewStorageId(input.storageId),
 			input.storageId,
 			maxPreviewStorageBuckets,
 		)
@@ -204,6 +220,94 @@ export async function sealPackagePreview(input: {
 		.first<PackagePreviewRow>()
 }
 
+export async function reservePackagePreviewRevision(input: {
+	db: D1Database
+	id: string
+	orgId: string
+	expectedArtifactDigest: string
+	artifactKey: string
+}) {
+	return await input.db
+		.prepare(
+			`INSERT INTO package_preview_revisions (preview_id, artifact_key)
+			 SELECT p.id, ? FROM package_previews p
+			 WHERE p.id = ? AND p.org_id = ? AND p.target = 'mock'
+				AND p.artifact_digest = ? AND ${activePreviewSql}
+				AND (SELECT COUNT(*) FROM package_preview_revisions r WHERE r.preview_id = p.id) < ?
+			 RETURNING artifact_key`,
+		)
+		.bind(
+			input.artifactKey,
+			input.id,
+			input.orgId,
+			input.expectedArtifactDigest,
+			new Date().toISOString(),
+			maxPreviewRevisions,
+		)
+		.first<{ artifact_key: string }>()
+}
+
+export async function activatePackagePreviewRevision(input: {
+	db: D1Database
+	id: string
+	orgId: string
+	expectedArtifactDigest: string
+	artifactKey: string
+	artifactDigest: string
+	sourceCommit: string
+	storageGeneration: string | null
+}) {
+	return await input.db
+		.prepare(
+			`UPDATE package_previews AS p
+			 SET artifact_digest = ?, artifact_key = ?, source_commit = ?,
+				storage_generation = COALESCE(?, storage_generation)
+			 WHERE p.id = ? AND p.org_id = ? AND p.target = 'mock'
+				AND p.artifact_digest = ? AND ${activePreviewSql}
+				AND EXISTS (SELECT 1 FROM package_preview_revisions r
+					WHERE r.preview_id = p.id AND r.artifact_key = ?)
+			 RETURNING *`,
+		)
+		.bind(
+			input.artifactDigest,
+			input.artifactKey,
+			input.sourceCommit,
+			input.storageGeneration,
+			input.id,
+			input.orgId,
+			input.expectedArtifactDigest,
+			new Date().toISOString(),
+			input.artifactKey,
+		)
+		.first<PackagePreviewRow>()
+}
+
+export async function listPackagePreviewRevisionKeys(
+	db: D1Database,
+	id: string,
+) {
+	const { results } = await db
+		.prepare(
+			'SELECT artifact_key FROM package_preview_revisions WHERE preview_id = ? ORDER BY artifact_key',
+		)
+		.bind(id)
+		.all<{ artifact_key: string }>()
+	return results.map((row) => row.artifact_key)
+}
+
+export async function deletePackagePreviewRevisionKey(
+	db: D1Database,
+	id: string,
+	key: string,
+) {
+	await db
+		.prepare(
+			'DELETE FROM package_preview_revisions WHERE preview_id = ? AND artifact_key = ?',
+		)
+		.bind(id, key)
+		.run()
+}
+
 export async function revokePackagePreview(input: {
 	db: D1Database
 	id: string
@@ -228,14 +332,23 @@ export async function listPackagePreviewsForPurge(
 ) {
 	const { results } = await db
 		.prepare(
-			`SELECT id, org_id, artifact_digest FROM package_previews
-			 WHERE (expires_at <= ? OR revoked_at <= ?)
+			`SELECT p.id, p.org_id, p.artifact_digest,
+			 (p.expires_at <= ? OR coalesce(p.revoked_at <= ?, 0)) AS terminal
+			 FROM package_previews p
+			 WHERE (terminal OR EXISTS (
+				SELECT 1 FROM package_preview_storage b WHERE b.preview_id = p.id
+				AND b.storage_generation IS NOT p.storage_generation
+			 ))
 			 AND (purge_retry_at IS NULL OR purge_retry_at <= ?)
 			 ORDER BY coalesce(purge_retry_at, min(expires_at, coalesce(revoked_at, expires_at))), id
 			 LIMIT 10`,
 		)
 		.bind(cutoff, cutoff, now)
-		.all<Pick<PackagePreviewRow, 'id' | 'org_id' | 'artifact_digest'>>()
+		.all<
+			Pick<PackagePreviewRow, 'id' | 'org_id' | 'artifact_digest'> & {
+				terminal: number
+			}
+		>()
 	return results
 }
 
@@ -250,13 +363,19 @@ export async function deferPackagePreviewPurge(
 		.run()
 }
 
-export async function listPreviewBucketsForPurge(db: D1Database, id: string) {
+export async function listPreviewBucketsForPurge(
+	db: D1Database,
+	id: string,
+	terminal: boolean,
+) {
 	const { results } = await db
 		.prepare(
-			`SELECT storage_id FROM package_preview_storage
-			 WHERE preview_id = ? ORDER BY storage_id LIMIT 20`,
+			`SELECT b.storage_id FROM package_preview_storage b
+			 JOIN package_previews p ON p.id = b.preview_id
+			 WHERE b.preview_id = ? AND (? OR b.storage_generation IS NOT p.storage_generation)
+			 ORDER BY b.storage_id LIMIT 20`,
 		)
-		.bind(id)
+		.bind(id, terminal ? 1 : 0)
 		.all<{ storage_id: string }>()
 	return results
 }
@@ -283,8 +402,9 @@ export async function deletePurgedPackagePreview(
 		.prepare(
 			`DELETE FROM package_previews WHERE id = ?
 			 AND (expires_at <= ? OR revoked_at <= ?)
-			 AND NOT EXISTS (SELECT 1 FROM package_preview_storage WHERE preview_id = ?)`,
+			 AND NOT EXISTS (SELECT 1 FROM package_preview_storage WHERE preview_id = ?)
+			 AND NOT EXISTS (SELECT 1 FROM package_preview_revisions WHERE preview_id = ?)`,
 		)
-		.bind(id, cutoff, cutoff, id)
+		.bind(id, cutoff, cutoff, id, id)
 		.run()
 }

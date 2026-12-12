@@ -932,17 +932,27 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 	private previewPurged = false
 
 	private async initializeBinding(binding: PackageRealtimeBindingState) {
-		if (
-			binding.preview &&
-			(this.previewPurged ||
-				(!this.stateSnapshot.binding &&
-					(await isPackagePreviewStoragePurgeable({
-						db: this.env.APP_DB,
-						id: binding.preview.id,
-						orgId: binding.userId,
-					}))))
-		)
-			throw new Error('Preview unavailable.')
+		if (binding.preview) {
+			const row = await getActivePackagePreview({
+				db: this.env.APP_DB,
+				id: binding.preview.id,
+			})
+			if (
+				this.previewPurged ||
+				row?.org_id !== binding.userId ||
+				row.source_package_id !== binding.packageId ||
+				row.source_id !== binding.sourceId ||
+				row.target !== 'mock' ||
+				row.artifact_digest !== binding.preview.artifactDigest
+			)
+				throw new Error('Preview unavailable.')
+			const current = this.stateSnapshot.binding?.preview
+			if (
+				current?.id === binding.preview.id &&
+				current.artifactDigest !== binding.preview.artifactDigest
+			)
+				await this.purgeSessionState()
+		}
 		if (!this.stateSnapshot.binding) {
 			this.stateSnapshot.binding = binding
 			await this.ctx.storage.put(bindingStorageKey, binding)

@@ -495,6 +495,8 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 		usage: [
 			'kody preview create <package-id> [--target mock|prod]',
 			'kody preview list',
+			'kody preview status <preview-id>',
+			'kody preview update <preview-id> [--reset-storage] [--yes]',
 			'kody preview delete <preview-id> [--yes]',
 		],
 		notes: [
@@ -503,9 +505,10 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 		flags: [
 			['--target <mock|prod>', 'Select the preview target (default: mock)'],
 			[
-				'--yes',
-				'Confirm deletion without prompting (required for unattended deletion)',
+				'--reset-storage',
+				'Replace preview storage with an empty generation on update',
 			],
+			['--yes', 'Confirm deletion or storage reset without prompting'],
 		],
 	},
 	{

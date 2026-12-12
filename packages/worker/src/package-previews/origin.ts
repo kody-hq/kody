@@ -215,7 +215,7 @@ export async function handlePackagePreviewOrigin(request: Request, env: Env) {
 			sealed,
 			savedPackage: {
 				...saved,
-				publishedCommit: row.source_commit,
+				publishedCommit: sealed.row.source_commit,
 				manifestPath: 'package.json',
 				sourceRoot: '',
 			},

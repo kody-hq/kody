@@ -2517,7 +2517,11 @@ export class PackageAppRuntimeBridge {
 	private async resolveRuntimeStorageId(storageId: string) {
 		const { preview, userId } = this.ctx.props
 		if (!preview) return storageId
-		const scopedId = previewRuntimeStorageId(preview.id, storageId)
+		const scopedId = previewRuntimeStorageId(
+			preview.id,
+			storageId,
+			preview.storageGeneration,
+		)
 		const registered = await registerActivePreviewStorage({
 			db: this.env.APP_DB,
 			id: preview.id,
@@ -5383,6 +5387,7 @@ async function buildPackageAppWorkerOptionsUncached(
 				preview: {
 					id: input.preview.id,
 					artifactDigest: input.preview.artifactDigest,
+					storageGeneration: input.preview.storageGeneration,
 				},
 				previewMocks: input.preview.mocks,
 			}),

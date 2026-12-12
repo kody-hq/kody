@@ -3,10 +3,21 @@ export const previewStoragePrefix = 'preview:'
 export type PackagePreviewRuntimeIdentity = {
 	id: string
 	artifactDigest: string
+	storageGeneration?: string
 }
 
-export function previewRuntimeStorageId(previewId: string, storageId: string) {
-	return `${previewStoragePrefix}${encodeURIComponent(previewId)}:${encodeURIComponent(storageId)}`
+export function previewRuntimeStorageId(
+	previewId: string,
+	storageId: string,
+	generation?: string,
+) {
+	return `${previewStoragePrefix}${encodeURIComponent(previewId)}:${generation ? `${generation}:` : ''}${encodeURIComponent(storageId)}`
+}
+
+export function generationFromPreviewStorageId(storageId: string) {
+	const separator = storageId.indexOf(':', previewStoragePrefix.length)
+	const end = storageId.indexOf(':', separator + 1)
+	return separator >= 0 && end >= 0 ? storageId.slice(separator + 1, end) : null
 }
 
 export function previewIdFromRuntimeStorageId(storageId: string) {

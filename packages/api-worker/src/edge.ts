@@ -479,7 +479,11 @@ async function routeApiEdgeRequest(
 	if (request.method === 'POST' && url.pathname === packageCheckUploadPath) {
 		return stagePackageCheckUpload({ request, env, url, requestId })
 	}
-	if (request.method === 'POST' && url.pathname === packagePreviewPath) {
+	if (
+		(request.method === 'POST' && url.pathname === packagePreviewPath) ||
+		(request.method === 'PUT' &&
+			/^\/v1\/package-previews\/[a-f0-9]{32}$/.test(url.pathname))
+	) {
 		if (declaredContentLength(request.headers) > maxPackagePreviewUploadBytes) {
 			return errorResponse(
 				413,
@@ -488,7 +492,7 @@ async function routeApiEdgeRequest(
 			)
 		}
 		const init: RequestInit & { duplex?: 'half' } = {
-			method: 'POST',
+			method: request.method,
 			headers: buildForwardHeaders(request.headers),
 			...(request.body && { body: request.body, duplex: 'half' }),
 		}

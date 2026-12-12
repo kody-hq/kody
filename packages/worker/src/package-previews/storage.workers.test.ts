@@ -153,6 +153,34 @@ test('preview StorageRunner buckets start empty and cannot be used after revocat
 		.run()
 	expect((await preview.getValue({ key: 'example' })).value).toBe('preview')
 
+	const generation = crypto.randomUUID()
+	await db
+		.prepare('UPDATE package_previews SET storage_generation = ? WHERE id = ?')
+		.bind(generation, id)
+		.run()
+	await expect(preview.getValue({ key: 'example' })).rejects.toThrow(
+		'Preview runtime is unavailable.',
+	)
+	const newId = previewRuntimeStorageId(id, packageStorageId, generation)
+	expect(
+		await registerActivePreviewStorage({
+			db,
+			id,
+			orgId,
+			artifactDigest,
+			storageId: newId,
+		}),
+	).not.toBeNull()
+	const reset = storageRunnerRpc({ env, userId: orgId, storageId: newId })
+	expect((await reset.getValue({ key: 'example' })).value).toBeNull()
+	expect((await live.getValue({ key: 'example' })).value).toBe('live')
+	expect(await purgePackagePreviews(env, new Date())).toEqual({
+		clearedBuckets: 2,
+		failures: 0,
+	})
+	expect((await cleanup.exportStorage({ pageSize: 10 })).entries).toEqual([])
+	expect((await reset.getValue({ key: 'example' })).value).toBeNull()
+
 	await revokePackagePreview({ db, id, orgId })
 	expect(await readDependency()).toMatchObject({
 		ok: false,
@@ -163,7 +191,7 @@ test('preview StorageRunner buckets start empty and cannot be used after revocat
 	).rejects.toThrow('Preview runtime is unavailable.')
 	expect(
 		await purgePackagePreviews(env, new Date(Date.now() + 6 * 60_000)),
-	).toEqual({ clearedBuckets: 2, failures: 0 })
+	).toEqual({ clearedBuckets: 1, failures: 0 })
 	expect((await cleanup.exportStorage({ pageSize: 10 })).entries).toEqual([])
 	await expect(preview.getValue({ key: 'example' })).rejects.toThrow(
 		'Preview runtime is unavailable.',

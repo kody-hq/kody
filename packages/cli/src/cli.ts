@@ -617,10 +617,11 @@ async function dispatch(
 		parsed.values['reset-storage'] === true &&
 		parsed.command !== 'dev' &&
 		parsed.command !== 'execute' &&
-		parsed.command !== 'search'
+		parsed.command !== 'search' &&
+		parsed.command !== 'preview'
 	) {
 		throw new Error(
-			'`--reset-storage` is only used with --target mock on execute, search, or dev.',
+			'`--reset-storage` is only used on preview update or with --target mock on execute, search, or dev.',
 		)
 	}
 	if (
@@ -1983,6 +1984,7 @@ async function dispatch(
 			const result = await runPreview({
 				args: parsed.positionals,
 				yes: parsed.values.yes === true,
+				resetStorage: parsed.values['reset-storage'] === true,
 				confirm: parsed.values.json
 					? undefined
 					: (terminalConfirm() ?? undefined),

@@ -76,3 +76,27 @@ test('preview delete without confirmation never looks up credentials', async () 
 		{ id, revoked: false },
 	)
 })
+
+test('preview update cannot reset storage without explicit confirmation', async () => {
+	const id = '1234567890abcdef1234567890abcdef'
+	const input = {
+		args: ['update', id],
+		resetStorage: true,
+		apiUrl: 'https://api.kody.codes',
+		token: () => {
+			throw new Error('Unexpected credential lookup')
+		},
+	}
+	await assert.rejects(runPreview(input), /Use --yes/)
+	assert.deepEqual(
+		await runPreview({
+			...input,
+			confirm: async (question, defaultYes) => {
+				assert.match(question, /Reset storage/)
+				assert.equal(defaultYes, false)
+				return false
+			},
+		}),
+		{ id, updated: false },
+	)
+})

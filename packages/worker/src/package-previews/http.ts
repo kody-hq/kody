@@ -21,7 +21,10 @@ import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import { buildKodyAppBundle } from '#worker/package-runtime/module-graph-bundle-builders.ts'
 import { buildKodyAppClientBundle } from '#worker/package-runtime/module-graph-client-bundle.ts'
 import { hydrateKodyRuntimeModules } from '#worker/package-runtime/module-graph-hydration.ts'
-import { persistPackagePreviewArtifact } from './artifact.ts'
+import {
+	persistPackagePreviewArtifact,
+	replacePackagePreviewArtifact,
+} from './artifact.ts'
 import { packagePreviewOpenUrl } from './origin.ts'
 import {
 	getActivePackagePreview,
@@ -48,6 +51,13 @@ const createSchema = z
 		mockModule: z.string().min(1).optional(),
 	})
 	.strict()
+const updateSchema = createSchema
+	.omit({ packageId: true, ttlSeconds: true, target: true })
+	.extend({
+		expectedArtifactDigest: z.string().regex(/^[a-f0-9]{64}$/),
+		resetStorage: z.boolean().default(false),
+		confirm: z.literal(true).optional(),
+	})
 
 export async function handlePackagePreviewApi(
 	input: Parameters<typeof authenticateApiRequest>[0] & { url: URL },
@@ -75,17 +85,24 @@ export async function handlePackagePreviewApi(
 			status,
 			headers: { 'Cache-Control': 'private, no-store' },
 		})
-	if (id && request.method === 'DELETE') {
-		const row = await getActivePackagePreview({ db, id })
-		if (!row || row.org_id !== orgId) throw notFound('Preview not found.')
+	const existing = id ? await getActivePackagePreview({ db, id }) : null
+	if (id && existing?.org_id !== orgId) throw notFound('Preview not found.')
+	if (existing && request.method === 'GET') {
+		await authorizePackageRead(
+			{ env, request: caller },
+			{ id: existing.source_package_id, userId: orgId },
+		)
+		return json({ ...existing, url: packagePreviewOpenUrl(env, existing.id) })
+	}
+	if (existing && request.method === 'DELETE') {
 		await authorizePackageWrite(
 			{ env, request: caller },
-			{ id: row.source_package_id, userId: orgId },
+			{ id: existing.source_package_id, userId: orgId },
 		)
 		return write('packagePreviewDelete', async () => {
-			if (!(await revokePackagePreview({ db, id, orgId })))
+			if (!(await revokePackagePreview({ db, id: existing.id, orgId })))
 				throw notFound('Preview not found.')
-			return json({ id, revoked: true })
+			return json({ id: existing.id, revoked: true })
 		})
 	}
 	if (!id && request.method === 'GET') {
@@ -105,7 +122,7 @@ export async function handlePackagePreviewApi(
 		}
 		return json({ previews })
 	}
-	if (id || request.method !== 'POST') {
+	if (request.method !== (existing ? 'PUT' : 'POST')) {
 		throw new ApiError({
 			status: 405,
 			code: 'method_not_allowed',
@@ -122,22 +139,25 @@ export async function handlePackagePreviewApi(
 	}
 	if (body.kind !== 'ok')
 		throw invalidRequest('Expected a JSON preview under the API upload limit.')
-	const parsed = createSchema.safeParse(body.body)
+	const parsed = existing
+		? updateSchema.safeParse(body.body)
+		: createSchema.safeParse(body.body)
 	if (!parsed.success)
 		throw invalidRequest('Invalid preview build.', parsed.error.issues)
-	const {
-		packageId,
-		target,
-		sourceCommit,
-		sourceFiles,
-		binaryContents,
-		mockModule,
-		ttlSeconds,
-	} = parsed.data
+	const { sourceCommit, sourceFiles, binaryContents, mockModule } = parsed.data
+	const update = 'expectedArtifactDigest' in parsed.data ? parsed.data : null
+	const create = 'packageId' in parsed.data ? parsed.data : null
+	if (update?.resetStorage && !update.confirm)
+		throw invalidRequest(
+			'Preview storage reset requires explicit confirmation.',
+		)
+	const target = existing?.target ?? create?.target
 	if (target !== 'mock')
 		throw invalidRequest(
 			'Prod previews require explicit owner grant approval and are not available yet.',
 		)
+	const packageId = existing?.source_package_id ?? create?.packageId
+	if (!packageId) throw notFound('Source package not found.')
 	const pkg = await getSavedPackageById(db, { userId: orgId, packageId })
 	if (!pkg) throw notFound('Source package not found.')
 	await authorizePackageWrite({ env, request: caller }, pkg)
@@ -172,75 +192,95 @@ export async function handlePackagePreviewApi(
 		throw invalidRequest('Preview source must declare kody.app.entry.')
 	if (manifest.kody.id !== pkg.kodyId)
 		throw invalidRequest('Preview source does not match the saved package.')
-	return write('packagePreviewCreate', async () => {
-		const previewId = crypto.randomUUID().replaceAll('-', '')
-		const reservation = await reservePackagePreview({
-			db,
-			id: previewId,
-			orgId,
-			creatorUserId,
-			sourcePackageId: pkg.id,
-			sourceId: pkg.sourceId,
-			sourceCommit,
-			ttlSeconds,
-		})
-		if (!reservation)
-			throw new ApiError({
-				status: 409,
-				code: 'conflict',
-				message: 'No preview slot is available.',
-			})
-		try {
-			const clientEntry = getPackageAppClientEntryPath(manifest)
-			const [bundle, client] = await Promise.all([
-				buildKodyAppBundle({
+	return write(
+		update ? 'packagePreviewUpdate' : 'packagePreviewCreate',
+		async () => {
+			const previewId = existing?.id ?? crypto.randomUUID().replaceAll('-', '')
+			const reservation =
+				existing ??
+				(await reservePackagePreview({
+					db,
+					id: previewId,
+					orgId,
+					creatorUserId,
+					sourcePackageId: pkg.id,
+					sourceId: pkg.sourceId,
+					sourceCommit,
+					ttlSeconds: create?.ttlSeconds,
+				}))
+			if (!reservation)
+				throw new ApiError({
+					status: 409,
+					code: 'conflict',
+					message: 'No preview slot is available.',
+				})
+			try {
+				const clientEntry = getPackageAppClientEntryPath(manifest)
+				const [bundle, client] = await Promise.all([
+					buildKodyAppBundle({
+						env,
+						baseUrl: appOrigin,
+						userId: orgId,
+						rootPackageId: pkg.id,
+						rootManifest: manifest,
+						sourceFiles: files,
+						entryPoint,
+					}),
+					clientEntry
+						? buildKodyAppClientBundle({
+								env,
+								rootManifest: manifest,
+								sourceFiles: files,
+								entryPoint: clientEntry,
+							})
+						: null,
+				])
+				const hydrated = await hydrateKodyRuntimeModules({
 					env,
 					baseUrl: appOrigin,
 					userId: orgId,
-					rootPackageId: pkg.id,
-					rootManifest: manifest,
-					sourceFiles: files,
-					entryPoint,
-				}),
-				clientEntry
-					? buildKodyAppClientBundle({
-							env,
-							rootManifest: manifest,
-							sourceFiles: files,
-							entryPoint: clientEntry,
+					modules: bundle.modules,
+				})
+				const artifactInput = {
+					env,
+					id: previewId,
+					orgId,
+					creatorUserId,
+					sourceCommit,
+					artifact: {
+						manifest,
+						bundle: { ...bundle, hydrated },
+						client,
+						sourceFiles: files,
+						...(mockModule && {
+							mocks: {
+								mainModule: 'mock.js',
+								modules: { 'mock.js': mockModule },
+							},
+						}),
+					},
+				}
+				const row = update
+					? await replacePackagePreviewArtifact({ ...artifactInput, ...update })
+					: await persistPackagePreviewArtifact(artifactInput)
+				if (!row) {
+					if (update)
+						throw new ApiError({
+							status: 409,
+							code: 'conflict',
+							message:
+								'Preview revision changed, expired, or reached its revision limit.',
 						})
-					: null,
-			])
-			const hydrated = await hydrateKodyRuntimeModules({
-				env,
-				baseUrl: appOrigin,
-				userId: orgId,
-				modules: bundle.modules,
-			})
-			const row = await persistPackagePreviewArtifact({
-				env,
-				id: previewId,
-				orgId,
-				creatorUserId,
-				sourceCommit,
-				artifact: {
-					manifest,
-					bundle: { ...bundle, hydrated },
-					client,
-					sourceFiles: files,
-					...(mockModule && {
-						mocks: {
-							mainModule: 'mock.js',
-							modules: { 'mock.js': mockModule },
-						},
-					}),
-				},
-			})
-			if (!row) throw notFound('Preview reservation expired or was revoked.')
-			return json({ ...row, url: packagePreviewOpenUrl(env, previewId) }, 201)
-		} catch (error) {
-			await revokePackagePreview({ db, id: previewId, orgId })
-			throw error
-		}
-	})
+					throw notFound('Preview reservation expired or was revoked.')
+				}
+				return json(
+					{ ...row, url: packagePreviewOpenUrl(env, previewId) },
+					update ? 200 : 201,
+				)
+			} catch (error) {
+				if (!update) await revokePackagePreview({ db, id: previewId, orgId })
+				throw error
+			}
+		},
+	)
 }

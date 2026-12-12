@@ -49,6 +49,7 @@ export async function runPreview(input: {
 	args: Array<string>
 	target?: string
 	yes?: boolean
+	resetStorage?: boolean
 	confirm?: (question: string, defaultYes: boolean) => Promise<boolean>
 	apiUrl: string
 	org?: string
@@ -57,15 +58,19 @@ export async function runPreview(input: {
 	const [action, id, ...rest] = input.args
 	const valid =
 		(action === 'list' && !id) ||
-		((action === 'create' || action === 'delete') && id && rest.length === 0)
+		(['create', 'delete', 'status', 'update'].includes(action ?? '') &&
+			id &&
+			rest.length === 0)
 	if (!valid)
-		throw new Error(
-			'Use kody preview create <package-id>, list, or delete <preview-id>.',
-		)
+		throw new Error('Use kody preview create, list, status, update, or delete.')
 	if (input.target && action !== 'create')
 		throw new Error('--target is only used with kody preview create.')
-	if (input.yes && action !== 'delete')
-		throw new Error('--yes is only used with kody preview delete.')
+	if (input.resetStorage && action !== 'update')
+		throw new Error('--reset-storage is only used with kody preview update.')
+	if (input.yes && action !== 'delete' && !input.resetStorage)
+		throw new Error(
+			'--yes is only used with kody preview delete or update --reset-storage.',
+		)
 	if (
 		action === 'create' &&
 		input.target !== undefined &&
@@ -91,18 +96,38 @@ export async function runPreview(input: {
 			token: await input.token(),
 		})
 	if (action === 'list') return request('GET', collection)
-	if (action === 'delete') {
-		if (!id || !/^[a-f0-9]{32}$/.test(id))
-			throw new Error('Invalid preview ID.')
+	if (action !== 'create' && (!id || !/^[a-f0-9]{32}$/.test(id)))
+		throw new Error('Invalid preview ID.')
+	const item = `${collection}/${id}`
+	if (action === 'status') return request('GET', item)
+	if (action === 'delete' || input.resetStorage) {
 		if (!input.yes) {
 			if (!input.confirm)
 				throw new Error(
-					'Use --yes to confirm preview deletion without a prompt.',
+					'Use --yes to confirm preview deletion or storage reset without a prompt.',
 				)
-			if (!(await input.confirm(`Delete preview ${id}?`, false)))
-				return { id, revoked: false }
+			const question =
+				action === 'delete'
+					? `Delete preview ${id}?`
+					: `Reset storage for preview ${id}?`
+			if (!(await input.confirm(question, false)))
+				return action === 'delete'
+					? { id, revoked: false }
+					: { id, updated: false }
 		}
-		return request('DELETE', `${collection}/${id}`)
+		if (action === 'delete') return request('DELETE', item)
+	}
+	let digest: string | undefined
+	if (action === 'update') {
+		const status = await request('GET', item)
+		digest =
+			status &&
+			typeof status === 'object' &&
+			'artifact_digest' in status &&
+			typeof status.artifact_digest === 'string'
+				? status.artifact_digest
+				: undefined
+		if (!digest) throw new Error('Preview does not have an active revision.')
 	}
 	const { root } = await loadPackageManifest()
 	const [{ stdout }, { files, binaryContents }, mockModule] = await Promise.all(
@@ -112,12 +137,21 @@ export async function runPreview(input: {
 			bundleMocks(root),
 		],
 	)
-	return request('POST', collection, {
-		packageId: id,
+	const artifact = {
 		sourceCommit: stdout.trim(),
-		target: 'mock',
 		sourceFiles: files,
 		binaryContents,
 		mockModule,
-	})
+	}
+	return action === 'update'
+		? request('PUT', item, {
+				...artifact,
+				expectedArtifactDigest: digest,
+				...(input.resetStorage && { resetStorage: true, confirm: true }),
+			})
+		: request('POST', collection, {
+				...artifact,
+				packageId: id,
+				target: 'mock',
+			})
 }

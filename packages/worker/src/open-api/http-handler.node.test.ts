@@ -56,7 +56,7 @@ test('preview routes require a scoped Open API token, not a CLI OAuth bearer', a
 
 test('preview deletion revokes under the caller account write lease', async () => {
 	const api = await createApi()
-	const token = await api.mint(['package:write'])
+	const token = await api.mint(['package:read', 'package:write'])
 	const id = 'a'.repeat(32)
 	api.sqlite
 		.prepare(
@@ -86,6 +86,22 @@ test('preview deletion revokes under the caller account write lease', async () =
 	api.sqlite
 		.exec(`CREATE TRIGGER observe_preview_revoke BEFORE UPDATE OF revoked_at ON package_previews
 		BEGIN SELECT inspect_preview_lease(); END`)
+	const status = await api.call('GET', `/v1/package-previews/${id}`, { token })
+	expect(status.status).toBe(200)
+	expect(status.body).toMatchObject({ id, target: 'mock' })
+	const reset = await api.call('PUT', `/v1/package-previews/${id}`, {
+		token,
+		body: {
+			expectedArtifactDigest: 'a'.repeat(64),
+			sourceCommit: 'b'.repeat(40),
+			sourceFiles: {},
+			resetStorage: true,
+		},
+	})
+	expect(reset.status).toBe(400)
+	expect(reset.body.error?.message).toBe(
+		'Preview storage reset requires explicit confirmation.',
+	)
 	const response = await api.call('DELETE', `/v1/package-previews/${id}`, {
 		token,
 	})

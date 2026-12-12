@@ -57,6 +57,7 @@ import {
 import {
 	previewIdFromRuntimeStorageId,
 	previewStoragePrefix,
+	generationFromPreviewStorageId,
 } from '#worker/package-previews/runtime-identity.ts'
 import {
 	collectStorageSqlCursor,
@@ -593,7 +594,13 @@ class StorageRunnerBase extends DurableObject<Env> {
 		if (!name?.includes(`,"${previewStoragePrefix}`)) return null
 		const [orgId, storageId] = JSON.parse(name) as [string, string]
 		const id = previewIdFromRuntimeStorageId(storageId)
-		return id ? { orgId, id } : null
+		return id
+			? {
+					orgId,
+					id,
+					storageGeneration: generationFromPreviewStorageId(storageId),
+				}
+			: null
 	}
 
 	async #assertPreviewStorageActive() {
@@ -607,6 +614,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 			this.#previewPurged ||
 			!preview?.artifact_digest ||
 			preview.target !== 'mock' ||
+			(preview.storage_generation ?? null) !== owner.storageGeneration ||
 			preview.org_id !== owner.orgId
 		) {
 			throw new Error('Preview runtime is unavailable.')
@@ -621,6 +629,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 				db: this.env.APP_DB,
 				id: owner.id,
 				orgId: owner.orgId,
+				storageGeneration: owner.storageGeneration,
 			}))
 		) {
 			return { purged: false }

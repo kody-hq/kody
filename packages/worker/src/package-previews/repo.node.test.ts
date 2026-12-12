@@ -13,6 +13,7 @@ import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import {
 	loadPackagePreviewArtifact,
 	persistPackagePreviewArtifact,
+	replacePackagePreviewArtifact,
 	type PackagePreviewArtifact,
 } from './artifact.ts'
 import { purgePackagePreviews } from './purge.ts'
@@ -61,6 +62,15 @@ function fixture(createdAt = now) {
 		),
 	)
 	const db = createD1FromSqlite(sqlite)
+	sqlite.exec(
+		readFileSync(
+			new URL(
+				'../../migrations/0405-package-preview-revisions.sql',
+				import.meta.url,
+			),
+			'utf8',
+		),
+	)
 	return {
 		db,
 		sqlite,
@@ -154,6 +164,27 @@ test('seals preview artifacts, refuses replacement and tampering, and purges rev
 			client: null,
 			mocks: artifact.mocks,
 		})
+		const previousDigest = sealed!.artifact_digest!
+		const update = {
+			...input,
+			expectedArtifactDigest: previousDigest,
+			sourceCommit: 'commit-b',
+			resetStorage: true,
+			artifact: {
+				...artifact,
+				sourceFiles: { 'assets/index.html': 'updated' },
+			},
+		}
+		const revised = await replacePackagePreviewArtifact(update)
+		expect(revised).toMatchObject({
+			id,
+			source_commit: 'commit-b',
+			storage_generation: expect.any(String),
+		})
+		expect(await replacePackagePreviewArtifact(update)).toBeNull()
+		expect(
+			(await loadPackagePreviewArtifact({ env, id }))?.sourceFiles,
+		).toEqual(update.artifact.sourceFiles)
 		for (const [key, value] of values) values.set(key, value + ' ')
 		expect(await loadPackagePreviewArtifact({ env, id })).toBeNull()
 		await revokePackagePreview({ db, id, orgId: input.orgId })
@@ -237,8 +268,8 @@ test('purge retries failed preview bucket clears and never clears an active prev
 		await reserve('revoked')
 		await reserve('expired', 'app', 1)
 		sqlite.exec(`
-			INSERT INTO package_preview_storage VALUES ('revoked', 'preview:revoked:package%3Aapp');
-			INSERT INTO package_preview_storage VALUES ('active', 'preview:active:package%3Aapp');
+			INSERT INTO package_preview_storage (preview_id, storage_id) VALUES ('revoked', 'preview:revoked:package%3Aapp');
+			INSERT INTO package_preview_storage (preview_id, storage_id) VALUES ('active', 'preview:active:package%3Aapp');
 		`)
 		await revokePackagePreview({ db, id: 'revoked', orgId: 'org-a', now })
 		expect(
@@ -314,7 +345,9 @@ test('failed purge candidates yield to an eligible preview beyond the batch limi
 				)
 			if (i < 10)
 				sqlite
-					.prepare('INSERT INTO package_preview_storage VALUES (?, ?)')
+					.prepare(
+						'INSERT INTO package_preview_storage (preview_id, storage_id) VALUES (?, ?)',
+					)
 					.run(id, `preview:${id}:bucket`)
 		}
 		const at = new Date(now + 6 * 60_000)
