@@ -287,6 +287,20 @@ test('cuts over 135 live items, two trash items, and 491 revisions with exact ma
 	expect(await f.fromStore.list(f.from, true)).toEqual([])
 	expect(await f.toStore.list(f.to)).toHaveLength(135)
 	expect(await f.toStore.list(f.to, true)).toHaveLength(137)
+	const moveBack = await reviewFilesInventory({
+		env,
+		fromOrgId: f.to,
+		toOrgId: f.from,
+		selection: { rootIds: [linked] },
+		checkpoint: (_name, work) => work(),
+	})
+	expect(moveBack.fingerprint).toBeNull()
+	expect(moveBack.report.refusals).toContainEqual(
+		expect.objectContaining({
+			code: 'files_target_collision',
+			subject: linked,
+		}),
+	)
 	expect(
 		await f.toStore.publicLinkMatches(f.to, linked, await sha256Hex(token)),
 	).toBe(true)
@@ -369,6 +383,7 @@ test('copies room and comment records privately and rolls back when a new share 
 			mediaType: 'text/plain',
 			state: Uint8Array.of(0, 0),
 			revisionId,
+			checkpointId: revisionId,
 		})
 		await new CommentLedger(storage).command({
 			command: {

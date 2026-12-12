@@ -99,7 +99,7 @@ test('reviews persistent pages and refuses a share after target membership is re
 	expect(names).toEqual([
 		'Files source items 1',
 		'Files source revisions 1',
-		'Files target items 1',
+		'Files target collisions 1',
 		'Files inventory time',
 		'Files source shares 1',
 		'Files pending invites 1',
@@ -147,5 +147,57 @@ test('reviews persistent pages and refuses a share after target membership is re
 	expect(second.fingerprint).toBeNull()
 	expect(second.report.refusals).toEqual([
 		expect.objectContaining({ code: 'files_share_unmapped', subject: 'share' }),
+	])
+})
+
+test('refuses a previously deleted destination file ID', async () => {
+	const from = ownerIdFromStored(crypto.randomUUID())
+	const to = ownerIdFromStored(crypto.randomUUID())
+	const fileId = crypto.randomUUID()
+	const target = fileStoreRpc(env, to)
+	const db = env.APP_DB
+	await db.batch([
+		db
+			.prepare(
+				'INSERT INTO orgs (id, slug, created_at, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)',
+			)
+			.bind(to, to),
+		db
+			.prepare(
+				'INSERT INTO file_storage_quota_overrides (org_id, included_bytes) VALUES (?, 100000)',
+			)
+			.bind(to),
+	])
+	for (const ownerId of [from, to]) {
+		expect(
+			await fileStoreRpc(env, ownerId).write({
+				ownerId,
+				fileId,
+				writeId: crypto.randomUUID(),
+				baseRevisionId: null,
+				content: 'Sample',
+				actorId: crypto.randomUUID(),
+				profileId: null,
+				author: 'Writer',
+				maxBytes: 100_000,
+				create: { name: 'Example.txt', mediaType: 'text/plain' },
+			}),
+		).toMatchObject({ ok: true })
+	}
+	expect(await target.remove(to, fileId)).toBe(true)
+	expect(await target.metadata(to, fileId)).toBeNull()
+	const review = await reviewFilesInventory({
+		env,
+		fromOrgId: from,
+		toOrgId: to,
+		selection: 'all',
+		checkpoint: (_name, work) => work(),
+	})
+	expect(review.fingerprint).toBeNull()
+	expect(review.report.refusals).toEqual([
+		expect.objectContaining({
+			code: 'files_target_collision',
+			subject: fileId,
+		}),
 	])
 })

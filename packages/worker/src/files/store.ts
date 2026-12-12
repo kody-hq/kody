@@ -100,6 +100,7 @@ export type FileStoreRpc = Pick<
 	| 'purge'
 	| 'exportMetadata'
 	| 'transferItemPage'
+	| 'transferCollisionIds'
 	| 'transferQuota'
 	| 'transferRevisionPage'
 	| 'transferExportItem'
@@ -321,6 +322,41 @@ export class FileStore extends DurableObject<Env> {
 			),
 		}
 	}
+	async transferCollisionIds(
+		ownerId: OwnerId,
+		fileIds: Array<string>,
+		transferId?: string,
+	) {
+		return this.serial(async () => {
+			await this.scope(ownerId)
+			if (
+				transferId &&
+				(await this.assertTransferFence(ownerId, {
+					id: transferId,
+					role: 'target',
+				})) !== 'staging'
+			)
+				throw new Error('The Files transfer is not staging.')
+			const deleted = await this.ctx.storage.get(
+				fileIds.map((id) => `deleted:${id}`),
+			)
+			return fileIds.filter((id) =>
+				this.hasTransferCollision(id, deleted.get(`deleted:${id}`), transferId),
+			)
+		})
+	}
+	private hasTransferCollision(
+		fileId: string,
+		deleted: unknown,
+		transferId?: string,
+	) {
+		const catalog = this.catalog()
+		return (
+			!!deleted ||
+			(catalog.hasTransferItem(fileId) &&
+				(!transferId || !catalog.transferOwnsItem(fileId, transferId)))
+		)
+	}
 	private async transferItemRecord(item: Omit<StoredFile, 'revisions'>) {
 		const [publicLink, assetSettings] = await Promise.all([
 			this.ctx.storage.get<StoredPublicLink>(`public:${item.id}`),
@@ -389,9 +425,11 @@ export class FileStore extends DurableObject<Env> {
 		return this.serial(async () => {
 			await this.scope(ownerId)
 			if (
-				(this.catalog().transferMetadata(fileId, true) &&
-					!this.catalog().transferOwnsItem(fileId, transferId)) ||
-				(await this.ctx.storage.get(`deleted:${fileId}`))
+				this.hasTransferCollision(
+					fileId,
+					await this.ctx.storage.get(`deleted:${fileId}`),
+					transferId,
+				)
 			)
 				throw new Error('The target already contains this file ID.')
 			const key = `transfer-item:${transferId}:${fileId}`

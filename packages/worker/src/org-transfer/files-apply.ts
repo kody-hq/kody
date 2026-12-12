@@ -37,12 +37,13 @@ export function filesTransferApply(input: {
 	const to = fileStoreRpc(env, target)
 	const sourceFence: FilesTransferFence = { id: transferId, role: 'source' }
 	const targetFence: FilesTransferFence = { id: transferId, role: 'target' }
-	const inventory = (phase: string) =>
+	const inventory = (phase: 'Review' | 'Fenced' | 'Cutover') =>
 		reviewFilesInventory({
 			env,
 			fromOrgId: source,
 			toOrgId: target,
 			selection: input.review.selection,
+			stagedTransferId: phase === 'Cutover' ? transferId : undefined,
 			checkpoint: (name, work) => checkpoint(`${phase} ${name}`, work),
 		})
 	const check = (evidence: Inventory) => {

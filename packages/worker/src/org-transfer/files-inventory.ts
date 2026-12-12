@@ -39,6 +39,7 @@ export async function reviewFilesInventory(input: {
 	selection: FilesTransferSelection
 	checkpoint: Checkpoint
 	maxPages?: number
+	stagedTransferId?: string
 }) {
 	const { env, fromOrgId, toOrgId, checkpoint } = input
 	const maxPages = input.maxPages ?? 256
@@ -78,25 +79,26 @@ export async function reviewFilesInventory(input: {
 			),
 		maxPages,
 	)
-	const targetItems = await collectPages(
-		checkpoint,
-		'Files target items',
-		(cursor: string | null) =>
-			withDeadline(
-				{
-					label: 'files.transfer.target_item_page',
-					timeoutMs: outboundTimeoutMs.durableObject,
-				},
-				async () => {
-					const page = await target.transferItemPage(to, cursor)
-					return {
-						rows: page.items.map(({ id }) => id),
-						nextCursor: page.nextCursor,
-					}
-				},
-			),
-		maxPages,
-	)
+	const occupiedTargetIds = new Set<string>()
+	const collisionPageSize = 32
+	for (let index = 0; index < items.rows.length; index += collisionPageSize) {
+		const fileIds = items.rows
+			.slice(index, index + collisionPageSize)
+			.map(({ id }) => id)
+		const collisions = await checkpoint(
+			`Files target collisions ${index / collisionPageSize + 1}`,
+			() =>
+				withDeadline(
+					{
+						label: 'files.transfer.target_collisions',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						target.transferCollisionIds(to, fileIds, input.stagedTransferId),
+				),
+		)
+		for (const id of collisions) occupiedTargetIds.add(id)
+	}
 	const now = await checkpoint('Files inventory time', async () =>
 		new Date().toISOString(),
 	)
@@ -198,9 +200,9 @@ export async function reviewFilesInventory(input: {
 				.filter(({ targetMember }) => targetMember)
 				.map(({ subjectId }) => subjectId),
 		),
-		occupiedTargetIds: new Set(targetItems.rows),
+		occupiedTargetIds,
 		targetAvailableBytes: quota.availableBytes,
-		inventoryComplete: [items, revisions, targetItems, grants, invites].every(
+		inventoryComplete: [items, revisions, grants, invites].every(
 			({ complete }) => complete,
 		),
 	})
