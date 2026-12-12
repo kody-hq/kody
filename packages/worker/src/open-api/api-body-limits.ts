@@ -11,6 +11,9 @@ export const maxApiRequestBodyBytes = 5 * 1024 * 1024
  */
 export const maxPackageCheckUploadBytes = 24 * 1024 * 1024
 
+/** Preview creation also carries a package tree as JSON with base64 binaries. */
+export const maxPackagePreviewUploadBytes = maxPackageCheckUploadBytes
+
 /**
  * Room under `maxApiRequestBodyBytes` for the `kody.gatewayFetch` JSON
  * envelope around `bodyBase64`: call path, url, headers, package binding,

@@ -1,14 +1,17 @@
 import { z } from 'zod'
 import { base64ToBytes } from '@kody-internal/shared/base64.ts'
 import { bytesToSnapshotString } from '#universal/package-file-media.ts'
+import { withAccountWriteLease } from '#worker/account/deletion-state.ts'
 import {
 	AuthorizationError,
 	authorizePackageRead,
 	authorizePackageWrite,
 } from '#worker/authorization/authorize.ts'
+import { maxPackagePreviewUploadBytes } from '#worker/open-api/api-body-limits.ts'
 import { authenticateApiRequest } from '#worker/open-api/authenticate.ts'
 import { ApiError, invalidRequest, notFound } from '#worker/open-api/errors.ts'
 import { readJsonBody } from '#worker/open-api/request-params.ts'
+import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import {
 	getPackageAppClientEntryPath,
 	getPackageAppEntryPath,
@@ -59,6 +62,14 @@ export async function handlePackagePreviewApi(
 	if (!orgId || !caller.membership)
 		throw notFound('Preview organization not found.')
 	const db = env.APP_DB
+	const write = <T>(operation: string, run: () => Promise<T>) =>
+		withAccountWriteLease({
+			db,
+			env,
+			stableUserId: personalOrgIdForPerson(ctx.callerContext.user),
+			holder: `api:${operation}`,
+			write: run,
+		})
 	const json = (value: unknown, status = 200) =>
 		Response.json(value, {
 			status,
@@ -71,9 +82,11 @@ export async function handlePackagePreviewApi(
 			{ env, request: caller },
 			{ id: row.source_package_id, userId: orgId },
 		)
-		if (!(await revokePackagePreview({ db, id, orgId })))
-			throw notFound('Preview not found.')
-		return json({ id, revoked: true })
+		return write('packagePreviewDelete', async () => {
+			if (!(await revokePackagePreview({ db, id, orgId })))
+				throw notFound('Preview not found.')
+			return json({ id, revoked: true })
+		})
 	}
 	if (!id && request.method === 'GET') {
 		const previews = []
@@ -99,7 +112,14 @@ export async function handlePackagePreviewApi(
 			message: 'Method not allowed.',
 		})
 	}
-	const body = await readJsonBody(request)
+	const body = await readJsonBody(request, maxPackagePreviewUploadBytes)
+	if (body.kind === 'too_large') {
+		throw new ApiError({
+			status: 413,
+			code: 'payload_too_large',
+			message: `Preview upload exceeds ${maxPackagePreviewUploadBytes} bytes.`,
+		})
+	}
 	if (body.kind !== 'ok')
 		throw invalidRequest('Expected a JSON preview under the API upload limit.')
 	const parsed = createSchema.safeParse(body.body)
@@ -152,70 +172,75 @@ export async function handlePackagePreviewApi(
 		throw invalidRequest('Preview source must declare kody.app.entry.')
 	if (manifest.kody.id !== pkg.kodyId)
 		throw invalidRequest('Preview source does not match the saved package.')
-	const previewId = crypto.randomUUID().replaceAll('-', '')
-	const reservation = await reservePackagePreview({
-		db,
-		id: previewId,
-		orgId,
-		creatorUserId,
-		sourcePackageId: pkg.id,
-		sourceId: pkg.sourceId,
-		sourceCommit,
-		ttlSeconds,
-	})
-	if (!reservation)
-		throw new ApiError({
-			status: 409,
-			code: 'conflict',
-			message: 'No preview slot is available.',
-		})
-	try {
-		const clientEntry = getPackageAppClientEntryPath(manifest)
-		const [bundle, client] = await Promise.all([
-			buildKodyAppBundle({
-				env,
-				baseUrl: appOrigin,
-				userId: orgId,
-				rootPackageId: pkg.id,
-				rootManifest: manifest,
-				sourceFiles: files,
-				entryPoint,
-			}),
-			clientEntry
-				? buildKodyAppClientBundle({
-						env,
-						rootManifest: manifest,
-						sourceFiles: files,
-						entryPoint: clientEntry,
-					})
-				: null,
-		])
-		const hydrated = await hydrateKodyRuntimeModules({
-			env,
-			baseUrl: appOrigin,
-			userId: orgId,
-			modules: bundle.modules,
-		})
-		const row = await persistPackagePreviewArtifact({
-			env,
+	return write('packagePreviewCreate', async () => {
+		const previewId = crypto.randomUUID().replaceAll('-', '')
+		const reservation = await reservePackagePreview({
+			db,
 			id: previewId,
 			orgId,
 			creatorUserId,
+			sourcePackageId: pkg.id,
+			sourceId: pkg.sourceId,
 			sourceCommit,
-			artifact: {
-				manifest,
-				bundle: { ...bundle, hydrated },
-				client,
-				sourceFiles: files,
-				...(mockModule && {
-					mocks: { mainModule: 'mock.js', modules: { 'mock.js': mockModule } },
-				}),
-			},
+			ttlSeconds,
 		})
-		if (!row) throw notFound('Preview reservation expired or was revoked.')
-		return json({ ...row, url: packagePreviewOpenUrl(env, previewId) }, 201)
-	} catch (error) {
-		await revokePackagePreview({ db, id: previewId, orgId })
-		throw error
-	}
+		if (!reservation)
+			throw new ApiError({
+				status: 409,
+				code: 'conflict',
+				message: 'No preview slot is available.',
+			})
+		try {
+			const clientEntry = getPackageAppClientEntryPath(manifest)
+			const [bundle, client] = await Promise.all([
+				buildKodyAppBundle({
+					env,
+					baseUrl: appOrigin,
+					userId: orgId,
+					rootPackageId: pkg.id,
+					rootManifest: manifest,
+					sourceFiles: files,
+					entryPoint,
+				}),
+				clientEntry
+					? buildKodyAppClientBundle({
+							env,
+							rootManifest: manifest,
+							sourceFiles: files,
+							entryPoint: clientEntry,
+						})
+					: null,
+			])
+			const hydrated = await hydrateKodyRuntimeModules({
+				env,
+				baseUrl: appOrigin,
+				userId: orgId,
+				modules: bundle.modules,
+			})
+			const row = await persistPackagePreviewArtifact({
+				env,
+				id: previewId,
+				orgId,
+				creatorUserId,
+				sourceCommit,
+				artifact: {
+					manifest,
+					bundle: { ...bundle, hydrated },
+					client,
+					sourceFiles: files,
+					...(mockModule && {
+						mocks: {
+							mainModule: 'mock.js',
+							modules: { 'mock.js': mockModule },
+						},
+					}),
+				},
+			})
+			if (!row) throw notFound('Preview reservation expired or was revoked.')
+			return json({ ...row, url: packagePreviewOpenUrl(env, previewId) }, 201)
+		} catch (error) {
+			await revokePackagePreview({ db, id: previewId, orgId })
+			throw error
+		}
+	})
 }

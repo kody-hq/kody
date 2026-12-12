@@ -39,6 +39,43 @@ function createEnv(
 	return { env, forwarded, limited }
 }
 
+test('preview creation streams a tree larger than the generic JSON limit to origin', async () => {
+	const { env, forwarded } = createEnv()
+	const url = 'https://api.kody.test/v1/package-previews'
+	const body = JSON.stringify({
+		binaryContents: { 'asset.bin': 'AAAA'.repeat(1_400_000) },
+	})
+	const response = await handleApiEdgeRequest(
+		new Request(url, {
+			method: 'POST',
+			headers: {
+				Authorization: `Bearer ${token}`,
+				'Content-Type': 'application/json',
+			},
+			body,
+		}),
+		env,
+	)
+	expect(response.status).toBe(200)
+	expect(await forwarded[0]?.text()).toBe(body)
+	expect(
+		(
+			await handleApiEdgeRequest(
+				new Request(url, {
+					method: 'POST',
+					headers: {
+						Authorization: `Bearer ${token}`,
+						'Content-Length': String(maxPackageCheckUploadBytes + 1),
+					},
+					body: '{}',
+				}),
+				env,
+			)
+		).status,
+	).toBe(413)
+	expect(forwarded).toHaveLength(1)
+})
+
 test('health answers at the edge with the deployed commit', async () => {
 	const { env, forwarded } = createEnv()
 	const response = await handleApiEdgeRequest(

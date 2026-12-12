@@ -20,6 +20,67 @@ afterEach(() => {
 	vi.restoreAllMocks()
 })
 
+test('preview creation accepts base64 package trees above the generic JSON limit and bounds chunked bodies', async () => {
+	const api = await createApi()
+	const token = await api.mint(['package:write'])
+	const path = '/v1/package-previews'
+	const accepted = await api.call('POST', path, {
+		token,
+		body: {
+			packageId: 'missing-package',
+			sourceCommit: 'a'.repeat(40),
+			sourceFiles: { 'package.json': '{}' },
+			binaryContents: { 'asset.bin': 'AAAA'.repeat(1_400_000) },
+		},
+	})
+	expect(accepted.status).toBe(404)
+	expect(accepted.body.error?.message).toBe('Source package not found.')
+	const oversized = await api.call('POST', path, {
+		token,
+		body: ' '.repeat(24 * 1024 * 1024 + 1),
+	})
+	expect(oversized.status).toBe(413)
+})
+
+test('preview deletion revokes under the caller account write lease', async () => {
+	const api = await createApi()
+	const token = await api.mint(['package:write'])
+	const id = 'a'.repeat(32)
+	api.sqlite
+		.prepare(
+			`INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id)
+		 VALUES ('preview-source', ?, '@api-user/demo', 'demo', '', 'source')`,
+		)
+		.run(api.userId)
+	api.sqlite
+		.prepare(
+			`INSERT INTO package_previews
+		 (id, org_id, creator_user_id, source_package_id, source_id, source_commit, target, created_at, expires_at)
+		 VALUES (?, ?, ?, 'preview-source', 'source', 'commit', 'mock', ?, ?)`,
+		)
+		.run(
+			id,
+			api.userId,
+			api.userId,
+			new Date().toISOString(),
+			new Date(Date.now() + 60_000).toISOString(),
+		)
+	const holders: Array<string> = []
+	api.sqlite.function('inspect_preview_lease', () => {
+		for (const state of api.userMeter.deletionByUser.values())
+			for (const lease of state.leases.values()) holders.push(lease.holder)
+		return null
+	})
+	api.sqlite
+		.exec(`CREATE TRIGGER observe_preview_revoke BEFORE UPDATE OF revoked_at ON package_previews
+		BEGIN SELECT inspect_preview_lease(); END`)
+	const response = await api.call('DELETE', `/v1/package-previews/${id}`, {
+		token,
+	})
+	expect(response.status).toBe(200)
+	expect(holders).toEqual(['api:packagePreviewDelete'])
+})
+
 test('revalidates the OpenAPI document by content hash with If-None-Match', async () => {
 	const api = await createApi()
 	const first = await api.call('GET', '/openapi.json')
