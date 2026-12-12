@@ -25,6 +25,7 @@ import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { fileStoreRpc } from './client.ts'
 import {
 	filesTransferState,
+	readFilesTransferAttempt,
 	type FilesTransferFence,
 } from './transfer-fence.ts'
 import {
@@ -408,6 +409,7 @@ export class FileRoom extends DurableObject<Env> {
 			FilesTransferFence & { ownerId: OwnerId }
 		>('transfer-fence')
 		if (!fence && !this.transferBlocked) return
+		if (fence && (await this.recoverExpiredTransfer(fence))) return
 		if (
 			fence?.role === 'target' &&
 			(await filesTransferState(this.env.APP_DB, fence.ownerId, fence)) ===
@@ -431,6 +433,18 @@ export class FileRoom extends DurableObject<Env> {
 		throw new McpCallerError(
 			'File collaboration is temporarily unavailable during transfer.',
 		)
+	}
+	private async recoverExpiredTransfer(
+		fence: FilesTransferFence & { ownerId: OwnerId },
+	) {
+		const attempt = await readFilesTransferAttempt(
+			this.env.APP_DB,
+			fence.ownerId,
+			fence,
+		)
+		if (!attempt.expired || attempt.state !== 'aborted') return false
+		await this.transferReleaseFence(fence.ownerId, fence)
+		return true
 	}
 	private async bound(request: RequestContext, fileId: string) {
 		const verified = await fileCollaborationAccess(this.env, request, fileId)
@@ -2360,9 +2374,11 @@ export class FileRoom extends DurableObject<Env> {
 				'staging'
 			)
 				return false
-			const current =
-				await this.ctx.storage.get<FilesTransferFence>('transfer-fence')
-			if (current) return current.id === fence.id && current.role === fence.role
+			const current = await this.ctx.storage.get<
+				FilesTransferFence & { ownerId: OwnerId }
+			>('transfer-fence')
+			if (current && !(await this.recoverExpiredTransfer(current)))
+				return current.id === fence.id && current.role === fence.role
 			this.transferBlocked = true
 			try {
 				await this.ctx.storage.sync()
@@ -2387,27 +2403,49 @@ export class FileRoom extends DurableObject<Env> {
 			return true
 		}, true)
 	}
-	async transferRecord(ownerId: OwnerId, fileId: string, key: string) {
+	async transferRecords(
+		ownerId: OwnerId,
+		fileId: string,
+		expected: Array<{ key: string; digest: string }>,
+	) {
 		return this.serial(async () => {
 			await this.assertTransferReadable(ownerId, fileId)
-			if (!isTransferRecordKey(key)) return null
-			const value = await this.ctx.storage.get(key)
-			if (value === undefined) return null
-			return {
-				key,
-				value,
-				digest: await sha256Hex(transferRecordBytes(key, value)),
+			if (expected.length > transferRecordKeyLimit)
+				throw new Error('Too many collaboration records in one batch.')
+			const records: Array<{ key: string; value: unknown }> = []
+			let bytes = 0
+			for (const { key, digest } of expected) {
+				const value = isTransferRecordKey(key)
+					? await this.ctx.storage.get(key)
+					: undefined
+				if (value === undefined)
+					throw new Error(
+						'The source collaboration records changed after review.',
+					)
+				const encoded = transferRecordBytes(key, value)
+				bytes += encoded.byteLength
+				if (records.length > 0 && bytes > transferRecordByteBudget)
+					throw new Error('The collaboration record batch is too large.')
+				if ((await sha256Hex(encoded)) !== digest)
+					throw new Error(
+						'The source collaboration records changed after review.',
+					)
+				records.push({ key, value })
 			}
+			return records
 		}, true)
 	}
 	private async assertTransferReadable(ownerId: OwnerId, fileId: string) {
+		const fence = await this.ctx.storage.get<
+			FilesTransferFence & { ownerId: OwnerId }
+		>('transfer-fence')
+		const recovered = fence && (await this.recoverExpiredTransfer(fence))
 		const state = await this.ctx.storage.get<RoomState>('room')
 		if (state && (state.ownerId !== ownerId || state.fileId !== fileId))
 			throw new Error('File room scope mismatch.')
-		const fence =
-			await this.ctx.storage.get<FilesTransferFence>('transfer-fence')
 		if (
 			fence &&
+			!recovered &&
 			(fence.role !== 'source' ||
 				(await filesTransferState(this.env.APP_DB, ownerId, fence)) !==
 					'staging')
@@ -2421,11 +2459,9 @@ export class FileRoom extends DurableObject<Env> {
 	) {
 		return this.serial(async () => {
 			await this.assertTransferReadable(ownerId, fileId)
-			const limit = 32
-			const byteBudget = 256 * 1024
 			const entries = await this.ctx.storage.list({
 				startAfter: cursor ?? undefined,
-				limit,
+				limit: transferRecordKeyLimit,
 			})
 			const rows: Array<{ key: string; digest: string }> = []
 			let lastKey = cursor
@@ -2433,39 +2469,42 @@ export class FileRoom extends DurableObject<Env> {
 			for (const [key, value] of entries) {
 				if (isTransferRecordKey(key)) {
 					const encoded = transferRecordBytes(key, value)
-					if (rows.length > 0 && bytes + encoded.byteLength > byteBudget)
+					if (
+						rows.length > 0 &&
+						bytes + encoded.byteLength > transferRecordByteBudget
+					)
 						return { rows, nextCursor: lastKey }
 					bytes += encoded.byteLength
 					rows.push({ key, digest: await sha256Hex(encoded) })
 				}
 				lastKey = key
 			}
-			return { rows, nextCursor: entries.size === limit ? lastKey : null }
+			return {
+				rows,
+				nextCursor: entries.size === transferRecordKeyLimit ? lastKey : null,
+			}
 		}, true)
 	}
-	async transferInstallRecord(input: {
+	async transferInstallRecords(input: {
 		source: OwnerId
 		ownerId: OwnerId
 		fileId: string
 		transferId: string
-		key: string
-		digest: string
+		records: Array<{ key: string; digest: string }>
 	}): Promise<void> {
 		const { source, ownerId, fileId, transferId } = input
-		const record = await withDeadline(
+		const records = await withDeadline(
 			{
 				label: 'file_room.transfer_record',
 				timeoutMs: outboundTimeoutMs.durableObject,
 			},
 			() =>
-				fileRoomRpc(this.env, source, fileId).transferRecord(
+				fileRoomRpc(this.env, source, fileId).transferRecords(
 					source,
 					fileId,
-					input.key,
+					input.records,
 				),
 		)
-		if (!record || record.key !== input.key || record.digest !== input.digest)
-			throw new Error('The source collaboration records changed after review.')
 		return this.serial(async () => {
 			const fence = { id: transferId, role: 'target' } as const
 			const current =
@@ -2477,11 +2516,14 @@ export class FileRoom extends DurableObject<Env> {
 					'staging'
 			)
 				throw new Error('The Files transfer does not hold this room fence.')
-			const value =
-				record.key === 'room'
-					? { ...(record.value as RoomState), ownerId }
-					: record.value
-			await this.ctx.storage.put(record.key, value)
+			await this.ctx.storage.put(
+				Object.fromEntries(
+					records.map(({ key, value }) => [
+						key,
+						key === 'room' ? { ...(value as RoomState), ownerId } : value,
+					]),
+				),
+			)
 		}, true)
 	}
 	async transferReleaseFence(ownerId: OwnerId, fence: FilesTransferFence) {
@@ -2505,10 +2547,12 @@ export class FileRoom extends DurableObject<Env> {
 	}
 	async purge(ownerId: OwnerId, fileId: string) {
 		return this.serial(async () => {
-			const fence =
-				await this.ctx.storage.get<FilesTransferFence>('transfer-fence')
+			const fence = await this.ctx.storage.get<
+				FilesTransferFence & { ownerId: OwnerId }
+			>('transfer-fence')
 			if (
 				fence &&
+				!(await this.recoverExpiredTransfer(fence)) &&
 				(await filesTransferState(this.env.APP_DB, ownerId, fence)) !==
 					'committed'
 			)
@@ -2815,6 +2859,9 @@ export class FileRoom extends DurableObject<Env> {
 		})
 	}
 }
+const transferRecordKeyLimit = 32
+const transferRecordByteBudget = 256 * 1024
+
 function isTransferRecordKey(key: string) {
 	return key !== 'transfer-fence' && !key.startsWith('ticket:')
 }
@@ -2873,9 +2920,9 @@ export function fileRoomRpc(env: Env, ownerId: OwnerId, fileId: string) {
 		| 'flushForRead'
 		| 'exportMetadata'
 		| 'transferAcquireFence'
-		| 'transferRecord'
+		| 'transferRecords'
 		| 'transferReviewRecord'
-		| 'transferInstallRecord'
+		| 'transferInstallRecords'
 		| 'transferReleaseFence'
 		| 'purge'
 	>
@@ -2914,14 +2961,14 @@ export function fileRoomRpc(env: Env, ownerId: OwnerId, fileId: string) {
 		transferAcquireFence: (
 			...args: Parameters<FileRoom['transferAcquireFence']>
 		) => rpc.transferAcquireFence(...args),
-		transferRecord: (...args: Parameters<FileRoom['transferRecord']>) =>
-			rpc.transferRecord(...args),
+		transferRecords: (...args: Parameters<FileRoom['transferRecords']>) =>
+			rpc.transferRecords(...args),
 		transferReviewRecord: (
 			...args: Parameters<FileRoom['transferReviewRecord']>
 		) => rpc.transferReviewRecord(...args),
-		transferInstallRecord: (
-			...args: Parameters<FileRoom['transferInstallRecord']>
-		) => rpc.transferInstallRecord(...args),
+		transferInstallRecords: (
+			...args: Parameters<FileRoom['transferInstallRecords']>
+		) => rpc.transferInstallRecords(...args),
 		transferReleaseFence: (
 			...args: Parameters<FileRoom['transferReleaseFence']>
 		) => rpc.transferReleaseFence(...args),

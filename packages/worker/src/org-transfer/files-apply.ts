@@ -1,15 +1,20 @@
 import { fileStoreRpc } from '#worker/files/client.ts'
 import { fileRoomRpc } from '#worker/files/room.ts'
-import { fileBlobKey } from '#worker/files/object-keys.ts'
-import type { FilesTransferFence } from '#worker/files/transfer-fence.ts'
+import {
+	filesTransferFenceSeconds,
+	type FilesTransferFence,
+} from '#worker/files/transfer-fence.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 import { moveReviewedFileGrantsStatement } from './batch.ts'
-import { copyManagedFileRevisionObject } from './files-blob-copy.ts'
-import { reviewFilesInventory } from './files-inventory.ts'
+import {
+	filesWorkflowStepHeadroom,
+	filesWorkflowStepLimit,
+	reviewFilesInventory,
+} from './files-inventory.ts'
 import type { FilesTransferSelection } from './files-plan.ts'
 
 type Inventory = Awaited<ReturnType<typeof reviewFilesInventory>>
@@ -27,9 +32,20 @@ export function filesTransferApply(input: {
 	fromOrgId: string
 	toOrgId: string
 	review: ReviewedFiles
+	otherApplySteps?: number
 	checkpoint: Checkpoint
 }) {
-	const { env, transferId, checkpoint } = input
+	const { env, transferId } = input
+	let usedSteps = input.otherApplySteps ?? 0
+	let reservedSteps = filesWorkflowStepHeadroom
+	const checkpoint: Checkpoint = (name, work) => {
+		if (usedSteps >= filesWorkflowStepLimit - reservedSteps)
+			throw new Error(
+				'Files apply ran out of its staging step budget. Run a fresh transfer dry run.',
+			)
+		usedSteps++
+		return input.checkpoint(name, work)
+	}
 	const db = env.APP_DB
 	const source = ownerIdFromStored(input.fromOrgId)
 	const target = ownerIdFromStored(input.toOrgId)
@@ -44,6 +60,7 @@ export function filesTransferApply(input: {
 			toOrgId: target,
 			selection: input.review.selection,
 			stagedTransferId: phase === 'Cutover' ? transferId : undefined,
+			otherApplySteps: input.otherApplySteps,
 			checkpoint: (name, work) => checkpoint(`${phase} ${name}`, work),
 		})
 	const check = (evidence: Inventory) => {
@@ -66,11 +83,12 @@ export function filesTransferApply(input: {
 			return evidence
 		},
 		async stage(evidence: Inventory) {
+			reservedSteps += evidence.cleanupSteps
 			await checkpoint('Record Files transfer attempt', async () => {
 				await db
-					.prepare(`INSERT INTO file_transfer_attempts (id, source_org_id, target_org_id, state)
-					VALUES (?, ?, ?, 'staging') ON CONFLICT(id) DO NOTHING`)
-					.bind(transferId, source, target)
+					.prepare(`INSERT INTO file_transfer_attempts (id, source_org_id, target_org_id, state, expires_at)
+					VALUES (?, ?, ?, 'staging', unixepoch() + ?) ON CONFLICT(id) DO NOTHING`)
+					.bind(transferId, source, target, filesTransferFenceSeconds)
 					.run()
 				return true
 			})
@@ -151,15 +169,21 @@ export function filesTransferApply(input: {
 					await checkpoint(
 						`Copy Files ${object} ${fileId} ${revision.id}`,
 						() =>
-							copyManagedFileRevisionObject({
-								bucket: env.FILE_BLOBS,
-								from: source,
-								to: target,
-								fileId,
-								revision,
-								object,
-								transferId,
-							}),
+							withDeadline(
+								{
+									label: 'files.transfer.copy_object',
+									timeoutMs: outboundTimeoutMs.durableObject,
+								},
+								() =>
+									to.transferCopyObject({
+										ownerId: target,
+										fence: targetFence,
+										source,
+										fileId,
+										revision,
+										object,
+									}),
+							),
 					)
 				await checkpoint(`Stage Files revision ${fileId} ${revision.id}`, () =>
 					withDeadline(
@@ -177,26 +201,23 @@ export function filesTransferApply(input: {
 					),
 				)
 			}
-			for (const record of evidence.roomRecords)
-				await checkpoint(
-					`Stage Files room ${record.fileId} ${record.key}`,
-					async () => {
-						await withDeadline(
-							{
-								label: 'files.transfer.install_record',
-								timeoutMs: outboundTimeoutMs.durableObject,
-							},
-							() =>
-								fileRoomRpc(env, target, record.fileId).transferInstallRecord({
-									...record,
-									source,
-									ownerId: target,
-									transferId,
-								}),
-						)
-						return record.digest
-					},
-				)
+			for (const [index, batch] of evidence.roomBatches.entries())
+				await checkpoint(`Stage Files room batch ${index + 1}`, async () => {
+					await withDeadline(
+						{
+							label: 'files.transfer.install_record',
+							timeoutMs: outboundTimeoutMs.durableObject,
+						},
+						() =>
+							fileRoomRpc(env, target, batch.fileId).transferInstallRecords({
+								...batch,
+								source,
+								ownerId: target,
+								transferId,
+							}),
+					)
+					return true
+				})
 			const final = await inventory('Cutover')
 			check(final)
 			return final
@@ -227,7 +248,7 @@ export function filesTransferApply(input: {
 				db
 					.prepare(`INSERT INTO file_transfer_attempts (id, source_org_id, target_org_id, state)
 					VALUES (?1, ?2, ?3, CASE WHEN
-						EXISTS(SELECT 1 FROM file_transfer_attempts WHERE id=?1 AND source_org_id=?2 AND target_org_id=?3 AND state='staging')
+						EXISTS(SELECT 1 FROM file_transfer_attempts WHERE id=?1 AND source_org_id=?2 AND target_org_id=?3 AND state='staging' AND expires_at > unixepoch())
 						AND COALESCE(
 							(SELECT included_bytes FROM file_storage_quota_overrides WHERE org_id=?3),
 							(SELECT included_bytes FROM file_storage_default_quota WHERE id=1),
@@ -291,6 +312,7 @@ export function filesTransferApply(input: {
 			]
 		},
 		async clean(evidence: Inventory) {
+			const { checkpoint } = input
 			const state = await checkpoint(
 				'Conclude Files transfer attempt',
 				async () => {
@@ -316,26 +338,20 @@ export function filesTransferApply(input: {
 					await checkpoint(
 						`Discard Files objects ${fileId} ${revision.id}`,
 						async () => {
-							const key = fileBlobKey(target, fileId, revision.id)
-							for (const objectKey of revision.collaborationSha256
-								? [key, key + '/yjs']
-								: [key]) {
-								const metadata = await withDeadline(
-									{
-										label: 'files.transfer.head_staged_blob',
-										timeoutMs: outboundTimeoutMs.r2,
-									},
-									() => env.FILE_BLOBS.head(objectKey),
-								)
-								if (metadata?.customMetadata?.filesTransferId === transferId)
-									await withDeadline(
-										{
-											label: 'files.transfer.discard_staged_blob',
-											timeoutMs: outboundTimeoutMs.r2,
-										},
-										() => env.FILE_BLOBS.delete(objectKey),
-									)
-							}
+							await withDeadline(
+								{
+									label: 'files.transfer.discard_objects',
+									timeoutMs: outboundTimeoutMs.durableObject,
+								},
+								() =>
+									to.transferDiscardObjects(
+										target,
+										targetFence,
+										fileId,
+										revision.id,
+										Boolean(revision.collaborationSha256),
+									),
+							)
 							return true
 						},
 					)

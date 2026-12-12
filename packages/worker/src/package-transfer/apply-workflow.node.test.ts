@@ -430,7 +430,8 @@ test.each([{ packageIds: [] }, { packageIds: ['package'] }])(
 					shareEvidence: [],
 					targetQuota: 0,
 					grantGuards: [],
-					roomRecords: [],
+					roomBatches: [],
+					cleanupSteps: 3,
 				}
 			},
 		)
@@ -465,7 +466,8 @@ test.each([{ packageIds: [] }, { packageIds: ['package'] }])(
 			shareEvidence: [],
 			targetQuota: 0,
 			grantGuards: [],
-			roomRecords: [],
+			roomBatches: [],
+			cleanupSteps: 3,
 		})
 		expect(await entry.run(selection, cachingStep().step)).toMatchObject({
 			outcome: 'refused',

@@ -5,20 +5,42 @@ export type FilesTransferFence = {
 	role: 'source' | 'target'
 }
 
-export async function filesTransferState(
+export const filesTransferFenceSeconds = 24 * 60 * 60
+
+export async function readFilesTransferAttempt(
 	db: D1Database,
 	ownerId: OwnerId,
 	fence: FilesTransferFence,
 ) {
 	const orgColumn = fence.role === 'source' ? 'source_org_id' : 'target_org_id'
-	const row = await db
-		.withSession('first-primary')
+	const session = db.withSession('first-primary')
+	const row = await session
 		.prepare(
-			`SELECT state FROM file_transfer_attempts WHERE id = ? AND ${orgColumn} = ?`,
+			`SELECT state, expires_at <= unixepoch() AS expired FROM file_transfer_attempts WHERE id = ? AND ${orgColumn} = ?`,
 		)
 		.bind(fence.id, ownerId)
-		.first<{ state: 'staging' | 'committed' | 'aborted' }>()
+		.first<{ state: 'staging' | 'committed' | 'aborted'; expired: number }>()
 	if (!row)
 		throw new Error('Files transfer attempt does not match this workspace.')
-	return row.state
+	if (row.state === 'staging' && row.expired) {
+		const aborted = await session
+			.prepare(
+				`UPDATE file_transfer_attempts SET state = 'aborted'
+			WHERE id = ? AND ${orgColumn} = ? AND state = 'staging' AND expires_at <= unixepoch()`,
+			)
+			.bind(fence.id, ownerId)
+			.run()
+		if (!aborted.meta.changes)
+			return readFilesTransferAttempt(db, ownerId, fence)
+		return { state: 'aborted' as const, expired: true }
+	}
+	return { state: row.state, expired: Boolean(row.expired) }
+}
+
+export async function filesTransferState(
+	db: D1Database,
+	ownerId: OwnerId,
+	fence: FilesTransferFence,
+) {
+	return (await readFilesTransferAttempt(db, ownerId, fence)).state
 }

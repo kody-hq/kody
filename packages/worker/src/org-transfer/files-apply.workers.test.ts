@@ -409,7 +409,9 @@ test('copies room and comment records privately and rolls back when a new share 
 		})
 	})
 	const preview = await f.review()
-	expect(preview.roomRecords.map(({ key }) => key)).toEqual(
+	expect(
+		preview.roomBatches.flatMap(({ records }) => records.map(({ key }) => key)),
+	).toEqual(
 		expect.arrayContaining([
 			`comment:${threadId}:${commentId}`,
 			`thread:${threadId}`,
@@ -555,7 +557,11 @@ async function workflowFixture(withPackage = false) {
 				discussions.push({ threadId, commentId })
 			}
 		})
-		expect((await f.review()).roomRecords.length).toBeGreaterThan(256)
+		const { roomBatches } = await f.review()
+		expect(
+			roomBatches.flatMap(({ records }) => records).length,
+		).toBeGreaterThan(256)
+		expect(roomBatches.length).toBeLessThan(20)
 	}
 	const payload = {
 		fromOrgId: f.from,
@@ -608,6 +614,7 @@ function workflowSteps(
 	hooks?: {
 		before?: (name: string) => Promise<void>
 		after?: (name: string) => void
+		maxSteps?: number
 	},
 ): Pick<WorkflowStep, 'do'> {
 	return {
@@ -617,6 +624,8 @@ function workflowSteps(
 			work: () => Promise<unknown>,
 		) => {
 			if (cache.has(name)) return cache.get(name)
+			if (cache.size >= (hooks?.maxSteps ?? Infinity))
+				throw new Error('Synthetic workflow step limit exceeded.')
 			await hooks?.before?.(name)
 			const result = await work()
 			hooks?.after?.(name)
@@ -641,6 +650,7 @@ test('moves a selected package and Files in the same workflow cutover', async ()
 	)
 	const result = await f.apply(
 		workflowSteps(f.steps, {
+			maxSteps: 150,
 			before: async (name) => {
 				if (name !== 'apply') return
 				expect(await readPackage()).toMatchObject({ user_id: f.from })
@@ -666,6 +676,11 @@ test('moves a selected package and Files in the same workflow cutover', async ()
 	).toBe(f.to)
 	expect((await f.toStore.read(f.to, f.fileId)).content).toBe('Example')
 	expect(await f.fromStore.metadata(f.from, f.fileId)).toBeNull()
+	const batches = [...f.steps.keys()].filter((name) =>
+		name.startsWith('Stage Files room batch '),
+	)
+	expect(batches.length).toBeGreaterThan(0)
+	expect(batches.length).toBeLessThan(20)
 	const room = env.FILE_ROOM.get(
 		env.FILE_ROOM.idFromName(`${f.to}:file:${f.fileId}:v1`),
 	)
@@ -676,6 +691,74 @@ test('moves a selected package and Files in the same workflow cutover', async ()
 				{ id: commentId, body: 'Example note' },
 			])
 	})
+})
+
+test('refuses an over-budget Files review and recovers both workspaces after a staged attempt expires', async () => {
+	const f = await workflowFixture(true)
+	const evidence = await f.review()
+	const exhausted = await reviewFilesInventory({
+		env,
+		fromOrgId: f.from,
+		toOrgId: f.to,
+		selection: 'all',
+		otherApplySteps: 9_800,
+		checkpoint: (_name, work) => work(),
+	})
+	expect(exhausted.fingerprint).toBeNull()
+	expect(exhausted.report.refusals).toEqual([
+		expect.objectContaining({ code: 'files_workflow_step_limit' }),
+	])
+	expect(
+		await f.db
+			.prepare('SELECT state FROM file_transfer_attempts WHERE id=?')
+			.bind(f.transferId)
+			.first(),
+	).toBeNull()
+	const transfer = f.prepare(evidence.fingerprint!)
+	const final = await transfer.stage(await transfer.review())
+	expect(await f.toStore.metadata(f.to, f.fileId)).toBeNull()
+	await f.db
+		.prepare('UPDATE file_transfer_attempts SET expires_at=0 WHERE id=?')
+		.bind(f.transferId)
+		.run()
+	await expect(
+		f.db.batch(transfer.cutover(final, f.from, new Date().toISOString())),
+	).rejects.toThrow()
+	for (const [ownerId, store] of [
+		[f.from, f.fromStore],
+		[f.to, f.toStore],
+	] as const) {
+		const result = await store.write({
+			ownerId,
+			fileId: crypto.randomUUID(),
+			writeId: crypto.randomUUID(),
+			baseRevisionId: null,
+			content: 'New content',
+			actorId: f.user,
+			profileId: null,
+			author: 'Writer',
+			maxBytes: 100_000,
+			create: { name: 'New.txt', mediaType: 'text/plain' },
+		})
+		expect(result).toMatchObject({ ok: true })
+	}
+	const sourceRoom = fileRoomRpc(env, f.from, f.fileId)
+	const targetRoom = fileRoomRpc(env, f.to, f.fileId)
+	expect(
+		(await sourceRoom.transferReviewRecord(f.from, f.fileId, null)).rows.length,
+	).toBeGreaterThan(0)
+	expect(await targetRoom.transferReviewRecord(f.to, f.fileId, null)).toEqual({
+		rows: [],
+		nextCursor: null,
+	})
+	expect(await f.fromStore.metadata(f.from, f.fileId)).not.toBeNull()
+	expect(await f.toStore.metadata(f.to, f.fileId)).toBeNull()
+	expect(
+		await f.db
+			.prepare('SELECT state FROM file_transfer_attempts WHERE id=?')
+			.bind(f.transferId)
+			.first(),
+	).toEqual({ state: 'aborted' })
 })
 
 test.each(['staging', 'cleanup'] as const)(

@@ -112,6 +112,16 @@ export class FileCatalog<T extends FileMetadata> {
 			)
 			.toArray().length
 	}
+	stagedItemIds(attemptId: string, limit: number) {
+		return this.storage.sql
+			.exec<{ file_id: string }>(
+				'SELECT file_id FROM file_transfer_visibility WHERE attempt_id=? LIMIT ?',
+				attemptId,
+				limit,
+			)
+			.toArray()
+			.map(({ file_id }) => file_id)
+	}
 	concludeTransfer(attemptId: string, hide: boolean) {
 		if (hide)
 			this.storage.sql.exec(

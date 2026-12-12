@@ -58,6 +58,7 @@ type FilesTransferFinding = {
 		| 'files_target_collision'
 		| 'files_target_quota'
 		| 'files_inventory_incomplete'
+		| 'files_workflow_step_limit'
 	subject?: string
 	message: string
 }

@@ -11,6 +11,9 @@ import { planFilesTransfer, type FilesTransferSelection } from './files-plan.ts'
 type Checkpoint = <T>(name: string, work: () => Promise<T>) => Promise<T>
 type PlanInput = Parameters<typeof planFilesTransfer>[0]
 
+export const filesWorkflowStepLimit = 10_000
+export const filesWorkflowStepHeadroom = 128
+
 async function collectPages<Row, Cursor>(
 	checkpoint: Checkpoint,
 	name: string,
@@ -40,8 +43,14 @@ export async function reviewFilesInventory(input: {
 	checkpoint: Checkpoint
 	maxPages?: number
 	stagedTransferId?: string
+	otherApplySteps?: number
 }) {
-	const { env, fromOrgId, toOrgId, checkpoint } = input
+	const { env, fromOrgId, toOrgId } = input
+	let inventorySteps = 0
+	const checkpoint: Checkpoint = (name, work) => {
+		inventorySteps++
+		return input.checkpoint(name, work)
+	}
 	const maxPages = input.maxPages ?? 256
 	const from = ownerIdFromStored(fromOrgId)
 	const to = ownerIdFromStored(toOrgId)
@@ -212,40 +221,88 @@ export async function reviewFilesInventory(input: {
 			reviewed.mappedGrantIds.includes(id),
 		),
 	}
-	const roomRecords: Array<{
+	const roomBatches: Array<{
 		fileId: string
-		key: string
-		digest: string
+		records: Array<{ key: string; digest: string }>
 	}> = []
+	const roomCount = reviewed.items.filter(
+		({ collaboration }) => collaboration,
+	).length
+	const cleanupSteps =
+		3 + reviewed.items.length + 2 * roomCount + reviewed.revisions.length
+	const stagingSteps =
+		3 +
+		reviewed.items.length +
+		2 * roomCount +
+		reviewed.revisions.reduce(
+			(sum, { revision }) => sum + (revision.collaborationSha256 ? 3 : 2),
+			0,
+		)
+	const projectedApplySteps = () =>
+		(input.otherApplySteps ?? 0) +
+		3 * inventorySteps +
+		stagingSteps +
+		roomBatches.length +
+		cleanupSteps +
+		filesWorkflowStepHeadroom
+	const budgetExceeded = () => {
+		reviewed.report.refusals.push({
+			code: 'files_workflow_step_limit',
+			message: `Files apply is projected to need at least ${projectedApplySteps()} workflow steps including cleanup and reserved headroom; the limit is ${filesWorkflowStepLimit}. Select fewer items and run another dry run.`,
+		})
+		return {
+			...reviewed,
+			...guard,
+			fingerprint: null,
+			roomBatches,
+			cleanupSteps,
+		}
+	}
 	if (reviewed.fingerprint !== null) {
+		if (projectedApplySteps() > filesWorkflowStepLimit) return budgetExceeded()
 		for (const { id, collaboration } of reviewed.items) {
 			if (!collaboration) continue
 			const { fileRoomRpc } = await import('#worker/files/room.ts')
 			const room = fileRoomRpc(env, from, id)
-			const records = await collectPages(
-				checkpoint,
-				`Files collaboration ${id}`,
-				(cursor: string | null) =>
-					withDeadline(
-						{
-							label: 'files.transfer.room_review',
-							timeoutMs: outboundTimeoutMs.durableObject,
-						},
-						() => room.transferReviewRecord(from, id, cursor),
-					),
-				maxPages,
-			)
-			if (!records.complete) {
+			let cursor: string | null = null
+			let complete = false
+			for (let index = 0; index < maxPages; index++) {
+				const page = await checkpoint(
+					`Files collaboration ${id} ${index + 1}`,
+					() =>
+						withDeadline(
+							{
+								label: 'files.transfer.room_review',
+								timeoutMs: outboundTimeoutMs.durableObject,
+							},
+							() => room.transferReviewRecord(from, id, cursor),
+						),
+				)
+				if (page.rows.length)
+					roomBatches.push({ fileId: id, records: page.rows })
+				if (projectedApplySteps() > filesWorkflowStepLimit)
+					return budgetExceeded()
+				if (page.nextCursor === null) {
+					complete = true
+					break
+				}
+				if (page.nextCursor === cursor) break
+				cursor = page.nextCursor
+			}
+			if (!complete) {
 				reviewed.report.refusals.push({
 					code: 'files_inventory_incomplete',
 					subject: id,
 					message: 'The collaboration evidence did not finish.',
 				})
-				return { ...reviewed, ...guard, fingerprint: null, roomRecords }
+				return {
+					...reviewed,
+					...guard,
+					fingerprint: null,
+					roomBatches,
+					cleanupSteps,
+				}
 			}
-			roomRecords.push(
-				...records.rows.map((record) => ({ fileId: id, ...record })),
-			)
 		}
 	}
 	return {
@@ -258,13 +315,12 @@ export async function reviewFilesInventory(input: {
 						JSON.stringify([
 							'files-collaboration-v1',
 							reviewed.fingerprint,
-							roomRecords.map(({ fileId, key, digest }) => [
-								fileId,
-								key,
-								digest,
-							]),
+							roomBatches.flatMap(({ fileId, records }) =>
+								records.map(({ key, digest }) => [fileId, key, digest]),
+							),
 						]),
 					),
-		roomRecords,
+		roomBatches,
+		cleanupSteps,
 	}
 }

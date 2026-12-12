@@ -22,6 +22,7 @@ import { readFileStorageQuota } from './quota.ts'
 import { FileCatalog } from './catalog.ts'
 import {
 	filesTransferState,
+	readFilesTransferAttempt,
 	type FilesTransferFence,
 } from './transfer-fence.ts'
 import { fileRoomRpc } from './room.ts'
@@ -101,6 +102,8 @@ export type FileStoreRpc = Pick<
 	| 'exportMetadata'
 	| 'transferItemPage'
 	| 'transferCollisionIds'
+	| 'transferCopyObject'
+	| 'transferDiscardObjects'
 	| 'transferQuota'
 	| 'transferRevisionPage'
 	| 'transferExportItem'
@@ -172,10 +175,41 @@ export class FileStore extends DurableObject<Env> {
 	}
 	private async writable(ownerId: OwnerId) {
 		await this.scope(ownerId)
+		await this.recoverExpiredTransfer(ownerId)
 		if (await this.ctx.storage.get('transfer-fence'))
 			throw new McpCallerError(
 				'Files are temporarily read-only during transfer.',
 			)
+	}
+	private async recoverExpiredTransfer(ownerId: OwnerId) {
+		const fence =
+			await this.ctx.storage.get<FilesTransferFence>('transfer-fence')
+		if (!fence) return
+		const attempt = await readFilesTransferAttempt(
+			this.env.APP_DB,
+			ownerId,
+			fence,
+		)
+		if (!attempt.expired || attempt.state !== 'aborted') return
+		const catalog = this.catalog()
+		if (fence.role === 'target') {
+			for (;;) {
+				const ids = catalog.stagedItemIds(fence.id, 32)
+				if (!ids.length) break
+				await this.ctx.storage.transaction(async (tx) => {
+					for (const id of ids) catalog.removeStagedItem(id, fence.id)
+					await tx.delete(
+						ids.flatMap((id) => [
+							`public:${id}`,
+							`asset-settings:${id}`,
+							`room:${id}`,
+							`transfer-item:${fence.id}:${id}`,
+						]),
+					)
+				})
+			}
+		}
+		await this.clearTransferFence(fence)
 	}
 	private async assertTransferFence(
 		ownerId: OwnerId,
@@ -190,6 +224,7 @@ export class FileStore extends DurableObject<Env> {
 	async transferAcquireFence(ownerId: OwnerId, fence: FilesTransferFence) {
 		return this.serial(async () => {
 			await this.scope(ownerId)
+			await this.recoverExpiredTransfer(ownerId)
 			const state = await filesTransferState(this.env.APP_DB, ownerId, fence)
 			if (state !== 'staging') return false
 			const current =
@@ -198,6 +233,73 @@ export class FileStore extends DurableObject<Env> {
 			if (await this.ctx.storage.get('purging')) return false
 			await this.ctx.storage.put('transfer-fence', fence)
 			return true
+		})
+	}
+	async transferDiscardObjects(
+		ownerId: OwnerId,
+		fence: FilesTransferFence,
+		fileId: string,
+		revisionId: string,
+		collaboration: boolean,
+	) {
+		return this.serial(async () => {
+			await this.scope(ownerId)
+			const current =
+				await this.ctx.storage.get<FilesTransferFence>('transfer-fence')
+			if (
+				fence.role !== 'target' ||
+				current?.id !== fence.id ||
+				current.role !== 'target'
+			)
+				return
+			if ((await this.assertTransferFence(ownerId, fence)) !== 'aborted') return
+			const key = blobKey(ownerId, fileId, revisionId)
+			for (const objectKey of collaboration ? [key, key + '/yjs'] : [key]) {
+				const metadata = await withDeadline(
+					{
+						label: 'files.transfer.head_staged_blob',
+						timeoutMs: outboundTimeoutMs.r2,
+					},
+					() => this.env.FILE_BLOBS.head(objectKey),
+				)
+				if (metadata?.customMetadata?.filesTransferId === fence.id)
+					await withDeadline(
+						{
+							label: 'files.transfer.discard_staged_blob',
+							timeoutMs: outboundTimeoutMs.r2,
+						},
+						() => this.env.FILE_BLOBS.delete(objectKey),
+					)
+			}
+		})
+	}
+	async transferCopyObject(input: {
+		ownerId: OwnerId
+		fence: FilesTransferFence
+		source: OwnerId
+		fileId: string
+		revision: FileRevision
+		object: 'content' | 'collaboration'
+	}) {
+		return this.serial(async () => {
+			await this.scope(input.ownerId)
+			if (
+				input.fence.role !== 'target' ||
+				(await this.assertTransferFence(input.ownerId, input.fence)) !==
+					'staging'
+			)
+				throw new Error('The Files transfer is not staging.')
+			const { copyManagedFileRevisionObject } =
+				await import('#worker/org-transfer/files-blob-copy.ts')
+			return copyManagedFileRevisionObject({
+				bucket: this.env.FILE_BLOBS,
+				from: input.source,
+				to: input.ownerId,
+				transferId: input.fence.id,
+				fileId: input.fileId,
+				revision: input.revision,
+				object: input.object,
+			})
 		})
 	}
 	async transferPrepareItem(
@@ -270,10 +372,13 @@ export class FileStore extends DurableObject<Env> {
 				throw new Error('Cannot release an active Files transfer fence.')
 			if (fence.role === 'target' && this.catalog().hasStagedItems(fence.id))
 				throw new Error('Files transfer staging cleanup is incomplete.')
-			await this.ctx.storage.transaction(async (tx) => {
-				this.catalog().concludeTransfer(fence.id, false)
-				await tx.delete('transfer-fence')
-			})
+			await this.clearTransferFence(fence)
+		})
+	}
+	private async clearTransferFence(fence: FilesTransferFence) {
+		await this.ctx.storage.transaction(async (tx) => {
+			this.catalog().concludeTransfer(fence.id, false)
+			await tx.delete('transfer-fence')
 		})
 	}
 	private async files() {
@@ -329,6 +434,7 @@ export class FileStore extends DurableObject<Env> {
 	) {
 		return this.serial(async () => {
 			await this.scope(ownerId)
+			if (!transferId) await this.recoverExpiredTransfer(ownerId)
 			if (
 				transferId &&
 				(await this.assertTransferFence(ownerId, {

@@ -460,6 +460,9 @@ export async function runPackageTransferDryRunJob(input: {
 					fromOrgId: payload.fromOrgId,
 					toOrgId: payload.toOrgId,
 					selection: payload.files,
+					otherApplySteps: payload.credentialIds?.length
+						? workflowCredentialUseMaxPages
+						: 0,
 					checkpoint: checkpointWith(scanStepConfig, 'staging'),
 				})
 			: null
@@ -639,6 +642,7 @@ export async function runOrgTransferApply(input: {
 			fromOrgId: payload.fromOrgId,
 			toOrgId: payload.toOrgId,
 			review: payload.reviewedFiles,
+			otherApplySteps: credentialIds.size ? workflowCredentialUseMaxPages : 0,
 			checkpoint: async (name, work) => {
 				const stored = await step.do(name, scanStepConfig, async () =>
 					storeDryRunCheckpoint(env, input.instanceId, await work()),
