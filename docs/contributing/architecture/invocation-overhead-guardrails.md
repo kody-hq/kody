@@ -159,7 +159,9 @@ caches come in two tiers with different correctness arguments (see
   `package-app-client:v1:{sourceId}:{commit}` (the client module name) when it
   writes those bundles (`writePublishedBundleArtifact`). A cold worker build
   reads both in one parallel KV round trip instead of two D1 identity rows plus
-  two bundle reads. Keys are per commit, so they are never a staleness source.
+  two bundle reads. Template, client pointer, manifest snapshot, and app-serving
+  credential-needs reads request a **120 s** KV edge cache. The keys are per
+  commit; the bound matters for cached misses and same-commit repairs.
   Runtime-module refresh, dynamic `kody:@…` imports, the mount, binding token,
   and visitor stay per build, so dependency and platform updates still reach the
   app. Packages published before templates (or a pre-binding bundle) miss and
@@ -173,12 +175,18 @@ caches come in two tiers with different correctness arguments (see
   writes invalidate eagerly (admin suspend/unsuspend, deletion fence, password
   stamp, username/email change, user hard-delete). Cache misses (unknown user)
   are never retained.
+- **Runtime D1 metadata** — with the `d1-replica-reads` rollout enabled,
+  `kody-runtime` can read package-app admission through a D1 session. Its
+  existing isolate caches still expire after **15 s**; replica lag is separate.
+  A failed replica query retries on primary without replaying app dispatch. The
+  longer-lived build cache (including capability allowances, read-only storage
+  IDs, and root location), live revocation, consent, and writes don't opt in.
 
 Rules for touching these paths: publish and rebuild flows must keep using the
 uncached row/manifest loaders (`loadPackageManifestBySourceId`,
 `loadPackageSourceBySourceId`) so a rebuild can never run against a stale
 `published_commit`; package-app HTTP serve must keep using the cached invoke
-loaders (`resolveSavedPackage`, `loadInvokeManifestBySourceId`); every cache key
+loaders (`resolveSavedPackage`, `loadInvokeManifestSource`); every cache key
 must start with the owning `userId` (per user isolation is inviolable); and new
 caches on invocation paths need an explicit staleness bound documented here.
 

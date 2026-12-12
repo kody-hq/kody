@@ -261,6 +261,56 @@ type RoutedStatement = {
 const routedStatements = new WeakMap<object, RoutedStatement>()
 
 const primaryScope = new AsyncLocalStorage<true>()
+const metadataReplicaScope = new AsyncLocalStorage<{
+	db: D1Database
+	start: D1SessionConstraint
+	session?: D1DatabaseSession
+	failed?: boolean
+}>()
+
+/** Runtime app dispatch is not replayable. Only explicitly marked metadata can use a session. */
+export function runWithD1MetadataReplicaReads<Result>(
+	request: Request,
+	env: Env,
+	work: () => Result,
+): Result {
+	installD1ReplicaReads(env)
+	const db = realDatabases.get(env)
+	if (
+		!db ||
+		typeof db.withSession !== 'function' ||
+		!inRollout(request, currentRollout(env))
+	) {
+		return work()
+	}
+	return metadataReplicaScope.run(
+		{ db, start: startFromCookie(readCookie(request, d1FreshReadCookieName)) },
+		work,
+	)
+}
+
+/** For cacheable metadata only, not authorization, consent, or revocation. */
+export async function readD1Metadata<Result>(
+	db: D1Database,
+	read: (db: Pick<D1Database, 'prepare'>) => Promise<Result>,
+) {
+	const scope = metadataReplicaScope.getStore()
+	if (
+		scope &&
+		!scope.failed &&
+		!primaryScope.getStore() &&
+		scope.db === (installedDatabases.get(db) ?? db)
+	) {
+		try {
+			scope.session ??= scope.db.withSession(scope.start)
+			return await read(scope.session)
+		} catch (error) {
+			scope.failed = true
+			console.warn('Runtime D1 metadata read retried on primary:', error)
+		}
+	}
+	return runOnD1Primary(() => read(db))
+}
 
 /**
  * Run `work` against the primary whatever the request reads from. Only for

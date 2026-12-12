@@ -21,6 +21,7 @@ import {
 } from '#app/canonical-host.ts'
 import { runWithDynamicWorkerEvaluationBudget } from '#worker/dynamic-worker-evaluation-budget.ts'
 import { respondToRuntimeStorageUnavailable } from '#worker/runtime-worker-storage-unavailable.ts'
+import { runWithD1MetadataReplicaReads } from '#worker/d1-replica-reads.ts'
 
 const runtimeWorkerHandler = {
 	async fetch(request: Request, env: Env, ctx: ExecutionContext) {
@@ -95,11 +96,15 @@ async function dispatchRuntimeWorkerRequest(
 		if (!customHostname) return nonCanonicalHost
 	}
 
-	const packageAppOriginResponse = await handlePackageAppOriginRequest(
-		request,
-		env,
-		ctx,
-		{ receivedAt, resolveCustomHostname },
+	const packageAppOriginResponse = await runWithDeferredWork(
+		(promise) => ctx.waitUntil(promise),
+		() =>
+			runWithD1MetadataReplicaReads(request, env, () =>
+				handlePackageAppOriginRequest(request, env, ctx, {
+					receivedAt,
+					resolveCustomHostname,
+				}),
+			),
 	)
 	if (packageAppOriginResponse) return packageAppOriginResponse
 

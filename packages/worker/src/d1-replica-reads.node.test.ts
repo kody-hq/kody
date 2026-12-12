@@ -5,9 +5,11 @@ import {
 	d1FreshReadSetCookie,
 	d1ReplicaReadsFlagKey,
 	installD1ReplicaReads,
+	readD1Metadata,
 	refreshD1ReplicaReadRollout,
 	renderWithReplicaReads,
 	runOnD1Primary,
+	runWithD1MetadataReplicaReads,
 } from '#worker/d1-replica-reads.ts'
 import { logDocumentErrors } from '#worker/app/document-error-log.ts'
 import { d1RoundTripServerTiming } from '#worker/d1-round-trip-timing.ts'
@@ -35,6 +37,57 @@ async function setup(flag: Flag) {
 	d1.served.length = 0
 	return { ...d1, env, real: d1.db }
 }
+
+test('runtime metadata uses a replica without moving revocation reads or writes off primary', async () => {
+	const { env, served, sessions } = await setup({
+		enabled: 1,
+		rollout_percent: null,
+	})
+	await runWithD1MetadataReplicaReads(
+		new Request('https://app.kody.run/', { method: 'POST' }),
+		env,
+		async () => {
+			await env.APP_DB.prepare('UPDATE revoke').run()
+			await expect(
+				readD1Metadata(env.APP_DB, (db) =>
+					db.prepare('SELECT metadata').first(),
+				),
+			).resolves.toEqual({ member: true })
+			await expect(
+				env.APP_DB.prepare('SELECT live revocation').first(),
+			).resolves.toEqual({ member: false })
+		},
+	)
+	expect(sessions).toEqual(['first-unconstrained'])
+	expect(served).toEqual([
+		'primary:UPDATE revoke',
+		'replica:SELECT metadata',
+		'primary:SELECT live revocation',
+	])
+})
+
+test('runtime metadata retries only the failed read on the primary', async () => {
+	consoleWarn.mockImplementation(() => {})
+	const { env, served, failReplicaReads } = await setup({
+		enabled: 1,
+		rollout_percent: null,
+	})
+	failReplicaReads()
+	const work = vi.fn(() =>
+		readD1Metadata(env.APP_DB, (db) => db.prepare('SELECT metadata').first()),
+	)
+	await runWithD1MetadataReplicaReads(
+		new Request('https://app.kody.run/'),
+		env,
+		work,
+	)
+	expect(work).toHaveBeenCalledTimes(1)
+	expect(consoleWarn).toHaveBeenCalledWith(
+		'Runtime D1 metadata read retried on primary:',
+		expect.objectContaining({ message: 'replica is down' }),
+	)
+	expect(served).toEqual(['replica:SELECT metadata', 'primary:SELECT metadata'])
+})
 
 type Visit = {
 	method?: string

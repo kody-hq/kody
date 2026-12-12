@@ -32,6 +32,10 @@ test('package-app credential needs reuse the commit lookup and see same-commit r
 	await expect(readPublishedCredentialNeeds(input)).resolves.toEqual(original)
 	await expect(readPublishedCredentialNeeds(input)).resolves.toEqual(original)
 	expect(get).toHaveBeenCalledTimes(1)
+	expect(get).toHaveBeenCalledWith(expect.stringContaining('commit-1'), {
+		type: 'json',
+		cacheTtl: 120,
+	})
 	await expect(
 		readPublishedCredentialNeeds({ ...input, publishedCommit: 'commit-2' }),
 	).resolves.toBeNull()
@@ -267,9 +271,10 @@ function fakeKvEnv() {
 		async put(key: string, value: string) {
 			store.set(key, value)
 		},
-		async get(key: string, type?: string) {
+		async get(key: string, options?: string | KVNamespaceGetOptions<'json'>) {
 			const value = store.get(key)
 			if (value === undefined) return null
+			const type = typeof options === 'string' ? options : options?.type
 			return type === 'json' ? JSON.parse(value) : value
 		},
 		async delete(key: string) {

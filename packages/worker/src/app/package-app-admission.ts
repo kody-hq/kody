@@ -1,5 +1,5 @@
 import type { PackageAppOrgOwner } from '#app/package-app-owner.ts'
-import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
+import { readD1Metadata } from '#worker/d1-replica-reads.ts'
 import {
 	getUsernameFormatValidationError,
 	normalizeUsername,
@@ -52,8 +52,8 @@ export async function readPackageAppAdmission(input: {
 	const handle = normalizeUsername(input.handle.trim())
 	if (!handle || getUsernameFormatValidationError(handle)) return null
 	const slug = input.slug.trim().toLowerCase()
-	const row = await runOnD1Primary(() =>
-		input.db
+	const row = await readD1Metadata(input.db, (db) =>
+		db
 			.prepare(
 				`WITH owner AS (
 					SELECT h.handle AS handle, o.id, o.slug, o.display_name, 0 AS priority
