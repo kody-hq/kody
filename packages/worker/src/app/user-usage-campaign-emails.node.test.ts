@@ -1,6 +1,6 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
-import { expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -44,6 +44,27 @@ const {
 const now = new Date('2026-09-07T12:00:00.000Z')
 const later = new Date('2026-09-13T12:00:00.000Z')
 const due = new Date('2026-09-14T12:00:00.000Z')
+
+beforeEach(() => {
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async (input: Parameters<typeof fetch>[0]) => {
+			const url = new URL(input instanceof Request ? input.url : input)
+			if (
+				url.origin === 'https://cloudflare-dns.com' &&
+				url.pathname === '/dns-query' &&
+				url.searchParams.get('type') === 'MX'
+			) {
+				return Response.json({ Status: 0, Answer: [] })
+			}
+			throw new Error(`Unexpected fetch: ${url}`)
+		}),
+	)
+})
+
+afterEach(() => {
+	vi.unstubAllGlobals()
+})
 
 type TestUserInput = {
 	id: string

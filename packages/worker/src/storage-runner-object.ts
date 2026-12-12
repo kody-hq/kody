@@ -462,11 +462,20 @@ class StorageRunnerBase extends DurableObject<Env> {
 		})
 	}
 
-	async getValue(input: { key: string }) {
+	async getValue(input: { key: string; measureTiming?: true }) {
+		const enteredAt = input.measureTiming ? Date.now() : undefined
 		const key = normalizeStorageKey(input.key)
 		return {
 			key,
 			value: readCloneableStorageValue(await this.ctx.storage.get(key)),
+			...(enteredAt === undefined
+				? {}
+				: {
+						timing: {
+							enteredAt,
+							doReadMs: Math.max(0, Date.now() - enteredAt),
+						},
+					}),
 		}
 	}
 

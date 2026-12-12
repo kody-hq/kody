@@ -10,6 +10,7 @@ import {
 } from 'react'
 import { cancelAddAccount } from '#start/server/browser-account-switch'
 import type { DesktopShell } from '../desktop-shell.ts'
+import { desktopNeedsUpdateForSignIn } from '../desktop-client-version.ts'
 const subscribe = () => () => {}
 export const NativeAuthPreview =
 	createContext<DesktopShell['authentication']>(undefined)
@@ -31,7 +32,13 @@ export function NativeAuth({
 	const auth = preview ?? bridge
 	const [busy, setBusy] = useState<'login' | 'signup' | 'cli' | null>(null)
 	const [error, setError] = useState('')
+	const outdated = useSyncExternalStore(
+		subscribe,
+		() => desktopNeedsUpdateForSignIn(navigator.userAgent),
+		() => false,
+	)
 	if (!auth || (adding && !auth.supportsCliLogin)) return children
+	if (outdated && !preview) return <NativeAuthUpdateRequired />
 	async function signIn(method: 'login' | 'signup' | 'cli') {
 		if (!auth) return
 		setBusy(method)
@@ -100,6 +107,24 @@ export function NativeAuth({
 				</Button>
 			)}
 			{error && <p role="alert">{error}</p>}
+		</AuthLayout>
+	)
+}
+
+/** Desktop builds before 0.1.270 cannot import the HTTPS session cookie. */
+export function NativeAuthUpdateRequired() {
+	return (
+		<AuthLayout
+			title="Update Kody to sign in"
+			description="This version of the Kody app can't finish browser sign-in."
+		>
+			<p>
+				If Kody already downloaded an update, choose File › Updates › Restart to
+				update. Otherwise, download the latest version and replace this one.
+			</p>
+			<Button variant="primary" size="md" href="/download">
+				Download Kody
+			</Button>
 		</AuthLayout>
 	)
 }

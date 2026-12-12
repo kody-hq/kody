@@ -118,11 +118,29 @@ test('the Dynamic Worker reports its first fetch as cold and later fetches as wa
 	for (const cold of [1, 0]) {
 		const response = await t.fetchApp({ visitor: null })
 		expect(response.status).toBe(200)
-		expect(response.headers.get(packageAppDispatchTimingHeader)).toMatch(
-			new RegExp(`^${cold},\\d+,\\d+,\\d+$`),
-		)
+		expect(
+			response.headers.get(packageAppDispatchTimingHeader)?.split(';')[0],
+		).toMatch(new RegExp(`^${cold},\\d+,\\d+,\\d+$`))
 		await expect(response.text()).resolves.toBe('streamed body')
 	}
+})
+
+test('the app child reports bound storage and limiter round trips without changing their results', async () => {
+	const t = await setupServedPackageApp({
+		appSource: `import { kody, packageStorage } from 'kody:runtime'
+			export default {
+				async fetch() {
+					const value = await packageStorage().get('missing')
+					const result = await kody.appRateLimit({ key: 'visit', limit: 1, windowSeconds: 60 })
+					return Response.json({ value, allowed: result.allowed })
+				},
+			}`,
+	})
+	const response = await t.fetchApp({ visitor: null })
+	await expect(response.json()).resolves.toEqual({ value: null, allowed: true })
+	expect(
+		response.headers.get(packageAppDispatchTimingHeader)?.split(';')[1],
+	).toMatch(/^\d*,\d+,\d+,\d+,\d+$/)
 })
 
 test(

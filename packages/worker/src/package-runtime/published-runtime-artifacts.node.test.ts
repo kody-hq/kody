@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
@@ -10,10 +10,38 @@ import {
 	type PublishedBundleArtifact,
 	readPackageAppWorkerTemplate,
 	readPublishedBundleArtifact,
+	readPublishedCredentialNeeds,
 	readRawPackageAppWorkerTemplate,
 	writePublishedBundleArtifact,
+	writePublishedCredentialNeeds,
 	writePublishedSourceSnapshot,
 } from './published-runtime-artifacts.ts'
+
+test('package-app credential needs reuse the commit lookup and see same-commit rewrites', async () => {
+	const { kv } = createMemoryKvNamespace()
+	const get = vi.fn(kv.get)
+	const input = {
+		env: { BUNDLE_ARTIFACTS_KV: { ...kv, get } } as unknown as Env,
+		sourceId: 'source-app',
+		publishedCommit: 'commit-1',
+		packageAppCache: true,
+	}
+	const original = [{ key: 'first' }]
+	const updated = [{ key: 'second' }]
+	await writePublishedCredentialNeeds({ ...input, needs: original })
+	await expect(readPublishedCredentialNeeds(input)).resolves.toEqual(original)
+	await expect(readPublishedCredentialNeeds(input)).resolves.toEqual(original)
+	expect(get).toHaveBeenCalledTimes(1)
+	await expect(
+		readPublishedCredentialNeeds({ ...input, publishedCommit: 'commit-2' }),
+	).resolves.toBeNull()
+	await expect(
+		readPublishedCredentialNeeds({ ...input, publishedCommit: 'commit-2' }),
+	).resolves.toBeNull()
+	expect(get).toHaveBeenCalledTimes(3)
+	await writePublishedCredentialNeeds({ ...input, needs: updated })
+	await expect(readPublishedCredentialNeeds(input)).resolves.toEqual(updated)
+})
 
 test('publishes and deletes a source snapshot larger than one KV value', async () => {
 	const { kv, store } = createMemoryKvNamespace()
