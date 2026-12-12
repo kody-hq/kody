@@ -654,6 +654,7 @@ declare module "kody:runtime" {
       key: string;
       limit: number;
       windowSeconds: number;
+      edge?: boolean;
     }) => Promise<{
       allowed: boolean;
       remaining: number;

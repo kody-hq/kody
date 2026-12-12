@@ -3326,10 +3326,12 @@ export class PackageAppRuntimeBridge {
 		key?: unknown
 		limit?: unknown
 		windowSeconds?: unknown
+		edge?: unknown
 	}) {
 		const measurement = packageAppLimiterTiming.getStore()
 		return await checkPackageAppRateLimit({
 			buckets: this.env.PACKAGE_APP_RATE_LIMIT_BUCKET,
+			edge: input?.edge === true ? this.env : undefined,
 			packageId: this.ctx.props.packageId,
 			key: input?.key,
 			limit: input?.limit,
@@ -5463,30 +5465,34 @@ export async function buildPackageAppWorker(input: {
 				grant: visitorGrant,
 			})
 		}
-		const requestVisit = await createPackageAppRequestVisit({
-			env: input.env,
-			visitor,
-			owner: {
-				userId: input.userId,
-				orgSlug,
-				email: input.runtime.callerContext.user?.email ?? '',
-				displayName:
-					input.runtime.callerContext.user?.displayName ??
-					`package:${input.savedPackage.id}`,
-			},
-			audience: {
-				host: visitHostOf(publicContext.hostedUrl, input.baseUrl),
-				packageId: input.savedPackage.id,
-				kodyId: input.savedPackage.kodyId,
-				sourceId: input.savedPackage.sourceId,
-				publishedCommit: input.savedPackage.publishedCommit,
-			},
-			request: input.runtime.callerContext.request ?? null,
-			grantId: visitorGrant?.id ?? input.runtime.executorVisit?.grantId ?? null,
-			scopes: visitorGrant?.scopes ??
-				input.runtime.executorVisit?.scopes ?? ['profile'],
-			executorVisitor: input.runtime.executorVisit?.visitor ?? null,
-		})
+		const createRequestVisit = () =>
+			pushServerTiming(input.serverTiming, 'visitTicket', () =>
+				createPackageAppRequestVisit({
+					env: input.env,
+					visitor,
+					owner: {
+						userId: input.userId,
+						orgSlug,
+						email: input.runtime.callerContext.user?.email ?? '',
+						displayName:
+							input.runtime.callerContext.user?.displayName ??
+							`package:${input.savedPackage.id}`,
+					},
+					audience: {
+						host: visitHostOf(publicContext.hostedUrl, input.baseUrl),
+						packageId: input.savedPackage.id,
+						kodyId: input.savedPackage.kodyId,
+						sourceId: input.savedPackage.sourceId,
+						publishedCommit: input.savedPackage.publishedCommit,
+					},
+					request: input.runtime.callerContext.request ?? null,
+					grantId:
+						visitorGrant?.id ?? input.runtime.executorVisit?.grantId ?? null,
+					scopes: visitorGrant?.scopes ??
+						input.runtime.executorVisit?.scopes ?? ['profile'],
+					executorVisitor: input.runtime.executorVisit?.visitor ?? null,
+				}),
+			)
 		const cacheKey = createPackageAppWorkerCacheKey({
 			userId: input.userId,
 			orgSlug: input.runtime.servingUsername ?? null,
@@ -5498,42 +5504,52 @@ export async function buildPackageAppWorker(input: {
 			...publicContext,
 		})
 		const surface = input.surface ?? 'app_fetch'
+		let builtHere = false
+		const buildPending = cacheKey
+			? packageAppWorkerOptionsCache
+					.getOrCreate({
+						cacheKey,
+						create: async () => {
+							builtHere = true
+							const template = await buildPackageAppWorkerOptionsUncached(
+								input,
+								cacheKey,
+							)
+							const workerId = await createPackageAppWorkerId({
+								cacheKey,
+								workerOptions: template.options,
+								packageBindingToken: template.bridgeProps.packageBindingToken,
+							})
+							return {
+								workerId,
+								template,
+							}
+						},
+					})
+					.then(async (build) => {
+						await assertWorkerModulesWasmAllowed(
+							input.env,
+							build.template.options.modules,
+						)
+						return build
+					})
+			: buildPackageAppWorkerOptionsUncached(input, null).then((template) => ({
+					template,
+					workerId: null,
+				}))
+		const [build, requestVisit] = await Promise.all([
+			buildPending,
+			createRequestVisit(),
+		])
 		if (!cacheKey) {
 			return {
 				stub: input.env.APP_LOADER.load(
-					materializePackageAppWorkerOptions(
-						await buildPackageAppWorkerOptionsUncached(input, null),
-						requestVisit,
-					),
+					materializePackageAppWorkerOptions(build.template, requestVisit),
 				),
 				entrypointName: packageAppEntrypointName,
 				visit: requestVisit,
 			}
 		}
-		let builtHere = false
-		const build = await packageAppWorkerOptionsCache.getOrCreate({
-			cacheKey,
-			create: async () => {
-				builtHere = true
-				const template = await buildPackageAppWorkerOptionsUncached(
-					input,
-					cacheKey,
-				)
-				const workerId = await createPackageAppWorkerId({
-					cacheKey,
-					workerOptions: template.options,
-					packageBindingToken: template.bridgeProps.packageBindingToken,
-				})
-				return {
-					workerId,
-					template,
-				}
-			},
-		})
-		await assertWorkerModulesWasmAllowed(
-			input.env,
-			build.template.options.modules,
-		)
 		// Acquire the request-bound stub before claiming the day. A failed
 		// `APP_LOADER.get()` must not persist a (day, workerId) that a retry
 		// would then skip without a `dynamic_worker_day` event. The loopback

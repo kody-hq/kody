@@ -461,6 +461,38 @@ function createPackageAppRuntimeBridgeForTest(input?: {
 	return { bridge, waitUntilTasks }
 }
 
+test('anonymous worker preparation loads the cold template while the visit is registering', async () => {
+	const { env, loader } = createPackageAppTestEnv()
+	const registration = Promise.withResolvers<Array<D1Result<unknown>>>()
+	const registered = vi
+		.spyOn(env.APP_DB, 'batch')
+		.mockImplementation(() => registration.promise)
+	const template = vi.mocked(
+		packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity,
+	)
+	template.mockResolvedValue(makeArtifact())
+	const built = buildPackageAppWorker(
+		makeBuildInput(env, 'parallel-visit', {
+			runtime: {
+				servingUsername: 'kody',
+				hostedOrigin: 'https://kody.example.com',
+				callerContext: { user: null, request: null },
+			} as BuildInput['runtime'],
+		}),
+	)
+	try {
+		await vi.waitFor(() => {
+			expect(registered).toHaveBeenCalledTimes(1)
+			expect(template).toHaveBeenCalledTimes(1)
+		})
+		expect(loader.get).not.toHaveBeenCalled()
+	} finally {
+		registration.resolve([])
+		await built
+	}
+	expect(loader.get).toHaveBeenCalledTimes(1)
+})
+
 test('buildPackageAppWorker serves an artifactName-null artifact hit and reuses built options with a fresh stub per request', async () => {
 	const { env, loader } = createPackageAppTestEnv()
 	packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity.mockResolvedValue(

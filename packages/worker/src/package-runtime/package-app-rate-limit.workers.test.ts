@@ -1,12 +1,74 @@
 import { env } from 'cloudflare:workers'
 import { runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import {
 	checkPackageAppRateLimit,
 	packageAppRateLimitBucketName,
 } from './package-app-rate-limit.ts'
 
 const buckets = env.PACKAGE_APP_RATE_LIMIT_BUCKET
+
+test('edge opt-in uses a native profile without a bucket and scopes it by package', async () => {
+	const packageId = `package-${crypto.randomUUID()}`
+	const counts = new Map<string, number>()
+	const limit = vi.fn(async ({ key }: { key: string }) => {
+		const count = (counts.get(key) ?? 0) + 1
+		counts.set(key, count)
+		return { success: count <= 7 }
+	})
+	const options = {
+		buckets: {
+			getByName() {
+				throw new Error('unexpected Durable Object call')
+			},
+		} as unknown as typeof buckets,
+		edge: { PACKAGE_APP_EDGE_RATE_LIMIT_7_60: { limit } },
+		packageId,
+		key: 'private-user-key',
+		limit: 7,
+		windowSeconds: 60,
+		nowMilliseconds: 1000,
+	}
+	for (let i = 0; i < 7; i++) {
+		await expect(checkPackageAppRateLimit(options)).resolves.toEqual({
+			allowed: true,
+			remaining: 0,
+			resetAt: new Date(61_000).toISOString(),
+			retryAfterSeconds: null,
+		})
+	}
+	await expect(checkPackageAppRateLimit(options)).resolves.toMatchObject({
+		allowed: false,
+		retryAfterSeconds: 60,
+	})
+	await expect(
+		checkPackageAppRateLimit({ ...options, packageId: `${packageId}-b` }),
+	).resolves.toMatchObject({ allowed: true })
+	expect(limit).toHaveBeenCalledTimes(9)
+	expect(limit.mock.calls[0]?.[0].key).not.toContain(options.key)
+})
+
+test('edge opt-in falls back for an unsupported profile or missing binding', async () => {
+	const options = {
+		buckets,
+		packageId: `package-${crypto.randomUUID()}`,
+		key: 'private-user-key',
+		windowSeconds: 60,
+	}
+	for (const input of [
+		{
+			...options,
+			edge: { PACKAGE_APP_EDGE_RATE_LIMIT_7_60: { limit: vi.fn() } },
+			limit: 1,
+		},
+		{ ...options, edge: {}, key: 'missing-binding', limit: 7 },
+	]) {
+		await expect(checkPackageAppRateLimit(input)).resolves.toMatchObject({
+			allowed: true,
+			remaining: input.limit - 1,
+		})
+	}
+})
 
 test('package app rate limit enforces a fixed window and resets at its boundary', async () => {
 	// A window that starts in the future, so its end-of-window alarm cannot
