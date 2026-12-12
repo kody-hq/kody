@@ -588,7 +588,13 @@ export function WorkspacePresentationView({
 		(usesEditablePowerPoint || Boolean(composition && dataFileId))
 	useResourceLifetime(() => {
 		if (!canDownloadPowerPoint) return () => {}
-		void import('./presentation-powerpoint-export.ts').catch(() => {})
+		void import('./presentation-powerpoint-export.ts').catch((error) => {
+			console.warn(
+				'presentation-powerpoint-export-preload-failed',
+				error,
+				'Download PowerPoint may wait on a cold import.',
+			)
+		})
 		return () => {}
 	}, [canDownloadPowerPoint])
 
