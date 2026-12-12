@@ -194,6 +194,35 @@ test('preview bucket registration caps new buckets without disabling existing on
 	}
 })
 
+test('preview registration rejects names too long for StorageRunner to recover at purge', async () => {
+	const { db, sqlite, reserve } = fixture(Date.now())
+	try {
+		await reserve('bounded')
+		await sealPackagePreview({
+			db,
+			id: 'bounded',
+			orgId: 'org-a',
+			creatorUserId: 'person-a',
+			sourceCommit: 'commit-a',
+			artifactDigest: 'digest',
+		})
+		await expect(
+			registerActivePreviewStorage({
+				db,
+				id: 'bounded',
+				orgId: 'org-a',
+				artifactDigest: 'digest',
+				storageId: `preview:bounded:${'é'.repeat(520)}`,
+			}),
+		).rejects.toThrow('Preview storage ID is too long.')
+		expect(
+			sqlite.prepare('SELECT storage_id FROM package_preview_storage').all(),
+		).toEqual([])
+	} finally {
+		sqlite.close()
+	}
+})
+
 test('purge retries failed preview bucket clears and never clears an active preview', async () => {
 	consoleWarn.mockImplementation(() => {})
 	const { db, sqlite, reserve } = fixture()

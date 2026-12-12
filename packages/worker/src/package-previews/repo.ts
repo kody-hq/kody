@@ -2,6 +2,8 @@ import {
 	andActiveOrgSql,
 	andLiveDeletedAtSql,
 } from '#worker/soft-delete/live-sql.ts'
+import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { storageRunnerDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
 import { previewIdFromRuntimeStorageId } from './runtime-identity.ts'
 
 const daySeconds = 24 * 60 * 60
@@ -128,6 +130,12 @@ export async function registerActivePreviewStorage(input: {
 	storageId: string
 }) {
 	if (previewIdFromRuntimeStorageId(input.storageId) !== input.id) return null
+	const name = storageRunnerDurableObjectName(
+		ownerIdFromStored(input.orgId),
+		input.storageId,
+	)
+	if (new TextEncoder().encode(name).byteLength > 1024)
+		throw new Error('Preview storage ID is too long.')
 	return await input.db
 		.prepare(
 			`INSERT INTO package_preview_storage (preview_id, storage_id)
