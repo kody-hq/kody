@@ -630,9 +630,11 @@ async function applyUnderLease(input: {
 		bundleArtifacts: plan.moves.published_bundle_artifacts.length,
 	})
 	if (refusals.length === 0 && scope?.gate) {
+		logOrgTransferPhase('under-lease scope gate start')
 		refusals.push(...(await scope.gate({ plan, details: scopeDetails })))
 	}
 	if (refusals.length === 0 && input.applyGate) {
+		logOrgTransferPhase('under-lease apply gate start')
 		refusals.push(...(await input.applyGate()))
 	}
 	logOrgTransferPhase('under-lease gates complete', {

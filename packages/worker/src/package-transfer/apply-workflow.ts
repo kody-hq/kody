@@ -1026,8 +1026,11 @@ export async function runOrgTransferApply(input: {
 				const denied = await actorDenied(env, payload)
 				if (denied) return [denied]
 				if (credentialIds.size === 0) return []
+				const digestStartedAt = Date.now()
+				logOrgTransferPhase('under-lease credential digest scan start')
 				const now = await driveCredentialSourceUsageScan({
 					from: planned.from,
+					maxPages: workflowCredentialUseMaxPages,
 					runPage: async (cursor) =>
 						credentialSourceUsagePage(
 							await scanCredentialSourceUsage({
@@ -1036,6 +1039,7 @@ export async function runOrgTransferApply(input: {
 								credentialIds,
 								packageIds,
 								cursor,
+								maxPackages: workflowCredentialUsePageSize,
 								digestsOnly: true,
 								callerScopePaging: {
 									mode: 'reuse',
@@ -1043,6 +1047,12 @@ export async function runOrgTransferApply(input: {
 								},
 							}),
 						),
+				})
+				logOrgTransferPhase('under-lease credential digest scan complete', {
+					durationMs: Date.now() - digestStartedAt,
+					pages: now.progress.pages,
+					packages: now.progress.scanned,
+					refusals: now.refusals.length,
 				})
 				if (now.refusals.length > 0) return now.refusals
 				const changed = new Set(
@@ -1067,6 +1077,7 @@ export async function runOrgTransferApply(input: {
 						: null
 				const recheck = await driveCredentialSourceUsageScan({
 					from: planned.from,
+					maxPages: workflowCredentialUseMaxPages,
 					stop: async () => expired(),
 					runPage: async (cursor) => {
 						const left = Math.max(1, remainingMs())
@@ -1077,6 +1088,7 @@ export async function runOrgTransferApply(input: {
 								credentialIds,
 								packageIds,
 								cursor,
+								maxPackages: workflowCredentialUsePageSize,
 								onlyPackageIds: changed,
 								callerScopePaging: {
 									mode: 'reuse',

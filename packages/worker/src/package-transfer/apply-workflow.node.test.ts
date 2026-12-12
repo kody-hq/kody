@@ -339,13 +339,16 @@ function combinedDryRun(credentialUseCursor?: string) {
 function ownedEnv() {
 	return {
 		APP_DB: {
-			prepare: () => ({
+			prepare: (sql: string) => ({
 				bind: () => ({
-					first: async () => ({
-						id: 'from',
-						slug: 'source',
-						suspended_at: null,
-					}),
+					first: async () =>
+						sql.includes('FROM package_transfers')
+							? null
+							: {
+									id: 'from',
+									slug: 'source',
+									suspended_at: null,
+								},
 					all: async () => ({
 						results: [{ org_id: 'from' }, { org_id: 'to' }],
 					}),
@@ -673,6 +676,70 @@ test('apply with a completed dry-run job does not repeat the plan before scannin
 	).toMatchObject({ outcome: 'refused', refusals: [blocker] })
 	expect(steps.has('apply')).toBe(false)
 	expect(transfer).not.toHaveBeenCalled()
+})
+
+test('apply revalidates credential metadata in narrow pages and still refuses a changed package', async () => {
+	const total = 103
+	const blocker = {
+		code: 'credential_used_in_source',
+		message: 'A changed package uses the credential.',
+	} as const
+	const scan = vi.mocked(scanCredentialSourceUsage)
+	scan.mockReset()
+	scan.mockImplementation(
+		async ({ cursor, digestsOnly, maxPackages, onlyPackageIds }) => {
+			expect(maxPackages).toBe(workflowCredentialUsePageSize)
+			if (onlyPackageIds) {
+				expect([...onlyPackageIds]).toEqual(['package-102'])
+				return usagePage(null, { blockers: [blocker] })
+			}
+			const start = Number(cursor ?? 0)
+			const end = Math.min(total, start + maxPackages!)
+			return usagePage(end < total ? String(end) : null, {
+				scanned: end - start,
+				digests: Array.from({ length: end - start }, (_, offset) => {
+					const id = start + offset
+					return [
+						`package-${id}`,
+						digestsOnly && id === 102 ? 'changed' : 'reviewed',
+					]
+				}),
+			})
+		},
+	)
+	const transfer = vi.fn<typeof runPackageTransfer>().mockImplementation(
+		async ({ applyGate }) =>
+			({
+				outcome: 'refused',
+				applied: false,
+				fingerprint: 'combined',
+				refusals: await applyGate!(),
+				failure: null,
+				backupKey: null,
+				postCommitWarnings: [],
+				mcpConnections: [],
+			}) as Awaited<ReturnType<typeof runPackageTransfer>>,
+	)
+	expect(
+		await runOrgTransferApply({
+			env: ownedEnv(),
+			instanceId: 'job',
+			payload: {
+				...combinedDryRun().payload,
+				expectedFingerprint: 'combined',
+				dryRunJobId: 'completed',
+			},
+			step: cachingStep().step,
+			transfer,
+		}),
+	).toMatchObject({
+		outcome: 'refused',
+		refusals: [blocker],
+		scan: { scanned: total, rechecked: 1 },
+	})
+	expect(scan.mock.calls.filter(([page]) => page.digestsOnly)).toHaveLength(
+		Math.ceil(total / workflowCredentialUsePageSize),
+	)
 })
 
 test('a combined dry-run job stops paging when the scan stalls and reports it unscanned', async () => {
