@@ -1892,12 +1892,12 @@ test('createDynamicCallableWorkflow reclaims a stale errored workflow projection
 			terminate: vi.fn(async () => {}),
 		})),
 	} as unknown as Workflow
-	const env = createWorkflowEnv({
-		workflow: workflowBinding,
-		appDb: createWorkflowRunsDatabase({
+	const env = createWorkflowEnv(
+		{ workflow: workflowBinding },
+		createWorkflowRunsDatabase({
 			users: [{ email: 'free-stale@example.com', plan: 'free' }],
 		}),
-	})
+	)
 	await runRecordMocks.upsertWorkflowProjection({
 		env,
 		userId: 'user-1',
@@ -1938,12 +1938,12 @@ test('createDynamicCallableWorkflow reclaims an old missing workflow instance sl
 			terminate: vi.fn(async () => {}),
 		})),
 	} as unknown as Workflow
-	const env = createWorkflowEnv({
-		workflow: workflowBinding,
-		appDb: createWorkflowRunsDatabase({
+	const env = createWorkflowEnv(
+		{ workflow: workflowBinding },
+		createWorkflowRunsDatabase({
 			users: [{ email: 'free-orphan@example.com', plan: 'free' }],
 		}),
-	})
+	)
 	const oldTimestamp = new Date(Date.now() - 10 * 60_000).toISOString()
 	await runRecordMocks.upsertWorkflowProjection({
 		env,
