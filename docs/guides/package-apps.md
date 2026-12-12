@@ -1114,23 +1114,9 @@ actions in order:
 The session is removed before the disconnect hook runs, so there is no need to
 unsubscribe on disconnect.
 
-### Connect a browser socket
-
-Open a WebSocket at the page origin plus `packageContext.appBasePath` and `/ws`
-(or `/ws/{facet}`). Send a message when the socket opens if the app's hook
-expects one to subscribe:
-
-```ts
-const appBasePath = document.documentElement.dataset.appBase ?? ''
-const socketUrl = new URL(`${appBasePath}/ws`, location.origin)
-socketUrl.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
-const socket = new WebSocket(socketUrl)
-socket.addEventListener('open', () => socket.send('watch-records'))
-socket.addEventListener('message', () => refreshRecords())
-```
-
-In `kody.app.entry`, handle the message and subscribe the socket to the topic
-used by the [broadcast above](#realtime-from-package-runs):
+In `kody.app.entry`, handle the
+[browser's subscription message](#connect-a-browser-socket) and subscribe the
+socket to the topic used by the [broadcast above](#realtime-from-package-runs):
 
 ```ts
 export function handleRealtimeEvent(payload: {
@@ -1144,6 +1130,21 @@ export function handleRealtimeEvent(payload: {
 		return [{ type: 'subscribe', topic: 'records' }]
 	}
 }
+```
+
+### Connect a browser socket
+
+Open a WebSocket at the page origin plus `packageContext.appBasePath` and `/ws`
+(or `/ws/{facet}`). Send a message when the socket opens if the
+[app's hook](#realtime-hooks-and-topics) expects one to subscribe:
+
+```ts
+const appBasePath = document.documentElement.dataset.appBase ?? ''
+const socketUrl = new URL(`${appBasePath}/ws`, location.origin)
+socketUrl.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
+const socket = new WebSocket(socketUrl)
+socket.addEventListener('open', () => socket.send('watch-records'))
+socket.addEventListener('message', () => refreshRecords())
 ```
 
 Each delivered broadcast, `send`, or `emit` is one text frame. Objects arrive as
