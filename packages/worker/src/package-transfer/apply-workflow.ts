@@ -460,7 +460,7 @@ export async function runPackageTransferDryRunJob(input: {
 					fromOrgId: payload.fromOrgId,
 					toOrgId: payload.toOrgId,
 					selection: payload.files,
-					checkpoint: checkpointWith(scanStepConfig, 'Files inventory'),
+					checkpoint: checkpointWith(scanStepConfig, 'staging'),
 				})
 			: null
 		const incomplete = [
