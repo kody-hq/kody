@@ -42,6 +42,18 @@ test('preview creation accepts base64 package trees above the generic JSON limit
 	expect(oversized.status).toBe(413)
 })
 
+test('preview routes require a scoped Open API token, not a CLI OAuth bearer', async () => {
+	const token = 'preview-oauth-fixture'
+	const api = await createApi({ oauthAccessToken: token })
+	for (const [method, path] of [
+		['GET', '/v1/package-previews'],
+		['POST', '/v1/package-previews'],
+		['DELETE', `/v1/package-previews/${'a'.repeat(32)}`],
+	] as const) {
+		expect((await api.call(method, path, { token })).status).toBe(401)
+	}
+})
+
 test('preview deletion revokes under the caller account write lease', async () => {
 	const api = await createApi()
 	const token = await api.mint(['package:write'])

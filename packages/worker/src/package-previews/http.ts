@@ -55,7 +55,7 @@ export async function handlePackagePreviewApi(
 	const { env, request, url, appOrigin } = input
 	const id = item.exec(url.pathname)?.[1]
 	if (url.pathname !== collection && !id) return null
-	const ctx = await authenticateApiRequest({ ...input, allowMcpOauth: true })
+	const ctx = await authenticateApiRequest(input)
 	const caller = ctx.callerContext.request
 	const orgId = caller?.org.id
 	const creatorUserId = ctx.callerContext.user.userId
