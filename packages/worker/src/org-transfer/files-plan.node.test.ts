@@ -146,6 +146,11 @@ test('plans the full synthetic inventory and hashes revision evidence regardless
 		publicLink: index === 21,
 	}))
 	const items = [...folders, ...files]
+	const live = items.filter((item) => !('trashedAt' in item))
+	expect(live).toHaveLength(135)
+	expect(
+		live.filter(({ mediaType }) => mediaType !== workspaceDirectoryMediaType),
+	).toHaveLength(98)
 	const revisions = Array.from({ length: 491 }, (_, index) =>
 		revision(`file-${index % 100}`, index),
 	)
@@ -156,7 +161,7 @@ test('plans the full synthetic inventory and hashes revision evidence regardless
 		folders: 37,
 		trash: 2,
 		revisions: 491,
-		bytes: 48_200_000 - 3,
+		bytes: 48_199_997,
 		shares_mapped: 14,
 		restrictions: 21,
 		links_aliased: 1,
