@@ -2606,7 +2606,10 @@ async function callerResult<T>(run: () => Promise<T>) {
 		return { ok: true as const, value: await run() }
 	} catch (error) {
 		if (!isMcpCallerError(error)) throw error
-		return { ok: false as const, message: error.message }
+		return {
+			ok: false as const,
+			message: error instanceof Error ? error.message : String(error),
+		}
 	}
 }
 
