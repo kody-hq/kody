@@ -1,9 +1,9 @@
 {
-	"commit": "39dafa794f2959a00cdbd6156a7c921fae1a68d3",
+	"commit": "2a03fcd302911d14bb1e819f3135fd64db7dd175",
 	"versions": {
-		"platform": "98a21d1e-9ca3-4664-a284-2239f1f37f3a",
-		"runtime": "1a31bbd0-a64e-4a7b-953e-15567b3487f0",
-		"origin": "6155a302-b811-4ad5-9b81-234a0cfccce0"
+		"platform": "cd436c22-5945-42ea-b50a-9f68ed330a82",
+		"runtime": "0b524c82-b671-4e20-a8a0-cf5dc7505818",
+		"origin": "3d40e200-2ed0-4ea3-b8e7-c38f33a3d38a"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "30c3fe2f155b18bb2be18f0f302251f657091050:0405-file-transfer-expiry.sql",
