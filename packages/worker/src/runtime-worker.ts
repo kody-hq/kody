@@ -36,6 +36,7 @@ import {
 import { runWithDynamicWorkerEvaluationBudget } from '#worker/dynamic-worker-evaluation-budget.ts'
 import { respondToRuntimeStorageUnavailable } from '#worker/runtime-worker-storage-unavailable.ts'
 import { fetchPackagePreviewOnRuntime } from '#worker/package-previews/fetch.ts'
+import { dispatchPackagePreviewOnRuntime } from '#worker/package-previews/dispatch.ts'
 import { toApiError } from '#worker/open-api/errors.ts'
 
 /**
@@ -93,6 +94,34 @@ class RuntimeWorkerServiceEntrypoint
 			return { response }
 		} catch (error) {
 			const apiError = toApiError(error, { operation: 'packagePreviewFetch' })
+			if (apiError.status === 500) throw error
+			return {
+				error: {
+					status: apiError.status,
+					headers: apiError.headers,
+					...apiError.toBody().error,
+				},
+			}
+		}
+	}
+
+	async dispatchPackagePreview(
+		input: Parameters<
+			RuntimeWorkerServiceContract['dispatchPackagePreview']
+		>[0],
+	): ReturnType<RuntimeWorkerServiceContract['dispatchPackagePreview']> {
+		try {
+			const result = await runWithDynamicWorkerEvaluationBudget(() =>
+				runWithDeferredWork(
+					(promise) => this.ctx.waitUntil(promise),
+					() => dispatchPackagePreviewOnRuntime(this.env, input),
+				),
+			)
+			return { result }
+		} catch (error) {
+			const apiError = toApiError(error, {
+				operation: 'packagePreviewDispatch',
+			})
 			if (apiError.status === 500) throw error
 			return {
 				error: {

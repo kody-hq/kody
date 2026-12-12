@@ -77141,6 +77141,132 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type PackagePreviewFetchOutput = {\n\tstatus: number\n\theaders: Record<string, string>\n\tbody: string\n\tbody_encoding: \"text\" | \"base64\"\n\ttruncated: boolean\n\turl: string\n}"
 				},
 				{
+					"name": "packagePreviewDispatch",
+					"domain": "packages",
+					"description": "Invoke a sealed preview export or manually dispatch a job, webhook, or event to isolated preview storage.",
+					"keywords": [
+						"preview",
+						"invoke",
+						"seed",
+						"job",
+						"webhook",
+						"emit"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": true,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"id": {
+								"type": "string",
+								"pattern": "^[a-f0-9]{32}$"
+							},
+							"surface": {
+								"type": "string",
+								"enum": [
+									"invoke",
+									"job",
+									"webhook",
+									"emit"
+								]
+							},
+							"name": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 512
+							},
+							"body": {
+								"type": "string",
+								"maxLength": 102400
+							},
+							"dryRun": {
+								"type": "boolean"
+							},
+							"noWait": {
+								"type": "boolean"
+							}
+						},
+						"required": [
+							"id",
+							"surface",
+							"name"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"anyOf": [
+							{
+								"type": "object",
+								"properties": {
+									"status": {
+										"type": "string",
+										"const": "dry_run"
+									},
+									"handler": {
+										"type": "string"
+									},
+									"artifact_digest": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"status",
+									"handler",
+									"artifact_digest"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"status": {
+										"type": "string",
+										"const": "accepted"
+									},
+									"run_id": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"status",
+									"run_id"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"status": {
+										"type": "string",
+										"enum": [
+											"success",
+											"error"
+										]
+									},
+									"run_id": {
+										"type": "string"
+									},
+									"result": {}
+								},
+								"required": [
+									"status",
+									"run_id"
+								],
+								"additionalProperties": false
+							}
+						]
+					},
+					"inputTypeDefinition": "type PackagePreviewDispatchInput = {\n\tid: string\n\tsurface: \"invoke\" | \"job\" | \"webhook\" | \"emit\"\n\tname: string\n\tbody?: string\n\tdryRun?: boolean\n\tnoWait?: boolean\n}",
+					"outputTypeDefinition": "type PackagePreviewDispatchOutput = {\n\tstatus: \"dry_run\"\n\thandler: string\n\tartifact_digest: string\n} | {\n\tstatus: \"accepted\"\n\trun_id: string\n} | {\n\tstatus: \"success\" | \"error\"\n\trun_id: string\n\tresult?: unknown\n}"
+				},
+				{
 					"name": "packagePreviewLogs",
 					"domain": "packages",
 					"description": "Read recent completed run logs for one hosted package preview.",

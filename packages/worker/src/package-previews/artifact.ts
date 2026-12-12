@@ -133,7 +133,7 @@ export async function loadPackagePreviewArtifact(input: {
 	)
 	if (text === null || (await sha256Hex(text)) !== row.artifact_digest)
 		return null
-	const { bundle, client, mocks, sourceFiles, manifest } = JSON.parse(
+	const { bundle, client, mocks, sourceFiles, manifest, dispatch } = JSON.parse(
 		text,
 	) as ReturnType<typeof encodeArtifact>
 	const preview: SealedPackageAppPreview = {
@@ -143,6 +143,7 @@ export async function loadPackagePreviewArtifact(input: {
 			storageGeneration: row.storage_generation,
 		}),
 		manifest,
+		dispatch,
 		bundle: {
 			...bundle,
 			modules: decodeModules(bundle.modules),

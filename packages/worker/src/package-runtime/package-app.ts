@@ -394,6 +394,7 @@ const packageAppRuntimeBindingName = 'KODY_RUNTIME'
 function createPackageAppWorkerSource(input: {
 	mainModule: string
 	preview?: boolean
+	previewDispatch?: boolean
 	rewriteNullPackagesInvoke: boolean
 	preloadMcpServerNames: boolean
 	/** Package ids that get a trusted per-package binding (the run grant set). */
@@ -1960,6 +1961,40 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 		}
 			},
 		});
+	}
+
+	${
+		input.previewDispatch
+			? `
+	async invokePreview(input) {
+		const runtimeBridge = __kodySettledBridge(this.env.${packageAppRuntimeBindingName});
+		const runBridge = bindPreviewRunBridge(runtimeBridge);
+		const capture = createConsoleLogCapture();
+		const runtime = createRuntime(runtimeBridge, this.env.__kodyPackageContext ?? null, this.env.__kodyPackageApps ?? null, ${mcpServerNamesExpr});
+		let result;
+		try {
+			result = await capture.run(() => __kodyRuntimeStorage.run(runtime, () => __kodyRunUserCode(this.env, async () => {
+				const module = await import(${JSON.stringify(`./${input.mainModule}`)});
+				const value = await module.__kodyPreviewDispatch(input.path, input.params);
+				const json = JSON.stringify(value ?? null);
+				if (!json || new TextEncoder().encode(json).length > 102400)
+					throw new Error('Preview result must be JSON under the size limit.');
+				return json;
+			})));
+		} catch (error) {
+			const serialized = serializeRuntimeError(error);
+			capture.recordError(serialized.name + ': ' + serialized.message);
+		}
+		const status = result === undefined ? 'error' : 'success';
+		await runBridge.packageRuntimeRunFinish({
+			run: { id: input.runId, surface: input.surface },
+			status,
+			logs: capture.logs,
+		});
+		return { status, ...(result !== undefined && { result }) };
+	}
+	`
+			: ''
 	}
 
 	async handleRealtimeEvent(payload) {
@@ -4804,6 +4839,7 @@ export type SealedPackageAppPreview = PackagePreviewRuntimeIdentity & {
 	client: PackageAppClientArtifact | null
 	manifest: AuthoredPackageJson
 	mocks?: SealedPackagePreviewMocks
+	dispatch?: boolean
 }
 
 async function requirePackageAppPreview(input: {
@@ -5398,6 +5434,7 @@ async function buildPackageAppWorkerOptionsUncached(
 		...(await withPackageAppWaitUntilModule(hydratedModules, mainModule)),
 		[mainModule]: createPackageAppWorkerSource({
 			preview: Boolean(input.preview),
+			previewDispatch: input.preview?.dispatch,
 			mainModule: bundled.mainModule,
 			packageBindingIds: packageStorageGrantIds,
 			packageBindingToken,

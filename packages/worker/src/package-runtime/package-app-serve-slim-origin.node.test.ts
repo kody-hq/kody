@@ -85,6 +85,7 @@ test('servePackageAppRequest forwards to RUNTIME_WORKER when PackageAppRuntimeBr
 		fetch: vi.fn(),
 		servePackageApp: runtimeForwardMock.servePackageApp,
 		fetchPackagePreview: vi.fn(),
+		dispatchPackagePreview: vi.fn(),
 	})
 
 	const input = createServeInput({ RUNTIME_WORKER: {} } as Env)
@@ -112,6 +113,7 @@ test('servePackageAppRequest stays local when PackageAppRuntimeBridge is availab
 		fetch: vi.fn(),
 		servePackageApp: runtimeForwardMock.servePackageApp,
 		fetchPackagePreview: vi.fn(),
+		dispatchPackagePreview: vi.fn(),
 	})
 	runtimeForwardMock.resolveSavedPackageForPackageAppSlug.mockResolvedValue(
 		null,

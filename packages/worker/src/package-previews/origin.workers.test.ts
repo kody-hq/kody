@@ -11,19 +11,219 @@ import {
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { expect, test } from 'vitest'
 import { createPackageAppSessionCookie } from '#app/package-app-session.ts'
+import { runWithDeferredWork } from '#worker/deferred-work.ts'
+import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
+import { buildKodyAppBundle } from '#worker/package-runtime/module-graph-bundle-builders.ts'
 import { hydrateKodyRuntimeModules } from '#worker/package-runtime/module-graph-hydration.ts'
 import { runtimeModulePath } from '#worker/package-runtime/module-graph-paths.ts'
 import { packageRealtimeSessionRpc } from '#worker/package-runtime/realtime-session.ts'
 import { isRuntimeWorkerOwnedRequest } from '#worker/runtime-worker-routing.ts'
+import { silenceExpectedConsoleWarns } from '#worker/test-support/console-spies.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { seedAccount } from '#worker/test-support/workers-seed.ts'
 import { packageRealtimeSessionDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
 import { persistPackagePreviewArtifact } from './artifact.ts'
+import { previewDispatchEntry } from './dispatch-plan.ts'
+import { dispatchPackagePreviewOnRuntime } from './dispatch.ts'
 import { fetchPackagePreview } from './fetch.ts'
 import { readPreviewLogs } from './logs.ts'
 import { handlePackagePreviewOrigin, packagePreviewOpenUrl } from './origin.ts'
 import { purgePackagePreviews } from './purge.ts'
 import { reservePackagePreview, revokePackagePreview } from './repo.ts'
+import { inspectPreviewStorage } from './storage-inspect.ts'
+
+test('sealed synthetic handlers share preview storage and report their run outcomes', async () => {
+	silenceExpectedConsoleWarns([
+		/\[worker-bundler\] createWorker\(\): This package is experimental/,
+	])
+	const db = env.APP_DB
+	const { TEST_MIGRATIONS } = env as typeof env & {
+		TEST_MIGRATIONS: Array<D1Migration>
+	}
+	await applyD1Migrations(db, TEST_MIGRATIONS)
+	const email = 'preview-dispatch@example.com'
+	const orgId = testStableUserIdFromEmail(email)
+	const packageId = crypto.randomUUID()
+	const sourceId = crypto.randomUUID()
+	await seedAccount({ db, email, username: 'preview-dispatch' })
+	await db
+		.prepare(
+			'INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id) VALUES (?, ?, ?, ?, ?, ?)',
+		)
+		.bind(packageId, orgId, '@preview-dispatch/demo', 'demo', '', sourceId)
+		.run()
+	const id = crypto.randomUUID().replaceAll('-', '')
+	const identity = { id, orgId, creatorUserId: orgId, sourceCommit: 'fixture' }
+	await reservePackagePreview({
+		db,
+		...identity,
+		sourcePackageId: packageId,
+		sourceId,
+	})
+	const sourceFiles = {
+		'package.json': JSON.stringify({
+			name: '@preview-dispatch/demo',
+			exports: { './seed': './handler.js' },
+			kody: {
+				id: 'demo',
+				description: 'Preview dispatch fixture',
+				app: { entry: './app.js' },
+				jobs: {
+					seed: {
+						entry: './handler.js',
+						schedule: { type: 'cron', expression: '0 * * * *' },
+					},
+				},
+				webhooks: [
+					{ name: 'test-hook', export: './seed', inputMode: 'request' },
+				],
+				subscriptions: {
+					'@preview-dispatch/demo.changed': { handler: './handler.js' },
+				},
+			},
+		}),
+		'app.js': 'export default () => new Response("app")',
+		'handler.js': `import { packageStorage } from 'kody:runtime';
+			export default async function(params) {
+				const storage = packageStorage();
+				const prior = await storage.get('seed');
+				await storage.set('seed', params);
+				console.info('seeded preview storage');
+				return { params, prior: prior ?? null };
+			}`,
+	}
+	const manifest = parseAuthoredPackageJson({
+		content: sourceFiles['package.json'],
+	})
+	const entry = previewDispatchEntry(manifest, sourceFiles, 'app.js')!
+	const config = env as unknown as Env
+	const baseUrl = 'https://app.kody.test'
+	const bundle = await buildKodyAppBundle({
+		env: config,
+		baseUrl,
+		userId: orgId,
+		rootPackageId: packageId,
+		rootManifest: manifest,
+		sourceFiles: { ...sourceFiles, [entry.entry]: entry.source },
+		entryPoint: entry.entry,
+	})
+	const hydrated = await hydrateKodyRuntimeModules({
+		env: config,
+		baseUrl,
+		userId: orgId,
+		modules: bundle.modules,
+	})
+	await persistPackagePreviewArtifact({
+		env: config,
+		...identity,
+		artifact: {
+			manifest,
+			bundle: { ...bundle, hydrated },
+			client: null,
+			sourceFiles,
+			dispatch: true,
+		},
+	})
+	const person = personIdFromStored(orgId)
+	const caller: RequestContext = {
+		actor: { userId: person, username: 'preview-dispatch' },
+		org: { id: ownerIdFromStored(orgId), slug: 'preview-dispatch' },
+		attribution: { kind: 'user', userId: person },
+		membership: { role: 'owner' },
+		credential: {
+			kind: 'api-token',
+			id: null,
+			orgId: ownerIdFromStored(orgId),
+			scopes: ['package:write'],
+		},
+	}
+	const dispatch = (
+		input: Omit<
+			Parameters<typeof dispatchPackagePreviewOnRuntime>[1]['dispatch'],
+			'id'
+		>,
+	) =>
+		dispatchPackagePreviewOnRuntime(config, {
+			dispatch: { ...input, id },
+			caller,
+		})
+	expect(
+		await dispatch({
+			surface: 'invoke',
+			name: 'seed',
+			body: '{"test":1}',
+			dryRun: true,
+		}),
+	).toMatchObject({
+		status: 'dry_run',
+		handler: 'handler.js',
+	})
+	expect(
+		await inspectPreviewStorage({ env: config, request: caller }, { id }),
+	).toMatchObject({ buckets: [] })
+	expect(
+		await dispatch({ surface: 'invoke', name: 'seed', body: '{"test":1}' }),
+	).toMatchObject({
+		status: 'success',
+		result: { params: { test: 1 }, prior: null },
+	})
+	const { buckets } = (await inspectPreviewStorage(
+		{ env: config, request: caller },
+		{ id },
+	)) as { buckets: Array<string> }
+	expect(buckets).toEqual([expect.stringContaining(`preview:${id}:`)])
+	expect(
+		await dispatch({
+			surface: 'webhook',
+			name: 'test-hook',
+			body: '{"test":2}',
+		}),
+	).toMatchObject({
+		status: 'success',
+		result: {
+			params: { synthetic: true, request: { json: { test: 2 } } },
+			prior: { test: 1 },
+		},
+	})
+	const event = '@preview-dispatch/demo.changed'
+	expect(
+		await dispatch({ surface: 'emit', name: event, body: '{"test":3}' }),
+	).toMatchObject({
+		status: 'success',
+		result: { params: { event, synthetic: true, test: 3 } },
+	})
+	const pending: Array<Promise<unknown>> = []
+	const accepted = await runWithDeferredWork(
+		(work) => pending.push(work),
+		() =>
+			dispatch({
+				surface: 'job',
+				name: 'seed',
+				body: '{"test":4}',
+				noWait: true,
+			}),
+	)
+	expect(accepted).toMatchObject({
+		status: 'accepted',
+		run_id: expect.any(String),
+	})
+	expect(pending).toHaveLength(1)
+	await Promise.all(pending)
+	expect(
+		await readPreviewLogs({ env: config, request: caller }, { id }),
+	).toMatchObject({
+		runs: [
+			{ surface: 'invoke', status: 'success' },
+			{ surface: 'webhook', status: 'success' },
+			{ surface: 'emit', status: 'success' },
+			{
+				surface: 'job',
+				status: 'success',
+				logs: [{ message: 'seeded preview storage' }],
+			},
+		],
+	})
+})
 
 test('preview assets require a live member session scoped to the separate preview host', async () => {
 	const db = env.APP_DB

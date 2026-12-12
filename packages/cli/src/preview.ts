@@ -51,6 +51,8 @@ export async function runPreview(input: {
 	target?: string
 	method?: string
 	bodyPath?: string
+	dryRun?: boolean
+	noWait?: boolean
 	follow?: boolean
 	write?: (line: string) => void
 	yes?: boolean
@@ -61,24 +63,37 @@ export async function runPreview(input: {
 	token: () => Promise<string>
 }) {
 	const [action, id, ...rest] = input.args
+	const dispatch =
+		action === 'seed'
+			? 'invoke'
+			: action && ['invoke', 'job', 'webhook', 'emit'].includes(action)
+				? action
+				: null
 	const valid =
 		(action === 'list' && !id) ||
 		(action === 'fetch' && id && rest.length === 1) ||
 		(action === 'logs' && id && rest.length === 0) ||
+		(dispatch && id && rest.length === 1) ||
 		(action === 'storage' && id && rest[0] === 'inspect' && rest.length <= 3) ||
 		(['create', 'delete', 'status', 'update'].includes(action ?? '') &&
 			id &&
 			rest.length === 0)
 	if (!valid)
 		throw new Error(
-			'Use kody preview create, list, status, storage, fetch, logs, update, or delete.',
+			'Use kody preview create, list, status, storage, fetch, logs, invoke, seed, job, webhook, emit, update, or delete.',
 		)
 	if (input.follow && action !== 'logs')
 		throw new Error('--follow is only used with kody preview logs.')
-	if ((input.method || input.bodyPath) && action !== 'fetch')
+	if (input.method && action !== 'fetch')
+		throw new Error('--method is only used with kody preview fetch.')
+	if (input.bodyPath && action !== 'fetch' && !dispatch)
+		throw new Error('--body is only used with preview fetch or dispatch.')
+	if ((input.dryRun || input.noWait) && !dispatch)
 		throw new Error(
-			'--method and --body are only used with kody preview fetch.',
+			'--dry-run and --no-wait are only used with preview dispatch.',
 		)
+	if ((dispatch === 'webhook' || dispatch === 'emit') && !input.bodyPath)
+		throw new Error('Preview webhook and emit require --body.')
 	if (input.target && action !== 'create')
 		throw new Error('--target is only used with kody preview create.')
 	if (input.resetStorage && action !== 'update')
@@ -118,6 +133,14 @@ export async function runPreview(input: {
 		throw new Error('Invalid preview ID.')
 	const item = `${collection}/${id}`
 	if (action === 'status') return request('GET', item)
+	if (dispatch)
+		return request('POST', `${item}/dispatch`, {
+			surface: dispatch,
+			name: rest[0],
+			body: input.bodyPath ? await readFile(input.bodyPath, 'utf8') : undefined,
+			dryRun: input.dryRun || undefined,
+			noWait: input.noWait || undefined,
+		})
 	if (action === 'logs') {
 		if (!input.follow) return request('GET', `${item}/logs`)
 		if (!input.write)

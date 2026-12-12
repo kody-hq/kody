@@ -27,6 +27,11 @@ import {
 } from './artifact.ts'
 import { packagePreviewOpenUrl } from './origin.ts'
 import { fetchPackagePreview, previewFetchSchema } from './fetch.ts'
+import {
+	previewDispatchEntry,
+	previewDispatchInputSchema,
+} from './dispatch-plan.ts'
+import { dispatchPackagePreview } from './dispatch.ts'
 import { previewLogsSchema, readPreviewLogs } from './logs.ts'
 import {
 	getActivePackagePreview,
@@ -42,7 +47,7 @@ import {
 
 const collection = '/v1/package-previews'
 const item =
-	/^\/v1\/package-previews\/([a-f0-9]{32})(?:\/(storage|fetch|logs))?$/
+	/^\/v1\/package-previews\/([a-f0-9]{32})(?:\/(storage|fetch|logs|dispatch))?$/
 const createSchema = z
 	.object({
 		packageId: z.string().min(1),
@@ -134,6 +139,31 @@ export async function handlePackagePreviewApi(
 		return write('packagePreviewFetch', async () =>
 			json(await fetchPackagePreview(env, caller, { ...parsed.data, id })),
 		)
+	}
+	if (id && action === 'dispatch' && request.method === 'POST') {
+		const body = await readJsonBody(request)
+		if (body.kind !== 'ok')
+			throw invalidRequest(
+				'Expected a JSON preview dispatch request under the API limit.',
+			)
+		const parsed = previewDispatchInputSchema
+			.omit({ id: true })
+			.safeParse(body.body)
+		if (!parsed.success)
+			throw invalidRequest(
+				'Invalid preview dispatch request.',
+				parsed.error.issues,
+			)
+		const dispatch = async () => {
+			const result = await dispatchPackagePreview(env, caller, {
+				...parsed.data,
+				id,
+			})
+			return json(result, result.status === 'accepted' ? 202 : 200)
+		}
+		return parsed.data.dryRun
+			? dispatch()
+			: write('packagePreviewDispatch', dispatch)
 	}
 	if (action)
 		throw new ApiError({
@@ -283,6 +313,7 @@ export async function handlePackagePreviewApi(
 				})
 			try {
 				const clientEntry = getPackageAppClientEntryPath(manifest)
+				const dispatchEntry = previewDispatchEntry(manifest, files, entryPoint)
 				const [bundle, client] = await Promise.all([
 					buildKodyAppBundle({
 						env,
@@ -290,8 +321,10 @@ export async function handlePackagePreviewApi(
 						userId: orgId,
 						rootPackageId: pkg.id,
 						rootManifest: manifest,
-						sourceFiles: files,
-						entryPoint,
+						sourceFiles: dispatchEntry
+							? { ...files, [dispatchEntry.entry]: dispatchEntry.source }
+							: files,
+						entryPoint: dispatchEntry?.entry ?? entryPoint,
 					}),
 					clientEntry
 						? buildKodyAppClientBundle({
@@ -319,6 +352,7 @@ export async function handlePackagePreviewApi(
 						bundle: { ...bundle, hydrated },
 						client,
 						sourceFiles: files,
+						...(dispatchEntry && { dispatch: true }),
 						...(mockModule && {
 							mocks: {
 								mainModule: 'mock.js',

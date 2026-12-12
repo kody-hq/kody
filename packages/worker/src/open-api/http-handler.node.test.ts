@@ -96,6 +96,41 @@ test('preview fetch keeps runtime authorization errors separate from app respons
 	expect(await forwarded.request.text()).toBe('fixture')
 })
 
+test('preview dispatch forwards only a validated request to the runtime', async () => {
+	const api = await createApi()
+	const token = await api.mint(['package:write'])
+	const id = 'a'.repeat(32)
+	const path = `/v1/package-previews/${id}/dispatch`
+	const dispatchPackagePreview = vi.fn().mockResolvedValue({
+		result: { status: 'accepted', run_id: 'preview-run' },
+	})
+	api.env.RUNTIME_WORKER = {
+		dispatchPackagePreview,
+	} as unknown as Env['RUNTIME_WORKER']
+	const body = {
+		surface: 'job',
+		name: 'cleanup',
+		body: '{"sample":true}',
+		noWait: true,
+	}
+	expect(
+		await api.call('POST', path, {
+			token,
+			body: { ...body, surface: 'unknown' },
+		}),
+	).toMatchObject({ status: 400 })
+	expect(await api.call('POST', path, { token, body })).toMatchObject({
+		status: 202,
+		body: { status: 'accepted', run_id: 'preview-run' },
+	})
+	expect(dispatchPackagePreview).toHaveBeenCalledExactlyOnceWith(
+		expect.objectContaining({
+			dispatch: { ...body, id },
+			caller: expect.objectContaining({ membership: { role: 'owner' } }),
+		}),
+	)
+})
+
 test('preview deletion revokes under the caller account write lease', async () => {
 	const api = await createApi()
 	const token = await api.mint(['package:read', 'package:write'])

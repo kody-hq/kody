@@ -499,6 +499,11 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 			'kody preview storage <preview-id> inspect [bucket] [after]',
 			'kody preview fetch <preview-id> <path> [--method GET] [--body file.json]',
 			'kody preview logs <preview-id> [--follow]',
+			'kody preview invoke <preview-id> <export> [--body file.json] [--dry-run] [--no-wait]',
+			'kody preview seed <preview-id> <export> [--body file.json]',
+			'kody preview job <preview-id> <job> [--body file.json] [--dry-run] [--no-wait]',
+			'kody preview webhook <preview-id> <webhook> --body file.json [--dry-run] [--no-wait]',
+			'kody preview emit <preview-id> <event> --body file.json [--dry-run] [--no-wait]',
 			'kody preview update <preview-id> [--reset-storage] [--yes]',
 			'kody preview delete <preview-id> [--yes]',
 		],
@@ -508,7 +513,9 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 		flags: [
 			['--target <mock|prod>', 'Select the preview target (default: mock)'],
 			['--method <method>', 'HTTP method for preview fetch (default: GET)'],
-			['--body <file>', 'Read the preview fetch request body from a file'],
+			['--body <file>', 'Read the preview fetch or dispatch body from a file'],
+			['--dry-run', 'Resolve the sealed handler without executing it'],
+			['--no-wait', 'Return the run ID without waiting for dispatch to finish'],
 			['--follow', 'Poll for newly completed preview runs'],
 			[
 				'--reset-storage',

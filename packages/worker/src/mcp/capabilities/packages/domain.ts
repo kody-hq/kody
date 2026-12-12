@@ -23,6 +23,7 @@ import { packageSubscriptionDispatchCapability } from './package-subscription-di
 import { packageUpdateCapability } from './package-update.ts'
 import { packagePreviewStorageInspectCapability } from './preview-storage-inspect.ts'
 import { packagePreviewFetchCapability } from './preview-fetch.ts'
+import { packagePreviewDispatchCapability } from './preview-dispatch.ts'
 import { packagePreviewLogsCapability } from './preview-logs.ts'
 import { publishBuildCreateCapability } from './publish-build-create.ts'
 import { publishExternalPushCapability } from './publish-external-push.ts'
@@ -77,6 +78,7 @@ export const packagesDomain = defineDomain({
 		packageUpdateCapability,
 		packagePreviewStorageInspectCapability,
 		packagePreviewFetchCapability,
+		packagePreviewDispatchCapability,
 		packagePreviewLogsCapability,
 		publishExternalPushCapability,
 		publishBuildCreateCapability,

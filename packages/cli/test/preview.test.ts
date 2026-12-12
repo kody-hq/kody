@@ -3,6 +3,38 @@ import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { runPreview } from '../src/preview.js'
 
+test('preview dispatch sends the selected surface, payload, and flags', async (t) => {
+	const id = '1234567890abcdef1234567890abcdef'
+	const bodyPath = fileURLToPath(new URL('./preview.test.ts', import.meta.url))
+	const requests: Array<Record<string, unknown>> = []
+	t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
+		assert.equal(url.pathname, `/v1/package-previews/${id}/dispatch`)
+		assert.equal(init.method, 'POST')
+		requests.push(JSON.parse(String(init.body)))
+		return Response.json({ status: 'accepted', run_id: 'fixture' })
+	})
+	const input = {
+		apiUrl: 'https://api.kody.codes',
+		token: async () => 'fixture',
+	}
+	await runPreview({ ...input, args: ['seed', id, 'setup'], dryRun: true })
+	await runPreview({
+		...input,
+		args: ['job', id, 'test-job'],
+		noWait: true,
+		bodyPath,
+	})
+	assert.deepEqual(requests[0], {
+		surface: 'invoke',
+		name: 'setup',
+		dryRun: true,
+	})
+	assert.equal(requests[1]?.surface, 'job')
+	assert.equal(requests[1]?.name, 'test-job')
+	assert.equal(requests[1]?.noWait, true)
+	assert.match(String(requests[1]?.body), /import assert/)
+})
+
 test('preview logs follow prints runs and polls using the returned cursor', async (t) => {
 	const id = '1234567890abcdef1234567890abcdef'
 	const stop = new Error('stop polling')

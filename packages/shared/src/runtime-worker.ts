@@ -181,6 +181,30 @@ export type RuntimePackageAppServeInput = {
  * `.fetch` forwards HTTP requests wholesale; the structured calls serve
  * package apps and previews for slim-origin in-process callers.
  */
+export type RuntimePreviewDispatchInput = {
+	id: string
+	surface: 'invoke' | 'job' | 'webhook' | 'emit'
+	name: string
+	body?: string
+	dryRun?: boolean
+	noWait?: boolean
+}
+
+export type RuntimePreviewDispatchResult =
+	| { status: 'dry_run'; handler: string; artifact_digest: string }
+	| { status: 'accepted'; run_id: string }
+	| { status: 'success' | 'error'; run_id: string; result?: unknown }
+
+type RuntimePreviewError = {
+	error: {
+		status: number
+		code: string
+		message: string
+		details?: unknown
+		headers: Record<string, string>
+	}
+}
+
 export type RuntimeWorkerServiceContract = {
 	fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>
 	servePackageApp(input: RuntimePackageAppServeInput): Promise<Response>
@@ -188,16 +212,9 @@ export type RuntimeWorkerServiceContract = {
 		id: string
 		request: Request
 		caller: RequestContext
-	}): Promise<
-		| { response: Response }
-		| {
-				error: {
-					status: number
-					code: string
-					message: string
-					details?: unknown
-					headers: Record<string, string>
-				}
-		  }
-	>
+	}): Promise<{ response: Response } | RuntimePreviewError>
+	dispatchPackagePreview(input: {
+		dispatch: RuntimePreviewDispatchInput
+		caller: RequestContext
+	}): Promise<{ result: RuntimePreviewDispatchResult } | RuntimePreviewError>
 }

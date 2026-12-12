@@ -640,18 +640,25 @@ async function dispatch(
 			'`--debug` is only used with `kody dev check` (prints the HTTP status, server error code and request id of the publish checks call).',
 		)
 	}
-	if (parsed.values['dry-run'] === true && parsed.command !== 'dev') {
+	if (
+		parsed.values['dry-run'] === true &&
+		parsed.command !== 'dev' &&
+		parsed.command !== 'preview'
+	) {
 		throw new Error(
-			'`--dry-run` is only used with `kody dev job|webhook|emit` (shows the plan without invoking).',
+			'`--dry-run` is only used with dev or preview dispatch (shows the plan without invoking).',
 		)
 	}
 	if (parsed.values.desktop && parsed.command !== 'login')
 		throw new Error('`--desktop` is only used with `kody login`.')
 	if (
 		parsed.values['no-wait'] === true &&
+		parsed.command !== 'preview' &&
 		(parsed.command !== 'dev' || parsed.positionals[0] !== 'job')
 	) {
-		throw new Error('`--no-wait` is only used with `kody dev job`.')
+		throw new Error(
+			'`--no-wait` is only used with `kody dev job` or preview dispatch.',
+		)
 	}
 	if (
 		typeof parsed.values.passthrough === 'string' &&
@@ -1983,6 +1990,8 @@ async function dispatch(
 			)
 			const result = await runPreview({
 				args: parsed.positionals,
+				dryRun: parsed.values['dry-run'] === true,
+				noWait: parsed.values['no-wait'] === true,
 				follow: parsed.values.follow === true,
 				write,
 				method:
@@ -2015,7 +2024,12 @@ async function dispatch(
 					}),
 			})
 			write(`${JSON.stringify(result, null, 2)}\n`)
-			return 0
+			return result &&
+				typeof result === 'object' &&
+				'status' in result &&
+				result.status === 'error'
+				? 1
+				: 0
 		}
 		case 'dev': {
 			const { resolveTarget } = await import('./target.js')
