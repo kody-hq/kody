@@ -12,6 +12,7 @@ const platformBaseConfigPath = 'packages/platform-worker/wrangler.jsonc'
 type Entry = Record<string, unknown>
 type EnvConfig = {
 	name?: string
+	limits?: { cpu_ms?: number; subrequests?: number }
 	workers_dev?: boolean
 	durable_objects?: { bindings?: Array<Entry> }
 	d1_databases?: Array<Entry>
@@ -26,6 +27,7 @@ type EnvConfig = {
 }
 type WorkerConfig = {
 	name?: string
+	limits?: EnvConfig['limits']
 	env?: Record<string, EnvConfig>
 	migrations?: Array<{
 		tag?: string
@@ -348,6 +350,10 @@ test('generate rewrites the production transfer from_script to the main worker n
 		mainWorkerName: 'kody-production',
 	})
 	expect(platform.env?.production?.name).toBe('kody-platform')
+	expect(platform.env?.production?.limits ?? platform.limits).toEqual({
+		cpu_ms: 300_000,
+		subrequests: 100_000,
+	})
 	expect(platform.migrations?.[0]?.tag).toBe('v1')
 	expect(
 		platform.migrations?.[0]?.transferred_classes?.every(
