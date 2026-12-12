@@ -96,8 +96,11 @@ export type CallerScopeCheckpoint = <T>(
 ) => Promise<T>
 
 class CallerScopesNeedPages extends Error {
-	constructor(readonly request: ScopeRequest) {
+	readonly request: ScopeRequest
+
+	constructor(request: ScopeRequest) {
 		super('Caller scopes need durable pages')
+		this.request = request
 	}
 }
 

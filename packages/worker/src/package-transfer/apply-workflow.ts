@@ -528,7 +528,7 @@ function scanPageCheckpoint(input: {
 }): CallerScopeCheckpoint {
 	const { env, instanceId, step } = input
 	return async <T>(name: string, work: () => Promise<T>) => {
-		const result = await step.do(name, scanStepConfig, async () => {
+		const result = await step.do<unknown>(name, scanStepConfig, async () => {
 			const value = await work()
 			if (
 				name.includes(' caller scopes ') ||
