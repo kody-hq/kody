@@ -1,0 +1,38 @@
+# 0107: Hosted package preview trust boundaries
+
+- **Status:** accepted
+- **Date:** 2026-12-12
+
+## Context
+
+A package author needs to review a full app, share a specific version, and
+publish what was reviewed. A preview is not a deployment of the live app.
+
+## Decision
+
+Serve sealed revisions on a separate preview origin. Keep preview storage,
+realtime, mocks, and grants separate from production. Signed-in access requires
+a server-side membership check. Mock previews are the default. Connected
+previews require exact-revision owner approval under
+[ADR 0104](./0104-package-apps-act-as-a-publisher-profile.md).
+
+An anonymous share grants expiring, revocable access to one sealed revision on a
+dedicated host. Check the share and preview server-side on every request. Never
+use member cookies or pass a visitor identity, owner capabilities, or live
+egress authority to a share viewer, including for connected previews. Shares
+expose HTTP only, not realtime or agent operations. Preview responses are
+private, non-cacheable, and marked noindex.
+
+Promotion compares the current `main` to the head recorded at preview creation.
+Run the normal publish checks and approvals before advancing it. Fast-forward to
+the verified source commit or commit the sealed source snapshot. Then use the
+normal publish path for that exact `main` commit. Never copy preview data,
+mocks, or grants into production. If finalization fails after advancing `main`,
+keep the durable operation in **Finishing publish** and retry the same commit.
+Report success only when the published commit and `main` match.
+
+## Consequences
+
+Deleting or expiring a preview revokes all its shares. Updating creates a new
+revision that requires new share links. A failed finalization can temporarily
+leave the previous version live while the exact new revision is being finished.
