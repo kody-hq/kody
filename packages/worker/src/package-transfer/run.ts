@@ -784,6 +784,7 @@ type PackageTransferInput = {
 	credentialUseCursor?: string
 	/** Plan and fingerprint only: skip the advisory dry-run scans. */
 	skipScans?: boolean
+	deferStorageCheck?: boolean
 	/** The dry-run workflow runs the source reference scan in durable pages. */
 	deferSourceReferenceScan?: boolean
 	applyGate?: () => Promise<Array<OrgTransferFinding>>
@@ -853,6 +854,7 @@ async function runPackageTransferPlan(
 		transferId,
 		planningSignal: signal,
 		timings,
+		deferStorageCheck: input.deferStorageCheck,
 		scope: packageTransferScope({
 			env: input.env,
 			baseUrl: input.baseUrl,

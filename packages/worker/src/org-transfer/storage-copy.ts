@@ -16,43 +16,18 @@ export type StorageCopyResult = {
 	sqlRows: Record<string, number>
 }
 
-const pageSize = 200
-
-async function countKvEntries(stub: StorageRunnerTransferStub) {
-	let count = 0
-	let startAfter: string | null = null
-	do {
-		const page = await withDeadline(
-			{
-				label: 'stub.export_storage',
-				timeoutMs: outboundTimeoutMs.durableObjectLongWork,
-			},
-			() => stub.exportStorage({ pageSize, startAfter }),
-		)
-		count += page.entries.length
-		startAfter = page.nextStartAfter
-	} while (startAfter)
-	return count
-}
+const kvPageSize = 16
+const maxKvPageBytes = 2 * 1024 * 1024
+const sqlPageSize = 8
 
 async function isEmpty(stub: StorageRunnerTransferStub) {
-	const [kv, schema] = await Promise.all([
-		withDeadline(
-			{
-				label: 'stub.export_storage',
-				timeoutMs: outboundTimeoutMs.durableObjectLongWork,
-			},
-			() => stub.exportStorage({ pageSize: 1, startAfter: null }),
-		),
-		withDeadline(
-			{
-				label: 'stub.export_sql_schema',
-				timeoutMs: outboundTimeoutMs.durableObjectLongWork,
-			},
-			() => stub.exportSqlSchema(),
-		),
-	])
-	return kv.entries.length === 0 && schema.length === 0
+	return await withDeadline(
+		{
+			label: 'stub.is_empty_for_transfer',
+			timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+		},
+		() => stub.isEmptyForTransfer(),
+	)
 }
 
 /** Thrown before any write, so the caller must not clear the target. */
@@ -112,7 +87,12 @@ export async function copyOwnerStorage(input: {
 				label: 'source.export_storage',
 				timeoutMs: outboundTimeoutMs.durableObjectLongWork,
 			},
-			() => source.exportStorage({ pageSize, startAfter }),
+			() =>
+				source.exportStorage({
+					pageSize: kvPageSize,
+					startAfter,
+					maxBytes: maxKvPageBytes,
+				}),
 		)
 		if (page.entries.length > 0) {
 			await withDeadline(
@@ -159,7 +139,7 @@ export async function copyOwnerStorage(input: {
 						source.exportSqlRows({
 							table: object.name,
 							cursor,
-							pageSize,
+							pageSize: sqlPageSize,
 						}),
 				)
 				if (page.rows.length > 0) {
@@ -203,7 +183,13 @@ export async function copyOwnerStorage(input: {
 			},
 			() => target.countSqlRows(),
 		),
-		countKvEntries(target),
+		withDeadline(
+			{
+				label: 'target.count_kv_entries_for_transfer',
+				timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+			},
+			() => target.countKvEntriesForTransfer(),
+		),
 	])
 	if (targetKv !== kvEntries || !sameCounts(sourceRows, targetRows)) {
 		throw new Error(`Storage ${input.storageId} copy did not verify.`)

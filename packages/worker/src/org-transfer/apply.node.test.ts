@@ -27,11 +27,16 @@ import {
 } from '#worker/package-runtime/package-app-profile.ts'
 import { applyApprovedPackageAppProfileGrants } from '#worker/package-runtime/package-app-profile-publish.ts'
 import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
+import { addPackage } from '#worker/test-support/credential-transfer.ts'
 import { buildLengthSafeVectorId } from '#worker/vectorize/vector-ids.ts'
 import { runOrgResourceTransfer } from './apply.ts'
 import { runOrgTransferPostCommit } from './post-commit.ts'
 import { orgTransferMemoriesStayNote } from './report.ts'
-import { OrgTransferStorageNotEmptyError } from './storage-copy.ts'
+import {
+	copyOwnerStorage,
+	isOwnerStorageEmpty,
+	OrgTransferStorageNotEmptyError,
+} from './storage-copy.ts'
 
 import {
 	type Calls,
@@ -735,6 +740,136 @@ test('apply leaves personal-org memories, suppressions, and memory vectors with 
 	expect(backups).toHaveLength(1)
 	expect(backups[0]).not.toContain('Prefers tea')
 	expect(backups[0]).not.toContain(memoryVectorId)
+})
+
+test('apply preflight does not export storage and sequential job copies retain one payload', async () => {
+	const { db, sqlite } = await seed()
+	for (let index = 0; index < 6; index++)
+		addPackage(sqlite, `fixture-${index}`, 'export default 1')
+	const insertArtifact = sqlite.prepare(
+		`INSERT INTO published_bundle_artifacts (
+			id, user_id, source_id, published_commit, artifact_kind, entry_point,
+			kv_key, dependencies_json, created_at, updated_at
+		) VALUES (?, ?, 'src-alpha', 'commit-1', 'module', ?, ?, '[]', ?, ?)`,
+	)
+	for (let index = 0; index < 460; index++)
+		insertArtifact.run(
+			`fixture-artifact-${index}`,
+			src,
+			`entry-${index}.ts`,
+			`artifact-${index}`,
+			now,
+			now,
+		)
+	jobsMock.jobs = Array.from({ length: 26 }, (_, index) =>
+		packageJob(pkgA, `fixture-job-${index}`, 'src-alpha'),
+	)
+	const probes: Array<string> = []
+	const exports: Array<string> = []
+	const schemas: Array<string> = []
+	const imported = new Set<string>()
+	let pendingBytes = 0
+	let peakPendingBytes = 0
+	const payloadBytes = 2 * 1024 * 1024
+	const env = {
+		STORAGE_RUNNER: {
+			idFromName: (name: string) => name,
+			get(name: string) {
+				const [owner, storageId] = JSON.parse(name) as [string, string]
+				const isJob = storageId.startsWith('job:')
+				return {
+					async isEmptyForTransfer() {
+						probes.push(storageId)
+						return true
+					},
+					async exportStorage({ maxBytes }: { maxBytes?: number }) {
+						expect(owner).toBe(src)
+						expect(maxBytes).toBe(payloadBytes)
+						if (!isJob) return { entries: [], nextStartAfter: null }
+						exports.push(storageId)
+						pendingBytes += payloadBytes
+						peakPendingBytes = Math.max(peakPendingBytes, pendingBytes)
+						return {
+							entries: [
+								{ key: 'fixture', value: new Uint8Array(payloadBytes) },
+							],
+							nextStartAfter: null,
+						}
+					},
+					async exportSqlSchema() {
+						expect(owner).toBe(src)
+						if (isJob) schemas.push(storageId)
+						return []
+					},
+					async importStorageValues(input: {
+						entries: Array<{ value: Uint8Array }>
+					}) {
+						expect(owner).toBe(dst)
+						imported.add(storageId)
+						pendingBytes -= input.entries[0]!.value.byteLength
+					},
+					countKvEntriesForTransfer: async () =>
+						Number(imported.has(storageId)),
+					countSqlRows: async () => ({}),
+				}
+			},
+		},
+	} as unknown as Pick<Env, 'STORAGE_RUNNER'>
+	const calls: Calls = []
+	const args = {
+		db,
+		effects: createEffects({
+			db,
+			calls,
+			backups: [],
+			overrides: {
+				isStorageEmpty: (input) => isOwnerStorageEmpty({ env, ...input }),
+				copyStorage: (input) => copyOwnerStorage({ env, ...input }),
+				planAudit: () => ({
+					statements: [db.prepare('INSERT INTO no_such_table VALUES (1)')],
+					deliver: async () => {},
+				}),
+			},
+		}),
+		actorUserId: 'person-admin',
+		fromOrgId: src,
+		toOrgId: dst,
+		skipOrphans: true,
+	}
+	const before = dumpOwnedRows(sqlite)
+	const dry = await runOrgResourceTransfer({ ...args, mode: 'dry-run' })
+	expect(dry.summary.counts).toMatchObject({
+		saved_packages: 9,
+		published_bundle_artifacts: 460,
+	})
+	probes.length = 0
+	const preflight = await runOrgResourceTransfer({
+		...args,
+		mode: 'dry-run',
+		expectedFingerprint: dry.fingerprint,
+		deferStorageCheck: true,
+	})
+	expect(preflight.refusals).toEqual([])
+	expect(probes).toHaveLength(0)
+	expect(exports).toHaveLength(0)
+	const applied = await runOrgResourceTransfer({
+		...args,
+		mode: 'apply',
+		expectedFingerprint: dry.fingerprint,
+	})
+	expect(probes).toHaveLength(2 * (26 + 9))
+	expect(exports).toHaveLength(26)
+	expect(new Set(exports).size).toBe(26)
+	expect(schemas).toEqual(exports)
+	expect(peakPendingBytes).toBe(payloadBytes)
+	expect(pendingBytes).toBe(0)
+	expect(applied.failure).toMatchObject({
+		failed_step: 'commit',
+		backup_key: expect.any(String),
+	})
+	expect(applied.backupKey).toBe(applied.failure?.backup_key)
+	expect(calls).toContain(`backup:${applied.backupKey}`)
+	expect(dumpOwnedRows(sqlite)).toEqual(before)
 })
 
 test('a failure before commit undoes side copies and leaves APP_DB unchanged', async () => {

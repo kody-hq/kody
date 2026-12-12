@@ -90,7 +90,11 @@ export async function readCoMovingImports(input: {
 				? packageSourceFiles({ source, files: snapshot.files }).files
 				: {}
 		for (const imported of await collectStaticKodyPackageImportsFromFiles(
-			files,
+			Object.fromEntries(
+				Object.entries(files).filter(
+					([, content]) => content.includes('kody:') || content.includes('\\'),
+				),
+			),
 		)) {
 			const dep = idByName.get(imported.packageName)
 			if (dep && dep !== pkg.id) deps.add(dep)

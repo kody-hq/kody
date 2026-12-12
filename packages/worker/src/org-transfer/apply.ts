@@ -10,6 +10,7 @@ import type {
 	McpHubServerTransfer,
 } from '#worker/mcp-client/hub-transfer.ts'
 import { buildOrgTransferBackup, orgTransferBackupKey } from './backup.ts'
+import { logOrgTransferPhase } from './diagnostics.ts'
 import { buildOrgTransferStatements, pendingOAuthSourcesSql } from './batch.ts'
 import type { OrgTransferFinding } from './findings.ts'
 import {
@@ -248,7 +249,7 @@ class OrgTransferRefusedError extends Error {
 
 type Compensation = { label: string; run: () => Promise<void> }
 
-async function resolveOrg(db: D1Database, orgId: string, role: string) {
+export async function resolveOrg(db: D1Database, orgId: string, role: string) {
 	const row = await db
 		.prepare(
 			`SELECT id, slug, suspended_at FROM orgs
@@ -272,18 +273,8 @@ async function addStorageClashes(
 	effects: OrgTransferEffects,
 	plan: OrgTransferPlan,
 ) {
-	const full = await Promise.all(
-		plan.storageCopies.map(async (copy) =>
-			(await effects.isStorageEmpty({
-				userId: plan.to.id,
-				storageId: copy.storageId,
-			}))
-				? null
-				: copy.storageId,
-		),
-	)
-	for (const storageId of full) {
-		if (storageId) {
+	for (const { storageId } of plan.storageCopies) {
+		if (!(await effects.isStorageEmpty({ userId: plan.to.id, storageId }))) {
 			plan.clashes.push({
 				code: 'target_storage_not_empty',
 				message: `storage: ${storageId} already holds data in @${plan.to.slug}`,
@@ -292,7 +283,6 @@ async function addStorageClashes(
 			})
 		}
 	}
-	return plan
 }
 
 async function planWithFingerprint(input: {
@@ -307,19 +297,18 @@ async function planWithFingerprint(input: {
 	scope?: OrgTransferScope
 	planningSignal?: AbortSignal
 	finishGraph?: () => void
+	deferStorageCheck?: boolean
 }) {
 	const { from, to, actorUserId } = input
 	const snapshot = await (input.scope?.loadSnapshot
 		? input.scope.loadSnapshot({ from, to, actorUserId })
 		: input.effects.loadSnapshot({ from, to }))
 	input.planningSignal?.throwIfAborted()
-	const plan = await addStorageClashes(
-		input.effects,
-		planOrgTransfer(
-			input.scope ? input.scope.narrow(snapshot) : snapshot,
-			input.scope?.enablementMode,
-		),
+	const plan = planOrgTransfer(
+		input.scope ? input.scope.narrow(snapshot) : snapshot,
+		input.scope?.enablementMode,
 	)
+	if (!input.deferStorageCheck) await addStorageClashes(input.effects, plan)
 	if (plan.moves.user_integrations.length > 0) {
 		const { results } = await input.db
 			.prepare(pendingOAuthSourcesSql)
@@ -539,6 +528,8 @@ export async function runOrgResourceTransfer(input: {
 	applyGate?: () => Promise<Array<OrgTransferFinding>>
 	planningSignal?: AbortSignal
 	timings?: PackageTransferTimings
+	/** Workflow preflight only; apply rechecks every target under the leases. */
+	deferStorageCheck?: boolean
 }): Promise<OrgTransferResult> {
 	const { db, effects } = input
 	const now = input.now ?? (() => new Date())
@@ -564,6 +555,8 @@ export async function runOrgResourceTransfer(input: {
 			scope: input.scope,
 			planningSignal: input.planningSignal,
 			finishGraph,
+			deferStorageCheck:
+				input.deferStorageCheck && input.expectedFingerprint !== undefined,
 		})
 		return notApplied({
 			mode: 'dry-run',
@@ -608,6 +601,7 @@ async function applyUnderLease(input: {
 	applyGate?: () => Promise<Array<OrgTransferFinding>>
 }): Promise<OrgTransferResult> {
 	const { db, effects, from, to, scope } = input
+	logOrgTransferPhase('under-lease plan start')
 	const cleanupOrphans = input.skipOrphans || scope?.cleanupOrphans === true
 	const {
 		plan,
@@ -627,12 +621,21 @@ async function applyUnderLease(input: {
 		mode: 'apply',
 		scope,
 	})
+	logOrgTransferPhase('under-lease plan complete', {
+		packages: plan.moves.saved_packages.length,
+		jobs: plan.jobs.length,
+		storageCopies: plan.storageCopies.length,
+		bundleArtifacts: plan.moves.published_bundle_artifacts.length,
+	})
 	if (refusals.length === 0 && scope?.gate) {
 		refusals.push(...(await scope.gate({ plan, details: scopeDetails })))
 	}
 	if (refusals.length === 0 && input.applyGate) {
 		refusals.push(...(await input.applyGate()))
 	}
+	logOrgTransferPhase('under-lease gates complete', {
+		refusals: refusals.length,
+	})
 	let cutover:
 		| Awaited<ReturnType<typeof prepareTransferReleaseCutover>>
 		| undefined
@@ -641,6 +644,7 @@ async function applyUnderLease(input: {
 		review?.reviewed.some((pkg) => 'stage' in pkg.release)
 	) {
 		try {
+			logOrgTransferPhase('staged cutover start')
 			if (!effects.prepareReleaseCutover)
 				throw new Error('Staged release cutover is unavailable.')
 			cutover = await effects.prepareReleaseCutover({
@@ -650,6 +654,9 @@ async function applyUnderLease(input: {
 				now: input.now().toISOString(),
 				review,
 				transferId: input.transferId ?? fingerprint,
+			})
+			logOrgTransferPhase('staged cutover prepared', {
+				statements: cutover.statements.length,
 			})
 		} catch (error) {
 			reportHandledError('verify-staged-transfer-release', error)
@@ -680,6 +687,7 @@ async function applyUnderLease(input: {
 		const sealed = await effects.reseal(plan)
 
 		step = 'backup'
+		logOrgTransferPhase('backup start')
 		const startedAt = input.now()
 		const key = orgTransferBackupKey({
 			fromOrgId: from.id,
@@ -695,7 +703,6 @@ async function applyUnderLease(input: {
 				createdAt: startedAt.toISOString(),
 			}),
 		})
-
 		step = 'logo_copy'
 		for (const copy of plan.logoCopies) {
 			await effects.copyLogo(copy)
@@ -705,6 +712,9 @@ async function applyUnderLease(input: {
 			})
 		}
 		step = 'storage_copy'
+		logOrgTransferPhase('storage copy start', {
+			storageCopies: plan.storageCopies.length,
+		})
 		for (const copy of plan.storageCopies) {
 			if (scope?.freezeStorage) {
 				const target = { userId: from.id, storageId: copy.storageId }
@@ -844,48 +854,48 @@ async function applyUnderLease(input: {
 					})
 				: []),
 		])
-		await db.batch(
-			buildOrgTransferStatements({
-				db,
-				plan,
-				sealed,
-				cleanupOrphans,
-				now: input.now().toISOString(),
-				keepInternetVisibility: scope?.keepInternetVisibility === true,
-				fenceIntegrationRefresh: scope?.fenceIntegrationRefresh === true,
-				auditStatements: audit.statements,
-				pinnedWipeStatements: pinnedWipes.statements,
-				releaseStatements: cutover?.statements,
-				scopeStatements:
-					!scope && input.transferId
-						? [
-								db
-									.prepare(`INSERT INTO package_transfers (
+		const statements = buildOrgTransferStatements({
+			db,
+			plan,
+			sealed,
+			cleanupOrphans,
+			now: input.now().toISOString(),
+			keepInternetVisibility: scope?.keepInternetVisibility === true,
+			fenceIntegrationRefresh: scope?.fenceIntegrationRefresh === true,
+			auditStatements: audit.statements,
+			pinnedWipeStatements: pinnedWipes.statements,
+			releaseStatements: cutover?.statements,
+			scopeStatements:
+				!scope && input.transferId
+					? [
+							db
+								.prepare(`INSERT INTO package_transfers (
 						id, from_org_id, to_org_id, actor_user_id, package_ids_json, redirects_json,
 						fingerprint, backup_key, created_at
 					) VALUES (?, ?, ?, ?, ?, '[]', ?, ?, ?)`)
-									.bind(
-										input.transferId,
-										from.id,
-										to.id,
-										input.actorUserId,
-										JSON.stringify(summary.packages.map(({ id }) => id)),
-										fingerprint,
-										backupKey,
-										input.now().toISOString(),
-									),
-							]
-						: scope?.statements({
-								db,
-								plan,
-								details: scopeDetails,
-								backupKey,
-								actorUserId: input.actorUserId,
-								fingerprint,
-								now: input.now().toISOString(),
-							}),
-			}),
-		)
+								.bind(
+									input.transferId,
+									from.id,
+									to.id,
+									input.actorUserId,
+									JSON.stringify(summary.packages.map(({ id }) => id)),
+									fingerprint,
+									backupKey,
+									input.now().toISOString(),
+								),
+						]
+					: scope?.statements({
+							db,
+							plan,
+							details: scopeDetails,
+							backupKey,
+							actorUserId: input.actorUserId,
+							fingerprint,
+							now: input.now().toISOString(),
+						}),
+		})
+		logOrgTransferPhase('commit batch start', { statements: statements.length })
+		await db.batch(statements)
 		await audit
 			.deliver()
 			.catch((error: unknown) =>
