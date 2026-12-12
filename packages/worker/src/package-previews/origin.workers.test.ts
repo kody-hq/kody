@@ -1,0 +1,358 @@
+import {
+	applyD1Migrations,
+	env,
+	runInDurableObject,
+	type D1Migration,
+} from 'cloudflare:test'
+import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { expect, test } from 'vitest'
+import { createPackageAppSessionCookie } from '#app/package-app-session.ts'
+import { buildKodyAppBundle } from '#worker/package-runtime/module-graph-bundle-builders.ts'
+import { hydrateKodyRuntimeModules } from '#worker/package-runtime/module-graph-hydration.ts'
+import { packageRealtimeSessionRpc } from '#worker/package-runtime/realtime-session.ts'
+import { isRuntimeWorkerOwnedRequest } from '#worker/runtime-worker-routing.ts'
+import { silenceExpectedConsoleWarns } from '#worker/test-support/console-spies.ts'
+import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
+import { seedAccount } from '#worker/test-support/workers-seed.ts'
+import { packageRealtimeSessionDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
+import { persistPackagePreviewArtifact } from './artifact.ts'
+import { handlePackagePreviewOrigin, packagePreviewOpenUrl } from './origin.ts'
+import { purgePackagePreviews } from './purge.ts'
+import { reservePackagePreview, revokePackagePreview } from './repo.ts'
+
+test('preview assets require a live member session scoped to the separate preview host', async () => {
+	silenceExpectedConsoleWarns([
+		/\[worker-bundler\] createWorker\(\): This package is experimental/,
+	])
+	const db = env.APP_DB
+	const { TEST_MIGRATIONS } = env as typeof env & {
+		TEST_MIGRATIONS: Array<D1Migration>
+	}
+	await applyD1Migrations(db, TEST_MIGRATIONS)
+	const config = {
+		...env,
+		APP_BASE_URL: 'https://app.kody.test',
+		PACKAGE_APP_BASE_URL: 'https://packages.isolated.test',
+		SENTRY_ENVIRONMENT: 'preview',
+		WRANGLER_IS_LOCAL_DEV: 'false',
+	} as unknown as Env
+	const email = 'preview-owner@example.com'
+	const orgId = testStableUserIdFromEmail(email)
+	const packageId = crypto.randomUUID()
+	const sourceId = crypto.randomUUID()
+	await seedAccount({ db, email, username: 'preview-owner' })
+	await db.batch([
+		db
+			.prepare(
+				`INSERT INTO user_oauth_apps (user_id, slug, provider, client_id, token_url, api_base_url, flow)
+			 VALUES (?, 'relative', 'relative', 'test-client', 'https://upstream.example/token', 'https://upstream.example/v1/', 'pkce')`,
+			)
+			.bind(orgId),
+		db
+			.prepare(
+				`INSERT INTO user_integrations (user_id, name, app_slug, app_owner_id)
+			 VALUES (?, 'relative', 'relative', ?)`,
+			)
+			.bind(orgId, orgId),
+	])
+	await db
+		.prepare(
+			'INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id) VALUES (?, ?, ?, ?, ?, ?)',
+		)
+		.bind(packageId, orgId, '@preview-owner/demo', 'demo', '', sourceId)
+		.run()
+	const id = crypto.randomUUID().replaceAll('-', '')
+	const build = { id, orgId, creatorUserId: orgId, sourceCommit: 'commit' }
+	expect(
+		await reservePackagePreview({
+			db,
+			...build,
+			sourcePackageId: packageId,
+			sourceId,
+		}),
+	).not.toBeNull()
+	const sourceFiles = {
+		'app.js': `import { waitUntil } from 'cloudflare:workers'
+		import { createAuthenticatedFetch } from 'kody:runtime'
+		let releaseWork
+		export default {
+			async fetch(request) {
+				const path = new URL(request.url).pathname
+				if (path === '/authenticated-mock-bodies') {
+					try {
+						const fetch = await createAuthenticatedFetch('relative')
+						const url = 'https://upstream.example/v1/echo'
+						const form = new FormData()
+						form.set('field', 'form value')
+						const responses = await Promise.all([
+							fetch(new Request(url)),
+							fetch(new Request(url), { method: 'HEAD' }),
+							fetch('/echo', { method: 'POST', body: form }),
+							fetch(new URL(url), { method: 'POST', body: new URLSearchParams({ field: 'encoded value' }) }),
+							fetch(url, { method: 'POST', body: new Blob([Uint8Array.of(0, 255)], { type: 'application/octet-stream' }) }),
+							fetch(new Request(url, { method: 'POST', body: Uint8Array.of(254, 1) })),
+						])
+						return Response.json(await Promise.all(responses.map((response) =>
+							response.headers.has('x-echo-head')
+								? JSON.parse(response.headers.get('x-echo-head'))
+								: response.json(),
+						)))
+					} catch (error) {
+						return new Response(error.message, { status: 500 })
+					}
+				}
+				if (path === '/authenticated-mock') {
+					try {
+						const fetch = await createAuthenticatedFetch('never-configured')
+						const matched = await fetch('https://upstream.example/matched')
+						const fetchRelative = await createAuthenticatedFetch('relative')
+						const relative = await fetchRelative('/matched?limit=1')
+						let unmatched
+						try {
+							await fetch('https://upstream.example/unmatched')
+						} catch (error) {
+							unmatched = error.message
+						}
+						return Response.json([await matched.text(), await relative.text(), unmatched])
+					} catch (error) {
+						return new Response(error.message, { status: 500 })
+					}
+				}
+				if (path === '/release-work') {
+					releaseWork?.()
+				} else if (path === '/wait-until') {
+					waitUntil(new Promise((resolve) => {
+						const fallback = setTimeout(resolve, 30_000)
+						releaseWork = () => { clearTimeout(fallback); resolve() }
+					}))
+					return new Response(null, { status: 204 })
+				}
+				return new Response(request.headers.get('Cookie') ?? 'no cookies')
+			},
+		}`,
+		'public/example.txt': 'sealed asset',
+	}
+	const manifest = {
+		name: '@preview-owner/demo',
+		exports: {},
+		kody: {
+			id: 'demo',
+			description: 'Preview',
+			app: { entry: 'app.js', assets: 'public' },
+		},
+	}
+	const bundle = await buildKodyAppBundle({
+		env: config,
+		baseUrl: config.APP_BASE_URL,
+		userId: orgId,
+		rootPackageId: packageId,
+		rootManifest: manifest,
+		sourceFiles,
+		entryPoint: 'app.js',
+	})
+	const sealed = await persistPackagePreviewArtifact({
+		env: config,
+		...build,
+		artifact: {
+			manifest,
+			bundle: {
+				...bundle,
+				hydrated: await hydrateKodyRuntimeModules({
+					env: config,
+					baseUrl: config.APP_BASE_URL,
+					userId: orgId,
+					modules: bundle.modules,
+				}),
+			},
+			client: null,
+			mocks: {
+				mainModule: 'mock.js',
+				modules: {
+					'mock.js': `export default { async fetch(request) {
+						if (new URL(request.url).pathname === '/matched') return new Response('mocked')
+						if (request.url === 'https://upstream.example/v1/matched?limit=1') return new Response('relative mock')
+						if (request.url === 'https://upstream.example/v1/echo') {
+							const type = request.headers.get('content-type') ?? ''
+							if (request.method === 'HEAD') {
+								return new Response(null, { headers: { 'x-echo-head': JSON.stringify(['HEAD', type, request.body === null ? null : await request.text()]) } })
+							}
+							if (type.startsWith('multipart/form-data') || type.startsWith('application/x-www-form-urlencoded')) {
+								return Response.json([type.split(';')[0], (await request.formData()).get('field')])
+							}
+							return Response.json([request.method, type, request.body === null ? null : [...new Uint8Array(await request.arrayBuffer())]])
+						}
+						return Response.redirect('https://outside.example/')
+					} }`,
+				},
+			},
+			sourceFiles,
+		},
+	})
+	const origin = `https://preview---${id}.packages.isolated.test`
+	const request = (cookie?: string) =>
+		new Request(`${origin}/_assets/example.txt`, {
+			headers: cookie ? { Cookie: cookie } : {},
+		})
+	expect(isRuntimeWorkerOwnedRequest(request(), config)).toBe(true)
+	expect(
+		await handlePackagePreviewOrigin(
+			new Request(packagePreviewOpenUrl(config, id)!),
+			config,
+		),
+	).toMatchObject({ status: 403 })
+	expect(
+		packagePreviewOpenUrl(
+			{ ...config, PACKAGE_APP_BASE_URL: '' } as unknown as Env,
+			id,
+		),
+	).toBeNull()
+	expect(
+		await handlePackagePreviewOrigin(
+			new Request(`https://app.kody.test/_assets/example.txt`),
+			config,
+		),
+	).toBeNull()
+	expect(await handlePackagePreviewOrigin(request(), config)).toMatchObject({
+		status: 403,
+	})
+	const makeCookie = async (slug: string, stableUserId = orgId) =>
+		(
+			await createPackageAppSessionCookie({
+				env: config,
+				session: { stableUserId, username: orgId },
+				slug,
+				secure: true,
+				expiresAt: Date.now() + 60_000,
+			})
+		)[0]!.split(';')[0]!
+	const slug = `preview---${id}`
+	expect(
+		await handlePackagePreviewOrigin(request(await makeCookie('demo')), config),
+	).toMatchObject({ status: 403 })
+	const outsider = 'preview-outsider@example.com'
+	await seedAccount({ db, email: outsider, username: 'preview-outsider' })
+	expect(
+		await handlePackagePreviewOrigin(
+			request(await makeCookie(slug, testStableUserIdFromEmail(outsider))),
+			config,
+		),
+	).toMatchObject({ status: 403 })
+	const cookie = await makeCookie(slug)
+	expect(
+		await handlePackagePreviewOrigin(
+			new Request(origin, {
+				method: 'POST',
+				headers: { Cookie: cookie, Origin: 'https://app.kody.test' },
+			}),
+			config,
+		),
+	).toMatchObject({ status: 403 })
+	const served = await handlePackagePreviewOrigin(request(cookie), config)
+	expect(served?.status).toBe(200)
+	expect(served?.headers.get('X-Robots-Tag')).toBe('noindex')
+	expect(await served?.text()).toBe('sealed asset')
+	const app = await handlePackagePreviewOrigin(
+		new Request(origin, {
+			headers: { Cookie: `${cookie}; unrelated=not-visible` },
+		}),
+		config,
+	)
+	const body = await app?.text()
+	expect({ status: app?.status, body }).toEqual({
+		status: 200,
+		body: 'no cookies',
+	})
+	expect(body).toBe('no cookies')
+	const fetchApp = (path: string) =>
+		handlePackagePreviewOrigin(
+			new Request(origin + path, { headers: { Cookie: cookie } }),
+			config,
+		)
+	const pendingWork = () =>
+		db
+			.prepare(
+				'SELECT work_pending, response_done FROM package_app_visits WHERE work_pending = 1',
+			)
+			.first()
+	const mocked = await fetchApp('/authenticated-mock')
+	expect({ status: mocked?.status, body: await mocked?.text() }).toEqual({
+		status: 200,
+		body: JSON.stringify([
+			'mocked',
+			'relative mock',
+			'No mock matched this preview request.',
+		]),
+	})
+	const mockedBodies = await fetchApp('/authenticated-mock-bodies')
+	const bodies = await mockedBodies?.text()
+	expect(mockedBodies?.status, bodies).toBe(200)
+	expect(JSON.parse(bodies ?? '')).toEqual([
+		['GET', '', null],
+		['HEAD', '', null],
+		['multipart/form-data', 'form value'],
+		['application/x-www-form-urlencoded', 'encoded value'],
+		['POST', 'application/octet-stream', [0, 255]],
+		['POST', '', [254, 1]],
+	])
+	try {
+		expect((await fetchApp('/wait-until'))?.status).toBe(204)
+		await expect.poll(pendingWork, { timeout: 5000 }).toEqual({
+			work_pending: 1,
+			response_done: 1,
+		})
+	} finally {
+		await (await fetchApp('/release-work'))?.text()
+	}
+	await expect.poll(pendingWork, { timeout: 5000 }).toBeNull()
+	const connect = (callerOrigin = origin) =>
+		handlePackagePreviewOrigin(
+			new Request(`${origin}/ws`, {
+				headers: { Cookie: cookie, Upgrade: 'websocket', Origin: callerOrigin },
+			}),
+			config,
+		)
+	expect((await connect('https://app.kody.test'))?.status).toBe(403)
+	const upgrade = await connect()
+	expect(upgrade?.status).toBe(101)
+	upgrade?.webSocket?.accept()
+	try {
+		const realtime = packageRealtimeSessionRpc({
+			env: config,
+			userId: ownerIdFromStored(orgId),
+			packageId,
+			kodyId: 'demo',
+			sourceId,
+			baseUrl: config.APP_BASE_URL,
+			preview: { id, artifactDigest: sealed!.artifact_digest!, origin },
+		})
+		expect((await realtime.listSessions()).sessions).toMatchObject([
+			{ anonymous: false, visitor: { userId: orgId, role: 'owner' } },
+		])
+	} finally {
+		upgrade?.webSocket?.close()
+	}
+	await revokePackagePreview({ db, id, orgId })
+	expect((await connect())?.status).toBe(404)
+	expect(
+		await handlePackagePreviewOrigin(request(cookie), config),
+	).toMatchObject({ status: 404 })
+	const namespace = env.PACKAGE_REALTIME_SESSION
+	const stub = namespace.get(
+		namespace.idFromName(
+			packageRealtimeSessionDurableObjectName({
+				userId: ownerIdFromStored(orgId),
+				packageId: `preview:${id}`,
+			}),
+		),
+	)
+	const stored = () =>
+		runInDurableObject(
+			stub,
+			async (_instance, state) => (await state.storage.list()).size,
+		)
+	expect(await stored()).toBeGreaterThan(0)
+	expect(
+		await purgePackagePreviews(config, new Date(Date.now() + 6 * 60_000)),
+	).toMatchObject({ failures: 0 })
+	expect(await stored()).toBe(0)
+})

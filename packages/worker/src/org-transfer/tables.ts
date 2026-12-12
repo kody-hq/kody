@@ -32,6 +32,9 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	saved_packages: move(
 		'user_id re-pointed; name rewritten to @<target slug>/<kody_id>.',
 	),
+	package_previews: keep(
+		'Previews and their isolated storage stay with the source org for cleanup. Moving the source package revokes its previews.',
+	),
 	package_app_served_commits: keep(
 		'Serving history is scoped to the package owner. The package ownership update clears it, so the destination starts with a fresh history.',
 	),

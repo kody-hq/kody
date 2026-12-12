@@ -19,6 +19,7 @@ export const scheduledLaneNames = [
 	'retention',
 	'unverified_account_purge',
 	'soft_delete_purge',
+	'package_preview_purge',
 	'usage_aggregation',
 	'recap_rollups',
 	'durable_object_duration_attribution',
@@ -356,6 +357,7 @@ export function getScheduledLaneCadence(
 	const lanes: Array<ScheduledLaneName> = [
 		'reconcile_artifacts_pushes',
 		'repo_session_cleanup',
+		'package_preview_purge',
 		'reconcile_inbound_deliveries',
 		'system_email_retention',
 		'storage_bucket_estimate_backfill',

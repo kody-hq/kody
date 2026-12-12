@@ -305,8 +305,11 @@ function createPackageAppTestEnv() {
 	}
 }
 
-function loaderWorkerOptions(loader: { get: ReturnType<typeof vi.fn> }) {
-	const factory = loader.get.mock.calls[0]?.[1] as
+function loaderWorkerOptions(
+	loader: { get: ReturnType<typeof vi.fn> },
+	call = 0,
+) {
+	const factory = loader.get.mock.calls[call]?.[1] as
 		| (() => { env: Record<string, unknown>; modules: Record<string, string> })
 		| undefined
 	return factory?.()
@@ -363,10 +366,10 @@ const {
 	PackageAppRuntimeBridgeRpc,
 } = await import('./package-app.ts')
 
-test('the package app RPC entrypoint publicly exposes only the allowlisted dispatcher', () => {
+test('the package app RPC entrypoint exposes only the allowlisted dispatcher and mock fetch', () => {
 	expect(
 		Object.getOwnPropertyNames(PackageAppRuntimeBridgeRpc.prototype).sort(),
-	).toEqual(['constructor', 'settle'])
+	).toEqual(['constructor', 'fetch', 'settle'])
 })
 
 type BuildInput = Parameters<typeof buildPackageAppWorker>[0]
@@ -1541,6 +1544,99 @@ test('buildPackageAppWorker mints request-bound loopback bindings on every loade
 	expect(second.env.__kodyPackageContext).toEqual(
 		first.env.__kodyPackageContext,
 	)
+})
+
+test('sealed mock preview builds use distinct loader and cookie identities and never resolve live modules', async () => {
+	const { env, loader } = createPackageAppTestEnv()
+	const usageModule = await import('#worker/usage/dynamic-worker-day.ts')
+	const breaker = await import('./package-app-usage-breaker.ts')
+	const recordDay = vi.spyOn(usageModule, 'recordUniqueDynamicWorkerDay')
+	const liveUsageGate = vi
+		.spyOn(breaker, 'gatePackageAppUsage')
+		.mockRejectedValue(new Error('Live app usage breaker is open'))
+	const input = makeBuildInput(env, 'preview-worker')
+	const previewFor = (id: string) => ({
+		id,
+		artifactDigest: 'sealed-digest',
+		manifest: createPackageAppTestManifest(),
+		bundle: {
+			...freshBundle,
+			hydrated: {
+				modules: freshBundle.modules,
+				dynamicDependencyPackageIds: ['sealed-dependency'],
+			},
+		},
+		client: null,
+	})
+	const previewRows = new Map(
+		['first', 'second'].map((id) => [
+			id,
+			{
+				org_id: input.userId,
+				source_package_id: input.savedPackage.id,
+				source_id: input.savedPackage.sourceId,
+				source_commit: input.savedPackage.publishedCommit,
+				target: 'mock',
+				artifact_digest: 'sealed-digest',
+			},
+		]),
+	)
+	const prepare = env.APP_DB.prepare.bind(env.APP_DB)
+	env.APP_DB.prepare = ((sql: string) =>
+		sql.includes('FROM package_previews p')
+			? {
+					bind: (id: string) => ({
+						first: async () => previewRows.get(id) ?? null,
+					}),
+				}
+			: prepare(sql)) as typeof env.APP_DB.prepare
+	packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity.mockClear()
+	packageAppRuntimeMock.hydrateKodyRuntimeModules.mockClear()
+
+	try {
+		await expect(buildPackageAppWorker(input)).rejects.toThrow(
+			'Live app usage breaker is open',
+		)
+		liveUsageGate.mockClear()
+		await buildPackageAppWorker({ ...input, preview: previewFor('first') })
+		await buildPackageAppWorker({ ...input, preview: previewFor('second') })
+		expect(recordDay).not.toHaveBeenCalled()
+		expect(liveUsageGate).not.toHaveBeenCalled()
+	} finally {
+		recordDay.mockRestore()
+		liveUsageGate.mockRestore()
+	}
+	const calls: ReadonlyArray<ReadonlyArray<unknown>> = loader.get.mock.calls
+	expect(calls[0]?.[0]).not.toBe(calls[1]?.[0])
+	const first = loaderWorkerOptions(loader)
+	expect(first).toMatchObject({
+		globalOutbound: null,
+		env: {
+			KODY_RUNTIME: {
+				props: {
+					preview: { id: 'first', artifactDigest: 'sealed-digest' },
+					packageStorageGrantIds: expect.arrayContaining(['sealed-dependency']),
+				},
+			},
+		},
+		modules: freshBundle.modules,
+	})
+	const second = loaderWorkerOptions(loader, 1)
+	const cookie = (worker: typeof first) =>
+		(worker?.env.__kodyPackageContext as { cookiePrefix: string } | undefined)
+			?.cookiePrefix
+	expect(cookie(first)).toMatch(/^__kapp_/)
+	expect(cookie(second)).toMatch(/^__kapp_/)
+	expect(cookie(first)).not.toBe(cookie(second))
+	expect(
+		packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity,
+	).not.toHaveBeenCalled()
+	expect(packageAppRuntimeMock.hydrateKodyRuntimeModules).not.toHaveBeenCalled()
+	previewRows.delete('first')
+	await expect(
+		buildPackageAppWorker({ ...input, preview: previewFor('first') }),
+	).rejects.toThrow('Preview runtime is unavailable.')
+	expect(loader.get).toHaveBeenCalledTimes(2)
 })
 
 test("buildPackageAppWorker never reuses one visitor's request context or credential binding for another", async () => {
