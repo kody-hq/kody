@@ -495,3 +495,18 @@ browser assets, route metadata and loading. It does not change APP_LOADER,
 dynamic Worker code, loopback bindings or child tails. The 909–2760 ms pre-entry
 delays above remain a separate target. Handler or visit changes cannot directly
 fix that metric.
+
+### Cold template index reads
+
+A fresh parent serving a published app with a client pointer previously paid two
+serial D1 lookups for the app and client index. The serving reader now uses the
+existing owner-scoped batch primitive once per template. The query starts on
+first verification, after the KV reads. Both digest checks, the historical
+commit rule and client hydration remain in place. No credentials or visitor
+state are cached. The regression test counts the SELECT, checks a different
+owner and overwrites only client bytes to verify rejection. This reduces miss
+cost, not miss frequency. Model one exposed index RTT saved on applicable
+misses, zero on hits or server-only apps. The measured loader totals of 61–190
+ms bound the entire opportunity in these probes. The focused artifact and
+identity suites passed 72 tests and the Worker test typecheck passed with a 12
+GiB Node heap.
