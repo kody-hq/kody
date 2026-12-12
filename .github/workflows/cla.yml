@@ -70,7 +70,7 @@ jobs:
               process.env.GITHUB_WORKSPACE,
               'tools/ci/github-api-retry.cjs',
             ))
-            const deadlineAtMs = Date.now() + 120_000
+            const deadlineAtMs = Date.now() + 180_000
             const githubApi = (label, run) =>
               withGithubApiRetry(run, {
                 maxRateLimitWaitMs: 120_000,
@@ -161,7 +161,7 @@ jobs:
               process.env.GITHUB_WORKSPACE,
               'tools/ci/github-api-retry.cjs',
             ))
-            const deadlineAtMs = Date.now() + 120_000
+            const deadlineAtMs = Date.now() + 180_000
             const githubApi = (label, run) =>
               withGithubApiRetry(run, {
                 maxRateLimitWaitMs: 120_000,
