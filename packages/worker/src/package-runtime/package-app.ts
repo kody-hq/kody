@@ -96,6 +96,7 @@ import {
 	resolveRelativeUrl,
 } from '#mcp/execute-modules/kody-runtime-utils.ts'
 import { getOrgIntegrationApiBaseUrl } from '#worker/integrations/repo.ts'
+import { normalizeProviderKey } from '@kody-internal/shared/url-hosts.ts'
 import {
 	buildKodyAppBundle,
 	createPublishedPackageAppBundleCacheKey,
@@ -2004,6 +2005,7 @@ type PackageAppRuntimeBridgeProps = {
 	baseUrl: string
 	preview?: PackagePreviewRuntimeIdentity
 	previewMocks?: SealedPackagePreviewMocks
+	previewMockIntegrationApiBaseUrls?: Readonly<Record<string, string>>
 	/** The org that owns the app. */
 	userId: OwnerId
 	orgSlug: string | null
@@ -3825,15 +3827,26 @@ export class PackageAppRuntimeBridge {
 		if (preview) {
 			let url = request.url
 			if (relativeUrl) {
-				await this.assertPreviewActive(preview)
-				url = resolveRelativeUrl(relativeUrl, {
-					name: input.providerName,
-					apiBaseUrl: await getOrgIntegrationApiBaseUrl({
-						db: this.env.APP_DB,
-						orgId: this.ctx.props.userId,
+				try {
+					const bases = this.ctx.props.previewMockIntegrationApiBaseUrls
+					if (!bases) await this.assertPreviewActive(preview)
+					const name = normalizeProviderKey(input.providerName)
+					const apiBaseUrl = bases
+						? Object.hasOwn(bases, name)
+							? bases[name]
+							: null
+						: await getOrgIntegrationApiBaseUrl({
+								db: this.env.APP_DB,
+								orgId: this.ctx.props.userId,
+								name,
+							})
+					url = resolveRelativeUrl(relativeUrl, {
 						name: input.providerName,
-					}),
-				}).href
+						apiBaseUrl,
+					}).href
+				} catch (error) {
+					return gatewayErrorResponse(error)
+				}
 			}
 			return await this.fetchPreviewMock(
 				request instanceof Request && !relativeUrl
@@ -4753,6 +4766,7 @@ export type SealedPackageAppPreview = PackagePreviewRuntimeIdentity & {
 	client: PackageAppClientArtifact | null
 	manifest: AuthoredPackageJson
 	mocks?: SealedPackagePreviewMocks
+	mockIntegrationApiBaseUrls?: Readonly<Record<string, string>>
 }
 
 async function requirePackageAppPreview(input: {
@@ -5431,6 +5445,8 @@ async function buildPackageAppWorkerOptionsUncached(
 					artifactDigest: input.preview.artifactDigest,
 				},
 				previewMocks: input.preview.mocks,
+				previewMockIntegrationApiBaseUrls:
+					input.preview.mockIntegrationApiBaseUrls,
 			}),
 			userId: input.userId,
 			orgSlug: packageAppVisitorOf(

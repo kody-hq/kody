@@ -7,6 +7,7 @@ import {
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import { createPackageAppSessionCookie } from '#app/package-app-session.ts'
+import { listOrgIntegrationApiBaseUrls } from '#worker/integrations/repo.ts'
 import { buildKodyAppBundle } from '#worker/package-runtime/module-graph-bundle-builders.ts'
 import { hydrateKodyRuntimeModules } from '#worker/package-runtime/module-graph-hydration.ts'
 import { packageRealtimeSessionRpc } from '#worker/package-runtime/realtime-session.ts'
@@ -201,6 +202,10 @@ test('preview assets require a live member session scoped to the separate previe
 				},
 			},
 			sourceFiles,
+			mockIntegrationApiBaseUrls: await listOrgIntegrationApiBaseUrls({
+				db,
+				orgId,
+			}),
 		},
 	})
 	const origin = `https://preview---${id}.packages.isolated.test`
@@ -306,6 +311,12 @@ test('preview assets require a live member session scoped to the separate previe
 				'SELECT work_pending, response_done FROM package_app_visits WHERE work_pending = 1',
 			)
 			.first()
+	await db
+		.prepare(
+			"UPDATE user_integrations SET deleted_at = ? WHERE user_id = ? AND name = 'relative'",
+		)
+		.bind(new Date().toISOString(), orgId)
+		.run()
 	const mocked = await fetchApp('/authenticated-mock')
 	expect({ status: mocked?.status, body: await mocked?.text() }).toEqual({
 		status: 200,
