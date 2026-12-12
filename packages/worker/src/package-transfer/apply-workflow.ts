@@ -6,8 +6,15 @@ import {
 	type WorkflowStepConfig,
 } from 'cloudflare:workers'
 import type { OrgTransferFinding } from '#worker/org-transfer/findings.ts'
-import { runOrgResourceTransfer } from '#worker/org-transfer/apply.ts'
+import {
+	resolveOrg,
+	runOrgResourceTransfer,
+} from '#worker/org-transfer/apply.ts'
 import { defaultOrgTransferEffects } from '#worker/org-transfer/effects.ts'
+import {
+	logOrgTransferPhase,
+	observeOrgTransferStep,
+} from '#worker/org-transfer/diagnostics.ts'
 import type { EnablementTransferMode } from '#worker/org-transfer/plan.ts'
 import { isActiveSiteAdmin } from '#worker/identity/permissions-db.ts'
 import { buildSentryOptions } from '#worker/sentry-options.ts'
@@ -568,17 +575,25 @@ function scanPageCheckpoint(input: {
 }): CallerScopeCheckpoint {
 	const { env, instanceId, step } = input
 	return async <T>(name: string, work: () => Promise<T>) => {
-		const result = await step.do(name, scanStepConfig, async () => {
-			const value = await work()
-			if (
-				name.includes(' caller scopes ') ||
-				(value && typeof value === 'object' && 'callerScopeRequest' in value)
-			)
-				return {
-					scopeCheckpoint: await storeDryRunCheckpoint(env, instanceId, value),
-				}
-			return value as CredentialSourceUsagePage
-		})
+		const result = await step.do(
+			name,
+			scanStepConfig,
+			observeOrgTransferStep(name, async () => {
+				const value = await work()
+				if (
+					name.includes(' caller scopes ') ||
+					(value && typeof value === 'object' && 'callerScopeRequest' in value)
+				)
+					return {
+						scopeCheckpoint: await storeDryRunCheckpoint(
+							env,
+							instanceId,
+							value,
+						),
+					}
+				return value as CredentialSourceUsagePage
+			}),
+		)
 		if ('scopeCheckpoint' in result)
 			return readCredentialUseCheckpoint<T>(env, result.scopeCheckpoint)
 		return result as unknown as T
@@ -644,6 +659,11 @@ export async function runOrgTransferApply(input: {
 	transfer?: typeof runPackageTransfer
 }): Promise<OrgTransferApplyOutput> {
 	const { env, payload, step } = input
+	logOrgTransferPhase('workflow input', {
+		payloadBytes: new TextEncoder().encode(JSON.stringify(payload)).byteLength,
+		packages: payload.packageIds.length,
+		credentials: payload.credentialIds.length,
+	})
 	const transfer =
 		input.transfer ??
 		(payload.wholeOrg
@@ -664,6 +684,7 @@ export async function runOrgTransferApply(input: {
 						expectedFingerprint: args.expectedFingerprint,
 						transferId: args.transferId,
 						applyGate: args.applyGate,
+						deferStorageCheck: args.deferStorageCheck,
 					})
 			: runPackageTransfer)
 	const credentialIds = new Set(payload.credentialIds)
@@ -681,7 +702,18 @@ export async function runOrgTransferApply(input: {
 		backup_key: null,
 		scan,
 	})
-	const planned = await step.do('plan', scanStepConfig, async () => {
+	const planTransfer = async () => {
+		if (payload.dryRunJobId && !payload.wholeOrg) {
+			// The starter verified the completed dry run. The full plan and
+			// fingerprint are rechecked under the leases before any write.
+			const from = await resolveOrg(env.APP_DB, payload.fromOrgId, 'source')
+			const denied = await actorDenied(env, payload)
+			return {
+				from,
+				fingerprint: payload.expectedFingerprint,
+				refusals: denied ? [denied] : [],
+			}
+		}
 		const result = await transfer({
 			env,
 			baseUrl: payload.baseUrl,
@@ -698,13 +730,19 @@ export async function runOrgTransferApply(input: {
 			dryRunJobId: payload.dryRunJobId,
 			stagingTtlSeconds: backgroundTransferStagingTtlSeconds,
 			skipScans: true,
+			deferStorageCheck: true,
 		})
 		return {
 			fingerprint: result.fingerprint,
 			refusals: result.refusals,
 			from: { id: result.summary.from.id, slug: result.summary.from.slug },
 		}
-	})
+	}
+	const planned = await step.do(
+		'plan',
+		scanStepConfig,
+		observeOrgTransferStep('plan', planTransfer),
+	)
 	const scan = { pages: 0, scanned: 0, cached: 0, rechecked: 0 }
 	if (planned.refusals.length > 0) {
 		return refused(planned.refusals, planned.fingerprint, scan)
@@ -795,7 +833,7 @@ export async function runOrgTransferApply(input: {
 	if (scanned.refusals.length > 0) {
 		return refused(scanned.refusals, planned.fingerprint, scan)
 	}
-	const result = await step.do('apply', applyStepConfig, async () => {
+	const applyTransfer = async () => {
 		// Steps run at least once: a replay after this instance's commit
 		// finds the package_transfers record the commit batch wrote.
 		const committed = await committedTransfer(env, input.instanceId)
@@ -940,14 +978,21 @@ export async function runOrgTransferApply(input: {
 			...completion,
 			scan: { ...scan, rechecked },
 		} satisfies OrgTransferApplyOutput
-	})
+	}
+	const result = await step.do(
+		'apply',
+		applyStepConfig,
+		observeOrgTransferStep('apply', applyTransfer),
+	)
 	if (!result.applied || !env.BUNDLE_ARTIFACTS_KV || !env.REPO_SESSION)
 		return result
 	try {
 		const parked = await step.do(
 			'reconcile staged releases',
 			reconcileStepConfig,
-			() => reconcileTransferReleases(env, input.instanceId),
+			observeOrgTransferStep('reconcile staged releases', () =>
+				reconcileTransferReleases(env, input.instanceId),
+			),
 		)
 		return parked.length === 0 ? result : { ...result, parked_releases: parked }
 	} catch (error) {
@@ -963,7 +1008,7 @@ export async function runOrgTransferApply(input: {
 			parked = await step.do(
 				'park unresolved releases',
 				reconcileStepConfig,
-				async () => {
+				observeOrgTransferStep('park unresolved releases', async () => {
 					await env.APP_DB.prepare(
 						`UPDATE package_transfer_staged_releases SET state = 'parked', reason = ?
 					 WHERE transfer_id = ? AND state = 'pending'`,
@@ -977,7 +1022,7 @@ export async function runOrgTransferApply(input: {
 						.bind(input.instanceId)
 						.all<{ source_id: string; reason: string }>()
 					return rows.results
-				},
+				}),
 			)
 		} catch (parkError) {
 			reportHandledError('transfer-park-unresolved-releases', parkError)
