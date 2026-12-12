@@ -35,6 +35,7 @@ export const orgTransferFindingCodes = [
 	// Refusals raised by apply itself.
 	'orphans_present',
 	'plan_drifted',
+	'job_running',
 	'actor_not_authorized',
 	// Warnings: the move proceeds but needs attention.
 	'package_source_missing',
@@ -57,6 +58,15 @@ export const orgTransferFindingCodes = [
 	// Post-commit warnings.
 	'post_commit_step_failed',
 ] as const
+
+export function runningTransferJobFinding(jobId: string): OrgTransferFinding {
+	return {
+		code: 'job_running',
+		message: `Job ${jobId} is running; retry.`,
+		table: 'jobs',
+		subject: jobId,
+	}
+}
 
 type OrgTransferFindingCode = (typeof orgTransferFindingCodes)[number]
 
