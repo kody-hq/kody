@@ -43,6 +43,12 @@ standalone preview, the creator's signed-in session in the workspace. Use
 `kody preview list` to find previews and `kody preview delete <id>` to revoke
 one.
 
+When the site is ready, choose **Promote** in the app's Previews tab or run
+`kody preview promote <id>`. Kody puts the exact previewed assets live without
+building or uploading them again. The first promotion of a standalone preview
+creates a private app. If that package name is already in use, upload a new
+preview with a different name. A static preview cannot replace a full-stack app.
+
 To ask someone outside the workspace for feedback, use
 `kody preview share <id>`. The resulting link allows anyone holding it to read
 the static preview until it expires. It does not run app code or use the

@@ -96,6 +96,7 @@ kody preview dist/ --open
 kody preview dist/ --from <app> --ttl 2d --json
 kody preview list
 kody preview share <id> --ttl 1d
+kody preview promote <id>
 kody preview delete <id>
 ```
 
@@ -106,7 +107,8 @@ it. Without `--from`, the preview is standalone and `--name` can override the
 directory-derived name. Previews expire in seven days by default and can last up
 to thirty days. `--json` returns structured output including the preview ID and
 URL. Treat a friend link as private: anyone holding it can read the static
-preview until the link or the preview expires.
+preview until the link or the preview expires. Promote when the preview is ready
+to go live. A standalone preview creates a private app on first promotion.
 
 ## Token-authenticated execute (no `kody login`)
 

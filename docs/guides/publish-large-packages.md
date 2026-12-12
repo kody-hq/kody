@@ -46,7 +46,8 @@ files such as pre-rendered pages and resized images.
 
 The Git-bound path below still requires uploaded sources to match the pinned Git
 commit. A preview upload does not change the live app or use the Execution
-contexts experiment. See
+contexts experiment. Promoting a static preview makes the same sealed assets
+live without another upload. See
 [Preview built assets before publishing](./package-apps.md#preview-built-assets-before-publishing)
 for access and sharing.
 
