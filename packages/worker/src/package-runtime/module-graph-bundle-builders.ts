@@ -10,6 +10,7 @@ import { servingArtifactCommitForSource } from '#worker/repo/serving-commit.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import { importWorkerBundler } from '#worker/worker-bundler-modules.ts'
 import type { RuntimeBundle } from './runtime-bundle-types.ts'
+import { bundleJsonStream, readWorkerBundle } from './bundle-rpc-stream.ts'
 import { dirname } from './module-graph-path-basics.ts'
 import { snapshotStringToBytes } from '#universal/package-file-media.ts'
 import {
@@ -335,11 +336,17 @@ export async function bundleWorkerFiles(
 	const [input, sharing] = args
 	if (typeof __KODY_APP_FRONT__ !== 'undefined' && __KODY_APP_FRONT__) {
 		const { appCompute } = await import('#worker/app-compute-binding.ts')
-		const { sharedModules: _cache, ...files } = input
-		const result = await appCompute().bundle(files, sharing)
+		const { sharedModules: _cache, files, sourceFiles, ...options } = input
+		const result = await appCompute().bundle(
+			options,
+			bundleJsonStream({ files, sourceFiles }),
+			sharing,
+		)
 		if (sharing && result.recorder)
 			Object.assign(sharing.recorder, result.recorder)
-		return result.bundle
+		return readWorkerBundle<Awaited<ReturnType<typeof bundleWorkerFilesLocal>>>(
+			result.bundle,
+		)
 	} else {
 		return bundleWorkerFilesLocal(input, sharing)
 	}

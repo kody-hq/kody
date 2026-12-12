@@ -54,8 +54,9 @@ export async function buildAppWorker(
 	})
 	const [file] = r.outputFiles
 	assert(file && r.outputFiles.length === 1)
-	const main = r.metafile.outputs[path.relative(process.cwd(), file.path)]
-	assert(main)
+	const outputs = Object.values(r.metafile.outputs)
+	const [main] = outputs
+	assert(main && outputs.length === 1)
 	if (front) {
 		assert(main.bytes < 12_000_000)
 		for (const input of Object.keys(main.inputs)) {

@@ -1,22 +1,19 @@
 import { defaultProviderMarkAliases } from './default-provider-mark-aliases.ts'
 
-const knownProviderMarks = new Set<string>(
-	Object.keys(defaultProviderMarkAliases),
-)
-
 /** Longest-first so `kody-exchange-work` prefers `kody-exchange` over nothing. */
-const knownProviderMarksByLength = Object.keys(defaultProviderMarkAliases).sort(
-	(left, right) => right.length - left.length || left.localeCompare(right),
-)
+let knownProviderMarksByLength: Array<string> | undefined
 
 function isKnownProviderMark(slug: string): boolean {
-	return knownProviderMarks.has(slug)
+	return Object.hasOwn(defaultProviderMarkAliases, slug)
 }
 
 /**
  * Longest known mark that equals `slug` or is a hyphen-bounded prefix of it.
  */
 export function longestKnownProviderMarkPrefix(slug: string): string | null {
+	knownProviderMarksByLength ??= Object.keys(defaultProviderMarkAliases).sort(
+		(left, right) => right.length - left.length || left.localeCompare(right),
+	)
 	for (const mark of knownProviderMarksByLength) {
 		if (slug === mark || slug.startsWith(`${mark}-`)) return mark
 	}

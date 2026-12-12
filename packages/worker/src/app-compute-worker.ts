@@ -9,6 +9,11 @@ import {
 	type bundleWorkerFilesLocal,
 } from './package-runtime/module-graph-bundle-builders.ts'
 import { buildKodyAppClientBundle } from './package-runtime/module-graph-client-bundle.ts'
+import { stageClientBundleForRpc } from './package-runtime/client-bundle-rpc.ts'
+import {
+	readBundleJson,
+	streamWorkerBundle,
+} from './package-runtime/bundle-rpc-stream.ts'
 import { collectRetainedStaticImports } from './repo/unresolved-relative-imports.ts'
 import { runPackageTypecheckLanguageService } from './repo/checks.ts'
 
@@ -16,17 +21,35 @@ import { runPackageTypecheckLanguageService } from './repo/checks.ts'
 // evaluation and no user credentials. Client Wasm uses the same bucket and denylist.
 class AppComputeEntrypoint extends WorkerEntrypoint<Env> {
 	async bundle(
-		input: Omit<Parameters<typeof bundleWorkerFiles>[0], 'sharedModules'>,
+		options: Omit<
+			Parameters<typeof bundleWorkerFiles>[0],
+			'sharedModules' | 'files' | 'sourceFiles'
+		>,
+		snapshot: ReadableStream<Uint8Array>,
 		sharing: Parameters<typeof bundleWorkerFiles>[1],
 	): Promise<{
-		bundle: Awaited<ReturnType<typeof bundleWorkerFilesLocal>>
+		bundle: ReturnType<typeof streamWorkerBundle>
 		recorder: NonNullable<typeof sharing>['recorder'] | null
 	}> {
-		const bundle = await bundleWorkerFiles(input, sharing)
-		return { bundle, recorder: sharing?.recorder ?? null }
+		const files =
+			await readBundleJson<
+				Pick<
+					Parameters<typeof bundleWorkerFilesLocal>[0],
+					'files' | 'sourceFiles'
+				>
+			>(snapshot)
+		const bundle = await bundleWorkerFiles({ ...options, ...files }, sharing)
+		return {
+			bundle: streamWorkerBundle(bundle),
+			recorder: sharing?.recorder ?? null,
+		}
 	}
 	async client(
-		input: Omit<Parameters<typeof buildKodyAppClientBundle>[0], 'env'>,
+		options: Omit<
+			Parameters<typeof buildKodyAppClientBundle>[0],
+			'env' | 'sourceFiles'
+		>,
+		snapshot: ReadableStream<Uint8Array>,
 		hasEnv: boolean,
 	) {
 		// The shared reader tolerates absent KV in local stacks. A partial
@@ -34,10 +57,12 @@ class AppComputeEntrypoint extends WorkerEntrypoint<Env> {
 		if (hasEnv && (!this.env.PACKAGE_WASM || !this.env.BUNDLE_ARTIFACTS_KV)) {
 			throw new Error('Missing private compute Wasm policy bindings')
 		}
-		return buildKodyAppClientBundle({
-			...input,
+		const bundle = await buildKodyAppClientBundle({
+			...options,
+			sourceFiles: await readBundleJson<Record<string, string>>(snapshot),
 			...(hasEnv ? { env: this.env } : {}),
 		})
+		return stageClientBundleForRpc(this.env, bundle)
 	}
 	async retained(
 		...args: Parameters<typeof collectRetainedStaticImports>

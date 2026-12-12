@@ -9,14 +9,29 @@ import { RunLog } from './run-records/run-log-do.ts'
 import { PackageRealtimeSession } from '#worker/package-runtime/realtime-session.ts'
 import { DynamicCallableWorkflow } from '#worker/package-runtime/package-workflows.ts'
 import { PackageAppRuntimeBridgeRpc as PackageAppRuntimeBridge } from '#worker/package-runtime/package-app.ts'
-import { servePackageAppRequest } from '#worker/package-runtime/package-app-serve.ts'
 import { runWithDeferredWork } from '#worker/deferred-work.ts'
 import { KodyFetchGateway } from '#mcp/fetch-gateway.ts'
 import { DynamicWorkerUsageTail } from '#worker/usage/dynamic-worker-cpu.ts'
-import { getWorkerEntrypointSentryOptions } from './sentry-options.ts'
+import {
+	getWorkerEntrypointSentryOptions,
+	getWorkerSentryOptions,
+} from './sentry-options.ts'
 import { runWithDynamicWorkerEvaluationBudget } from '#worker/dynamic-worker-evaluation-budget.ts'
-import { fetchRuntimeWorkerRequest } from './package-app-http.ts'
-export { packageAppHttp as default } from './package-app-http.ts'
+
+async function fetchRuntimeWorkerRequest(
+	request: Request,
+	env: Env,
+	ctx: Pick<ExecutionContext, 'waitUntil'>,
+) {
+	const http = await import('./package-app-http.ts')
+	return http.fetchRuntimeWorkerRequest(request, env, ctx)
+}
+
+const runtimeWorkerHandler = {
+	fetch: fetchRuntimeWorkerRequest,
+} satisfies ExportedHandler<Env>
+
+export default Sentry.withSentry(getWorkerSentryOptions, runtimeWorkerHandler)
 
 /**
  * Package runtime Worker entrypoint (script `kody-runtime`, deployed from
@@ -61,6 +76,8 @@ class RuntimeWorkerServiceEntrypoint
 	}
 
 	async servePackageApp(input: RuntimePackageAppServeInput): Promise<Response> {
+		const { servePackageAppRequest } =
+			await import('#worker/package-runtime/package-app-serve.ts')
 		return runWithDynamicWorkerEvaluationBudget(
 			async () =>
 				await runWithDeferredWork(

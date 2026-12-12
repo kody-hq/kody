@@ -782,35 +782,35 @@ export async function patchWorkbook(
 	const { file } = await getFile(ctx, input.file_id, input.base_revision_id)
 	if (file.mediaType !== workspaceWorkbookMediaType)
 		throw new McpCallerError('This item is not a workspace workbook.')
+	const copy = input.copy_sheet_from
+	const source = copy
+		? (await getFile(ctx, copy.file_id, copy.revision_id)).file
+		: null
+	if (source && source.mediaType !== workspaceWorkbookMediaType)
+		throw new McpCallerError('The source item is not a workspace workbook.')
 	let content: string
-	try {
-		const copy = input.copy_sheet_from
-		const source = copy
-			? (await getFile(ctx, copy.file_id, copy.revision_id)).file
-			: null
-		if (source && source.mediaType !== workspaceWorkbookMediaType)
-			throw new Error('The source item is not a workspace workbook.')
-		if (typeof __KODY_APP_FRONT__ !== 'undefined' && __KODY_APP_FRONT__) {
-			const { appCompute } = await import('#worker/app-compute-binding.ts')
-			const result = await appCompute().patch(
-				file.content,
-				input,
-				source?.content ?? null,
-			)
-			if (!result.ok) throw new Error(result.message)
-			content = result.value
-		} else {
+	if (typeof __KODY_APP_FRONT__ !== 'undefined' && __KODY_APP_FRONT__) {
+		const { appCompute } = await import('#worker/app-compute-binding.ts')
+		const result = await appCompute().patch(
+			file.content,
+			input,
+			source?.content ?? null,
+		)
+		if (!result.ok) throw new McpCallerError(result.message)
+		content = result.value
+	} else {
+		try {
 			const { applyWorkbookPatch } = await import('./workbook-patch.ts')
 			content = await applyWorkbookPatch(
 				file.content,
 				input,
 				source?.content ?? null,
 			)
+		} catch (error) {
+			throw new McpCallerError(
+				error instanceof Error ? error.message : 'Invalid workbook changes.',
+			)
 		}
-	} catch (error) {
-		throw new McpCallerError(
-			error instanceof Error ? error.message : 'Invalid workbook changes.',
-		)
 	}
 	return writeFile(ctx, {
 		file_id: input.file_id,

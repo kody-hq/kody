@@ -30,7 +30,7 @@ async function childModules() {
 				name: 'fixture',
 				setup(b) {
 					b.onLoad(
-						{ filter: /\/package-runtime\/package-app\.ts$/ },
+						{ filter: /[/\\]package-runtime[/\\]package-app\.ts$/ },
 						async ({ path }) => ({
 							loader: 'ts',
 							contents:
@@ -245,7 +245,7 @@ import {renderCommunitySvgIcon} from './community/community-icon.ts'
 import {runPackageTypecheckLanguageService} from './repo/checks.ts'
 import {appCompute} from './app-compute-binding.ts'
 export default {async fetch(){
-const files={'index.ts':'export default 42'}
+const files={'index.ts':"import {value} from './vendor/lib.js'; export default value",'vendor/lib.js':'export const value=42; /*'+' '.repeat(16*1024)+'*/'}
 const entryPoint='index.ts'
 const recorder={keys:new Map(),keyPackages:new Map(),packageEntries:new Map(),inlinedSourceFiles:new Set(),inlinedPackages:new Set()}
 const worker=await bundleWorkerFiles({files,entryPoint,sharedModules:new Map([['fixture',Promise.resolve()]])},{recorder,fromShared:false,excludedPackages:new Set()})
@@ -257,11 +257,11 @@ try {
  rejected=error.message.includes('Missing private compute Wasm policy bindings')
 }
 if(!rejected)throw Error('Missing Wasm policy bindings must fail closed')
-const retained=await collectRetainedStaticImports(files,entryPoint,"import './side-effect'")
+const retained=await collectRetainedStaticImports(entryPoint,"import './side-effect'",{})
 const png=await renderCommunitySvgIcon('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64"/></svg>')
 const check=await runPackageTypecheckLanguageService({sourceFiles:files,targets:[{kind:'module',path:entryPoint,emittedEventTopics:[]}]})
 const patch=await appCompute().patch('invalid',{delete_sheet:{sheet_id:'missing'}},null)
-return Response.json({worker:JSON.stringify(worker).includes('42'),client:JSON.stringify(client).includes('42'),retained:retained.has('./side-effect'),png:png[0],types:check.ok,invalid:!patch.ok,recorder:recorder.keys instanceof Map})
+return Response.json({worker:JSON.stringify(worker).includes('.__kody_shared__'),client:JSON.stringify(client).includes('42'),retained:retained.has('./side-effect'),png:png[0],types:check.ok,invalid:!patch.ok,recorder:[...recorder.keys]})
 }}
 `,
 		},
@@ -293,7 +293,7 @@ return Response.json({worker:JSON.stringify(worker).includes('42'),client:JSON.s
 			png: 137,
 			types: true,
 			invalid: true,
-			recorder: true,
+			recorder: [['~src+vendor+lib.js', 'vendor/lib.js']],
 		})
 		console.log('compute RPC passed')
 	} finally {
@@ -301,15 +301,20 @@ return Response.json({worker:JSON.stringify(worker).includes('42'),client:JSON.s
 	}
 }
 try {
+	const baselineDir = process.argv[2]
+	assert(
+		baselineDir,
+		'Usage: node tools/benchmark-app-front.ts <runtime dry-run output directory>',
+	)
+	const runtimePath = path.resolve(baselineDir)
+	await stat(path.join(runtimePath, 'runtime-worker.js'))
+	console.log('Runtime baseline:', runtimePath)
+	const runtime = await script('runtime-worker', runtimePath)
 	const frontDir = path.join(root, 'front'),
 		computeDir = path.join(root, 'compute')
 	console.log(await buildAppWorker('package-app-front', frontDir, digest))
 	console.log(await buildAppWorker('app-compute-worker', computeDir, digest))
 	const front = await script('package-app-front', frontDir)
-	const runtime = await script(
-		'runtime-worker',
-		path.resolve('packages/runtime-worker/.wrangler/runtime-dry-run'),
-	)
 	await verifyCompute(await script('app-compute-worker', computeDir))
 	console.log(
 		'ms: ready, through health, first child, warm child, new ID, first pre-entry',

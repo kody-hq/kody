@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// Prepare the baselines from the repository root:
+// npm run runtime:build
+// npx wrangler deploy --dry-run --config packages/app-state-worker/wrangler.jsonc --outdir .wrangler/state
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import { stat } from 'node:fs/promises'

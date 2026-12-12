@@ -12,6 +12,7 @@ import { executeModuleTarget } from '@kody-internal/shared/execute-module.ts'
 import {
 	createPackageAppJsxBundleOptions,
 	packageTypeScriptLoaderOverrides,
+	type PackageAppJsxBundleOptions,
 } from '#worker/package-runtime/package-app-tsconfig.ts'
 import { isTypeDeclarationFilePath } from '#worker/package-runtime/static-kody-imports.ts'
 import { importWorkerBundler } from '#worker/worker-bundler-modules.ts'
@@ -46,20 +47,22 @@ function hasTypeScriptDeclaration(
 }
 
 export async function collectRetainedStaticImports(
-	...args: Parameters<typeof collectRetainedStaticImportsLocal>
+	filePath: string,
+	source: string,
+	jsxOptions: PackageAppJsxBundleOptions,
 ): ReturnType<typeof collectRetainedStaticImportsLocal> {
 	if (typeof __KODY_APP_FRONT__ !== 'undefined' && __KODY_APP_FRONT__) {
 		const { appCompute } = await import('#worker/app-compute-binding.ts')
-		return appCompute().retained(...args)
+		return appCompute().retained(filePath, source, jsxOptions)
 	} else {
-		return collectRetainedStaticImportsLocal(...args)
+		return collectRetainedStaticImportsLocal(filePath, source, jsxOptions)
 	}
 }
 
 async function collectRetainedStaticImportsLocal(
-	files: Record<string, string>,
 	filePath: string,
 	source: string,
+	jsxOptions: PackageAppJsxBundleOptions,
 ) {
 	const retained = new Set<string>()
 	const { createWorker } = await importWorkerBundler()
@@ -68,7 +71,7 @@ async function collectRetainedStaticImportsLocal(
 		entryPoint: filePath,
 		target: executeModuleTarget,
 		loader: packageTypeScriptLoaderOverrides,
-		...createPackageAppJsxBundleOptions(files),
+		...jsxOptions,
 		__dangerouslyUseEsBuildPluginsDoNotUseOrYouWillBeFired: [
 			{
 				name: 'kody-retained-static-imports',
@@ -157,9 +160,9 @@ export async function collectUnbundleableImports(input: {
 				if (hasTypeScriptDeclaration(input.files, filePath, path)) {
 					if (retainedStaticImports === undefined) {
 						retainedStaticImports = await collectRetainedStaticImports(
-							input.files,
 							filePath,
 							source,
+							createPackageAppJsxBundleOptions(input.files),
 						).catch((error: unknown) => {
 							reportHandledError(
 								'collect-unbundleable-imports-probe',
