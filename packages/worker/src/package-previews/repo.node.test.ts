@@ -140,6 +140,8 @@ test('adoption retains the exact build after revocation and fences conflicting p
 		expect(await adopt('first', 0)).toBeNull()
 		sqlite.exec('UPDATE entity_sources SET publish_attempt_seq = 2')
 		expect(await adopt('first')).toBeNull()
+		expect(await adopt('first', 2)).toBeNull()
+		sqlite.exec('UPDATE entity_sources SET published_attempt = 2')
 		expect(await adopt('first', 2)).toEqual({
 			build_id: 'build-a',
 			deployment_digest: 'digest-a',
@@ -182,7 +184,7 @@ test('standalone adoption attaches only to its newly created app and preserves t
 			VALUES ('first-build', 'standalone', 'person', 'org-a', 'sealed', '2026-12-01T00:30:00Z', 'first-digest', 'direct_assets');
 			UPDATE package_previews SET build_id = 'first-build', deployment_digest = 'first-digest' WHERE id = 'standalone';
 			INSERT INTO saved_packages (id, user_id, source_id) VALUES ('new-app', 'org-a', 'new-source');
-			INSERT INTO entity_sources VALUES ('new-source', 'org-a', 'package', 'new-app', 'initial', 'initial', NULL, 1, NULL);
+			INSERT INTO entity_sources VALUES ('new-source', 'org-a', 'package', 'new-app', 'initial', 'initial', NULL, 1, 1, NULL);
 		`)
 		const adopted = await adoptStaticPreviewDeployment({
 			db,
@@ -312,7 +314,8 @@ function setup() {
 		);
 		CREATE TABLE entity_sources (
 			id TEXT PRIMARY KEY, user_id TEXT, entity_kind TEXT, entity_id TEXT,
-			serving_commit TEXT, published_commit TEXT, held_commit TEXT, publish_attempt_seq INTEGER, deleted_at TEXT
+			serving_commit TEXT, published_commit TEXT, held_commit TEXT, publish_attempt_seq INTEGER,
+			published_attempt INTEGER, deleted_at TEXT
 		);
 		CREATE TABLE publish_builds (
 			id TEXT PRIMARY KEY, package_id TEXT, org_id TEXT, requester_user_id TEXT,
@@ -321,7 +324,7 @@ function setup() {
 		CREATE TABLE publish_build_chunks (build_id TEXT);
 		INSERT INTO orgs (id) VALUES ('org-a'), ('org-b');
 		INSERT INTO saved_packages (id, user_id, source_id) VALUES ('app', 'org-a', 'source');
-		INSERT INTO entity_sources VALUES ('source', 'org-a', 'package', 'app', 'base', 'base', NULL, 1, NULL);
+		INSERT INTO entity_sources VALUES ('source', 'org-a', 'package', 'app', 'base', 'base', NULL, 1, 1, NULL);
 	`)
 	for (const name of [
 		'0401-package-previews',

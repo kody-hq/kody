@@ -126,6 +126,7 @@ export async function adoptStaticPreviewDeployment(input: {
 			LEFT JOIN package_static_deployments current ON current.package_id = s.id
 			WHERE p.id = ? AND p.org_id = ? AND p.kind = 'static' AND ${activePreviewSql}
 				AND source.id = ? AND source.serving_commit = ? AND source.publish_attempt_seq = ?
+				AND source.published_attempt = source.publish_attempt_seq
 				AND source.published_commit = source.serving_commit AND source.held_commit IS NULL
 				AND source.entity_kind = 'package' AND source.entity_id = s.id${andLiveDeletedAtSql('source')}
 				AND s.has_app = 1 AND s.locked_at IS NULL AND s.is_internet_visible = 0
