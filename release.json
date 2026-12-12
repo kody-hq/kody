@@ -1,9 +1,9 @@
 {
-	"commit": "1183195f7f02c76f3f4ae066a1c5406ade04d42d",
+	"commit": "4d94d8097fbedfb2fad336585bbd2bb1e4477f99",
 	"versions": {
-		"platform": "d3a2aea5-b47a-4b33-aa70-fc0dc019d38e",
-		"runtime": "555a38cd-d1ab-4bfe-8f4d-ece3cd25fbec",
-		"origin": "4909b9c1-0252-4607-91f2-2b7abd0035df"
+		"platform": "2393bdda-bc84-4270-9859-8a772e81d212",
+		"runtime": "12c17c07-95a9-45ff-a818-e041a2387ded",
+		"origin": "b87cfdd6-eb4f-4430-82cf-b6566759f624"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "77356f637f5400d565fcae029e96a53be3a1c874:0400-delete-package-wasm-modules-feature-flag.sql",
