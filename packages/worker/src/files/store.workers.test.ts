@@ -172,6 +172,76 @@ test('transfer inventory pages through private metadata and revision history wit
 	).toBe(67)
 })
 
+test('committed source cleanup releases only the moved file reservation', async () => {
+	const { ownerId, store, input } = workspace()
+	const retainedId = crypto.randomUUID()
+	await env.APP_DB.batch([
+		env.APP_DB.prepare(
+			'INSERT INTO orgs (id, slug, created_at, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)',
+		).bind(ownerId, ownerId),
+		env.APP_DB.prepare(
+			'INSERT INTO file_storage_quota_overrides (org_id, included_bytes) VALUES (?, ?)',
+		).bind(ownerId, input.maxBytes),
+	])
+	await store.write(input)
+	await store.write({
+		...input,
+		fileId: retainedId,
+		writeId: crypto.randomUUID(),
+	})
+	for (const [fileId, bytes] of [
+		[input.fileId, 50],
+		[retainedId, 20],
+	] as const)
+		await store.reserveCollaboration({
+			ownerId,
+			fileId,
+			bytes,
+			maxBytes: input.maxBytes,
+		})
+	await store.manage({
+		ownerId,
+		fileId: input.fileId,
+		operationId: crypto.randomUUID(),
+		expectedVersion: 0,
+		action: 'trash',
+		allowedIds: [input.fileId],
+		writableParents: [],
+		canCreate: true,
+	})
+	const fence = { id: crypto.randomUUID(), role: 'source' } as const
+	await env.APP_DB.prepare(`INSERT INTO file_transfer_attempts (id, source_org_id, target_org_id, state, expires_at)
+		VALUES (?, ?, ?, 'staging', unixepoch()+60)`)
+		.bind(fence.id, ownerId, workspace().ownerId)
+		.run()
+	expect(await store.transferAcquireFence(ownerId, fence)).toBe(true)
+	await store.transferPrepareItem(ownerId, fence, input.fileId)
+	const before = await store.transferQuota(ownerId)
+	await env.APP_DB.prepare(
+		"UPDATE file_transfer_attempts SET state='committed' WHERE id=?",
+	)
+		.bind(fence.id)
+		.run()
+	for (let i = 0; i < 2; i++) {
+		await store.transferReleaseFence(ownerId, fence)
+		expect(await store.transferQuota(ownerId)).toEqual({
+			...before,
+			availableBytes: before.availableBytes + 50 + input.content.length,
+		})
+	}
+	const stub = env.FILE_STORE.get(
+		env.FILE_STORE.idFromName(fileStoreName(ownerId)),
+	)
+	await runInDurableObject(stub, async (_instance, { storage }) => {
+		expect(await storage.get(`reservation:${input.fileId}`)).toBeUndefined()
+		expect(
+			await storage.get(`reservation-provider:${input.fileId}`),
+		).toBeUndefined()
+		expect(await storage.get(`reservation:${retainedId}`)).toBe(20)
+		expect(await storage.get(`reservation-provider:${retainedId}`)).toBeNull()
+	})
+})
+
 test('transfer staging keeps the destination catalog private and rejects stale source evidence', async () => {
 	const source = workspace()
 	const target = workspace()

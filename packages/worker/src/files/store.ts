@@ -179,7 +179,18 @@ export class FileStore extends DurableObject<Env> {
 			await this.ctx.storage.transaction(async (tx) => {
 				const current = await tx.get<FilesTransferFence>('transfer-fence')
 				if (current?.id !== fence.id) return
-				this.catalog().concludeTransfer(fence.id, fence.role === 'source')
+				const catalog = this.catalog()
+				if (fence.role === 'source') {
+					for (const prefix of ['reservation:', 'reservation-provider:']) {
+						const entries = await tx.list({ prefix })
+						const keys = [...entries.keys()].filter((key) =>
+							catalog.transferOwnsItem(key.slice(prefix.length), fence.id),
+						)
+						for (let i = 0; i < keys.length; i += 128)
+							await tx.delete(keys.slice(i, i + 128))
+					}
+				}
+				catalog.concludeTransfer(fence.id, fence.role === 'source')
 				await tx.delete('transfer-fence')
 				await this.queueTransferObjectCleanup(tx, fence)
 			})
