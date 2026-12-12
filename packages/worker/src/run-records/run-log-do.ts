@@ -358,6 +358,7 @@ export type PackageInvocationClaimResult =
 	| { outcome: 'existing'; record: PackageInvocationLedgerRecord }
 
 type ListRunsInput = {
+	omitChildRuns?: boolean
 	surface?: RunSurface | null
 	status?: RunStatus | null
 	packageId?: string | null
@@ -4949,6 +4950,7 @@ class RunLogBase extends DurableObject<Env> {
 		const limit = normalizePageSize(input.limit, runRecordDefaultPageSize)
 		const clauses: Array<string> = ['1 = 1']
 		const params: Array<SqlStorageValue> = []
+		if (input.omitChildRuns) clauses.push('r.parent_run_id IS NULL')
 		if (input.surface) {
 			clauses.push('r.surface = ?')
 			params.push(input.surface)

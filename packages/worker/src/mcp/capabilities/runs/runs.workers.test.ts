@@ -559,20 +559,36 @@ test(
 )
 
 test(
-	'runList distinguishes the execution-context child from the job run with logs',
+	'runList counts scheduled cloud and context fires once and runGet still exposes child details',
 	async () => {
 		const owner = createTenant('job-run-location')
 		const executionContext = { id: 'ec_box', name: 'build-box' }
+		const startedBy = {
+			userId: owner.userId,
+			username: null,
+			client: 'schedule' as const,
+			label: null,
+		}
+		const context = { packageId: 'pkg-1', startedBy }
+		const cloud = await owner.finishRun({
+			id: 'run-cloud',
+			offsetMs: -1,
+			context: { ...context, jobId: 'job-1' },
+		})
 		const parent = await owner.finishRun({
 			id: 'run-parent',
 			offsetMs: 0,
-			context: { jobId: 'job-1', metadata: { executionContext } },
+			context: { ...context, jobId: 'job-1', metadata: { executionContext } },
 			logs: ['job output'],
 		})
 		const child = await owner.finishRun({
 			id: 'run-child',
 			offsetMs: 1,
-			context: { parentRunId: parent.id, metadata: { executionContext } },
+			context: {
+				...context,
+				parentRunId: parent.id,
+				metadata: { executionContext },
+			},
 		})
 
 		const history = await owner.list({ surface: 'job' })
@@ -584,23 +600,73 @@ test(
 		}
 		expect(history.runs).toEqual([
 			expect.objectContaining({
-				id: child.id,
-				parent_run_id: parent.id,
-				job_id: null,
-				metadata: { executionContext, ranOn },
-			}),
-			expect.objectContaining({
 				id: parent.id,
 				parent_run_id: null,
 				job_id: 'job-1',
 				metadata: { executionContext, ranOn },
 			}),
+			expect.objectContaining({ id: cloud.id, parent_run_id: null }),
 		])
+		const childDetail = await owner.get(child.id)
+		expect(childDetail.run).toMatchObject({
+			id: child.id,
+			parent_run_id: parent.id,
+			job_id: null,
+			started_by: { client: 'schedule' },
+			metadata: { executionContext, ranOn },
+		})
 		const jobHistory = await owner.list({ job_id: 'job-1' })
-		expect(jobHistory.runs.map((run) => run.id)).toEqual([parent.id])
+		expect(jobHistory.runs.map((run) => run.id)).toEqual([parent.id, cloud.id])
+		const firstPage = await owner.list({ package_id: 'pkg-1', limit: 1 })
+		expect(firstPage.runs.map((run) => run.id)).toEqual([parent.id])
+		expect(firstPage.next_cursor).toEqual(expect.any(String))
+		const lastPage = await owner.list({
+			package_id: 'pkg-1',
+			limit: 1,
+			cursor: firstPage.next_cursor!,
+		})
+		expect(lastPage.runs.map((run) => run.id)).toEqual([cloud.id])
+		expect(lastPage.next_cursor).toBeNull()
 		const detail = await owner.get(parent.id)
 		expect(detail.run.metadata.ranOn).toEqual(ranOn)
 		expect(detail.logs.map((log) => log.message)).toEqual(['job output'])
 	},
 	runLogSuiteTimeoutMs,
+)
+
+test.each(['job', 'subscription', 'webhook', 'workflow'] as const)(
+	'runList keeps the failed %s parent but not its failed context child',
+	{ timeout: runLogSuiteTimeoutMs },
+	async (surface) => {
+		const owner = createTenant(`${surface}-context-error`)
+		const executionContext = { id: 'ec_box', name: 'build-box' }
+		const context = {
+			surface,
+			packageId: 'pkg-1',
+			metadata: { executionContext },
+		}
+		const error = 'context handler failed'
+		const parent = await owner.finishRun({
+			id: 'run-parent',
+			offsetMs: 0,
+			context,
+			error,
+		})
+		await owner.finishRun({
+			id: 'run-child',
+			offsetMs: 1,
+			context: { ...context, parentRunId: parent.id },
+			error,
+		})
+		for (const filter of [{ surface }, { package_id: 'pkg-1' }]) {
+			const history = await owner.list({ ...filter, status: 'error' })
+			expect(history.runs).toEqual([
+				expect.objectContaining({ id: parent.id, error_message: error }),
+			])
+		}
+		const locationHistory = await owner.list({
+			execution_context_id: executionContext.id,
+		})
+		expect(locationHistory.runs.map((run) => run.id)).toEqual([parent.id])
+	},
 )

@@ -352,8 +352,12 @@ line says it too: `Ran on my-laptop (your machine), 0 worker units.`
 cloud. In `runGet` and `runList`, job, subscription, webhook, and workflow run
 records show where they ran in `metadata.ranOn`.
 
-One job execution on a machine can have both a job record and a context run
-record. Filter `runList` by `job_id` to find the job records with their logs.
+A job, subscription, webhook, or workflow running on a machine can have both a
+parent run record and a context child record. `runList` shows only the parent,
+even when you filter by `package_id`, `surface`, or `execution_context_id`, so
+one fire is counted once. Use the parent for job logs. To inspect a machine's
+history, use `executionContextRunList`. If you already know the child run ID,
+`runGet` still returns that record, with `parent_run_id` set and no `job_id`.
 
 ## Cancel a run
 

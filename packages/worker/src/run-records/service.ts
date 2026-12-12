@@ -958,6 +958,7 @@ export async function listRunRecords(input: {
 		{ label: 'run_log.list_runs', timeoutMs: outboundTimeoutMs.durableObject },
 		() =>
 			runLogRpc({ env: input.env, userId: input.userId }).listRuns({
+				...(input.filter?.omitChildRuns ? { omitChildRuns: true } : {}),
 				surface: input.filter?.surface ?? null,
 				status: input.filter?.status ?? null,
 				packageId: normalizeOptionalString(input.filter?.packageId),
