@@ -15,6 +15,8 @@ test('rejects wrong trees, changed deployable files, and missing Worker entries'
 		const entries = [
 			'platform/platform-worker.js',
 			'runtime/runtime-worker.js',
+			'compute/app-compute-worker.js',
+			'front/package-app-front.js',
 			'origin/server/index.js',
 			'origin/client/assets/client.js',
 		]

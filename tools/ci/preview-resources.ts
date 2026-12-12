@@ -1051,6 +1051,9 @@ function listMockServerNames() {
 
 export function listPreviewWorkerNames(workerName: string) {
 	return [
+		...(prRehearsalStackPattern.test(workerName)
+			? [`${workerName}-app-front`, `${workerName}-app-compute`]
+			: []),
 		`${workerName}-api`,
 		`${workerName}-runtime`,
 		`${workerName}-platform`,

@@ -25,14 +25,18 @@ import { createWorkerReleaseHealthCheck } from './worker-release-health.ts'
 
 export const releaseWorkers = ['platform', 'runtime', 'origin'] as const
 export type ReleaseWorker = (typeof releaseWorkers)[number]
+export const packageAppReleaseWorkers = ['compute', 'front'] as const
+type BundleWorker = ReleaseWorker | (typeof packageAppReleaseWorkers)[number]
 
 type Bundle = { entry: string; sha256: string }
-type ReleaseBundles = { tree: string; workers: Record<ReleaseWorker, Bundle> }
+type ReleaseBundles = { tree: string; workers: Record<BundleWorker, Bundle> }
 type WranglerConfig = Record<string, unknown>
 const entries = {
 	origin: 'origin/server/index.js',
 	platform: 'platform/platform-worker.js',
 	runtime: 'runtime/runtime-worker.js',
+	compute: 'compute/app-compute-worker.js',
+	front: 'front/package-app-front.js',
 }
 
 export const releaseWorkerNames = {
@@ -45,6 +49,7 @@ const generatedFiles = new Set([
 	'README.md',
 	'server/wrangler.json',
 	'release.wrangler.json',
+	'package-app.wrangler.json',
 	'server/release.wrangler.json',
 ])
 
@@ -87,7 +92,7 @@ export async function readReleaseBundles(root: string, tree: string) {
 	if (manifest.tree !== tree)
 		throw new Error('Worker artifact was not built from the tested tree.')
 	await Promise.all(
-		releaseWorkers.map(async (worker) => {
+		[...releaseWorkers, ...packageAppReleaseWorkers].map(async (worker) => {
 			const bundle = manifest.workers[worker]
 			if (
 				bundle?.entry !== entries[worker] ||
@@ -104,7 +109,7 @@ export async function readReleaseBundles(root: string, tree: string) {
 }
 
 function configForReleaseBundle(input: {
-	worker: ReleaseWorker
+	worker: BundleWorker
 	entry: string
 	generated: WranglerConfig
 	buildTree: string
@@ -154,7 +159,7 @@ function configForReleaseBundle(input: {
 export async function recordReleaseBundles(root: string, tree: string) {
 	const workers = Object.fromEntries(
 		await Promise.all(
-			releaseWorkers.map(
+			[...releaseWorkers, ...packageAppReleaseWorkers].map(
 				async (worker) =>
 					[
 						worker,
@@ -175,7 +180,7 @@ export async function recordReleaseBundles(root: string, tree: string) {
 
 export async function stageReleaseConfig(input: {
 	root: string
-	worker: ReleaseWorker
+	worker: BundleWorker
 	generatedPath: string
 	buildTree: string
 	envName: string

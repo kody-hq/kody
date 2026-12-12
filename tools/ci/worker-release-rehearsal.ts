@@ -274,11 +274,26 @@ async function run(mode: string, root: string) {
 	if (mode === 'pr') {
 		if (event !== 'pull_request' || !ref)
 			throw new Error('PR rehearsal requires a pull request merge ref.')
+		const probeAppFront = Boolean(
+			git(
+				'diff',
+				'--name-only',
+				`${commit}^1`,
+				commit,
+				'--',
+				'tools/ci/package-app-release.ts',
+				'tools/build-app-front.ts',
+				'packages/worker/src/package-app-front.ts',
+				'packages/worker/src/package-app-http.ts',
+				'packages/worker/src/app-compute-worker.ts',
+				'packages/worker/src/app-compute-binding.ts',
+			),
+		)
 		await runPrRehearsal(
 			ref,
-			hasPrRehearsalMigrationChanges(commit),
+			probeAppFront || hasPrRehearsalMigrationChanges(commit),
 			async (stacks) => {
-				await rehearse({ stacks, mode, root, tree, commit, id })
+				await rehearse({ stacks, mode, root, tree, commit, id, probeAppFront })
 			},
 			async (stacks) => {
 				await appendFile(output, 'isolated=true\n')
@@ -305,6 +320,7 @@ async function rehearse({
 	tree,
 	commit,
 	id,
+	probeAppFront = false,
 }: {
 	stacks: ReturnType<typeof resolvePrRehearsalStacks>
 	mode: string
@@ -312,6 +328,7 @@ async function rehearse({
 	tree: string
 	commit: string
 	id: string
+	probeAppFront?: boolean
 }) {
 	const isNormalDeploy = mode === 'normal' || mode === 'pr'
 	const gateTarget = await deployGate({
@@ -327,6 +344,7 @@ async function rehearse({
 		gate = await seedCandidateProbe({ ...gateTarget, broken: true })
 	} else if (isNormalDeploy) {
 		await runPackageProbes(gate)
+		if (probeAppFront) await gateTarget.probePackageAppFront()
 	}
 	const target = await prepareCandidateStack({
 		stack: stacks.target,
