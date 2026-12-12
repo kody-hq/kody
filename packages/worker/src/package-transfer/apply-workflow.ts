@@ -32,6 +32,7 @@ import {
 	orgTransferApplyMaxScanPages,
 	workflowCredentialUseMaxPages,
 	scanCredentialSourceUsage,
+	type CredentialSourceUsagePage,
 	type CredentialSourceUsageScan,
 } from './credentials.ts'
 import type { PackageTransferDetails } from './review.ts'
@@ -528,7 +529,7 @@ function scanPageCheckpoint(input: {
 }): CallerScopeCheckpoint {
 	const { env, instanceId, step } = input
 	return async <T>(name: string, work: () => Promise<T>) => {
-		const result = await step.do<unknown>(name, scanStepConfig, async () => {
+		const result = await step.do(name, scanStepConfig, async () => {
 			const value = await work()
 			if (
 				name.includes(' caller scopes ') ||
@@ -537,15 +538,15 @@ function scanPageCheckpoint(input: {
 				return {
 					scopeCheckpoint: await storeDryRunCheckpoint(env, instanceId, value),
 				}
-			return value
+			return value as CredentialSourceUsagePage
 		})
-		if (result && typeof result === 'object' && 'scopeCheckpoint' in result)
+		if ('scopeCheckpoint' in result)
 			return readDryRunCheckpoint<T>(
 				env,
-				result.scopeCheckpoint as DryRunCheckpoint,
+				result.scopeCheckpoint,
 				() => new Error(callerScopesDeferredReason),
 			)
-		return result as T
+		return result as unknown as T
 	}
 }
 
