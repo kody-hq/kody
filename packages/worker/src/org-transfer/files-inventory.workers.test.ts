@@ -1,0 +1,114 @@
+import { applyD1Migrations, env, type D1Migration } from 'cloudflare:test'
+import { beforeAll, expect, test } from 'vitest'
+import { fileStoreRpc } from '#worker/files/client.ts'
+import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { reviewFilesInventory } from './files-inventory.ts'
+
+beforeAll(async () => {
+	await applyD1Migrations(
+		env.APP_DB,
+		(env as Env & { TEST_MIGRATIONS: Array<D1Migration> }).TEST_MIGRATIONS,
+	)
+})
+
+test('reviews persistent pages and refuses a share after target membership is removed', async () => {
+	const from = ownerIdFromStored(crypto.randomUUID())
+	const to = ownerIdFromStored(crypto.randomUUID())
+	const user = crypto.randomUUID()
+	const fileId = crypto.randomUUID()
+	const db = env.APP_DB
+	await db.batch([
+		...[from, to].map((owner) =>
+			db
+				.prepare(
+					'INSERT INTO orgs (id, slug, created_at, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)',
+				)
+				.bind(owner, owner),
+		),
+		db
+			.prepare(
+				'INSERT INTO file_storage_quota_overrides (org_id, included_bytes) VALUES (?, 100000)',
+			)
+			.bind(to),
+		db
+			.prepare(
+				'INSERT INTO users (username, email, password_hash, stable_user_id) VALUES (?, ?, ?, ?)',
+			)
+			.bind(user, `${user}@example.test`, 'unused', user),
+		db
+			.prepare(
+				"INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES (?, ?, 'member', CURRENT_TIMESTAMP)",
+			)
+			.bind(to, user),
+		db
+			.prepare(
+				"INSERT INTO grants (id, org_id, resource_type, resource_id, subject_type, subject_id, created_by_user_id, created_at, updated_at) VALUES ('share', ?, 'file', ?, 'user', ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+			)
+			.bind(from, fileId, user, user),
+		db.prepare(
+			"INSERT INTO grant_permissions (grant_id, permission) VALUES ('share', 'read')",
+		),
+		db
+			.prepare(
+				"INSERT INTO invites (id, org_id, kind, resource_type, resource_id, token_hash, status, invited_by_user_id, expires_at, created_at) VALUES ('invite', ?, 'grant', 'file', ?, 'token-hash', 'pending', ?, '2999-01-01', CURRENT_TIMESTAMP)",
+			)
+			.bind(from, fileId, user),
+	])
+	const store = fileStoreRpc(env, from)
+	expect(
+		await store.write({
+			ownerId: from,
+			fileId,
+			writeId: crypto.randomUUID(),
+			baseRevisionId: null,
+			content: 'hello',
+			actorId: user,
+			profileId: null,
+			author: 'Writer',
+			maxBytes: 100_000,
+			create: { name: 'Notes.txt', mediaType: 'text/plain' },
+		}),
+	).toMatchObject({ ok: true })
+	const names: Array<string> = []
+	const review = () =>
+		reviewFilesInventory({
+			env,
+			fromOrgId: from,
+			toOrgId: to,
+			selection: 'all',
+			checkpoint: async (name, work) => {
+				names.push(name)
+				return work()
+			},
+		})
+	const first = await review()
+	expect(first.report).toMatchObject({
+		items: 1,
+		revisions: 1,
+		bytes: 5,
+		shares_mapped: 1,
+		pending_invites: 1,
+		refusals: [],
+	})
+	expect(first.fingerprint).toMatch(/^[a-f0-9]{64}$/u)
+	expect(names).toEqual([
+		'Files source items 1',
+		'Files source revisions 1',
+		'Files target items 1',
+		'Files inventory time',
+		'Files source shares 1',
+		'Files pending invites 1',
+		'Files target quota',
+	])
+	await db
+		.prepare(
+			'UPDATE org_memberships SET deleted_at = CURRENT_TIMESTAMP WHERE org_id = ? AND user_id = ?',
+		)
+		.bind(to, user)
+		.run()
+	const second = await review()
+	expect(second.fingerprint).toBeNull()
+	expect(second.report.refusals).toEqual([
+		expect.objectContaining({ code: 'files_share_unmapped', subject: 'share' }),
+	])
+})

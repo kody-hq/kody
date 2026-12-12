@@ -259,6 +259,7 @@ export async function planFilesTransfer(input: {
 							grants,
 							mappedGrantIds,
 							pendingInvites,
+							targetAvailableBytes: input.targetAvailableBytes,
 						}),
 					),
 				)
