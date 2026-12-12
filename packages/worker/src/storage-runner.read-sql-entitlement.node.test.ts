@@ -382,6 +382,7 @@ test('preview writes do not read or charge the live storage allowance', async ()
 	mockModule.readStorageBytesFromUserMeter.mockResolvedValueOnce(
 		planLimits.free.maxStorageBytes,
 	)
+	mockModule.listUserStorageBucketEstimates.mockResolvedValueOnce([])
 	const cache = createStorageBytesEntitlementRunCache()
 	const write = vi.fn(async (_maxDatabaseBytes: number) => ({
 		withinLimit: true as const,
