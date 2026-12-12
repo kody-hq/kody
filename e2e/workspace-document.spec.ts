@@ -194,7 +194,9 @@ test('collapsing a Page section preserves its contents and Find reveals a match'
 	await collapse.click()
 	await expect(notes).toBeHidden()
 	await expect(contents).toHaveText(original!)
-	const expand = editor.getByRole('button', { name: 'Expand Launch checklist' })
+	const expand = editor.getByRole('button', {
+		name: 'Expand Launch checklist',
+	})
 	await expect(expand).toHaveAttribute('aria-expanded', 'false')
 	await page.getByRole('button', { name: 'Find in page' }).click()
 	await page
@@ -244,13 +246,22 @@ test('find highlights matches and replace all is a single undo', async ({
 	await query.press('Enter')
 	await expect(find.getByRole('status')).toHaveText('2 of 2')
 	await expect(editor.locator('.page-find-current')).toHaveText('te')
-	const wholeWords = find.getByRole('checkbox', { name: 'Whole words' })
-	await wholeWords.check()
+	const wholeWords = find.getByRole('button', { name: 'Whole words' })
+	await wholeWords.click()
+	await expect(wholeWords).toHaveAttribute('aria-pressed', 'true')
 	await expect(find.getByRole('status')).toHaveText('No matches')
+	await expect(find.getByRole('button', { name: 'Next match' })).toBeDisabled()
 	await query.fill('team')
 	await expect(find.getByRole('status')).toHaveText('1 of 1')
-	await wholeWords.uncheck()
+	await wholeWords.click()
+	await expect(wholeWords).toHaveAttribute('aria-pressed', 'false')
+	await find.getByRole('button', { name: 'Clear search' }).click()
+	await expect(query).toHaveValue('')
+	await expect(query).toBeFocused()
+	await expect(find.getByRole('status')).toHaveText('')
 	await query.fill('te')
+	await find.getByRole('button', { name: 'Previous match' }).click()
+	await expect(find.getByRole('status')).toHaveText('2 of 2')
 	await find.getByRole('textbox', { name: 'Replace with' }).fill('XX')
 	await find.getByRole('button', { name: 'Replace all' }).click()
 	await expect(editor).toContainText('NoXXs for the XXam.')
@@ -499,7 +510,9 @@ test('wide tables use the page width and scroll within the table on mobile', asy
 		(await marker.boundingBox())!.x,
 	)
 	expect(await page.evaluate(() => window.scrollX)).toBe(0)
-	await page.screenshot({ path: testInfo.outputPath('files-table-mobile.png') })
+	await page.screenshot({
+		path: testInfo.outputPath('files-table-mobile.png'),
+	})
 })
 
 test('moves a selected group of blocks with their IDs and selection intact', async ({
