@@ -1497,7 +1497,18 @@ export async function runPackageTypecheckForSourceTree(input: {
  * over the full source snapshot. Exported so throwaway check-phase isolates
  * can run it against KV-staged source files (see isolated-check-phases.ts).
  */
-export async function runPackageTypecheckLanguageService(input: {
+export async function runPackageTypecheckLanguageService(
+	input: Parameters<typeof runPackageTypecheckLanguageServiceLocal>[0],
+): ReturnType<typeof runPackageTypecheckLanguageServiceLocal> {
+	if (typeof __KODY_APP_FRONT__ !== 'undefined' && __KODY_APP_FRONT__) {
+		const { appCompute } = await import('#worker/app-compute-binding.ts')
+		return appCompute().typecheck(input)
+	} else {
+		return runPackageTypecheckLanguageServiceLocal(input)
+	}
+}
+
+async function runPackageTypecheckLanguageServiceLocal(input: {
 	sourceFiles: Record<string, string>
 	targets: Array<PackageTypecheckTarget>
 	rootManifest?: AuthoredPackageJson
@@ -2414,15 +2425,28 @@ export async function runRepoChecks(input: {
 	await input.onStep?.('lint')
 	const lintCheck = await buildLintCheck(sourceFiles)
 	await input.onStep?.('bundle')
-	const { createFileSystemSnapshot } = await loadWorkerBundlerSnapshotTools()
-	const snapshot = await createFileSystemSnapshot(
-		(async function* () {
-			for (const [path, content] of Object.entries(sourceFiles)) {
-				yield [path, content] as const
-			}
-		})(),
-	)
+	// These probes need only the exact-path reads of an in-memory snapshot.
+	const snapshot =
+		typeof __KODY_APP_FRONT__ !== 'undefined' && __KODY_APP_FRONT__
+			? {
+					read: (path: string) =>
+						Object.hasOwn(sourceFiles, path)
+							? (sourceFiles[path] ?? null)
+							: null,
+				}
+			: await (async () => {
+					const { createFileSystemSnapshot } =
+						await loadWorkerBundlerSnapshotTools()
+					const snapshot = await createFileSystemSnapshot(
+						(async function* () {
+							for (const [path, content] of Object.entries(sourceFiles)) {
+								yield [path, content] as const
+							}
+						})(),
+					)
 
+					return snapshot
+				})()
 	const packageJson = snapshot.read('package.json')
 	const declaredNpmDependencies = parseDeclaredNpmDependencies(packageJson)
 	const staticKodyDependencyCheck =

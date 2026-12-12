@@ -119,6 +119,7 @@ export async function writeWasmModuleRecord(input: {
 	env: Env
 	bytes: ArrayBuffer
 	records: WasmModuleRecords
+	forceR2?: boolean
 }): Promise<SerializedWasmModuleRef> {
 	const sha256 = await sha256Hex(input.bytes)
 	if (input.records[sha256]) return { sha256 }
@@ -134,6 +135,7 @@ export async function writeWasmModuleRecord(input: {
 		0,
 	)
 	if (
+		!input.forceR2 &&
 		byteSize <= packageWasmInlineModuleMaxBytes &&
 		inlineBytes + byteSize <= packageWasmInlinePackageMaxBytes
 	) {
