@@ -1,7 +1,9 @@
 import { execFileSync } from 'node:child_process'
 import { readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { setTimeout as wait } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { runtimeWorkerHealthPath } from '../../packages/shared/src/runtime-worker.ts'
 import { buildAppWorker, prepareAppBuild } from '../build-app-front.ts'
 import { isExecutedDirectly, resolveLocalBinary } from '../node-runtime.ts'
 import {
@@ -12,6 +14,47 @@ import {
 
 type Config = Record<string, unknown>
 type Binding = { binding: string }
+
+export async function waitForPackageAppFront(
+	origin: string,
+	commit: string,
+	{
+		fetchImpl = fetch,
+		pause = wait,
+	}: { fetchImpl?: typeof fetch; pause?: (ms: number) => Promise<void> } = {},
+) {
+	const url = new URL(runtimeWorkerHealthPath, origin)
+	let failure: unknown
+	for (let attempt = 1; attempt <= 20; attempt++) {
+		try {
+			const response = await fetchImpl(url, {
+				headers: { accept: 'application/json' },
+				redirect: 'error',
+				signal: AbortSignal.timeout(15_000),
+			})
+			if (!response.ok) {
+				await response.body?.cancel()
+				throw new Error(`HTTP ${response.status}`)
+			}
+			const health = (await response.json().catch(() => null)) as {
+				status?: unknown
+				commitSha?: unknown
+			} | null
+			if (health?.status !== 'ok' || health.commitSha !== commit)
+				throw new Error('Expected healthy JSON for the deployed commit.')
+			return
+		} catch (error) {
+			failure = error
+			if (attempt < 20) await pause(3_000)
+		}
+	}
+	throw new Error(
+		'Package-app front or private compute RPC failed its canary.',
+		{
+			cause: failure,
+		},
+	)
+}
 
 export function packageAppReleaseConfigs(
 	runtime: Config,

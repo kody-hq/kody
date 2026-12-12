@@ -18,7 +18,10 @@ import {
 	previewFleetScriptNames,
 } from './origin-production-deploy-state.ts'
 import { cloudflareApiRequest } from './resource-utils.ts'
-import { deployPackageAppRelease } from './package-app-release.ts'
+import {
+	deployPackageAppRelease,
+	waitForPackageAppFront,
+} from './package-app-release.ts'
 import {
 	promoteWorkerVersion,
 	readLiveWorkerVersion,
@@ -655,16 +658,7 @@ export async function prepareCandidateStack(input: {
 			})
 			const url = new URL(origins.origin)
 			url.hostname = url.hostname.replace(stack + '.', stack + '-app-front.')
-			url.pathname = '/__runtime/health'
-			const response = await fetch(url, {
-				redirect: 'error',
-				signal: AbortSignal.timeout(15000),
-			})
-			const health = (await response.json()) as { commitSha?: string }
-			if (!response.ok || health.commitSha !== commit)
-				throw new Error(
-					'Package-app front or private compute RPC failed its canary.',
-				)
+			await waitForPackageAppFront(url.origin, commit)
 			console.log(
 				'Package-app front and private compute RPC passed the canary.',
 			)

@@ -1,5 +1,42 @@
-import { expect, test } from 'vitest'
-import { packageAppReleaseConfigs } from './package-app-release.ts'
+import { expect, test, vi } from 'vitest'
+import {
+	packageAppReleaseConfigs,
+	waitForPackageAppFront,
+} from './package-app-release.ts'
+
+test('waits for a newly deployed front to serve healthy JSON for the tested commit', async () => {
+	const fetchImpl = vi
+		.fn<typeof fetch>()
+		.mockResolvedValueOnce(new Response('<!DOCTYPE html>', { status: 404 }))
+		.mockResolvedValueOnce(new Response('<!DOCTYPE html>'))
+		.mockResolvedValueOnce(Response.json({ status: 'ok', commitSha: 'old' }))
+		.mockResolvedValueOnce(Response.json({ status: 'ok', commitSha: 'tested' }))
+	const pause = vi.fn(async () => {})
+	await waitForPackageAppFront('https://front.example.test', 'tested', {
+		fetchImpl,
+		pause,
+	})
+	expect(fetchImpl).toHaveBeenCalledTimes(4)
+	expect(fetchImpl.mock.calls[0]?.[0].toString()).toBe(
+		'https://front.example.test/__runtime/health',
+	)
+	expect(pause).toHaveBeenCalledTimes(3)
+})
+
+test('fails the canary if the front never becomes healthy', async () => {
+	const fetchImpl = vi.fn(
+		async () => new Response('<!DOCTYPE html>', { status: 500 }),
+	)
+	await expect(
+		waitForPackageAppFront('https://front.example.test', 'tested', {
+			fetchImpl,
+			pause: async () => {},
+		}),
+	).rejects.toThrow(
+		'Package-app front or private compute RPC failed its canary.',
+	)
+	expect(fetchImpl).toHaveBeenCalledTimes(20)
+})
 
 test('keeps compute private and forwards existing state ownership from the front', () => {
 	const runtime = {
