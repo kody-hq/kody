@@ -103,38 +103,50 @@ export const adminCredentialTransferCapability = defineDomainCapability(
 					'dry-run only: credential_use_scan.next_cursor from an earlier dry run, to scan the next page of source packages for use of the credentials. The fingerprint does not depend on it.',
 				),
 		}),
-		outputSchema: orgTransferOutputSchema.extend({
-			scope: packageTransferDetailsSchema,
-			timings: packageTransferTimingsSchema,
-			workflow: z
-				.object({
+		outputSchema: z.union([
+			orgTransferOutputSchema.extend({
+				scope: packageTransferDetailsSchema,
+				timings: packageTransferTimingsSchema,
+				workflow: z
+					.object({
+						instance_id: z.string(),
+						status_capability: z.literal('adminOrgTransferApplyStatus'),
+					})
+					.nullable()
+					.describe(
+						'apply only: the started workflow instance (outcome started). Poll adminOrgTransferApplyStatus({ instanceId }) until it is complete or errored; its output says applied or refused, with the same refusal codes as a dry run.',
+					),
+				credential_use_scan: z
+					.object({
+						scanned: z.number().int().nonnegative(),
+						next_cursor: z.string().nullable(),
+						source_users: z.array(
+							z.object({
+								credential: z.string(),
+								kind: z.string(),
+								subject: z.string(),
+							}),
+						),
+						unknown: z.array(
+							z.object({ package: z.string(), reason: z.string() }),
+						),
+					})
+					.nullable()
+					.describe(
+						'dry-run only, outside the fingerprint: a budget-bound page of the scan of packages that stay in the source for code that names or auto-resolves a moved credential, including through imports. Uses are also blockers. When next_cursor is set, dry-run again with credentialUseCursor until it is null. The apply workflow rescans every page itself and ends refused (credential_used_in_source, credential_use_unknown, credential_use_unscanned) on any use, unknown, or unfinished scan.',
+					),
+			}),
+			z.object({
+				mode: z.literal('apply'),
+				outcome: z.literal('started'),
+				applied: z.literal(false),
+				fingerprint: z.string(),
+				workflow: z.object({
 					instance_id: z.string(),
 					status_capability: z.literal('adminOrgTransferApplyStatus'),
-				})
-				.nullable()
-				.describe(
-					'apply only: the started workflow instance (outcome started). Poll adminOrgTransferApplyStatus({ instanceId }) until it is complete or errored; its output says applied or refused, with the same refusal codes as a dry run.',
-				),
-			credential_use_scan: z
-				.object({
-					scanned: z.number().int().nonnegative(),
-					next_cursor: z.string().nullable(),
-					source_users: z.array(
-						z.object({
-							credential: z.string(),
-							kind: z.string(),
-							subject: z.string(),
-						}),
-					),
-					unknown: z.array(
-						z.object({ package: z.string(), reason: z.string() }),
-					),
-				})
-				.nullable()
-				.describe(
-					'dry-run only, outside the fingerprint: a budget-bound page of the scan of packages that stay in the source for code that names or auto-resolves a moved credential, including through imports. Uses are also blockers. When next_cursor is set, dry-run again with credentialUseCursor until it is null. The apply workflow rescans every page itself and ends refused (credential_used_in_source, credential_use_unknown, credential_use_unscanned) on any use, unknown, or unfinished scan.',
-				),
-		}),
+				}),
+			}),
+		]),
 		async handler(args, ctx) {
 			const admin = await resolveActingAdminPerson(ctx)
 			return auditAdminCapabilityInvocation(
@@ -173,7 +185,8 @@ export const adminCredentialTransferCapability = defineDomainCapability(
 							'Files transfers need a completed background dry run. Use adminPackageTransferDryRunJob.',
 						)
 					if (args.mode === 'apply') {
-						if (!args.expectedFingerprint) {
+						const expectedFingerprint = args.expectedFingerprint
+						if (!expectedFingerprint) {
 							throw new McpCallerError(
 								'apply needs expectedFingerprint from a reviewed dry-run.',
 							)
@@ -186,6 +199,36 @@ export const adminCredentialTransferCapability = defineDomainCapability(
 									files: args.files,
 								})
 							: undefined
+						const start = async () => {
+							const payload: OrgTransferApplyPayload = {
+								actor,
+								baseUrl,
+								fromOrgId: args.fromOrgId,
+								toOrgId: args.toOrgId,
+								packageIds,
+								...options,
+								credentialIds,
+								expectedFingerprint,
+								...(reviewedFiles && { reviewedFiles }),
+								...(args.dryRunJobId ? { dryRunJobId: args.dryRunJobId } : {}),
+							}
+							const instanceId = orgTransferApplyInstanceId()
+							await orgTransferWorkflows(ctx.env).create({
+								id: instanceId,
+								params: payload,
+							})
+							return {
+								mode: 'apply' as const,
+								outcome: 'started' as const,
+								applied: false as const,
+								fingerprint: payload.expectedFingerprint,
+								workflow: {
+									instance_id: instanceId,
+									status_capability: 'adminOrgTransferApplyStatus' as const,
+								},
+							}
+						}
+						if (!reviewedFiles) return start()
 						// The whole-source credential-use scan has no time limit in a
 						// workflow; this request only checks the plan and starts it.
 						const planned = await runPackageTransfer({
@@ -215,31 +258,7 @@ export const adminCredentialTransferCapability = defineDomainCapability(
 						if (planned.refusals.length > 0) {
 							return { ...base, outcome: 'refused' as const, workflow: null }
 						}
-						const payload: OrgTransferApplyPayload = {
-							actor,
-							baseUrl,
-							fromOrgId: args.fromOrgId,
-							toOrgId: args.toOrgId,
-							packageIds,
-							...options,
-							credentialIds,
-							expectedFingerprint: args.expectedFingerprint,
-							...(reviewedFiles && { reviewedFiles }),
-							...(args.dryRunJobId ? { dryRunJobId: args.dryRunJobId } : {}),
-						}
-						const instanceId = orgTransferApplyInstanceId()
-						await orgTransferWorkflows(ctx.env).create({
-							id: instanceId,
-							params: payload,
-						})
-						return {
-							...base,
-							outcome: 'started' as const,
-							workflow: {
-								instance_id: instanceId,
-								status_capability: 'adminOrgTransferApplyStatus' as const,
-							},
-						}
+						return { ...base, ...(await start()) }
 					}
 					if (args.dryRunJobId)
 						throw new McpCallerError('dryRunJobId is only valid for apply.')
@@ -299,7 +318,9 @@ export const adminCredentialTransferCapability = defineDomainCapability(
 							? 'failure'
 							: 'success',
 					successReason: (result) =>
-						`mode=${result.mode};outcome=${result.outcome};${result.failure ? `failed_step=${result.failure.failed_step};` : ''}fingerprint=${result.fingerprint};from=${result.from.id};to=${result.to.id};credentials=${result.scope.credential_transfer?.credential_ids.join(',') ?? ''};packages=${result.scope.package_ids.join(',')};mappings_moved=${result.scope.credential_transfer?.mappings_moved.length ?? 0};blockers=${result.blockers.length};refusals=${result.refusals.map((finding) => finding.code).join(',')};backup=${result.backup_key ?? 'none'}`,
+						'scope' in result
+							? `mode=${result.mode};outcome=${result.outcome};${result.failure ? `failed_step=${result.failure.failed_step};` : ''}fingerprint=${result.fingerprint};from=${result.from.id};to=${result.to.id};credentials=${result.scope.credential_transfer?.credential_ids.join(',') ?? ''};packages=${result.scope.package_ids.join(',')};mappings_moved=${result.scope.credential_transfer?.mappings_moved.length ?? 0};blockers=${result.blockers.length};refusals=${result.refusals.map((finding) => finding.code).join(',')};backup=${result.backup_key ?? 'none'}`
+							: `mode=apply;outcome=started;fingerprint=${result.fingerprint};from=${args.fromOrgId};to=${args.toOrgId};credentials=${args.credentialIds.join(',')};packages=${args.packageIds.join(',')};workflow=${result.workflow.instance_id}`,
 				},
 			)
 		},
