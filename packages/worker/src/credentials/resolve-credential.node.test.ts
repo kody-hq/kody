@@ -1192,8 +1192,10 @@ test('a vault Use grant is keyed by the binding: it survives a door key rename, 
 		})
 
 	await expect(resolveVault()).rejects.toBeInstanceOf(AuthorizationError)
-	// The denial names the vault, not its door key.
-	await expect(resolveVault()).rejects.toThrow(/secret 1password\b/)
+	// The denial names neither the vault nor its door key to a caller who
+	// cannot see them.
+	await expect(resolveVault()).rejects.toThrow(/on this secret\b/)
+	await expect(resolveVault()).rejects.not.toThrow(/opToken/)
 	// Use on the door key secret alone is not Use on the vault.
 	await t.grantUse(await t.secretIdOf('opToken'), t.collaboratorId)
 	await expect(resolveVault()).rejects.toBeInstanceOf(AuthorizationError)
@@ -1502,7 +1504,7 @@ test('a vault reference with no binding is checked for Use like any credential t
 		(caught: unknown) => caught,
 	)
 	expect(denied).toBeInstanceOf(AuthorizationError)
-	expect(String(denied)).toMatch(/Missing secret:use on secret 1password\b/)
+	expect(String(denied)).toMatch(/Missing secret:use on this secret\b/)
 	expect(String(denied)).not.toMatch(missingBinding)
 
 	await expect(

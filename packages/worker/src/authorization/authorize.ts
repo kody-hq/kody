@@ -4,9 +4,10 @@ import {
 	isOrgWideManagePermission,
 	isOrgWideReadPermission,
 } from '@kody-internal/shared/grant-presets.ts'
-import type {
-	OrgGrantResourceType,
-	OrgPermission,
+import {
+	orgPermissions,
+	type OrgGrantResourceType,
+	type OrgPermission,
 } from '@kody-internal/shared/org-permissions.ts'
 import {
 	ownerIdFromStored,
@@ -42,7 +43,10 @@ export type OrgResource = {
 	type: OrgGrantResourceType
 	id: string
 	orgId: OwnerId
-	/** Human-readable name for denial messages (package name, credential name, inbox address). */
+	/**
+	 * Human-readable name for denial messages (package name, credential name,
+	 * inbox address), shown only to callers who may see the resource.
+	 */
 	label?: string
 }
 
@@ -350,12 +354,13 @@ function unmappableCredentialLock(
 }
 
 function unmappableCredentialDenialMessage(
+	access: EffectivePermissions | null,
 	permission: OrgPermission,
 	resource: OrgResource | undefined,
 	credentials: ReadonlyArray<UnmappableCredential>,
 ) {
 	const target = resource
-		? describeResource(resource, permission)
+		? describeResource(access, resource, permission)
 		: 'This package'
 	return `Blocked: ${permission} on ${target} is owner-only while it has unmappable credentials: ${describeUnmappableCredentials(credentials)}. They always act as the owning org, so anyone who can change or publish the package's code could make it use them. ${unmappableCredentialAllowHint}`
 }
@@ -411,11 +416,54 @@ function loadEffectivePermissions(input: {
 	return promise
 }
 
-function describeResource(resource: OrgResource, permission: OrgPermission) {
+function describeResource(
+	access: EffectivePermissions | null,
+	resource: OrgResource,
+	permission: OrgPermission,
+) {
 	// A credential is keyed by id, but people name it by family and name.
 	const noun =
-		resource.type === 'credential' ? permission.split(':')[0] : resource.type
-	return `${noun} ${resource.label ?? `"${resource.id}"`}`
+		resource.type === 'credential'
+			? (permission.split(':')[0] ?? 'credential')
+			: resource.type.replaceAll('_', ' ')
+	if (access && canNameResource(access, resource, permission)) {
+		return `${noun} ${resource.label ?? `"${resource.id}"`}`
+	}
+	if (resource.label || !resource.id) {
+		return `this ${resource.type === 'email' ? 'inbox' : noun}`
+	}
+	return `${noun} "${resource.id}"`
+}
+
+function capitalize(text: string) {
+	return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+/**
+ * Denials name a resource only to someone who may see it: Owner authority or
+ * a non-create permission on it in the denied family (a credential is a
+ * secret or an integration, never both). Anyone else gets a generic noun, so
+ * a denial never reveals a hidden resource's name or that it exists.
+ */
+function canNameResource(
+	access: EffectivePermissions,
+	resource: OrgResource,
+	deniedPermission: OrgPermission,
+) {
+	if (resource.orgId !== access.orgId) return false
+	if (hasOwnerAuthority(access)) return true
+	const family =
+		resource.type === 'credential'
+			? deniedPermission.split(':')[0]
+			: resource.type
+	return orgPermissions.some((permission) => {
+		const [permissionFamily, action] = permission.split(':')
+		return (
+			permissionFamily === family &&
+			action !== 'create' &&
+			holdsPermission(access, permission, resource)
+		)
+	})
 }
 
 function holdsPermission(
@@ -556,7 +604,7 @@ function profileDenialMessage(
 	const blocked = profileChainBlock(access, permission, resource)
 	if (!blocked) return null
 	const target = resource
-		? ` on ${describeProfileTarget(resource, permission)}`
+		? ` on ${describeProfileTarget(access, resource, permission)}`
 		: ''
 	const { layer } = blocked
 	if (blocked.code === 'profile_inactive') {
@@ -583,13 +631,16 @@ function profileDenialMessage(
  * credential with no known name reads as "this credential".
  */
 function describeProfileTarget(
+	access: EffectivePermissions,
 	resource: OrgResource,
 	permission: OrgPermission,
 ) {
 	if (resource.type !== 'credential') {
-		return describeResource(resource, permission)
+		return describeResource(access, resource, permission)
 	}
-	return resource.label ? `credential "${resource.label}"` : 'this credential'
+	return resource.label && canNameResource(access, resource, permission)
+		? `credential "${resource.label}"`
+		: 'this credential'
 }
 
 function ownerCanGrant(
@@ -618,17 +669,22 @@ function ownerCanGrant(
 }
 
 function denialMessage(
+	access: EffectivePermissions | null,
 	code: AuthorizationDenialCode,
 	permission: OrgPermission,
 	resource: OrgResource | undefined,
 	mintScopes: ReadonlyArray<OrgPermission> = [permission],
 ) {
-	const target = resource ? ` on ${describeResource(resource, permission)}` : ''
+	const target = resource
+		? ` on ${describeResource(access, resource, permission)}`
+		: ''
 	switch (code) {
 		case 'unauthenticated':
 			return `Authenticated MCP user is required for this capability. It needs ${permission}.`
 		case 'wrong_org':
-			return `${resource ? describeResource(resource, permission) : 'This resource'} belongs to another org.`
+			return resource
+				? `${capitalize(describeResource(access, resource, permission))} belongs to another org.`
+				: 'This resource belongs to another org.'
 		case 'missing_permission':
 			return `Missing ${permission}${target}. ${ownerCanGrant(permission, resource)}`
 		case 'credential_scope':
@@ -637,7 +693,7 @@ function denialMessage(
 		case 'profile_grant':
 			return `This profile cannot use ${permission}${target}.`
 		case 'unmappable_credentials':
-			return unmappableCredentialDenialMessage(permission, resource, [])
+			return unmappableCredentialDenialMessage(access, permission, resource, [])
 		default: {
 			const exhaustive: never = code
 			throw new Error(`Unhandled denial code: ${String(exhaustive)}`)
@@ -666,12 +722,14 @@ export function checkPermission(
 				? profileDenialMessage(access, permission, resource)
 				: code === 'unmappable_credentials'
 					? unmappableCredentialDenialMessage(
+							access,
 							permission,
 							resource,
 							unmappableCredentialLock(access, permission, resource) ?? [],
 						)
 					: null) ??
 			denialMessage(
+				access,
 				code,
 				permission,
 				resource,
@@ -710,7 +768,7 @@ export function checkProfileChain(
 		resource,
 		message:
 			profileDenialMessage(access, permission, resource) ??
-			denialMessage(blocked.code, permission, resource),
+			denialMessage(access, blocked.code, permission, resource),
 	})
 }
 
@@ -832,7 +890,7 @@ function requireRequest(
 		permission,
 		orgId: null,
 		resource: null,
-		message: denialMessage('unauthenticated', permission, undefined),
+		message: denialMessage(null, 'unauthenticated', permission, undefined),
 	})
 }
 
@@ -900,6 +958,7 @@ export function checkOrgWide(
 			access,
 			resource: undefined,
 			message: denialMessage(
+				access,
 				'credential_scope',
 				permission,
 				undefined,
@@ -1066,7 +1125,7 @@ export async function authorize(
 			permission,
 			orgId: null,
 			resource: resource ?? null,
-			message: denialMessage('unauthenticated', permission, resource),
+			message: denialMessage(null, 'unauthenticated', permission, resource),
 		})
 	}
 	const access = await computeEffectivePermissions({
@@ -1095,6 +1154,7 @@ export function authorizeCredentialScope(
 		orgId: request.org.id,
 		resource: null,
 		message: denialMessage(
+			null,
 			'credential_scope',
 			permission,
 			undefined,

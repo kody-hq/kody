@@ -247,7 +247,7 @@ test('a team-org link opened without its org scope finds nothing (the reported b
 	).resolves.toEqual({
 		ok: false,
 		error:
-			'No pending or approved webhook apply destination matches this link.',
+			'No pending or approved webhook apply destination matches this link, or you cannot approve it. Ask someone with Write on the package to open it.',
 		handle: link.handle,
 		fingerprint: link.fingerprint,
 	})
