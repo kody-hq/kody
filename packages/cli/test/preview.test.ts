@@ -87,6 +87,28 @@ test('preview uploads built bytes without Git and only prints the finalized prev
 	assert.deepEqual(JSON.parse(stdout), { preview })
 })
 
+test('preview refuses a full-stack app source before contacting the API', async (t) => {
+	const dir = await mkdtemp(join(tmpdir(), 'kody-preview-'))
+	t.after(() => rm(dir, { recursive: true, force: true }))
+	await writeFile(join(dir, 'index.html'), '<h1>Test</h1>')
+	await writeFile(
+		join(dir, 'package.json'),
+		JSON.stringify({ kody: { app: { entry: './app.ts' } } }),
+	)
+	await assert.rejects(
+		runPreview({
+			positionals: [dir],
+			flags: {},
+			cwd: '/',
+			apiUrl: 'https://api.example.test',
+			call: async () => assert.fail('No API call expected'),
+			write: assert.fail,
+			writeErr: assert.fail,
+		}),
+		/Full-stack package app previews are not supported yet/,
+	)
+})
+
 test('preview refuses symlink assets before preparing an upload', async (t) => {
 	const dir = await mkdtemp(join(tmpdir(), 'kody-preview-'))
 	t.after(() => rm(dir, { recursive: true, force: true }))

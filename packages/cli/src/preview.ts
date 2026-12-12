@@ -90,7 +90,7 @@ async function resolveStaticPreviewInput(cwd: string, path?: string) {
 		}
 		if (pkg?.kody?.app)
 			throw new Error(
-				'This directory is a Kody package app. Choose the built static output directory to preview only its assets.',
+				'Full-stack package app previews are not supported yet. To preview only its built static assets, pass the output directory without --from.',
 			)
 	}
 	if (path !== undefined) return { kind: 'directory' as const, path: root }

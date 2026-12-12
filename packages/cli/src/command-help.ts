@@ -340,10 +340,14 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 		],
 		notes: [
 			'Pass index.html explicitly to preview only that file.',
+			'Full-stack package app previews are not supported yet.',
 			'Without a directory, look for index.html in the current directory, dist/, or build/.',
 		],
 		flags: [
-			['--from <app>', 'Attach the preview to an existing app'],
+			[
+				'--from <app>',
+				'Attach the preview to an app created by promoting a static preview',
+			],
 			[
 				'--name <name>',
 				'Choose the standalone package name (defaults to the directory name)',
