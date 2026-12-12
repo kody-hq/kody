@@ -144,6 +144,41 @@ export class FileCatalog<T extends FileMetadata> {
 			.toArray()[0]
 		return row ? (JSON.parse(row.data) as FileRevision) : undefined
 	}
+	transferItemPage(after: string | null) {
+		const limit = 32
+		const rows = this.storage.sql
+			.exec<{ id: string; data: string }>(
+				'SELECT id,data FROM file_catalog WHERE id > ? ORDER BY id LIMIT ?',
+				after ?? '',
+				limit + 1,
+			)
+			.toArray()
+		return {
+			items: rows
+				.slice(0, limit)
+				.map(({ data }) => JSON.parse(data) as Omit<T, 'revisions'>),
+			nextCursor: rows.length > limit ? rows[limit - 1]!.id : null,
+		}
+	}
+	transferRevisionPage(after: { fileId: string; revisionId: string } | null) {
+		const limit = 64
+		const rows = this.storage.sql
+			.exec<{ file_id: string; id: string; data: string }>(
+				'SELECT file_id,id,data FROM file_history WHERE (file_id,id) > (?,?) ORDER BY file_id,id LIMIT ?',
+				after?.fileId ?? '',
+				after?.revisionId ?? '',
+				limit + 1,
+			)
+			.toArray()
+		const last = rows.length > limit ? rows[limit - 1]! : null
+		return {
+			revisions: rows.slice(0, limit).map(({ file_id, data }) => ({
+				fileId: file_id,
+				revision: JSON.parse(data) as FileRevision,
+			})),
+			nextCursor: last ? { fileId: last.file_id, revisionId: last.id } : null,
+		}
+	}
 	all() {
 		return this.storage.sql
 			.exec<{ data: string; head: string | null; count: number }>(

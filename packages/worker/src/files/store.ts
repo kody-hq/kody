@@ -92,6 +92,8 @@ export type FileStoreRpc = Pick<
 	| 'inventory'
 	| 'purge'
 	| 'exportMetadata'
+	| 'transferItemPage'
+	| 'transferRevisionPage'
 >
 
 function publicMetadata(file: StoredFile): FileMetadata {
@@ -150,6 +152,56 @@ export class FileStore extends DurableObject<Env> {
 	async revision(ownerId: OwnerId, fileId: string, revisionId: string) {
 		await this.scope(ownerId)
 		return this.catalog().revision(fileId, revisionId) ?? null
+	}
+	async transferItemPage(ownerId: OwnerId, after: string | null) {
+		await this.scope(ownerId)
+		const page = this.catalog().transferItemPage(after)
+		return {
+			nextCursor: page.nextCursor,
+			items: await Promise.all(
+				page.items.map(async (item) => {
+					const [publicLink, assetSettings] = await Promise.all([
+						this.ctx.storage.get<
+							string | { hash: string; sealedToken: string }
+						>(`public:${item.id}`),
+						this.assetSettings(ownerId, item.id),
+					])
+					const {
+						id,
+						name,
+						parentId,
+						mediaType,
+						trashedAt,
+						accessMode,
+						collaboration,
+						revisionId,
+					} = item
+					return {
+						id,
+						name,
+						parentId,
+						mediaType,
+						trashedAt,
+						accessMode,
+						collaboration,
+						revisionId,
+						publicLink: !!publicLink,
+						digest: await sha256Hex(
+							new TextEncoder().encode(
+								JSON.stringify([item, publicLink, assetSettings]),
+							),
+						),
+					}
+				}),
+			),
+		}
+	}
+	async transferRevisionPage(
+		ownerId: OwnerId,
+		after: { fileId: string; revisionId: string } | null,
+	) {
+		await this.scope(ownerId)
+		return this.catalog().transferRevisionPage(after)
 	}
 	async directoryPage(
 		ownerId: OwnerId,

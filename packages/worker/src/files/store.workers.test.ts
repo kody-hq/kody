@@ -99,6 +99,78 @@ test('an unknown file id stays a caller error across the store RPC', async () =>
 	expect((missing as Error).message).toBe('File not found.')
 })
 
+test('transfer inventory pages through private metadata and revision history without returning link secrets', async () => {
+	const { store, ownerId, input } = workspace()
+	await store.write(input)
+	const stub = env.FILE_STORE.get(
+		env.FILE_STORE.idFromName(fileStoreName(ownerId)),
+	)
+	await runInDurableObject(stub, async (_instance, state) => {
+		for (let index = 1; index <= 66; index++) {
+			const id = `item-${String(index).padStart(2, '0')}`
+			const revisionId = `revision-${index}`
+			state.storage.sql.exec(
+				'INSERT INTO file_catalog (id,parent_id,name,trashed,data) VALUES (?,NULL,?,1,?)',
+				id,
+				id,
+				JSON.stringify({
+					id,
+					name: id,
+					mediaType: 'text/plain',
+					revisionId,
+					trashedAt: '2026-01-02T00:00:00.000Z',
+					trashBatch: 'trash-batch',
+					accessMode: 'restricted',
+				}),
+			)
+			state.storage.sql.exec(
+				'INSERT INTO file_history (file_id,id,created_at,bytes,data) VALUES (?,?,?,5,?)',
+				id,
+				revisionId,
+				'2026-01-01',
+				JSON.stringify({ id: revisionId, bytes: 5 }),
+			)
+		}
+		await state.storage.put('public:item-01', {
+			hash: 'hash',
+			sealedToken: 'sealed-token',
+		})
+	})
+	const first = await store.transferItemPage(ownerId, null)
+	const second = await store.transferItemPage(ownerId, first.nextCursor)
+	const last = await store.transferItemPage(ownerId, second.nextCursor)
+	const items = [...first.items, ...second.items, ...last.items]
+	expect([first.items.length, second.items.length, last.items.length]).toEqual([
+		32, 32, 3,
+	])
+	expect(last.nextCursor).toBeNull()
+	expect(new Set(items.map(({ id }) => id)).size).toBe(67)
+	const item = items.find(({ id }) => id === 'item-01')
+	expect(item).toMatchObject({
+		publicLink: true,
+		accessMode: 'restricted',
+		trashedAt: expect.any(String),
+	})
+	expect(JSON.stringify(item)).not.toContain('sealed-token')
+
+	const revisions = await store.transferRevisionPage(ownerId, null)
+	const remaining = await store.transferRevisionPage(
+		ownerId,
+		revisions.nextCursor,
+	)
+	expect([revisions.revisions.length, remaining.revisions.length]).toEqual([
+		64, 3,
+	])
+	expect(remaining.nextCursor).toBeNull()
+	expect(
+		new Set(
+			[...revisions.revisions, ...remaining.revisions].map(
+				({ revision }) => revision.id,
+			),
+		).size,
+	).toBe(67)
+})
+
 test('quota includes history and reads remain available when writes are disabled', async () => {
 	const { store, input, ownerId } = workspace()
 	await expectWriteError({ ...input, maxBytes: 0 }, 'storage limit')
