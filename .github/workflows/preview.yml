@@ -1204,6 +1204,7 @@ jobs:
           ref: ${{ github.workflow_sha }}
           sparse-checkout: |
             tools/ci/preview-request.ts
+            tools/ci/github-api-retry.cjs
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
@@ -1230,16 +1231,23 @@ jobs:
         with:
           script: |
             const path = require("node:path");
+            const helperRoot = context.eventName === "workflow_dispatch"
+              ? path.join(process.env.GITHUB_WORKSPACE, ".preview-workflow")
+              : process.env.GITHUB_WORKSPACE;
             const {
               githubApiErrorStatus,
+              isGithubRateLimitError,
               withGithubApiRetry,
             } = require(path.join(
-              process.env.GITHUB_WORKSPACE,
+              helperRoot,
               "tools/ci/github-api-retry.cjs",
             ));
 
+            const deadlineAtMs = Date.now() + 90_000;
             async function githubApi(label, run) {
               return withGithubApiRetry(run, {
+                maxRateLimitWaitMs: 60_000,
+                deadlineAtMs,
                 onRetry: ({ attempt, maxAttempts, delayMs, error }) => {
                   const status = githubApiErrorStatus(error);
                   core.warning(
@@ -1249,9 +1257,6 @@ jobs:
               });
             }
 
-            const helperRoot = context.eventName === "workflow_dispatch"
-              ? path.join(process.env.GITHUB_WORKSPACE, ".preview-workflow")
-              : process.env.GITHUB_WORKSPACE;
             const { findPreviewComment, previewUrlMarker: marker, readPreviewRequest, writePreviewDispatchRun, writePreviewRequest } =
               require(path.join(helperRoot, "tools/ci/preview-request.ts"));
             const previewUrl = process.env.PREVIEW_URL;
@@ -1311,62 +1316,69 @@ jobs:
             const { owner, repo } = context.repo;
             const issue_number = Number(process.env.PR_NUMBER);
 
-            const comments = await githubApi("listComments", () =>
-              github.paginate(github.rest.issues.listComments, {
-                owner,
-                repo,
-                issue_number,
-                per_page: 100,
-              }),
-            );
-
-            const existing = findPreviewComment(comments, marker);
-            const request = readPreviewRequest(existing?.body);
-            let body = request
-              ? writePreviewRequest(bodyLines.join("\n"), { ...request, requestedAt: Date.now() })
-              : bodyLines.join("\n");
-            if (request && context.eventName === "workflow_dispatch") {
-              body = writePreviewDispatchRun(body, process.env.GITHUB_RUN_ID);
-            }
-
-            if (existing) {
-              await githubApi("updateComment", () =>
-                github.rest.issues.updateComment({
-                  owner,
-                  repo,
-                  comment_id: existing.id,
-                  body,
-                }),
-              );
-            } else {
-              // A 5xx after GitHub stored the create can leave a marker
-              // comment behind; re-list before retrying so we update it
-              // instead of posting a duplicate.
-              let firstCreateAttempt = true;
-              await githubApi("createComment", async () => {
-                if (!firstCreateAttempt) {
-                  const latest = await github.paginate(
-                    github.rest.issues.listComments,
-                    { owner, repo, issue_number, per_page: 100 },
-                  );
-                  const created = findPreviewComment(latest, marker);
-                  if (created) {
-                    return github.rest.issues.updateComment({
-                      owner,
-                      repo,
-                      comment_id: created.id,
-                      body,
-                    });
-                  }
-                }
-                firstCreateAttempt = false;
-                return github.rest.issues.createComment({
+            try {
+              const comments = await githubApi("listComments", () =>
+                github.paginate(github.rest.issues.listComments, {
                   owner,
                   repo,
                   issue_number,
-                  body,
+                  per_page: 100,
+                }),
+              );
+
+              const existing = findPreviewComment(comments, marker);
+              const request = readPreviewRequest(existing?.body);
+              let body = request
+                ? writePreviewRequest(bodyLines.join("\n"), { ...request, requestedAt: Date.now() })
+                : bodyLines.join("\n");
+              if (request && context.eventName === "workflow_dispatch") {
+                body = writePreviewDispatchRun(body, process.env.GITHUB_RUN_ID);
+              }
+
+              if (existing) {
+                await githubApi("updateComment", () =>
+                  github.rest.issues.updateComment({
+                    owner,
+                    repo,
+                    comment_id: existing.id,
+                    body,
+                  }),
+                );
+              } else {
+                // A 5xx after GitHub stored the create can leave a marker
+                // comment behind; re-list before retrying so we update it
+                // instead of posting a duplicate.
+                let firstCreateAttempt = true;
+                await githubApi("createComment", async () => {
+                  if (!firstCreateAttempt) {
+                    const latest = await github.paginate(
+                      github.rest.issues.listComments,
+                      { owner, repo, issue_number, per_page: 100 },
+                    );
+                    const created = findPreviewComment(latest, marker);
+                    if (created) {
+                      return github.rest.issues.updateComment({
+                        owner,
+                        repo,
+                        comment_id: created.id,
+                        body,
+                      });
+                    }
+                  }
+                  firstCreateAttempt = false;
+                  return github.rest.issues.createComment({
+                    owner,
+                    repo,
+                    issue_number,
+                    body,
+                  });
                 });
-              });
+              }
+            } catch (error) {
+              if (!isGithubRateLimitError(error)) throw error;
+              core.warning(
+                `Skipped preview PR comment due to GitHub API rate limit; preview is live at ${previewUrl}.`,
+              );
             }
 
       # Last, so a failed install (preview-seed:first-party-packages) leaves

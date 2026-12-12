@@ -83,10 +83,15 @@ function isRetryableGithubNetworkError(error) {
 	)
 }
 
-function isRetryableGithubApiError(error) {
-	const rateLimitWaitMs = githubRateLimitWaitMs(error)
+function isGithubRateLimitError(error) {
+	return githubRateLimitWaitMs(error) !== undefined
+}
+
+function isRetryableGithubApiError(error, options = {}) {
+	const limitWaitMs = options.maxRateLimitWaitMs ?? maxRateLimitWaitMs
+	const rateLimitWaitMs = githubRateLimitWaitMs(error, options.nowMs)
 	if (rateLimitWaitMs !== undefined) {
-		return rateLimitWaitMs <= maxRateLimitWaitMs
+		return rateLimitWaitMs <= limitWaitMs
 	}
 	const status = githubApiErrorStatus(error)
 	if (status !== undefined) return isRetryableGithubApiStatus(status)
@@ -99,6 +104,9 @@ function isRetryableGithubApiError(error) {
  * @param {{
  *   maxAttempts?: number
  *   baseDelayMs?: number
+ *   maxRateLimitWaitMs?: number
+ *   deadlineAtMs?: number
+ *   now?: () => number
  *   sleep?: (ms: number) => Promise<void>
  *   isRetryable?: (error: unknown) => boolean
  *   onRetry?: (input: {
@@ -113,9 +121,18 @@ function isRetryableGithubApiError(error) {
 async function withGithubApiRetry(run, options = {}) {
 	const maxAttempts = options.maxAttempts ?? defaultMaxAttempts
 	const baseDelayMs = options.baseDelayMs ?? defaultBaseDelayMs
+	const limitWaitMs = options.maxRateLimitWaitMs ?? maxRateLimitWaitMs
+	const deadlineAtMs = options.deadlineAtMs
+	const now = options.now ?? Date.now
 	const sleep =
 		options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)))
-	const isRetryable = options.isRetryable ?? isRetryableGithubApiError
+	const isRetryable =
+		options.isRetryable ??
+		((error) =>
+			isRetryableGithubApiError(error, {
+				maxRateLimitWaitMs: limitWaitMs,
+				nowMs: now(),
+			}))
 	const onRetry = options.onRetry
 
 	/** @type {unknown} */
@@ -130,8 +147,11 @@ async function withGithubApiRetry(run, options = {}) {
 			}
 			const delayMs = Math.max(
 				baseDelayMs * 2 ** (attempt - 1),
-				githubRateLimitWaitMs(error) ?? 0,
+				githubRateLimitWaitMs(error, now()) ?? 0,
 			)
+			if (deadlineAtMs !== undefined && now() + delayMs > deadlineAtMs) {
+				throw error
+			}
 			onRetry?.({ attempt, maxAttempts, delayMs, error })
 			await sleep(delayMs)
 		}
@@ -144,6 +164,7 @@ module.exports = {
 	defaultBaseDelayMs,
 	maxRateLimitWaitMs,
 	githubRateLimitWaitMs,
+	isGithubRateLimitError,
 	isRetryableGithubApiStatus,
 	githubApiErrorStatus,
 	isRetryableGithubNetworkError,
