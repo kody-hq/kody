@@ -9,6 +9,7 @@ import {
 	activateStaticPreview,
 	adoptStaticPreviewDeployment,
 	getActivePackagePreview,
+	getStaticPackageDeployment,
 	listActivePackagePreviews,
 	reservePackagePreview,
 	revokePackagePreview,
@@ -144,6 +145,14 @@ test('adoption retains the exact build after revocation and fences conflicting p
 		expect(await adopt('first')).toMatchObject({ build_id: 'build-a' })
 		expect(await adopt('stale')).toBeNull()
 		await revokePackagePreview({ db, orgId: 'org-a', previewId: 'first', now })
+		const loadDeployment = (orgId = 'org-a', sourceId = 'source') =>
+			getStaticPackageDeployment({ db, packageId: 'app', orgId, sourceId })
+		expect(await loadDeployment()).toEqual({
+			build_id: 'build-a',
+			deployment_digest: 'digest-a',
+		})
+		expect(await loadDeployment('org-b')).toBeNull()
+		expect(await loadDeployment('org-a', 'other-source')).toBeNull()
 		const bucket = {
 			list: async () => ({ objects: [], truncated: false }),
 			delete: async () => {},
@@ -154,8 +163,47 @@ test('adoption retains the exact build after revocation and fences conflicting p
 		sqlite.exec("UPDATE entity_sources SET published_commit = 'next'")
 		expect(await sweep()).toBe(0)
 		sqlite.exec("UPDATE entity_sources SET serving_commit = 'next'")
+		expect(await loadDeployment()).toBeNull()
 		expect(await sweep()).toBe(1)
 		expect(await adopt('stale')).toBeNull()
+	} finally {
+		sqlite.close()
+	}
+})
+
+test('standalone adoption attaches only to its newly created app and preserves the sealed digest', async () => {
+	const { db, sqlite, create } = setup()
+	try {
+		await create('standalone', null)
+		sqlite.exec(`
+			INSERT INTO publish_builds (id, package_id, requester_user_id, org_id, status, expires_at, document_sha256, purpose)
+			VALUES ('first-build', 'standalone', 'person', 'org-a', 'sealed', '2026-12-01T00:30:00Z', 'first-digest', 'direct_assets');
+			UPDATE package_previews SET build_id = 'first-build', deployment_digest = 'first-digest' WHERE id = 'standalone';
+			INSERT INTO saved_packages (id, user_id, source_id) VALUES ('new-app', 'org-a', 'new-source');
+			INSERT INTO entity_sources VALUES ('new-source', 'org-a', 'package', 'new-app', 'initial', 'initial', NULL, 1, NULL);
+		`)
+		const adopted = await adoptStaticPreviewDeployment({
+			db,
+			orgId: 'org-a',
+			previewId: 'standalone',
+			packageId: 'new-app',
+			sourceId: 'new-source',
+			expectedCommit: 'initial',
+			expectedPublishAttempt: 1,
+			now,
+		})
+		expect(adopted).toEqual({
+			build_id: 'first-build',
+			deployment_digest: 'first-digest',
+		})
+		expect(
+			await getStaticPackageDeployment({
+				db,
+				orgId: 'org-a',
+				packageId: 'new-app',
+				sourceId: 'new-source',
+			}),
+		).toEqual(adopted)
 	} finally {
 		sqlite.close()
 	}

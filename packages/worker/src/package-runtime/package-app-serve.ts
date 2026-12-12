@@ -95,6 +95,8 @@ import {
 	getPackageAppEntryPath,
 } from '#worker/package-registry/manifest.ts'
 import { loadServingPackageSourceBySourceId } from '#worker/package-registry/source.ts'
+import { readDirectDeploymentAsset } from '#worker/package-previews/assets.ts'
+import { getStaticPackageDeployment } from '#worker/package-previews/repo.ts'
 import { newRunCredentialClientBinding } from '#worker/credentials/credential-client-handle.ts'
 import {
 	loadPublishedCredentialNeeds,
@@ -1269,6 +1271,42 @@ async function servePackageAppRequestWithId(input: {
 			orgId: owner.userId,
 			personId: visitor.userId,
 		})
+	}
+	if (visitor && !savedPackage.isInternetVisible) {
+		const deployment = await getStaticPackageDeployment({
+			db: env.APP_DB,
+			packageId: savedPackage.id,
+			orgId: owner.userId,
+			sourceId: savedPackage.sourceId,
+		})
+		if (deployment) {
+			const asset = await readDirectDeploymentAsset({
+				bucket: env.REPO_SESSION_BLOBS,
+				buildId: deployment.build_id,
+				deploymentDigest: deployment.deployment_digest,
+				pathname: forwardedPackageRestPath,
+				method: request.method,
+			})
+			const headers = new Headers({
+				'Cache-Control': 'private, no-store',
+				'X-Content-Type-Options': 'nosniff',
+				'Content-Security-Policy':
+					productHost?.kind === 'app-subdomain'
+						? "frame-ancestors 'none'"
+						: "sandbox allow-scripts; frame-ancestors 'none'",
+			})
+			if (asset) {
+				headers.set('Content-Type', asset.contentType)
+				headers.set('Content-Length', String(asset.size))
+			}
+			return attachPackageAppServerTiming(
+				new Response(asset?.body ?? null, {
+					headers,
+					status: asset ? 200 : 404,
+				}),
+				serverTiming,
+			)
+		}
 	}
 	const packageRealtimePath = parsePackageRealtimePath(packageRealtimeRestPath)
 	const cookiePrefix = await packageAppCookiePrefix(savedPackage.id)

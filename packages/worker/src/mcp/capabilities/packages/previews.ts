@@ -1,4 +1,9 @@
 import { z } from 'zod'
+import { buildPackageAppOpenPath } from '@kody-internal/shared/public-urls.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 import {
 	buildPackagePreviewHostLabel,
 	packagePreviewIdPattern,
@@ -30,6 +35,7 @@ import {
 } from '#worker/package-previews/address.ts'
 import {
 	activateStaticPreview,
+	adoptStaticPreviewDeployment,
 	getActivePackagePreview,
 	listActivePackagePreviews,
 	maxPackagePreviewTtlSeconds,
@@ -37,14 +43,30 @@ import {
 	revokePackagePreview,
 	type PackagePreviewRow,
 } from '#worker/package-previews/repo.ts'
+import { readDirectDeploymentAsset } from '#worker/package-previews/assets.ts'
+import { getPackageAppEntryPath } from '#worker/package-registry/manifest.ts'
 import {
 	getPackageNameLeaf,
 	normalizePackageNameInput,
 } from '#worker/package-registry/package-name.ts'
 import { resolvePackageOwnerContext } from '#worker/package-registry/package-owner.ts'
-import { resolveSavedPackageRef } from '#worker/package-registry/repo.ts'
+import { buildPackageUnlockUrl } from '#worker/package-registry/package-publish-lock.ts'
+import {
+	getSavedPackageById,
+	resolveSavedPackageRef,
+} from '#worker/package-registry/repo.ts'
+import { deleteSavedPackageProjection } from '#worker/package-registry/service.ts'
+import { loadServingPackageSourceBySourceId } from '#worker/package-registry/source.ts'
 import { publishOffloadLimits } from '#worker/publish-offload/policy.ts'
 import { createPublishBuild } from '#worker/publish-offload/store.ts'
+import { readArtifactSourceSnapshot } from '#worker/repo/artifact-source-snapshot.ts'
+import { resolveArtifactSourceHead } from '#worker/repo/artifacts.ts'
+import {
+	claimEntitySourcePublishAttempt,
+	getEntitySourceByIdForUser,
+} from '#worker/repo/entity-sources.ts'
+import { hasSnapshotOnlySourceRemote } from '#worker/repo/source-sync.ts'
+import { savePackageCapability } from './save-package.ts'
 
 const previewId = z.string().regex(packagePreviewIdPattern)
 const ttl = z.number().int().min(1).max(maxPackagePreviewTtlSeconds).optional()
@@ -350,6 +372,217 @@ export const packagePreviewShareCapability = defineDomainCapability(
 				)
 			url.searchParams.set(previewPassQueryParam, pass.token)
 			return { url: url.href, expires_at: pass.expiresAt }
+		},
+	},
+)
+
+const staticEntryPath = 'src/static-app.ts'
+const staticEntry =
+	"export default () => new Response('Not found', { status: 404 })\n"
+
+export const packagePreviewPromoteCapability = defineDomainCapability(
+	capabilityDomainNames.packages,
+	{
+		name: 'packagePreviewPromote',
+		contextRuns: 'deny',
+		orgPermission: ['package:write', 'package:create'],
+		walletGuard: 'publish',
+		description:
+			'Publish an active preview as the live app without rebuilding or uploading its assets again. Ask for explicit approval before promoting.',
+		keywords: ['package', 'preview', 'publish', 'promote'],
+		readOnly: false,
+		idempotent: false,
+		destructive: true,
+		inputSchema: previewTarget,
+		outputSchema: z.object({
+			package_id: z.string(),
+			deployment_digest: z.string(),
+			url: z.string(),
+		}),
+		async handler(args, ctx) {
+			const operation = await previewContext(ctx)
+			const preview = await requireManagedPreview(operation, args.preview_id)
+			if (preview.kind !== 'static')
+				throw new McpCallerError('This preview cannot be promoted.')
+			if (preview.source_package_id) {
+				await authorizePackageWrite(
+					operation,
+					{ id: preview.source_package_id, userId: preview.org_id },
+					'package:publish',
+				)
+			}
+			const { build_id: buildId, deployment_digest: deploymentDigest } = preview
+			if (
+				!buildId ||
+				!deploymentDigest ||
+				!(await readDirectDeploymentAsset({
+					bucket: ctx.env.REPO_SESSION_BLOBS,
+					buildId,
+					deploymentDigest,
+					pathname: '/',
+					method: 'HEAD',
+				}))
+			)
+				throw new McpCallerError(
+					'The preview has no sealed index.html to publish.',
+				)
+			const { owner } = operation
+			const db = ctx.env.APP_DB
+			const baseUrl = getCanonicalAppBaseUrl({
+				env: ctx.env,
+				requestUrl: ctx.callerContext.baseUrl,
+			})
+			let createdPackageId: string | undefined
+			try {
+				if (preview.source_package_id === null) {
+					const saved = await savePackageCapability.handler(
+						{
+							package_id: crypto.randomUUID(),
+							files: [
+								{
+									path: 'package.json',
+									content: JSON.stringify({
+										name: `@${owner.ownerScope}/${preview.destination_leaf}`,
+										private: true,
+										exports: { '.': './src/index.ts' },
+										kody: {
+											description: 'A static site deployed from built assets.',
+											app: { entry: `./${staticEntryPath}` },
+										},
+									}),
+								},
+								{ path: staticEntryPath, content: staticEntry },
+								{
+									path: 'src/index.ts',
+									content:
+										'export default function site() { return { kind: "static" } }',
+								},
+								{
+									path: 'README.md',
+									content:
+										'# Static site\n\n## Intent\n\nServe the built site promoted from a preview.',
+								},
+								{
+									path: 'AGENTS.md',
+									content:
+										'# Static site\n\nBuild locally and promote a preview to update the live assets. Open the live app to verify the result.',
+								},
+							],
+						},
+						ctx,
+					)
+					createdPackageId = saved.package_id
+				}
+				const packageId = preview.source_package_id ?? createdPackageId
+				if (!packageId) throw new McpCallerError('No live app was created.')
+				const target = await getSavedPackageById(db, {
+					userId: owner.ownerUserId,
+					packageId,
+				})
+				if (
+					!target ||
+					(preview.source_id && target.sourceId !== preview.source_id)
+				)
+					throw new McpCallerError('The source app no longer exists.')
+				if (target.lockedAt)
+					throw new McpCallerError(
+						`Unlock the app before promoting: ${buildPackageUnlockUrl({
+							baseUrl,
+							username: owner.ownerScope,
+							kodyId: target.kodyId,
+						})}`,
+					)
+				if (target.isInternetVisible)
+					throw new McpCallerError(
+						'Static previews cannot replace an internet-visible app.',
+					)
+				const source = await getEntitySourceByIdForUser(db, {
+					id: target.sourceId,
+					userId: owner.ownerUserId,
+				})
+				const commit = source?.serving_commit
+				if (!commit || source.published_commit !== commit || source.held_commit)
+					throw new McpCallerError(
+						'Wait for the current publish or approval to finish.',
+					)
+				const loaded = await loadServingPackageSourceBySourceId({
+					env: ctx.env,
+					baseUrl,
+					userId: owner.ownerUserId,
+					sourceId: source.id,
+					commit,
+				})
+				if (
+					getPackageAppEntryPath(loaded.manifest) !== staticEntryPath ||
+					loaded.files[staticEntryPath] !== staticEntry
+				)
+					throw new McpCallerError(
+						'A static preview cannot replace a full-stack app.',
+					)
+				const headCommit = (await hasSnapshotOnlySourceRemote(
+					ctx.env,
+					source.repo_id,
+				))
+					? (
+							await readArtifactSourceSnapshot({
+								env: ctx.env,
+								repoId: source.repo_id,
+								commit: null,
+							})
+						)?.published_commit
+					: (
+							await withDeadline(
+								{
+									label: 'preview.promote_head',
+									timeoutMs: outboundTimeoutMs.artifacts,
+								},
+								() => resolveArtifactSourceHead(ctx.env, source.repo_id),
+							)
+						).commit
+				const attempt =
+					headCommit === commit
+						? await claimEntitySourcePublishAttempt(db, {
+								id: source.id,
+								userId: owner.ownerUserId,
+							})
+						: null
+				if (
+					attempt === null ||
+					!(await adoptStaticPreviewDeployment({
+						db,
+						previewId: preview.id,
+						orgId: owner.ownerUserId,
+						packageId: target.id,
+						sourceId: source.id,
+						expectedCommit: commit,
+						expectedPublishAttempt: attempt,
+					}))
+				)
+					throw new McpCallerError(
+						'The live app or preview changed. Refresh and try again with a new preview.',
+					)
+				return {
+					package_id: target.id,
+					deployment_digest: deploymentDigest,
+					url: new URL(
+						buildPackageAppOpenPath({
+							username: owner.ownerScope,
+							kodyId: target.kodyId,
+						}),
+						baseUrl,
+					).href,
+				}
+			} catch (error) {
+				if (createdPackageId)
+					await deleteSavedPackageProjection({
+						env: ctx.env,
+						userId: owner.ownerUserId,
+						actorUserId: owner.actorUserId,
+						packageId: createdPackageId,
+						audit: null,
+					})
+				throw error
+			}
 		},
 	},
 )

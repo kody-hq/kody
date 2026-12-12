@@ -492,6 +492,11 @@ export const apiOperations: ReadonlyArray<ApiOperation> = [
 		['GET', '/v1/package-previews', 'packagePreviewList'],
 		['POST', '/v1/package-previews', 'packagePreviewCreate'],
 		['POST', '/v1/package-previews/{preview_id}/share', 'packagePreviewShare'],
+		[
+			'POST',
+			'/v1/package-previews/{preview_id}/promote',
+			'packagePreviewPromote',
+		],
 		['DELETE', '/v1/package-previews/{preview_id}', 'packagePreviewDelete'],
 		['GET', '/v1/package-subscriptions', 'packageSubscriptionsList'],
 		['GET', '/v1/enablements', 'enablementList'],

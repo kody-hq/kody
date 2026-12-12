@@ -13,6 +13,13 @@ import { McpCallerError } from '#mcp/caller-error.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { runBundledModuleWithRegistry } from '#mcp/run-kody-registry.ts'
 import { buildKodyModuleBundle } from '#worker/package-runtime/module-graph.ts'
+import {
+	activateStaticPreview,
+	getStaticPackageDeployment,
+	reservePackagePreview,
+} from '#worker/package-previews/repo.ts'
+import { sha256Hex } from '#worker/publish-offload/module-hashes.ts'
+import { publishBuildDocumentKey } from '#worker/publish-offload/store.ts'
 import { getEntitySourceByEntity } from '#worker/repo/entity-sources.ts'
 import type { RepoSession } from '#worker/repo/repo-session-do.ts'
 import type { RepoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
@@ -21,6 +28,7 @@ import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidenta
 import { createMswWorkerServer } from '#worker/test-support/msw-worker-server.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { seedAccount } from '#worker/test-support/workers-seed.ts'
+import { packagePreviewPromoteCapability } from './previews.ts'
 import { savePackageCapability } from './save-package.ts'
 
 const username = 'snapshot-tester'
@@ -172,6 +180,98 @@ test(
 				}),
 			})),
 		)
+	},
+)
+
+test(
+	'promotes a standalone preview once through normal package creation',
+	{ timeout: 120_000 },
+	async () => {
+		const { testEnv, callerContext } = await gitBootstrapSaveFixture()
+		const apiBaseUrl = 'http://127.0.0.1:1'
+		const accountId = 'preview-promotion-tests'
+		using _artifacts = createMswWorkerServer(
+			createArtifactsMswHandlers({ accountId, apiBaseUrl }),
+		)
+		const ctx = {
+			callerContext,
+			env: {
+				...testEnv,
+				CLOUDFLARE_ACCOUNT_ID: accountId,
+				CLOUDFLARE_API_BASE_URL: apiBaseUrl,
+				CLOUDFLARE_API_SOURCE_SNAPSHOTS: 'true',
+			},
+		}
+		const personId = callerContext.user!.userId
+		const orgId = personalOrgId(personId)
+		const db = env.APP_DB
+		const id = crypto.randomUUID().replaceAll('-', '').slice(0, 24)
+		const buildId = crypto.randomUUID()
+		const name = 'first-preview'
+		await reservePackagePreview({
+			db,
+			id,
+			orgId,
+			creatorUserId: personId,
+			source: null,
+			destinationLeaf: name,
+			hostLabel: `p-${id}--first-preview--snapshot-tester`,
+			kind: 'static',
+		})
+		const document = JSON.stringify({
+			purpose: 'direct_assets',
+			version: 1,
+			files: [{ path: 'index.html', size: 0, chunks: [] }],
+		})
+		const digest = await sha256Hex(document)
+		const now = new Date().toISOString()
+		const expires = new Date(Date.now() + 60 * 60 * 1000).toISOString()
+		await db
+			.prepare(`
+		INSERT INTO publish_builds (
+			id, package_id, source_id, owner_user_id, requester_user_id, org_id,
+			status, purpose, document_sha256, origin, ticket_sha256, commit_sha,
+			created_at, updated_at, expires_at
+		)
+		VALUES (?, ?, ?, ?, ?, ?, 'sealed', 'direct_assets', ?, 'cli', 'ticket', '', ?, ?, ?)
+	`)
+			.bind(buildId, id, id, orgId, personId, orgId, digest, now, now, expires)
+			.run()
+		await env.REPO_SESSION_BLOBS.put(
+			publishBuildDocumentKey(buildId, digest),
+			document,
+		)
+		expect(
+			await activateStaticPreview({
+				db,
+				previewId: id,
+				buildId,
+				orgId,
+				requesterUserId: personId,
+			}),
+		).not.toBeNull()
+		const promote = () =>
+			packagePreviewPromoteCapability.handler({ preview_id: id }, ctx)
+		const published = await promote()
+		expect(published).toMatchObject({
+			deployment_digest: digest,
+			url: expect.stringContaining(`/packages/${name}/open`),
+		})
+		const source = await getEntitySourceByEntity(db, {
+			userId: orgId,
+			entityKind: 'package',
+			entityId: published.package_id,
+		})
+		expect(source?.serving_commit).toBeTruthy()
+		expect(
+			await getStaticPackageDeployment({
+				db,
+				orgId,
+				packageId: published.package_id,
+				sourceId: source!.id,
+			}),
+		).toEqual({ build_id: buildId, deployment_digest: digest })
+		await expect(promote()).rejects.toThrow('already exists')
 	},
 )
 

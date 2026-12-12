@@ -180,7 +180,7 @@ function buildSyncSessionId(sourceId: string) {
 	return `${sourceSyncSessionIdPrefix}${sourceId}-${crypto.randomUUID()}`
 }
 
-async function hasSnapshotOnlySourceRemote(env: Env, repoId: string) {
+export async function hasSnapshotOnlySourceRemote(env: Env, repoId: string) {
 	if (!hasArtifactSourceSnapshotApi(env)) return false
 	const repo = await resolveExistingArtifactSourceRepo(env, repoId)
 	const remote = (

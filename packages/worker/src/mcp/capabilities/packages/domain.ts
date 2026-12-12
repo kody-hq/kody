@@ -26,6 +26,7 @@ import {
 	packagePreviewCreateCapability,
 	packagePreviewDeleteCapability,
 	packagePreviewListCapability,
+	packagePreviewPromoteCapability,
 	packagePreviewShareCapability,
 } from './previews.ts'
 import { publishExternalPushCapability } from './publish-external-push.ts'
@@ -83,6 +84,7 @@ export const packagesDomain = defineDomain({
 		packagePreviewCreateCapability,
 		packagePreviewListCapability,
 		packagePreviewShareCapability,
+		packagePreviewPromoteCapability,
 		packagePreviewDeleteCapability,
 		packageCheckCapability,
 		packageCheckUploadCreateCapability,

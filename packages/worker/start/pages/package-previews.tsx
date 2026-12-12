@@ -30,6 +30,8 @@ import {
 	rowTextCss,
 } from './package-collaborators-parts.tsx'
 
+type PreviewAction = 'share' | 'promote' | 'delete'
+
 export function PackagePreviewsPage({
 	data,
 	queryKey,
@@ -40,6 +42,8 @@ export function PackagePreviewsPage({
 	const queryClient = useQueryClient()
 	const captureSubmitter = useSubmitterScope()
 	const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
+	const [promoteTarget, setPromoteTarget] = useState<string | null>(null)
+	const [liveUrl, setLiveUrl] = useState<string | null>(null)
 	const [share, setShare] = useState<{
 		url: string
 		expires_at: string
@@ -47,7 +51,7 @@ export function PackagePreviewsPage({
 	const [error, setError] = useState<string | null>(null)
 	const mutation = useMutation({
 		retry: false,
-		mutationFn: (input: { action: 'share' | 'delete'; previewId: string }) =>
+		mutationFn: (input: { action: PreviewAction; previewId: string }) =>
 			managePackagePreview({
 				data: { username: data.username, ...input },
 			}),
@@ -57,13 +61,16 @@ export function PackagePreviewsPage({
 		},
 	})
 
-	async function act(action: 'share' | 'delete', previewId: string) {
+	async function act(action: PreviewAction, previewId: string) {
 		const isCurrent = captureSubmitter()
 		setError(null)
 		setShare(null)
+		setLiveUrl(null)
 		try {
 			const result = await mutation.mutateAsync({ action, previewId })
-			if (isCurrent() && result.kind === 'share') setShare(result)
+			if (!isCurrent()) return
+			if (result.kind === 'share') setShare(result)
+			if (result.kind === 'promote') setLiveUrl(result.url)
 		} catch (error) {
 			if (isCurrent())
 				setError(
@@ -101,6 +108,12 @@ export function PackagePreviewsPage({
 							<TimestampValue value={share.expires_at} />
 						</AccountManagementMessage>
 					) : null}
+					{liveUrl ? (
+						<AccountManagementMessage tone="info">
+							Preview promoted.{' '}
+							<TextLink href={liveUrl}>Open live app</TextLink>
+						</AccountManagementMessage>
+					) : null}
 					{data.previews.length === 0 ? (
 						<p>
 							No active previews. Use{' '}
@@ -128,6 +141,25 @@ export function PackagePreviewsPage({
 												onClick={() => void act('share', preview.preview_id)}
 											>
 												Share
+											</Button>
+										) : null}
+										{preview.kind === 'static' && preview.deployment_digest ? (
+											<Button
+												type="button"
+												disabled={mutation.isPending}
+												onBlur={() => setPromoteTarget(null)}
+												onClick={() => {
+													if (promoteTarget !== preview.preview_id) {
+														setPromoteTarget(preview.preview_id)
+														return
+													}
+													setPromoteTarget(null)
+													void act('promote', preview.preview_id)
+												}}
+											>
+												{promoteTarget === preview.preview_id
+													? 'Confirm promote'
+													: 'Promote'}
 											</Button>
 										) : null}
 										<Button

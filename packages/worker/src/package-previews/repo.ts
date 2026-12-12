@@ -153,6 +153,26 @@ export async function adoptStaticPreviewDeployment(input: {
 		.first<{ build_id: string; deployment_digest: string }>()
 }
 
+export async function getStaticPackageDeployment(input: {
+	db: D1Database
+	packageId: string
+	orgId: string
+	sourceId: string
+}) {
+	return await input.db
+		.prepare(
+			`SELECT d.build_id, d.deployment_digest
+			FROM package_static_deployments d
+			JOIN saved_packages s ON s.id = d.package_id AND s.source_id = d.source_id
+			JOIN entity_sources source ON source.id = d.source_id AND source.user_id = s.user_id
+			WHERE d.package_id = ? AND s.user_id = ? AND d.source_id = ?
+				AND s.has_app = 1 AND s.is_internet_visible = 0
+				AND s.deleting_at IS NULL${andLiveDeletedAtSql('s')}${andLiveDeletedAtSql('source')}`,
+		)
+		.bind(input.packageId, input.orgId, input.sourceId)
+		.first<{ build_id: string; deployment_digest: string }>()
+}
+
 export async function getActivePackagePreview(input: {
 	db: D1Database
 	target: { id: string } | { hostLabel: string }

@@ -79409,6 +79409,64 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type PackagePreviewShareOutput = {\n\turl: string\n\texpires_at: string\n}"
 				},
 				{
+					"name": "packagePreviewPromote",
+					"domain": "packages",
+					"description": "Publish an active preview as the live app without rebuilding or uploading its assets again. Ask for explicit approval before promoting.",
+					"keywords": [
+						"package",
+						"preview",
+						"publish",
+						"promote"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": true,
+					"orgPermission": [
+						"package:write",
+						"package:create"
+					],
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"preview_id": {
+								"type": "string",
+								"pattern": "^[0-9a-f]{24}$"
+							}
+						},
+						"required": [
+							"preview_id"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"package_id": {
+								"type": "string"
+							},
+							"deployment_digest": {
+								"type": "string"
+							},
+							"url": {
+								"type": "string"
+							}
+						},
+						"required": [
+							"package_id",
+							"deployment_digest",
+							"url"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type PackagePreviewPromoteInput = {\n\tpreview_id: string\n}",
+					"outputTypeDefinition": "type PackagePreviewPromoteOutput = {\n\tpackage_id: string\n\tdeployment_digest: string\n\turl: string\n}"
+				},
+				{
 					"name": "packagePreviewDelete",
 					"domain": "packages",
 					"description": "Revoke a preview and all its friend links immediately, without deleting or changing the source app.",

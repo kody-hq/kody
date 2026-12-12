@@ -77,7 +77,7 @@ export const loadPackagePreviews = createServerFn({ method: 'GET' })
 export const managePackagePreview = createServerFn({ method: 'POST' })
 	.validator(
 		target.pick({ username: true }).extend({
-			action: z.enum(['share', 'delete']),
+			action: z.enum(['share', 'promote', 'delete']),
 			previewId: z.string().regex(packagePreviewIdPattern),
 		}),
 	)
@@ -85,7 +85,11 @@ export const managePackagePreview = createServerFn({ method: 'POST' })
 		const [
 			{ withWebsiteMutation },
 			{ callCapabilityAsWebsite },
-			{ packagePreviewShareCapability, packagePreviewDeleteCapability },
+			{
+				packagePreviewShareCapability,
+				packagePreviewPromoteCapability,
+				packagePreviewDeleteCapability,
+			},
 		] = await Promise.all([
 			import('./mutation-context.ts'),
 			import('../../src/app/website-capability.ts'),
@@ -101,6 +105,15 @@ export const managePackagePreview = createServerFn({ method: 'POST' })
 						...(await callCapabilityAsWebsite(
 							context,
 							packagePreviewShareCapability,
+							args,
+						)),
+					}
+				if (data.action === 'promote')
+					return {
+						kind: 'promote' as const,
+						...(await callCapabilityAsWebsite(
+							context,
+							packagePreviewPromoteCapability,
 							args,
 						)),
 					}
