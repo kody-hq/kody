@@ -1064,9 +1064,8 @@ The
 `app:read` for listing and `app:execute` for sending or disconnecting. The
 [run's profile and credential scopes still apply](../../packages/worker/src/package-runtime/realtime-session.workers.test.ts).
 
-For machine runs, the
-[cloud proxy requires an active automation and its verified entry package](../../packages/worker/src/open-api/capability-proxy-package-realtime.ts).
-Ad hoc execute, plain `kody execute --local`, and dependencies do not qualify.
+For machine runs, see the
+[realtime binding checks](../use/execution-contexts.md#realtime-from-automations).
 If verification fails on an execution context, pin the automation with
 `execution: { context: "cloud" }`.
 

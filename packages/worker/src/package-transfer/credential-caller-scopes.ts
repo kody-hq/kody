@@ -69,7 +69,7 @@ type ScopeInput = {
 	/** Digest of the org's reachable credentials and package keys. */
 	credentialsDigest: string
 	concurrency: number
-	/** Budget for computing the scopes on a cache miss, apart from the page. */
+	/** Scope computation budget per caller batch, or for all callers inline. */
 	timeoutMs: number
 	paging?: CallerScopePaging
 }
@@ -188,9 +188,9 @@ export async function withCallerScopePages<T extends object>(input: {
 }
 
 /**
- * Each scope-able caller's credential pool, per package it can run. Null on
- * input-read or computation failure (including either deadline); the caller
- * defers packages that need scopes so a later page can retry.
+ * Credential pools per runnable package. Returns null on input-read or inline
+ * computation failure. With durable paging, requests caller batches on a large
+ * cache miss and rechecks the input digest before using completed batches.
  */
 export async function readCredentialCallerScopes(
 	input: ScopeInput,
