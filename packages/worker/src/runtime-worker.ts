@@ -36,6 +36,7 @@ import {
 import { runWithDynamicWorkerEvaluationBudget } from '#worker/dynamic-worker-evaluation-budget.ts'
 import { respondToRuntimeStorageUnavailable } from '#worker/runtime-worker-storage-unavailable.ts'
 import { fetchPackagePreviewOnRuntime } from '#worker/package-previews/fetch.ts'
+import { toApiError } from '#worker/open-api/errors.ts'
 
 /**
  * Package runtime Worker entrypoint (script `kody-runtime`, deployed from
@@ -81,13 +82,26 @@ class RuntimeWorkerServiceEntrypoint
 
 	async fetchPackagePreview(
 		input: Parameters<RuntimeWorkerServiceContract['fetchPackagePreview']>[0],
-	): Promise<Response> {
-		return runWithDynamicWorkerEvaluationBudget(() =>
-			runWithDeferredWork(
-				(promise) => this.ctx.waitUntil(promise),
-				() => fetchPackagePreviewOnRuntime(this.env, input),
-			),
-		)
+	): ReturnType<RuntimeWorkerServiceContract['fetchPackagePreview']> {
+		try {
+			const response = await runWithDynamicWorkerEvaluationBudget(() =>
+				runWithDeferredWork(
+					(promise) => this.ctx.waitUntil(promise),
+					() => fetchPackagePreviewOnRuntime(this.env, input),
+				),
+			)
+			return { response }
+		} catch (error) {
+			const apiError = toApiError(error, { operation: 'packagePreviewFetch' })
+			if (apiError.status === 500) throw error
+			return {
+				error: {
+					status: apiError.status,
+					headers: apiError.headers,
+					...apiError.toBody().error,
+				},
+			}
+		}
 	}
 
 	async servePackageApp(input: RuntimePackageAppServeInput): Promise<Response> {

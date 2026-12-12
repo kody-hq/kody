@@ -54,6 +54,47 @@ test('preview routes require a scoped Open API token, not a CLI OAuth bearer', a
 	}
 })
 
+test('preview fetch keeps runtime authorization errors separate from app responses', async () => {
+	const api = await createApi()
+	const token = await api.mint(['package:write'])
+	const id = 'a'.repeat(32)
+	const path = `/v1/package-previews/${id}/fetch`
+	api.env.APP_BASE_URL = 'https://kody.test'
+	api.env.PACKAGE_APP_BASE_URL = 'https://packages.isolated.test'
+	const fetchPackagePreview = vi
+		.fn()
+		.mockResolvedValueOnce({
+			error: {
+				status: 403,
+				code: 'insufficient_scope',
+				message: 'Preview access refused.',
+				headers: {},
+			},
+		})
+		.mockResolvedValueOnce({
+			response: new Response('App refusal', { status: 403 }),
+		})
+	api.env.RUNTIME_WORKER = {
+		fetchPackagePreview,
+	} as unknown as Env['RUNTIME_WORKER']
+	const body = {
+		path: '/example',
+		method: 'POST',
+		body: 'fixture',
+		headers: { Authorization: 'not forwarded' },
+	}
+	const refused = await api.call('POST', path, { token, body })
+	expect(refused.status).toBe(403)
+	expect(refused.body.error?.code).toBe('insufficient_scope')
+	const served = await api.call('POST', path, { token, body })
+	expect(served.status).toBe(200)
+	expect(served.body).toMatchObject({ status: 403, body: 'App refusal' })
+	const forwarded = fetchPackagePreview.mock.calls[0]?.[0]
+	expect(forwarded.id).toBe(id)
+	expect(forwarded.request.headers.has('Authorization')).toBe(false)
+	expect(await forwarded.request.text()).toBe('fixture')
+})
+
 test('preview deletion revokes under the caller account write lease', async () => {
 	const api = await createApi()
 	const token = await api.mint(['package:read', 'package:write'])

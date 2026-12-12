@@ -213,13 +213,13 @@ test('preview assets require a live member session scoped to the separate previe
 	const person = personIdFromStored(orgId)
 	const caller: RequestContext = {
 		actor: { userId: person, username: 'preview-owner' },
-		org: { id: orgId, slug: 'preview-owner' },
+		org: { id: ownerIdFromStored(orgId), slug: 'preview-owner' },
 		attribution: { kind: 'user', userId: person },
 		membership: { role: 'owner' },
 		credential: {
 			kind: 'api-token',
 			id: null,
-			orgId,
+			orgId: ownerIdFromStored(orgId),
 			scopes: ['package:write'],
 		},
 	}

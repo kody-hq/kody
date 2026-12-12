@@ -178,8 +178,8 @@ export type RuntimePackageAppServeInput = {
 
 /**
  * `RUNTIME_WORKER` service binding entrypoint (`RuntimeWorkerService`).
- * `.fetch` keeps wholesale HTTP forward; `servePackageApp` is the only
- * structured serve call for slim-origin in-process callers.
+ * `.fetch` forwards HTTP requests wholesale; the structured calls serve
+ * package apps and previews for slim-origin in-process callers.
  */
 export type RuntimeWorkerServiceContract = {
 	fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>
@@ -188,5 +188,16 @@ export type RuntimeWorkerServiceContract = {
 		id: string
 		request: Request
 		caller: RequestContext
-	}): Promise<Response>
+	}): Promise<
+		| { response: Response }
+		| {
+				error: {
+					status: number
+					code: string
+					message: string
+					details?: unknown
+					headers: Record<string, string>
+				}
+		  }
+	>
 }

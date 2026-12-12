@@ -11,7 +11,12 @@ import {
 	readResponseBodyWithTruncation,
 } from '#mcp/capabilities/packages/app-fetch.ts'
 import { authorizePackageWrite } from '#worker/authorization/authorize.ts'
-import { invalidRequest, notFound } from '#worker/open-api/errors.ts'
+import {
+	ApiError,
+	apiErrorCodes,
+	invalidRequest,
+	notFound,
+} from '#worker/open-api/errors.ts'
 import {
 	getRuntimeWorkerService,
 	hasLocalPackageAppRuntimeBridge,
@@ -116,7 +121,14 @@ export async function fetchPackagePreview(
 		async () => {
 			if (hasLocalPackageAppRuntimeBridge())
 				return fetchPackagePreviewOnRuntime(env, dispatch)
-			if (runtime) return runtime.fetchPackagePreview(dispatch)
+			if (runtime) {
+				const result = await runtime.fetchPackagePreview(dispatch)
+				if ('response' in result) return result.response
+				const code =
+					apiErrorCodes.find((code) => code === result.error.code) ??
+					'internal_error'
+				throw new ApiError({ ...result.error, code })
+			}
 			throw notFound('Preview runtime is unavailable.')
 		},
 	)
