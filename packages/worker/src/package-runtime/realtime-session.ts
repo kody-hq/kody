@@ -787,7 +787,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		epoch: Promise<number | null>
 		expiresAt: number
 	} | null = null
-	// Delivery-time member checks, shared per visit session until the epoch moves.
+	// In-flight delivery-time member checks, shared per visit session and epoch.
 	private memberVisitChecks: {
 		epoch: number | null
 		checks: Map<string, Promise<PackageAppVisitSessionStatus | null>>
@@ -1565,14 +1565,20 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 			this.memberVisitChecks = { epoch, checks: new Map() }
 		}
 		const { checks } = this.memberVisitChecks
+		const used = new Map<
+			string,
+			Promise<PackageAppVisitSessionStatus | null> | undefined
+		>()
 		await Promise.all(
 			stale.map(async (session) => {
+				const key = JSON.stringify(session.visitSession)
 				const access = await this.memberAccessCheck(
 					binding,
 					session,
 					now,
 					checks,
 				)
+				used.set(key, checks.get(key))
 				const socket = this.getSocketBySessionId(session.id)
 				if (access.closure) {
 					revoked.add(session.id)
@@ -1582,6 +1588,11 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 				}
 			}),
 		)
+		// Only in-flight checks are shared: a verified socket is stamped, and a
+		// failed check is retried on the next delivery.
+		for (const [key, check] of used) {
+			if (check && checks.get(key) === check) checks.delete(key)
+		}
 		return revoked
 	}
 
