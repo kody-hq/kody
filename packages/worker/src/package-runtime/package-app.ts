@@ -95,7 +95,6 @@ import {
 	INTEGRATION_RUNTIME_CONFIG_TOOL_NAME,
 	resolveRelativeUrl,
 } from '#mcp/execute-modules/kody-runtime-utils.ts'
-import { getOrgIntegrationApiBaseUrl } from '#worker/integrations/repo.ts'
 import { normalizeProviderKey } from '@kody-internal/shared/url-hosts.ts'
 import {
 	buildKodyAppBundle,
@@ -3829,17 +3828,9 @@ export class PackageAppRuntimeBridge {
 			if (relativeUrl) {
 				try {
 					const bases = this.ctx.props.previewMockIntegrationApiBaseUrls
-					if (!bases) await this.assertPreviewActive(preview)
 					const name = normalizeProviderKey(input.providerName)
-					const apiBaseUrl = bases
-						? Object.hasOwn(bases, name)
-							? bases[name]
-							: null
-						: await getOrgIntegrationApiBaseUrl({
-								db: this.env.APP_DB,
-								orgId: this.ctx.props.userId,
-								name,
-							})
+					const apiBaseUrl =
+						bases && Object.hasOwn(bases, name) ? bases[name] : null
 					url = resolveRelativeUrl(relativeUrl, {
 						name: input.providerName,
 						apiBaseUrl,
@@ -4766,7 +4757,7 @@ export type SealedPackageAppPreview = PackagePreviewRuntimeIdentity & {
 	client: PackageAppClientArtifact | null
 	manifest: AuthoredPackageJson
 	mocks?: SealedPackagePreviewMocks
-	mockIntegrationApiBaseUrls?: Readonly<Record<string, string>>
+	mockIntegrationApiBaseUrls: Readonly<Record<string, string>>
 }
 
 async function requirePackageAppPreview(input: {

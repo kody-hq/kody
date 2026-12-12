@@ -111,6 +111,7 @@ test('seals preview artifacts, refuses replacement and tampering, and purges rev
 				},
 			},
 			sourceFiles: { 'assets/index.html': '<p>preview</p>' },
+			mockIntegrationApiBaseUrls: { fixture: 'https://upstream.example/v1' },
 			bundle: {
 				mainModule: 'app.js',
 				modules: { 'app.js': 'export default {}' },
@@ -150,6 +151,7 @@ test('seals preview artifacts, refuses replacement and tampering, and purges rev
 			id,
 			artifactDigest: sealed?.artifact_digest,
 			manifest: artifact.manifest,
+			mockIntegrationApiBaseUrls: artifact.mockIntegrationApiBaseUrls,
 			bundle: artifact.bundle,
 			client: null,
 			mocks: artifact.mocks,
