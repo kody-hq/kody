@@ -392,6 +392,7 @@ const packageAppRuntimeBindingName = 'KODY_RUNTIME'
 
 function createPackageAppWorkerSource(input: {
 	mainModule: string
+	preview?: boolean
 	rewriteNullPackagesInvoke: boolean
 	preloadMcpServerNames: boolean
 	/** Package ids that get a trusted per-package binding (the run grant set). */
@@ -1388,6 +1389,7 @@ function createRuntime(runtimeBridge, packageContext, packageApps, mcpServerName
 				}),
 		}),
 		createAuthenticatedFetch: createAuthenticatedFetchHelper(runtimeBridge),
+		${input.preview ? '__kodyPreviewAuthenticatedFetch: createAuthenticatedFetchHelper(runtimeBridge),' : ''}
 		realtime: createRealtimeProxy(runtimeBridge),
 		packageSecrets,
 		credential: credentialRuntime.credential,
@@ -5317,6 +5319,7 @@ async function buildPackageAppWorkerOptionsUncached(
 		...(await withPackageAppWaitUntilModule(hydratedModules, mainModule)),
 		[mainModule]: createPackageAppWorkerSource({
 			mainModule: bundled.mainModule,
+			preview: Boolean(input.preview),
 			packageBindingIds: packageStorageGrantIds,
 			packageBindingToken,
 			rewriteNullPackagesInvoke:

@@ -7,10 +7,11 @@ import {
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import { createPackageAppSessionCookie } from '#app/package-app-session.ts'
+import { buildKodyAppBundle } from '#worker/package-runtime/module-graph-bundle-builders.ts'
 import { hydrateKodyRuntimeModules } from '#worker/package-runtime/module-graph-hydration.ts'
-import { runtimeModulePath } from '#worker/package-runtime/module-graph-paths.ts'
 import { packageRealtimeSessionRpc } from '#worker/package-runtime/realtime-session.ts'
 import { isRuntimeWorkerOwnedRequest } from '#worker/runtime-worker-routing.ts'
+import { silenceExpectedConsoleWarns } from '#worker/test-support/console-spies.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { seedAccount } from '#worker/test-support/workers-seed.ts'
 import { packageRealtimeSessionDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
@@ -20,6 +21,9 @@ import { purgePackagePreviews } from './purge.ts'
 import { reservePackagePreview, revokePackagePreview } from './repo.ts'
 
 test('preview assets require a live member session scoped to the separate preview host', async () => {
+	silenceExpectedConsoleWarns([
+		/\[worker-bundler\] createWorker\(\): This package is experimental/,
+	])
 	const db = env.APP_DB
 	const { TEST_MIGRATIONS } = env as typeof env & {
 		TEST_MIGRATIONS: Array<D1Migration>
@@ -67,9 +71,9 @@ test('preview assets require a live member session scoped to the separate previe
 			sourceId,
 		}),
 	).not.toBeNull()
-	const modules = {
+	const sourceFiles = {
 		'app.js': `import { waitUntil } from 'cloudflare:workers'
-		import { createAuthenticatedFetch } from './${runtimeModulePath}'
+		import { createAuthenticatedFetch } from 'kody:runtime'
 		let releaseWork
 		export default {
 			async fetch(request) {
@@ -103,29 +107,38 @@ test('preview assets require a live member session scoped to the separate previe
 				return new Response(request.headers.get('Cookie') ?? 'no cookies')
 			},
 		}`,
+		'public/example.txt': 'sealed asset',
 	}
+	const manifest = {
+		name: '@preview-owner/demo',
+		exports: {},
+		kody: {
+			id: 'demo',
+			description: 'Preview',
+			app: { entry: 'app.js', assets: 'public' },
+		},
+	}
+	const bundle = await buildKodyAppBundle({
+		env: config,
+		baseUrl: config.APP_BASE_URL,
+		userId: orgId,
+		rootPackageId: packageId,
+		rootManifest: manifest,
+		sourceFiles,
+		entryPoint: 'app.js',
+	})
 	const sealed = await persistPackagePreviewArtifact({
 		env: config,
 		...build,
 		artifact: {
-			manifest: {
-				name: '@preview-owner/demo',
-				exports: {},
-				kody: {
-					id: 'demo',
-					description: 'Preview',
-					app: { entry: 'app.js', assets: 'public' },
-				},
-			},
+			manifest,
 			bundle: {
-				mainModule: 'app.js',
-				modules,
-				dependencies: [],
+				...bundle,
 				hydrated: await hydrateKodyRuntimeModules({
 					env: config,
 					baseUrl: config.APP_BASE_URL,
 					userId: orgId,
-					modules,
+					modules: bundle.modules,
 				}),
 			},
 			client: null,
@@ -139,7 +152,7 @@ test('preview assets require a live member session scoped to the separate previe
 					} }`,
 				},
 			},
-			sourceFiles: { 'public/example.txt': 'sealed asset' },
+			sourceFiles,
 		},
 	})
 	const origin = `https://preview---${id}.packages.isolated.test`
