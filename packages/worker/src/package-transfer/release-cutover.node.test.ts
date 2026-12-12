@@ -1200,7 +1200,7 @@ test('publishes 460 staged artifacts one at a time before committing their rows'
 			staged.bundles,
 		)
 		vi.mocked(kv.put).mockRestore()
-		if (vi.isMockFunction(kv.get)) kv.get.mockRestore()
+		if (vi.isMockFunction(kv.get)) vi.mocked(kv.get).mockRestore()
 		const get = kv.get.bind(kv)
 		const put = kv.put.bind(kv)
 		vi.spyOn(kv, 'get').mockImplementation((key, ...options) => {
