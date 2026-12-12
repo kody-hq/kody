@@ -1,5 +1,6 @@
 import { setFeatureFlagOrgOverride } from '#worker/feature-flags/service.ts'
-import { resolvePublicFileScope } from './public-links.ts'
+import { changeFilePublicLink, resolvePublicFileScope } from './public-links.ts'
+import { isMcpCallerError } from '#mcp/caller-error.ts'
 import { filesDomain } from '#mcp/capabilities/files/domain.ts'
 import type { FileMetadata } from '#universal/files.ts'
 import {
@@ -554,6 +555,27 @@ test('private range reads authorize once, use the owning namespace, and do not d
 	)
 	expect(invalid.range).toBe(false)
 	expect(read).not.toHaveBeenCalled()
+})
+
+test('a public link mutation refused by the store stays a caller error', async () => {
+	const f = await fixture()
+	await setFeatureFlagOrgOverride(f.db, {
+		key: 'files-workspace',
+		orgId: f.owner,
+		enabled: true,
+		updatedByStableUserId: null,
+	})
+	const setPublicLink = vi.fn(async () => ({ ok: false }))
+	Object.assign(f.store, { setPublicLink })
+	const error = await changeFilePublicLink(
+		f.context(f.owner, 'owner'),
+		f.file.id,
+		false,
+	).catch((error: unknown) => error)
+	expect(setPublicLink).toHaveBeenCalledOnce()
+	expect(isMcpCallerError(error)).toBe(true)
+	expect(error).toMatchObject({ message: 'File not found.' })
+	f.sqlite.close()
 })
 
 test('an org opt-out suspends public links without replacing their tokens', async () => {

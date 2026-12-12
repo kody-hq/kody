@@ -1,4 +1,3 @@
-import { isMcpCallerError } from '#mcp/caller-error.ts'
 import { openFileShareValue, sealFileShareValue } from '#mcp/secrets/crypto.ts'
 import {
 	env,
@@ -92,13 +91,13 @@ test('immutable revisions survive retries and conflicting concurrent writes', as
 	)
 })
 
-test('an unknown file id stays a caller error across the store RPC', async () => {
+test('the public link store RPC reports a missing file without rejecting', async () => {
 	const { store, ownerId } = workspace()
-	const missing = await store
-		.setPublicLink(ownerId, crypto.randomUUID(), null)
-		.catch((error: unknown) => error)
-	expect(isMcpCallerError(missing)).toBe(true)
-	expect((missing as Error).message).toBe('File not found.')
+	expect(await store.setPublicLink(ownerId, crypto.randomUUID(), null)).toEqual(
+		{
+			ok: false,
+		},
+	)
 })
 
 test('transfer inventory pages through private metadata and revision history without returning link secrets', async () => {

@@ -100,7 +100,7 @@ export async function changeFilePublicLink(
 		stableUserId: request.org.id,
 		holder: 'file-public-link',
 		write: async () => {
-			await withDeadline(
+			const result = await withDeadline(
 				{
 					label: 'file_store.set_public_link',
 					timeoutMs: outboundTimeoutMs.durableObject,
@@ -113,6 +113,7 @@ export async function changeFilePublicLink(
 						sealed,
 					),
 			)
+			if (!result.ok) throw new McpCallerError('File not found.')
 			await recordCommittedOrgAuditEvent(
 				optionalOrgAuditWriter(ctx.env, request),
 				{

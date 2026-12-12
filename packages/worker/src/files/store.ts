@@ -475,13 +475,14 @@ export class FileStore extends DurableObject<Env> {
 		return this.serial(async () => {
 			await this.scope(ownerId)
 			const file = await this.metadata(ownerId, fileId)
-			if (!file || file.trashedAt) throw new McpCallerError('File not found.')
+			if (!file || file.trashedAt) return { ok: false as const }
 			if (tokenHash)
 				await this.ctx.storage.put(
 					`public:${fileId}`,
 					sealedToken ? { hash: tokenHash, sealedToken } : tokenHash,
 				)
 			else await this.ctx.storage.delete(`public:${fileId}`)
+			return { ok: true as const }
 		})
 	}
 	async publicLinkMatches(ownerId: OwnerId, fileId: string, tokenHash: string) {
