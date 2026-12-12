@@ -1,0 +1,17 @@
+{
+	"$schema": "../../node_modules/wrangler/config-schema.json",
+	// Build and local rehearsal only. Production requires namespace transfers
+	// from the actual owners before any client binding is switched.
+	"name": "kody-app-state",
+	"main": "../worker/src/app-state-worker.ts",
+	"compatibility_date": "2026-10-01",
+	"compatibility_flags": [
+		"nodejs_compat",
+		"global_fetch_strictly_public",
+		"durable_object_io_tasks_prevent_eviction",
+	],
+	"workers_dev": false,
+	"preview_urls": false,
+	"minify": true,
+	"upload_source_maps": true,
+}

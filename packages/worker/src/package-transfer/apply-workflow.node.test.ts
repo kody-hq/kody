@@ -339,13 +339,16 @@ function combinedDryRun(credentialUseCursor?: string) {
 function ownedEnv() {
 	return {
 		APP_DB: {
-			prepare: () => ({
+			prepare: (sql: string) => ({
 				bind: () => ({
-					first: async () => ({
-						id: 'from',
-						slug: 'source',
-						suspended_at: null,
-					}),
+					first: async () =>
+						sql.includes('FROM package_transfers')
+							? null
+							: {
+									id: 'from',
+									slug: 'source',
+									suspended_at: null,
+								},
 					all: async () => ({
 						results: [{ org_id: 'from' }, { org_id: 'to' }],
 					}),
@@ -674,6 +677,105 @@ test('apply with a completed dry-run job does not repeat the plan before scannin
 	expect(steps.has('apply')).toBe(false)
 	expect(transfer).not.toHaveBeenCalled()
 })
+
+test.each([13, 103])(
+	'apply rechecks %i staying packages with one package of metadata in flight',
+	async (total) => {
+		const packageIds = Array.from(
+			{ length: 9 },
+			(_, index) => `moving-${index}`,
+		)
+		const credentialIds = Array.from(
+			{ length: 11 },
+			(_, index) => `credential-${index}`,
+		)
+		const metadataBytes = 256 * 1024
+		let pendingBytes = 0
+		let peakPendingBytes = 0
+		const blocker = {
+			code: 'credential_used_in_source',
+			message: 'A changed package uses the credential.',
+		} as const
+		const scan = vi.mocked(scanCredentialSourceUsage)
+		scan.mockReset()
+		scan.mockImplementation(
+			async ({
+				cursor,
+				digestsOnly,
+				maxPackages,
+				onlyPackageIds,
+				packageIds: moving,
+				credentialIds: credentials,
+			}) => {
+				expect([...moving]).toEqual(packageIds)
+				expect([...credentials]).toEqual(credentialIds)
+				expect(maxPackages).toBe(
+					digestsOnly || onlyPackageIds ? 1 : workflowCredentialUsePageSize,
+				)
+				if (onlyPackageIds) {
+					expect([...onlyPackageIds]).toEqual([`package-${total - 1}`])
+					return usagePage(null, { blockers: [blocker] })
+				}
+				const start = Number(cursor ?? 0)
+				const end = Math.min(total, start + maxPackages!)
+				if (digestsOnly) {
+					const metadata = new Uint8Array((end - start) * metadataBytes)
+					pendingBytes += metadata.byteLength
+					peakPendingBytes = Math.max(pendingBytes, peakPendingBytes)
+					await Promise.resolve()
+					pendingBytes -= metadata.byteLength
+				}
+				return usagePage(end < total ? String(end) : null, {
+					scanned: end - start,
+					digests: Array.from({ length: end - start }, (_, offset) => {
+						const id = start + offset
+						return [
+							`package-${id}`,
+							digestsOnly && id === total - 1 ? 'changed' : 'reviewed',
+						]
+					}),
+				})
+			},
+		)
+		const transfer = vi.fn<typeof runPackageTransfer>().mockImplementation(
+			async ({ applyGate }) =>
+				({
+					outcome: 'refused',
+					applied: false,
+					fingerprint: 'combined',
+					refusals: await applyGate!(),
+					failure: null,
+					backupKey: null,
+					postCommitWarnings: [],
+					mcpConnections: [],
+				}) as unknown as Awaited<ReturnType<typeof runPackageTransfer>>,
+		)
+		expect(
+			await runOrgTransferApply({
+				env: ownedEnv(),
+				instanceId: 'job',
+				payload: {
+					...combinedDryRun().payload,
+					packageIds,
+					credentialIds,
+					expectedFingerprint: 'combined',
+					dryRunJobId: 'completed',
+				},
+				step: cachingStep().step,
+				transfer,
+			}),
+		).toMatchObject({
+			outcome: 'refused',
+			refusals: [blocker],
+			scan: { scanned: total, rechecked: 1 },
+		})
+		expect(scan.mock.calls.filter(([page]) => page.digestsOnly)).toHaveLength(
+			total,
+		)
+		expect(peakPendingBytes).toBe(metadataBytes)
+		expect(pendingBytes).toBe(0)
+	},
+)
 
 test('a combined dry-run job stops paging when the scan stalls and reports it unscanned', async () => {
 	vi.mocked(scanCredentialSourceUsage).mockReset()

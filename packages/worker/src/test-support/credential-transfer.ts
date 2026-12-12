@@ -318,6 +318,7 @@ export function workflowTransfer(db: D1Database, nowMs?: () => number) {
 		mode: 'dry-run' | 'apply'
 		expectedFingerprint?: string
 		applyGate?: () => Promise<Array<never>>
+		beforeCommit?: Parameters<typeof packageTransferScope>[0]['beforeCommit']
 		transferId?: string
 	}) =>
 		await runOrgResourceTransfer({
@@ -338,6 +339,7 @@ export function workflowTransfer(db: D1Database, nowMs?: () => number) {
 					transferId: input.transferId ?? `transfer-${crypto.randomUUID()}`,
 					nowMs,
 					applyGate: input.applyGate,
+					beforeCommit: input.beforeCommit,
 				}),
 				freezeStorage: undefined,
 			},

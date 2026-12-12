@@ -116,6 +116,7 @@ vi.mock(
 vi.mock('./review-staged-capabilities.ts', () => ({
 	reviewStagedTransferCapabilities: vi.fn(async () => ({
 		capabilitySet: { fingerprint: 'capabilities' },
+		dependencySnapshot: { root: { kodyId: 'fixture' } },
 	})),
 }))
 
@@ -262,9 +263,10 @@ test('staging builds each package against the staged releases of the co-moving p
 					stagedTransferPackageByName('target-org', `@target/${id}`),
 				),
 			)
-			return { capabilitySet: { fingerprint: 'capabilities' } } as Awaited<
-				ReturnType<typeof reviewStagedTransferCapabilities>
-			>
+			return {
+				capabilitySet: { fingerprint: 'capabilities' },
+				dependencySnapshot: { root: { kodyId: 'fixture' } },
+			} as Awaited<ReturnType<typeof reviewStagedTransferCapabilities>>
 		},
 	)
 	const { result, staged } = await review(batch)
@@ -461,9 +463,10 @@ test('apply preflight reuses staged releases inside the co-moving overlay with a
 			) {
 				throw new Error('Saved package source "source-factory" was not found.')
 			}
-			return { capabilitySet: { fingerprint: 'capabilities' } } as Awaited<
-				ReturnType<typeof reviewStagedTransferCapabilities>
-			>
+			return {
+				capabilitySet: { fingerprint: 'capabilities' },
+				dependencySnapshot: { root: { kodyId: 'fixture' } },
+			} as Awaited<ReturnType<typeof reviewStagedTransferCapabilities>>
 		},
 	)
 	vi.mocked(readCoMovingImports).mockResolvedValue({
@@ -540,6 +543,7 @@ test('missing co-moving dependency staged files surface target_review_unavailabl
 	const dryRunJobId = 'package-dry-run-missing-dep'
 	vi.mocked(reviewStagedTransferCapabilities).mockResolvedValue({
 		capabilitySet: { fingerprint: 'capabilities' },
+		dependencySnapshot: { root: { kodyId: 'fixture' } },
 	} as Awaited<ReturnType<typeof reviewStagedTransferCapabilities>>)
 	vi.mocked(readCoMovingImports).mockResolvedValue({
 		imports,
