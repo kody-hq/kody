@@ -34,13 +34,10 @@ import {
 	packageAppCookiePrefix,
 } from './package-app-cookie-prefix.ts'
 import { parseServerTimingHeader } from '#worker/server-timing.ts'
-import { sha256Hex } from '#worker/publish-offload/module-hashes.ts'
 import {
-	publishBuildBlobKey,
-	publishBuildDocumentKey,
-} from '#worker/publish-offload/store.ts'
-import {
+	createAdoptedDeploymentEnv,
 	createFixture,
+	privateAppDb,
 	type FixtureOptions,
 } from './package-app-serve.test.support.ts'
 
@@ -287,12 +284,6 @@ function seedFixture(options?: FixtureOptions) {
 	return fixture
 }
 
-const privateAppDb = {
-	prepare: () => ({
-		bind: () => ({ run: async () => ({}), first: async () => null }),
-	}),
-}
-
 async function serveHelloWorld(input?: {
 	kodyId?: string
 	restPath?: string
@@ -391,51 +382,12 @@ async function serveHelloWorld(input?: {
 test('serves the adopted artifact on the live app route without running package code', async () => {
 	const fixture = seedFixture()
 	mockModule.buildPackageAppWorker.mockClear()
-	const bytes = new TextEncoder().encode('<h1>Adopted</h1>')
-	const hash = await sha256Hex(bytes)
-	const document = JSON.stringify({
-		version: 1,
-		purpose: 'direct_assets',
-		files: [{ path: 'index.html', size: bytes.length, chunks: [hash] }],
-	})
-	const deploymentDigest = await sha256Hex(document)
-	const byKey = new Map([
-		[
-			publishBuildDocumentKey('build-1', deploymentDigest),
-			new Response(document),
-		],
-		[publishBuildBlobKey('build-1', hash), new Response(bytes)],
-	])
+	const env = await createAdoptedDeploymentEnv(
+		fixture.savedPackage,
+		(actual, expected) => expect(actual).toEqual(expected),
+	)
 	const route = (restPath: string, method: string) =>
-		serveHelloWorld({
-			restPath,
-			init: { method },
-			env: {
-				APP_DB: {
-					prepare: (sql: string) =>
-						sql.includes('package_static_deployments')
-							? {
-									bind: (...args: Array<string>) => ({
-										first: async () => {
-											expect(args).toEqual([
-												fixture.savedPackage.id,
-												fixture.savedPackage.userId,
-												fixture.savedPackage.sourceId,
-											])
-											return {
-												build_id: 'build-1',
-												deployment_digest: deploymentDigest,
-											}
-										},
-									}),
-								}
-							: privateAppDb.prepare(),
-				} as unknown as D1Database,
-				REPO_SESSION_BLOBS: {
-					get: async (key: string) => byKey.get(key)?.clone() ?? null,
-				} as unknown as R2Bucket,
-			},
-		})
+		serveHelloWorld({ restPath, init: { method }, env })
 	const page = await route('/', 'GET')
 	expect(page.status).toBe(200)
 	expect(page.headers.get('Cache-Control')).toBe('private, no-store')

@@ -1,4 +1,61 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { sha256Hex } from '#worker/publish-offload/module-hashes.ts'
+import {
+	publishBuildBlobKey,
+	publishBuildDocumentKey,
+} from '#worker/publish-offload/store.ts'
+
+export const privateAppDb = {
+	prepare: () => ({
+		bind: () => ({ run: async () => ({}), first: async () => null }),
+	}),
+}
+
+export async function createAdoptedDeploymentEnv(
+	savedPackage: ReturnType<typeof createFixture>['savedPackage'],
+	expectIdentity: (actual: Array<string>, expected: Array<string>) => void,
+): Promise<Partial<Env>> {
+	const bytes = new TextEncoder().encode('<h1>Adopted</h1>')
+	const hash = await sha256Hex(bytes)
+	const document = JSON.stringify({
+		version: 1,
+		purpose: 'direct_assets',
+		files: [{ path: 'index.html', size: bytes.length, chunks: [hash] }],
+	})
+	const deploymentDigest = await sha256Hex(document)
+	const byKey = new Map([
+		[
+			publishBuildDocumentKey('build-1', deploymentDigest),
+			new Response(document),
+		],
+		[publishBuildBlobKey('build-1', hash), new Response(bytes)],
+	])
+	return {
+		APP_DB: {
+			prepare: (sql: string) =>
+				sql.includes('package_static_deployments')
+					? {
+							bind: (...args: Array<string>) => ({
+								first: async () => {
+									expectIdentity(args, [
+										savedPackage.id,
+										savedPackage.userId,
+										savedPackage.sourceId,
+									])
+									return {
+										build_id: 'build-1',
+										deployment_digest: deploymentDigest,
+									}
+								},
+							}),
+						}
+					: privateAppDb.prepare(),
+		} as unknown as D1Database,
+		REPO_SESSION_BLOBS: {
+			get: async (key: string) => byKey.get(key)?.clone() ?? null,
+		} as unknown as R2Bucket,
+	}
+}
 
 export type FixtureOptions = {
 	kodyId?: string
