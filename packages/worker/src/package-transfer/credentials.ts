@@ -25,6 +25,7 @@ import type {
 	OrgTransferSnapshot,
 } from '#worker/org-transfer/snapshot.ts'
 import {
+	createCredentialUseOwnerMetadataReader,
 	isCallerScopesDeferral,
 	scanPackagesCredentialUse,
 	workflowCredentialUsePageSize,
@@ -994,6 +995,19 @@ export function credentialSourceUsageDryRunRefusals(
 	return findings
 }
 
+/** Owner-wide metadata shared by pages of a single pass under the write leases. */
+export function createCredentialSourceUsagePass(env: Env, ownerId: string) {
+	let credentials: ReturnType<typeof listOrgReachableCredentials> | undefined
+	return {
+		readCredentials: () =>
+			(credentials ??= listOrgReachableCredentials({
+				db: env.APP_DB,
+				orgId: ownerId as OwnerId,
+			})),
+		readOwnerMetadata: createCredentialUseOwnerMetadataReader(ownerId),
+	}
+}
+
 /**
  * Code in packages that stay in the source that names or auto-resolves a
  * moved credential, including through imports, a page at a time in package
@@ -1015,6 +1029,7 @@ export async function scanCredentialSourceUsage(input: {
 	digestsOnly?: boolean
 	maxPackages?: number
 	callerScopePaging?: CallerScopePaging
+	pass?: ReturnType<typeof createCredentialSourceUsagePass>
 }): Promise<CredentialSourceUsageScan> {
 	const { from } = input
 	const pageSize = input.maxPackages ?? credentialSourcePackagePageSize
@@ -1061,10 +1076,11 @@ export async function scanCredentialSourceUsage(input: {
 			stopped_at: null,
 		}
 	}
-	const credentials = await listOrgReachableCredentials({
-		db: input.env.APP_DB,
-		orgId: from.id as OwnerId,
-	})
+	const credentials = await (input.pass?.readCredentials() ??
+		listOrgReachableCredentials({
+			db: input.env.APP_DB,
+			orgId: from.id as OwnerId,
+		}))
 	const scanned = await scanPackagesCredentialUse({
 		env: input.env,
 		ownerId: from.id,
@@ -1075,6 +1091,7 @@ export async function scanCredentialSourceUsage(input: {
 		nowMs: input.nowMs,
 		digestsOnly: input.digestsOnly,
 		callerScopePaging: input.callerScopePaging,
+		readOwnerMetadata: input.pass?.readOwnerMetadata,
 	})
 	const deferredIndex = scanned.findIndex((usage) => usage.deferred)
 	const firstDeferred = deferredIndex < 0 ? undefined : scanned[deferredIndex]

@@ -214,6 +214,94 @@ async function sha256Hex(text: string) {
 		.join('')
 }
 
+async function readCredentialUseOwnerMetadata(
+	ownerId: string,
+	rows: ReturnType<typeof metadataReader>,
+) {
+	// Keys bound to each package take part in its auto-resolve and shadow
+	// an org secret of the same name, as in a run.
+	const packageKeyRows = await rows<{
+		id: string
+		name: string
+		kind: string
+		provider: string | null
+		allowed_hosts: string
+		package_id: string
+		expires_at: string | null
+		bucket_expires_at: string | null
+	}>(
+		`SELECT e.id, e.name, e.kind, e.provider, e.allowed_hosts,
+				b.binding_key AS package_id, e.expires_at, b.expires_at AS bucket_expires_at
+			 FROM secret_entries e JOIN secret_buckets b ON b.id = e.bucket_id
+			 WHERE b.user_id = ?1 AND b.scope = 'package'
+			   AND e.deleted_at IS NULL AND b.deleted_at IS NULL
+			   AND e.id IS NOT NULL
+			   AND e.encrypted_value IS NOT NULL AND e.encrypted_value != ''`,
+		[ownerId],
+		['b.binding_key', 'e.name', 'e.id'],
+		(row) => [row.package_id, row.name, row.id],
+	)
+	// Permanent: snapshot closure reconstruction follows current imports,
+	// including transitive imports absent from recorded bundle metadata.
+	const publishedSources = await rows<{
+		id: string
+		name: string
+		source_id: string
+		published_commit: string | null
+		serving_commit: string | null
+		held_commit: string | null
+	}>(
+		`SELECT p.id, p.name, p.source_id, s.published_commit,
+					s.serving_commit, s.held_commit
+			 FROM saved_packages p
+			 LEFT JOIN entity_sources s ON s.id = p.source_id AND s.user_id = p.user_id
+			   AND s.deleted_at IS NULL
+			 WHERE p.user_id = ?1 AND p.deleted_at IS NULL`,
+		[ownerId],
+		['p.name'],
+		(row) => [row.name],
+	)
+	const redirects = await rows<{ name: string; package_id: string }>(
+		`WITH active_orgs AS (
+					SELECT id, slug FROM orgs WHERE deleted_at IS NULL AND suspended_at IS NULL
+				), claimed_handles AS (
+					SELECT h.handle, h.org_id FROM handles h JOIN active_orgs o ON o.id = h.org_id
+				), owner_names AS (
+					SELECT handle, org_id FROM claimed_handles
+					UNION ALL
+					SELECT slug, id FROM active_orgs
+					WHERE slug NOT IN (SELECT handle FROM claimed_handles)
+				)
+				SELECT '@' || n.handle || '/' || r.old_slug AS name, r.package_id
+				FROM saved_packages p
+				JOIN package_owner_redirects r ON r.package_id = p.id
+				JOIN owner_names n ON n.org_id = r.old_owner_id
+				WHERE p.user_id = ?1 AND p.deleted_at IS NULL AND r.old_owner_id != ?1`,
+		[ownerId],
+		["'@' || n.handle || '/' || r.old_slug", 'r.package_id'],
+		(row) => [row.name, row.package_id],
+	)
+	return {
+		packageKeyRows,
+		publishedSourcesDigest: await sha256Hex(
+			JSON.stringify([publishedSources, redirects]),
+		),
+		packageIdByName: new Map(publishedSources.map((pkg) => [pkg.name, pkg.id])),
+		packageIdBySource: new Map(
+			publishedSources.map((pkg) => [pkg.source_id, pkg.id]),
+		),
+		redirectedPackageIdByName: new Map(
+			redirects.map((redirect) => [redirect.name, redirect.package_id]),
+		),
+	}
+}
+
+export function createCredentialUseOwnerMetadataReader(ownerId: string) {
+	let metadata: ReturnType<typeof readCredentialUseOwnerMetadata> | undefined
+	return (rows: ReturnType<typeof metadataReader>) =>
+		(metadata ??= readCredentialUseOwnerMetadata(ownerId, rows))
+}
+
 /** Scan source-org credential use; report unfinished packages as unknown. */
 export async function scanPackagesCredentialUse(
 	input: Parameters<typeof scanPackagesCredentialUseWithinBudget>[0],
@@ -251,6 +339,7 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 	digestsOnly?: boolean
 	callerScopePackageIds?: ReadonlyArray<string>
 	callerScopePaging?: CallerScopePaging
+	readOwnerMetadata?: ReturnType<typeof createCredentialUseOwnerMetadataReader>
 }): Promise<Array<PackageCredentialUse>> {
 	const budget = input.budget ?? packageTransferCredentialUseBudget
 	const nowMs = input.nowMs ?? Date.now
@@ -319,69 +408,14 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 		own.push(row)
 		mappingsByPackage.set(row.package_id, own)
 	}
-	// Keys bound to each package take part in its auto-resolve and shadow
-	// an org secret of the same name, as in a run.
-	const packageKeyRows = await rows<{
-		id: string
-		name: string
-		kind: string
-		provider: string | null
-		allowed_hosts: string
-		package_id: string
-		expires_at: string | null
-		bucket_expires_at: string | null
-	}>(
-		`SELECT e.id, e.name, e.kind, e.provider, e.allowed_hosts,
-				b.binding_key AS package_id, e.expires_at, b.expires_at AS bucket_expires_at
-			 FROM secret_entries e JOIN secret_buckets b ON b.id = e.bucket_id
-			 WHERE b.user_id = ?1 AND b.scope = 'package'
-			   AND e.deleted_at IS NULL AND b.deleted_at IS NULL
-			   AND e.id IS NOT NULL
-			   AND e.encrypted_value IS NOT NULL AND e.encrypted_value != ''`,
-		[input.ownerId],
-		['b.binding_key', 'e.name', 'e.id'],
-		(row) => [row.package_id, row.name, row.id],
-	)
-	// Permanent: snapshot closure reconstruction follows current imports,
-	// including transitive imports absent from recorded bundle metadata.
-	const publishedSources = await rows<{
-		id: string
-		name: string
-		source_id: string
-		published_commit: string | null
-		serving_commit: string | null
-		held_commit: string | null
-	}>(
-		`SELECT p.id, p.name, p.source_id, s.published_commit,
-					s.serving_commit, s.held_commit
-			 FROM saved_packages p
-			 LEFT JOIN entity_sources s ON s.id = p.source_id AND s.user_id = p.user_id
-			   AND s.deleted_at IS NULL
-			 WHERE p.user_id = ?1 AND p.deleted_at IS NULL`,
-		[input.ownerId],
-		['p.name'],
-		(row) => [row.name],
-	)
-	const redirects = await rows<{ name: string; package_id: string }>(
-		`WITH active_orgs AS (
-					SELECT id, slug FROM orgs WHERE deleted_at IS NULL AND suspended_at IS NULL
-				), claimed_handles AS (
-					SELECT h.handle, h.org_id FROM handles h JOIN active_orgs o ON o.id = h.org_id
-				), owner_names AS (
-					SELECT handle, org_id FROM claimed_handles
-					UNION ALL
-					SELECT slug, id FROM active_orgs
-					WHERE slug NOT IN (SELECT handle FROM claimed_handles)
-				)
-				SELECT '@' || n.handle || '/' || r.old_slug AS name, r.package_id
-				FROM saved_packages p
-				JOIN package_owner_redirects r ON r.package_id = p.id
-				JOIN owner_names n ON n.org_id = r.old_owner_id
-				WHERE p.user_id = ?1 AND p.deleted_at IS NULL AND r.old_owner_id != ?1`,
-		[input.ownerId],
-		["'@' || n.handle || '/' || r.old_slug", 'r.package_id'],
-		(row) => [row.name, row.package_id],
-	)
+	const {
+		packageKeyRows,
+		publishedSourcesDigest,
+		packageIdByName,
+		packageIdBySource,
+		redirectedPackageIdByName,
+	} = await (input.readOwnerMetadata?.(rows) ??
+		readCredentialUseOwnerMetadata(input.ownerId, rows))
 	// Needs are read at the commit runtime serves (`servingCommitForSource`).
 	const servingCommit = new Map(
 		sources.map((row) => [row.id, row.serving_commit ?? row.published_commit]),
@@ -644,18 +678,6 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 	const credentialsDigest = input.credentials
 		.map((c) => [c.id, c.name, c.kind, c.provider, c.hosts, c.scope, c.expired])
 		.toSorted((a, b) => String(a[0]).localeCompare(String(b[0])))
-	const publishedSourcesDigest = await sha256Hex(
-		JSON.stringify([publishedSources, redirects]),
-	)
-	const packageIdByName = new Map(
-		publishedSources.map((pkg) => [pkg.name, pkg.id]),
-	)
-	const packageIdBySource = new Map(
-		publishedSources.map((pkg) => [pkg.source_id, pkg.id]),
-	)
-	const redirectedPackageIdByName = new Map(
-		redirects.map((redirect) => [redirect.name, redirect.package_id]),
-	)
 	const callerScopesStartedAt = nowMs()
 	const callerScopes = await readCredentialCallerScopes({
 		env: input.env,

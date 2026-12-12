@@ -40,6 +40,7 @@ import {
 } from './credential-caller-scopes.ts'
 import {
 	callerScopesUnscannedFinding,
+	createCredentialSourceUsagePass,
 	credentialSourceUsageDryRunRefusals,
 	credentialSourceUsagePage,
 	driveCredentialSourceUsageScan,
@@ -1057,6 +1058,7 @@ export async function runOrgTransferApply(input: {
 				const digestStartedAt = Date.now()
 				logOrgTransferPhase('under-lease credential digest scan start')
 				const changed = new Set<string>()
+				const digestPass = createCredentialSourceUsagePass(env, planned.from.id)
 				const now = await driveCredentialSourceUsageScan({
 					from: planned.from,
 					maxPages: gateCredentialUseMaxPages,
@@ -1079,6 +1081,7 @@ export async function runOrgTransferApply(input: {
 										cursor,
 										maxPackages: 1,
 										digestsOnly: true,
+										pass: digestPass,
 										callerScopePaging: {
 											mode: 'reuse',
 											evidence: callerScopeEvidence,
@@ -1109,6 +1112,10 @@ export async function runOrgTransferApply(input: {
 								subject: `${changed.size} package(s) changed`,
 							}
 						: null
+				const recheckPass = createCredentialSourceUsagePass(
+					env,
+					planned.from.id,
+				)
 				const recheck = await driveCredentialSourceUsageScan({
 					from: planned.from,
 					maxPages: gateCredentialUseMaxPages,
@@ -1129,6 +1136,7 @@ export async function runOrgTransferApply(input: {
 										cursor,
 										maxPackages: 1,
 										onlyPackageIds: changed,
+										pass: recheckPass,
 										callerScopePaging: {
 											mode: 'reuse',
 											evidence: callerScopeEvidence,

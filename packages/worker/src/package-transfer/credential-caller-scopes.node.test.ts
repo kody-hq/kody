@@ -9,6 +9,7 @@ import {
 } from '#worker/package-transfer/credentials.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import {
+	addPackage,
 	cacheValues,
 	fakeStep,
 	insertArtifact,
@@ -363,6 +364,83 @@ test('the apply gate reuses validated caller scopes even when scope-cache writes
 	} finally {
 		put.mockRestore()
 	}
+})
+
+test('the 103-package apply gate reads owner metadata once in each pass', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	for (let index = 0; index < 100; index++)
+		addPackage(sqlite, `fixture-${index}`, 'export default () => 1')
+	const planned = await transfer({
+		db,
+		from: src,
+		to: dst,
+		credentialIds: [credentialId],
+		mode: 'dry-run',
+	})
+	const counts = {
+		digest: { pages: 0, sources: 0, redirects: 0, keys: 0, reachable: 0 },
+		recheck: { pages: 0, sources: 0, redirects: 0, keys: 0, reachable: 0 },
+	}
+	let pass: keyof typeof counts | undefined
+	let applying = false
+	const observedDb = new Proxy(db, {
+		get(target, property) {
+			const value = Reflect.get(target, property)
+			if (property !== 'prepare')
+				return typeof value === 'function' ? value.bind(target) : value
+			return (sql: string) => {
+				if (
+					applying &&
+					sql.includes('source_id AS sourceId FROM saved_packages')
+				) {
+					expect(sql).toContain('LIMIT 2')
+					pass = sql.includes('json_each(?4)') ? 'recheck' : 'digest'
+					counts[pass].pages++
+				}
+				if (pass) {
+					if (sql.includes('s.held_commit') && sql.includes('LIMIT 128'))
+						counts[pass].sources++
+					if (sql.includes('JOIN package_owner_redirects r'))
+						counts[pass].redirects++
+					if (sql.includes("b.scope = 'package'") && sql.includes('LIMIT 128'))
+						counts[pass].keys++
+					if (
+						sql.includes('SELECT DISTINCT user_id FROM credential_org_grants')
+					)
+						counts[pass].reachable++
+				}
+				return target.prepare(sql)
+			}
+		},
+	})
+	const { step } = fakeStep({
+		before: (name) => {
+			applying = name === 'apply'
+			if (!applying) return
+			insertArtifact(sqlite, { kodyId: 'alpha' })
+			insertArtifact(sqlite, {
+				kodyId: 'beta',
+				code: `const token = '{{secret:API_KEY}}'`,
+			})
+		},
+	})
+	const result = await startWorkflow({
+		db,
+		env: testEnv(observedDb),
+		credentialId,
+		expectedFingerprint: planned.fingerprint,
+		step,
+	})
+	expect(result).toMatchObject({
+		outcome: 'refused',
+		applied: false,
+		scan: { scanned: 103, rechecked: 2 },
+		refusals: [expect.objectContaining({ code: 'credential_used_in_source' })],
+	})
+	expect(counts).toEqual({
+		digest: { pages: 103, sources: 1, redirects: 1, keys: 1, reachable: 1 },
+		recheck: { pages: 2, sources: 1, redirects: 1, keys: 1, reachable: 1 },
+	})
 })
 
 test('the apply fallback enumerates one caller batch at a time and preserves digests and conflicts', async () => {
