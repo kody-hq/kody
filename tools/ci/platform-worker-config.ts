@@ -356,6 +356,21 @@ export async function generate(options: CliOptions) {
 		envName: options.envName,
 	})
 	rewriteWorkerNameReferences(platformConfig, names)
+	if (options.envName === 'production') {
+		const bindingName = 'PACKAGE_APP_RATE_LIMIT_BUCKET'
+		const mainBindings = asRecord(mainEnv.durable_objects, 'durable_objects')
+		const target = findByKey(mainBindings.bindings, 'name', bindingName)
+		if (target?.script_name === 'kody-app-state') {
+			const platformBindings = asRecord(
+				platformEnv.durable_objects,
+				'durable_objects',
+			)
+			const bucket = findByKey(platformBindings.bindings, 'name', bindingName)
+			if (!bucket) fail('Missing PACKAGE_APP_RATE_LIMIT_BUCKET binding.')
+			bucket.class_name = target.class_name
+			bucket.script_name = target.script_name
+		}
+	}
 	alignCrossScriptWorkflowName(
 		platformEnv,
 		options.runtimeWorkerName,

@@ -80,6 +80,76 @@ Healthchecks: origin `/health`, runtime `/__runtime/health`. Package apps load
 on `https://{username}.kody.run/{leaf}/...` (the apex only redirects; it does
 not serve package code).
 
+## Private package-app limiter
+
+`kody-app-state` is a private Worker with no HTTP route or public preview.
+Normal Worker release uploads cannot apply its first SQLite migration.
+
+1. From current `main`, dispatch **Approved production Worker operation** with
+   `bootstrap-app-state` as both the operation and confirmation. This deploys
+   only the state Worker and applies its `limiter-v1` migration. Verify the
+   `PackageAppRateLimitBucketV2` namespace is owned by `kody-app-state`.
+2. Set the production environment variable `KODY_USE_APP_STATE_LIMITER=true` and
+   manually run **Deploy (production)** on validated `main`. The generated
+   origin, runtime, and platform configs now bind
+   `PACKAGE_APP_RATE_LIMIT_BUCKET` to the same new class, including MCP app
+   fetches executed on platform. Local dev and previews still bind the original
+   class. Existing Worker migrations and package routes do not change.
+3. Verify anonymous requests are limited, and compare cold and warm
+   `appLimiterRpc` timings (the description is `hit` or `miss`). Counters start
+   fresh and old in-flight invocations can still use the original namespace.
+   Keep that namespace available for rollback.
+
+Single-worker migration operations refuse to deploy if any live limiter binding
+disagrees with the flag. Change the target only through a coordinated Deploy.
+
+To revert, clear the variable before the next Deploy. Dispatch the approved
+`rollback` operation if the previous recorded tuple used the platform namespace.
+Otherwise run a manual Deploy with the variable cleared. No data or class
+transfer is required. To update the private limiter Worker, dispatch
+`bootstrap-app-state` again from reviewed `main`; the existing migration tag
+will not be reapplied.
+
+## Future StorageRunner transfer (not part of the limiter cutover)
+
+Do not create a fresh StorageRunner: it would lose package data. Implement and
+rehearse the following separately. The current topology classifier and
+migration-prefix guard both assume runtime still owns StorageRunner. Until they
+support the new topology, normal Deploy and the existing `migrate-runtime`
+operation cannot perform this transfer.
+
+1. Inventory every local and cross-script `STORAGE_RUNNER` binding, including
+   runtime, origin, platform, and any future package-app front. Record the
+   production namespace ID and representative canary object IDs, persisted rows
+   and alarm state. Rehearse with a seeded source namespace on isolated scripts,
+   including a reverse transfer. A fresh preview alone cannot test data
+   continuity.
+2. Prepare both config sets before approval. Add a destination migration on
+   `kody-app-state` with a new tag and
+   `transferred_classes: [{ "from": "StorageRunner", "from_script": "kody-runtime", "to": "StorageRunner" }]`.
+   Export the same StorageRunner implementation on the destination, keep the
+   source migration prefix, and prepare generated configs changing every
+   `STORAGE_RUNNER` binding to `script_name: "kody-app-state"`. Do not add
+   `new_sqlite_classes` or `deleted_classes` for StorageRunner.
+3. Add a dedicated maintainer-approved transfer operation to the serialized
+   production workflow before proceeding. Under an agreed maintenance window,
+   stop new storage RPCs and writes from all callers, including queued work, and
+   drain in-flight requests. Use `wrangler deploy` on the destination to apply
+   the transfer, not `versions upload`. Keep traffic paused while verifying
+   namespace ID, canary reads, writes, and alarms. Deploy the prepared bindings,
+   verify each caller, then resume traffic and record the new tuple with normal
+   Deploy. If the result of the transfer itself is unclear, keep traffic paused
+   and inspect namespace ownership before trying any mutation.
+4. Before transfer, abort by retaining the original bindings. After transfer,
+   roll back application code with the **new** bindings while storage stays on
+   the destination. Do not promote the old tuple with its runtime-local binding.
+   If ownership must also revert, quiesce and drain again and use an approved
+   `migrate-runtime` operation adapted for the new topology. Append the
+   rehearsed reverse `transferred_classes` tag on `kody-runtime` with
+   `from_script: "kody-app-state"`; then verify the same namespace, data and
+   alarms before restoring old binding targets. Restoring code alone cannot undo
+   a Durable Object transfer.
+
 ## Deleting a transferred class
 
 A class that arrived on `kody-runtime` through `transferred_classes` keeps a

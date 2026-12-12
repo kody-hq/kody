@@ -952,10 +952,11 @@ function recordPackageAppDispatchTiming(
 		})
 	}
 	const measured = diagnostics?.match(
-		/^([0-9]{0,15}),([0-9]{0,15}),([0-9]{0,15}),([0-9]{0,15}),([0-9]{0,15})$/,
+		/^([0-9]{0,15}),([0-9]{0,15}),([0-9]{0,15}),([0-9]{0,15}),([0-9]{0,15})(?:,(hit|miss)?)?$/,
 	)
 	if (measured) {
-		const [, evalToFetch, storageRpc, bridgeToDo, doRead, limiterRpc] = measured
+		const [, evalToFetch, storageRpc, bridgeToDo, doRead, limiterRpc, lease] =
+			measured
 		for (const [name, rawDuration] of [
 			['appModuleToFetch', evalToFetch],
 			['appStorageRpc', storageRpc],
@@ -967,6 +968,7 @@ function recordPackageAppDispatchTiming(
 				timings.push({
 					name,
 					durationMs: Math.min(dispatchMs, Number(rawDuration)),
+					...(name === 'appLimiterRpc' && lease ? { desc: lease } : {}),
 				})
 			}
 		}
