@@ -11,7 +11,8 @@ import {
 import { buildKodyAppClientBundle } from './package-runtime/module-graph-client-bundle.ts'
 import { stageClientBundleForRpc } from './package-runtime/client-bundle-rpc.ts'
 import {
-	readBundleJson,
+	readBundleSnapshot,
+	type streamBundleSnapshot,
 	streamWorkerBundle,
 } from './package-runtime/bundle-rpc-stream.ts'
 import { collectRetainedStaticImports } from './repo/unresolved-relative-imports.ts'
@@ -25,14 +26,14 @@ class AppComputeEntrypoint extends WorkerEntrypoint<Env> {
 			Parameters<typeof bundleWorkerFiles>[0],
 			'sharedModules' | 'files' | 'sourceFiles'
 		>,
-		snapshot: ReadableStream<Uint8Array>,
+		snapshot: ReturnType<typeof streamBundleSnapshot>,
 		sharing: Parameters<typeof bundleWorkerFiles>[1],
 	): Promise<{
 		bundle: ReturnType<typeof streamWorkerBundle>
 		recorder: NonNullable<typeof sharing>['recorder'] | null
 	}> {
 		const files =
-			await readBundleJson<
+			await readBundleSnapshot<
 				Pick<
 					Parameters<typeof bundleWorkerFilesLocal>[0],
 					'files' | 'sourceFiles'
@@ -49,7 +50,7 @@ class AppComputeEntrypoint extends WorkerEntrypoint<Env> {
 			Parameters<typeof buildKodyAppClientBundle>[0],
 			'env' | 'sourceFiles'
 		>,
-		snapshot: ReadableStream<Uint8Array>,
+		snapshot: ReturnType<typeof streamBundleSnapshot>,
 		hasEnv: boolean,
 	) {
 		// The shared reader tolerates absent KV in local stacks. A partial
@@ -57,9 +58,12 @@ class AppComputeEntrypoint extends WorkerEntrypoint<Env> {
 		if (hasEnv && (!this.env.PACKAGE_WASM || !this.env.BUNDLE_ARTIFACTS_KV)) {
 			throw new Error('Missing private compute Wasm policy bindings')
 		}
+		const { sourceFiles } = await readBundleSnapshot<{
+			sourceFiles: Record<string, string>
+		}>(snapshot)
 		const bundle = await buildKodyAppClientBundle({
 			...options,
-			sourceFiles: await readBundleJson<Record<string, string>>(snapshot),
+			sourceFiles,
 			...(hasEnv ? { env: this.env } : {}),
 		})
 		return stageClientBundleForRpc(this.env, bundle)

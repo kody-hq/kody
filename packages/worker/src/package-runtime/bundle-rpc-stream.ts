@@ -1,11 +1,82 @@
+import {
+	bytesToLatin1String,
+	latin1StringToBytes,
+} from '#universal/package-file-media.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 
-export function bundleJsonStream(value: object) {
+function bundleJsonStream(value: object) {
 	return new Response(JSON.stringify(value)).body!
 }
 
 export async function readBundleJson<T>(stream: ReadableStream<Uint8Array>) {
 	return (await new Response(stream).json()) as T
+}
+
+type BundleSnapshot = Record<string, Record<string, string> | undefined>
+
+export function streamBundleSnapshot(snapshot: BundleSnapshot) {
+	const binary: Array<ReadableStream<Uint8Array>> = []
+	const refs = new Map<string, number>()
+	const files = Object.fromEntries(
+		Object.entries(snapshot).map(([name, files]) => [
+			name,
+			files &&
+				Object.fromEntries(
+					Object.entries(files).map(([path, content]) => {
+						if (!path.toLowerCase().endsWith('.wasm')) return [path, content]
+						let index = refs.get(content)
+						if (index === undefined) {
+							index = binary.length
+							refs.set(content, index)
+							let offset = 0
+							binary.push(
+								new ReadableStream<Uint8Array>({
+									pull(controller) {
+										const end = Math.min(offset + 65536, content.length)
+										if (end > offset)
+											controller.enqueue(
+												latin1StringToBytes(content.slice(offset, end)),
+											)
+										offset = end
+										if (offset === content.length) controller.close()
+									},
+								}),
+							)
+						}
+						return [path, index]
+					}),
+				),
+		]),
+	)
+	return { metadata: bundleJsonStream(files), binary }
+}
+
+export async function readBundleSnapshot<T extends BundleSnapshot>(
+	payload: ReturnType<typeof streamBundleSnapshot>,
+): Promise<T> {
+	const files = await readBundleJson<
+		Record<string, Record<string, string | number>>
+	>(payload.metadata)
+	const binary: Array<string> = []
+	for (const stream of payload.binary) {
+		let content = ''
+		for await (const bytes of stream) content += bytesToLatin1String(bytes)
+		binary.push(content)
+	}
+	return Object.fromEntries(
+		Object.entries(files).map(([name, files]) => [
+			name,
+			Object.fromEntries(
+				Object.entries(files).map(([path, value]) => {
+					if (typeof value === 'string') return [path, value]
+					const content = binary[value]
+					if (content === undefined)
+						throw new Error('Missing binary stream in compute snapshot.')
+					return [path, content]
+				}),
+			),
+		]),
+	) as T
 }
 
 export function streamWorkerBundle<T extends { modules: WorkerLoaderModules }>(
