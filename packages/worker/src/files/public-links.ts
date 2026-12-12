@@ -20,7 +20,7 @@ import { fileRoomRpc } from './room.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { withAccountWriteLease } from '#worker/account/deletion-state.ts'
-import { getOrgBySlug, isOrgActive } from '#worker/orgs/repo.ts'
+import { getOrgById, getOrgBySlug, isOrgActive } from '#worker/orgs/repo.ts'
 import {
 	optionalOrgAuditWriter,
 	recordCommittedOrgAuditEvent,
@@ -100,7 +100,7 @@ export async function changeFilePublicLink(
 		stableUserId: request.org.id,
 		holder: 'file-public-link',
 		write: async () => {
-			await withDeadline(
+			const result = await withDeadline(
 				{
 					label: 'file_store.set_public_link',
 					timeoutMs: outboundTimeoutMs.durableObject,
@@ -113,6 +113,7 @@ export async function changeFilePublicLink(
 						sealed,
 					),
 			)
+			if (!result.ok) throw new McpCallerError('File not found.')
 			await recordCommittedOrgAuditEvent(
 				optionalOrgAuditWriter(ctx.env, request),
 				{
@@ -175,6 +176,16 @@ async function sha256(value: string) {
 	return sha256Hex(new TextEncoder().encode(value))
 }
 
+async function publicLinkOrg(db: D1Database, slug: string, rootId: string) {
+	const alias = await db
+		.prepare(
+			'SELECT target_org_id FROM file_public_root_aliases WHERE source_slug = ? AND root_id = ?',
+		)
+		.bind(slug.toLowerCase(), rootId)
+		.first<{ target_org_id: string }>()
+	return alias ? getOrgById(db, alias.target_org_id) : getOrgBySlug(db, slug)
+}
+
 /** Token scope is intersected with the live hierarchy. Restricted descendants are never published implicitly. */
 export async function resolvePublicFileScope(
 	env: Env,
@@ -189,7 +200,7 @@ export async function resolvePublicFileScope(
 		env.FILES_COLLABORATION_ENABLED === 'false'
 	)
 		throw new Error('Shared file unavailable.')
-	const org = await getOrgBySlug(env.APP_DB, orgSlug)
+	const org = await publicLinkOrg(env.APP_DB, orgSlug, rootId)
 	if (!org || !(await isOrgActive(env.APP_DB, org.id)))
 		throw new Error('Shared file unavailable.')
 	if (!(await fileLinkEnabled(env, org.id)))
@@ -431,10 +442,13 @@ async function loadPresentationAudienceScope(
 	env: Env,
 	orgSlug: string,
 	fileId: string,
+	publicRootId?: string,
 ) {
 	if (env.FILES_COLLABORATION_ENABLED === 'false')
 		throw new Error('Presentation unavailable.')
-	const org = await getOrgBySlug(env.APP_DB, orgSlug)
+	const org = publicRootId
+		? await publicLinkOrg(env.APP_DB, orgSlug, publicRootId)
+		: await getOrgBySlug(env.APP_DB, orgSlug)
 	if (
 		!org ||
 		!(await isOrgActive(env.APP_DB, org.id)) ||
@@ -490,6 +504,7 @@ export async function resolvePublicPresentationFile(
 		env,
 		orgSlug,
 		fileId,
+		rootId,
 	)
 	if (
 		!filePublicParentAllows(chain, rootId) ||

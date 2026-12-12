@@ -323,3 +323,94 @@ test('restorable package source snapshot verification rejects corrupt snapshots 
 		fileCount: 2,
 	})
 })
+
+test('local mock_commit_ placeholder sources self-heal when the artifact repo has no HEAD or snapshot, while production stays strict', async () => {
+	const mockSource = packageSource({
+		published_commit: 'mock_commit_00000000-0000-0000-0000-000000000001',
+	})
+	const repo = {
+		info: vi.fn(async () => ({
+			remote: 'http://127.0.0.1:41234/git/packages/repo-1.git',
+			defaultBranch: 'main',
+		})),
+		createToken: vi.fn(async () => ({
+			plaintext: 'tok-local',
+			expiresAt: '2026-06-06T01:00:00.000Z',
+		})),
+	}
+	artifactsMock.resolveExistingArtifactSourceRepo.mockReset()
+	artifactsMock.resolveArtifactDefaultBranchHead.mockReset()
+	artifactsMock.resolveExistingArtifactSourceRepo.mockResolvedValue(repo)
+	artifactsMock.resolveArtifactDefaultBranchHead.mockResolvedValue(null)
+
+	const localMockEnv = {
+		...createEnvWithSnapshot(null),
+		CLOUDFLARE_API_SOURCE_SNAPSHOTS: 'true',
+	} as unknown as Env
+	const prodEnv = createEnvWithSnapshot(null)
+
+	// Local mock dev with an empty bare repo and mock_commit_ placeholder self-heals on packageGetGitRemote.
+	await expect(
+		assertPublishedPackageSourceRepoHead({
+			env: localMockEnv,
+			source: mockSource,
+			operation: 'packageGetGitRemote',
+		}),
+	).resolves.toMatchObject({
+		sourceId: mockSource.id,
+		publishedCommit: mockSource.published_commit,
+		commit: mockSource.published_commit,
+		defaultBranch: 'main',
+		remote: 'http://127.0.0.1:41234/git/packages/repo-1.git',
+	})
+
+	// Missing backup snapshot is also allowed for local mock_commit_ placeholders so write access can push and heal.
+	await expect(
+		assertRestorablePackageSourceSnapshot({
+			env: localMockEnv,
+			userId: ownerIdFromStored('user-1'),
+			source: mockSource,
+			operation: 'packageGetGitRemote write access',
+		}),
+	).resolves.toEqual({
+		sourceId: mockSource.id,
+		publishedCommit: mockSource.published_commit,
+		fileCount: 0,
+	})
+
+	// Production (without CLOUDFLARE_API_SOURCE_SNAPSHOTS=true) never bypasses source safety, even for a mock_commit_ string.
+	await expect(
+		assertPublishedPackageSourceRepoHead({
+			env: prodEnv,
+			source: mockSource,
+			operation: 'packageGetGitRemote',
+		}),
+	).rejects.toThrow('default branch has no HEAD')
+	await expect(
+		assertRestorablePackageSourceSnapshot({
+			env: prodEnv,
+			userId: ownerIdFromStored('user-1'),
+			source: mockSource,
+			operation: 'packageGetGitRemote write access',
+		}),
+	).rejects.toThrow('no published source snapshot was found')
+
+	// Operations requiring an exact published commit HEAD (like repoOpenSession) still fail closed.
+	await expect(
+		assertPublishedPackageSourceRepoHead({
+			env: localMockEnv,
+			source: mockSource,
+			operation: 'repoOpenSession',
+			requirePublishedCommitHead: true,
+		}),
+	).rejects.toThrow('default branch has no HEAD')
+
+	// Real published commits still fail closed when the artifact repo has no HEAD, even in local mock mode.
+	await expect(
+		assertPublishedPackageSourceRepoHead({
+			env: localMockEnv,
+			source: packageSource({ published_commit: 'abc123def456' }),
+			operation: 'packageGetGitRemote',
+		}),
+	).rejects.toThrow('default branch has no HEAD')
+})

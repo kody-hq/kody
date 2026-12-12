@@ -770,6 +770,8 @@ jobs:
       - name: 🧩 Generate runtime worker config
         id: runtime_config
         if: steps.product_workers.outputs.deploy == 'true'
+        env:
+          KODY_USE_APP_STATE_LIMITER: ${{ vars.KODY_USE_APP_STATE_LIMITER }}
         run: |
           set -euo pipefail
           node tools/ci/runtime-worker-config.ts generate \

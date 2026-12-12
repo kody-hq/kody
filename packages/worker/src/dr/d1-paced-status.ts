@@ -390,8 +390,8 @@ async function readRestoreDrillProgress(env: Env) {
 }
 
 /**
- * Operator-facing GET (also accepts POST) returning paced staging/sealed
- * presence counts per configured source. Reuses DR_RESTORE_SECRET.
+ * GET or POST with DR_RESTORE_SECRET: report per-source binding and manifest
+ * presence, totals, and the latest restore drill progress.
  */
 export async function handleD1PacedStatusRequest(
 	request: Request,
@@ -431,8 +431,8 @@ export async function handleD1PacedStatusRequest(
 }
 
 /**
- * POST ?day=YYYY-MM-DD: the paced lane cuts a full base for that night
- * instead of deltas. Refused once any source has started the night.
+ * POST ?day=YYYY-MM-DD (today or tomorrow UTC): request a full base.
+ * Returns 409 if the backup lane is leased or a source has night metadata.
  */
 export async function handleD1PacedForceFullBaseRequest(
 	request: Request,
@@ -472,8 +472,7 @@ export async function handleD1PacedForceFullBaseRequest(
 			{ status: 400 },
 		)
 	}
-	// Holding the backup lane lease means no tick can create night metadata
-	// between the check below and the request write.
+	// Use the same lease as the backup tick when checking night metadata.
 	const lease = await claimD1PacedBackupLease(env.APP_DB)
 	if (lease === null) {
 		return Response.json(

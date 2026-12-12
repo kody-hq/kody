@@ -168,20 +168,12 @@ Remix imports provide cookie, schema, data-table, and HTML utilities; they do
 not match website routes or dispatch website actions. User-authored package apps
 may also use Remix independently of Kody's web UI.
 
-The local [Redact](../../patches/@tanstack+redact+0.1.4.patch) patch is part of
-the dependency maintenance cost. Upstream reviews are open for the
-[Redact fixes](https://github.com/TanStack/redact/pull/43) and
-[Router transition rejection](https://github.com/TanStack/router/pull/8703).
-[Kody's navigation adapter](../../packages/worker/start/navigation-motion.ts)
-handles rejected browser transitions and commits navigation exactly once. The
-Redact patch removes its global hydration scroll interceptor, which suppressed
-legitimate Router restoration after user scrolling. The hydration scroll
-regression compares the same behavior against React, including immediate
-navigation after a real wheel event. It also sends queued updates through their
-Suspense boundary when an earlier ancestor update has retained the subtree.
-Without that check, a departing Router match could render after its store was
-cleared while the replacement route suspended. Browser regressions under
-[`e2e/start`](../../e2e/start) cover identity changes and permission revocation.
+The local [Redact patch](../../patches/@tanstack+redact+0.1.4.patch) covers
+hydration scroll restoration and Suspense updates; see the
+[upstream fixes](https://github.com/TanStack/redact/pull/43) for details. For
+navigation motion, see
+[Kody's Router adapter](../../packages/worker/start/navigation-motion.ts) and
+the [upstream transition fix](https://github.com/TanStack/router/pull/8703).
 
 `npm run build` verifies Redact in both bundles and rejects Kody's retired
 renderer and client router. `npm run validate` runs the complete local gate. SSR

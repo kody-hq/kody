@@ -9,17 +9,22 @@ category: platform
 
 # Package apps
 
-Set `kody.app.entry` to serve a package as a Worker app on `*.kody.run`. Start
-with [Making a great app](./making-great-apps.md) if you need a starter.
+A package app is a Worker app hosted on `*.kody.run`. For a new app,
+[fork a starter](./making-great-apps.md#fork-a-recommended-starter) or point
+`kody.app.entry` at a [fetch handler](#fetch-handlers). Test with
+[`kody dev`](#local-testing-with-kody-dev), then publish and open the hosted
+URL.
 
 - **Build:** [Fetch handlers](#fetch-handlers),
   [browser client and static assets](#browser-client-and-static-assets), or the
   [Remix recipe](#remix-recipe).
 - **Test:** [Local testing with `kody dev`](#local-testing-with-kody-dev) or
   [smoke a published app with `appFetch`](#smoke-with-appfetch).
-- **Configure access and live updates:** [Session handoff](#session-handoff),
-  [app identity and approvals](#who-the-app-runs-as), or
-  [realtime from package runs](#realtime-from-package-runs).
+- **Access:** [Session handoff](#session-handoff) or
+  [app identity and approvals](#who-the-app-runs-as).
+- **Realtime:** [Send from a package run](#realtime-from-package-runs),
+  [connect a browser socket](#connect-a-browser-socket), or
+  [configure public sockets](#anonymous-realtime).
 - **Related guides:** [Package authoring](./package-authoring.md),
   [integration bootstrap](./integration-bootstrap.md), and
   [custom domains](./package-app-custom-domains.md).
@@ -1024,12 +1029,10 @@ Handle close code `1008` with reason `session-expired`, `signed-out` or
 
 ### Realtime from package runs
 
-Hosted saved-package exports, declared `kody.jobs` jobs, and subscription and
-webhook handlers can notify open tabs for their own app. Jobs, handlers, and
-workflow-invoked exports on an
-[execution context](./execution-contexts.md#what-changes-on-a-machine) can also
-notify tabs through Kody cloud. This works with the local Workers runtime in
-`kody dev` too.
+Use `runtime.realtime.broadcast()` to notify open app tabs after a saved-package
+run changes data. This example targets the `records` topic; see how to
+[subscribe from the browser](#connect-a-browser-socket) and
+[choose a runtime](#realtime-runtimes-and-permissions).
 
 ```ts
 import runtime from 'kody:runtime'
@@ -1040,33 +1043,31 @@ await runtime.realtime.broadcast({
 })
 ```
 
-This sends only to sockets subscribed to `records` (see
-[Realtime hooks and topics](#realtime-hooks-and-topics)). Omit `topic` to send
-without a topic filter.
-
-**Browser side.** Open a WebSocket at the page origin plus
-`packageContext.appBasePath` and `/ws` (or `/ws/{facet}`). Use `wss:` for HTTPS
-and `ws:` for HTTP, as in the browser example below. Each delivered broadcast is
-one text frame: object `data` arrives as `JSON.stringify(data)` and string
-`data` arrives unchanged. The same format applies to `send` and `emit` hook
-actions. An opening message comes from your connect hook, not from Kody. For
-example, the `{ type: 'connected' }` frame in the
-[realtime test](../../packages/worker/src/mcp/package-app-realtime.mcp-e2e.test.ts)
-comes from the test app's hook. Reconnect after a close when the page still
-needs the socket; for `1008`, see
-[Realtime access ends with the visit](#realtime-access-ends-with-the-visit).
+Omit `topic` to broadcast without
+[filtering sockets by topic](../../packages/worker/src/package-runtime/realtime-session.ts).
 
 The same helper supports `broadcast({ data, topic?, facet? })`,
 `emit(sessionId, data)`, `listSessions({ topic?, facet? })`, and
 `disconnect(sessionId, { code?, reason? })`. There is no package ID argument.
-The host binds the helper to the saved package's app. Listing requires
-`app:read`; sending and disconnecting require `app:execute` on that app. The
-run's profile and credential scopes still apply.
 
-If the saved package has no `kody.app.entry`, the call fails. Ad hoc execute,
-plain `kody execute --local`, and imported dependencies do not get the
-automation's app binding. If Kody cannot verify the entry package on an
-execution context, pin the automation with `execution: { context: "cloud" }`.
+### Realtime runtimes and permissions
+
+Use a hosted saved-package export, declared job, subscription or webhook
+handler, or the local Workers runtime in `kody dev`. On
+[execution contexts](./execution-contexts.md#what-changes-on-a-machine), jobs,
+handlers, and workflow-invoked exports send through Kody cloud.
+
+The
+[hosted runtime binds the helper to the saved package's app](../../packages/worker/src/mcp/package-app-realtime.mcp-e2e.test.ts).
+The
+[host requires a declared app and authorizes each operation](../../packages/worker/src/package-runtime/package-run-realtime.ts):
+`app:read` for listing and `app:execute` for sending or disconnecting. The
+[run's profile and credential scopes still apply](../../packages/worker/src/package-runtime/realtime-session.workers.test.ts).
+
+For machine runs, see the
+[realtime binding checks](../use/execution-contexts.md#realtime-from-automations).
+If verification fails on an execution context, pin the automation with
+`execution: { context: "cloud" }`.
 
 ### Realtime hooks and topics
 
@@ -1112,21 +1113,9 @@ actions in order:
 The session is removed before the disconnect hook runs, so there is no need to
 unsubscribe on disconnect.
 
-In the browser, use the app's mount path (`appBasePath` from the page) and send
-a message when the socket opens. The message is your app's protocol; the hook
-decides whether to subscribe.
-
-```ts
-const appBasePath = document.documentElement.dataset.appBase ?? ''
-const socketUrl = new URL(`${appBasePath}/ws`, location.origin)
-socketUrl.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
-const socket = new WebSocket(socketUrl)
-socket.addEventListener('open', () => socket.send('watch-records'))
-socket.addEventListener('message', () => refreshRecords())
-```
-
-In `kody.app.entry`, handle the message and subscribe the socket to the topic
-used by the [broadcast above](#realtime-from-package-runs):
+In `kody.app.entry`, handle the
+[browser's subscription message](#connect-a-browser-socket) and subscribe the
+socket to the topic used by the [broadcast above](#realtime-from-package-runs):
 
 ```ts
 export function handleRealtimeEvent(payload: {
@@ -1141,6 +1130,27 @@ export function handleRealtimeEvent(payload: {
 	}
 }
 ```
+
+### Connect a browser socket
+
+Open a WebSocket at the page origin plus `packageContext.appBasePath` and `/ws`
+(or `/ws/{facet}`). Send a message when the socket opens if the
+[app's hook](#realtime-hooks-and-topics) expects one to subscribe:
+
+```ts
+const appBasePath = document.documentElement.dataset.appBase ?? ''
+const socketUrl = new URL(`${appBasePath}/ws`, location.origin)
+socketUrl.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
+const socket = new WebSocket(socketUrl)
+socket.addEventListener('open', () => socket.send('watch-records'))
+socket.addEventListener('message', () => refreshRecords())
+```
+
+Each delivered broadcast, `send`, or `emit` is one text frame. Objects arrive as
+JSON, and strings arrive unchanged. Send an opening message from your connect
+hook if the browser needs one. Reconnect after a close when the page still needs
+the socket; for `1008`, see
+[Realtime access ends with the visit](#realtime-access-ends-with-the-visit).
 
 ### Anonymous realtime
 

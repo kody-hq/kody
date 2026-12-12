@@ -2,6 +2,7 @@ import * as Sentry from '@sentry/cloudflare'
 import { WorkerEntrypoint } from 'cloudflare:workers'
 import { getWorkerEntrypointSentryOptions } from '#worker/sentry-options.ts'
 import { recordUsage } from './record-usage.ts'
+import { runLogRpc } from '#worker/run-records/service.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { PackageAppCpuSample } from '#universal/package-app-cpu-samples.ts'
 import {
@@ -180,7 +181,6 @@ export async function recordPackageAppCpuSample(input: {
 	const sample = packageAppCpuSampleFromTrace(input)
 	if (!sample || !input.props.userId) return
 	try {
-		const { runLogRpc } = await import('#worker/run-records/service.ts')
 		await withDeadline(
 			{
 				label: 'run_log.record_package_app_cpu_sample',

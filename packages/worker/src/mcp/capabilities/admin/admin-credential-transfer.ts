@@ -1,3 +1,4 @@
+import { filesTransferSelectionSchema } from '#worker/org-transfer/files-plan.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -66,6 +67,7 @@ export const adminCredentialTransferCapability = defineDomainCapability(
 				),
 			fromOrgId: z.string().min(1).describe('Source org id (orgs.id).'),
 			toOrgId: z.string().min(1).describe('Target org id (orgs.id).'),
+			files: filesTransferSelectionSchema.optional(),
 			credentialIds: z
 				.array(z.string().min(1), {
 					error: (issue) =>
@@ -166,18 +168,24 @@ export const adminCredentialTransferCapability = defineDomainCapability(
 						dependencyRewrites: args.dependencyRewrites,
 						enablements: args.enablements,
 					}
+					if (args.files && (args.mode !== 'apply' || !args.dryRunJobId))
+						throw new McpCallerError(
+							'Files transfers need a completed background dry run. Use adminPackageTransferDryRunJob.',
+						)
 					if (args.mode === 'apply') {
 						if (!args.expectedFingerprint) {
 							throw new McpCallerError(
 								'apply needs expectedFingerprint from a reviewed dry-run.',
 							)
 						}
-						if (args.dryRunJobId)
-							await verifyCompletedDryRunJob(ctx.env, admin.stableUserId, {
-								dryRunJobId: args.dryRunJobId,
-								expectedFingerprint: args.expectedFingerprint,
-								enablements: args.enablements,
-							})
+						const reviewedFiles = args.dryRunJobId
+							? await verifyCompletedDryRunJob(ctx.env, admin.stableUserId, {
+									dryRunJobId: args.dryRunJobId,
+									expectedFingerprint: args.expectedFingerprint,
+									enablements: args.enablements,
+									files: args.files,
+								})
+							: undefined
 						// The whole-source credential-use scan has no time limit in a
 						// workflow; this request only checks the plan and starts it.
 						const planned = await runPackageTransfer({
@@ -190,13 +198,15 @@ export const adminCredentialTransferCapability = defineDomainCapability(
 							...options,
 							credentialIds,
 							mode: 'dry-run',
-							expectedFingerprint: args.expectedFingerprint,
+							expectedFingerprint:
+								reviewedFiles?.packageFingerprint ?? args.expectedFingerprint,
 							dryRunJobId: args.dryRunJobId,
 							skipScans: true,
 						})
 						const plannedOutput = orgTransferResultOutput(planned)
 						const base = {
 							...plannedOutput,
+							...(reviewedFiles && { fingerprint: args.expectedFingerprint }),
 							timings: planned.timings,
 							mode: 'apply' as const,
 							scope: packageTransferDetailsSchema.parse(plannedOutput.scope),
@@ -214,6 +224,7 @@ export const adminCredentialTransferCapability = defineDomainCapability(
 							...options,
 							credentialIds,
 							expectedFingerprint: args.expectedFingerprint,
+							...(reviewedFiles && { reviewedFiles }),
 							...(args.dryRunJobId ? { dryRunJobId: args.dryRunJobId } : {}),
 						}
 						const instanceId = orgTransferApplyInstanceId()

@@ -279,6 +279,7 @@ export type RunRecordLogInput =
 	  }
 
 export type RunRecordFilter = {
+	omitChildRuns?: boolean
 	surface?: RunSurface | null
 	status?: RunStatus | null
 	packageId?: string | null
