@@ -1149,32 +1149,17 @@ function createEventsProxy(runtimeBridge) {
 
 function createAuthenticatedFetchHelper(runtimeBridge) {
 	return async function createAuthenticatedFetch(providerName) {
-		return async (input, init) =>
-			await __kodyUnwrapGatewayResponse(await runtimeBridge.authenticatedFetch({
+		return async (input, init) => {
+			const relativeUrl =
+				typeof input === 'string' && input.startsWith('/') ? input : undefined;
+			const request = new Request(relativeUrl ? 'https://preview.invalid' : input, init);
+			return await __kodyUnwrapGatewayResponse(await runtimeBridge.authenticatedFetch({
 				providerName,
 				visitTicket: __kodyCurrentVisitTicket(),
-				request: {
-					url:
-						typeof input === 'string'
-							? input
-							: input instanceof URL
-								? input.toString()
-								: input.url,
-					method:
-						input instanceof Request
-							? input.method
-							: init?.method ?? 'GET',
-					headers: Object.fromEntries(
-						new Headers(input instanceof Request ? input.headers : init?.headers).entries(),
-					),
-					body:
-						input instanceof Request
-							? await input.text()
-							: typeof init?.body === 'string'
-								? init.body
-								: undefined,
-				},
+				request,
+				relativeUrl,
 			}));
+		};
 	}
 }
 
@@ -3787,29 +3772,39 @@ export class PackageAppRuntimeBridge {
 	async authenticatedFetch(input: {
 		providerName: string
 		visitTicket?: string | null
-		request: {
-			url: string
-			method?: string
-			headers?: Record<string, string>
-			body?: string
-		}
+		request:
+			| Request
+			| {
+					url: string
+					method?: string
+					headers?: Record<string, string>
+					body?: string
+			  }
+		relativeUrl?: string
 	}) {
+		const { request } = input
+		const relativeUrl =
+			input.relativeUrl ??
+			(request.url.startsWith('/') ? request.url : undefined)
 		const preview = this.ctx.props.preview
 		if (preview) {
-			const { url, ...init } = input.request
-			let resolved: string | URL = url
-			if (url.startsWith('/')) {
+			let url = request.url
+			if (relativeUrl) {
 				await this.assertPreviewActive(preview)
-				resolved = resolveRelativeUrl(url, {
+				url = resolveRelativeUrl(relativeUrl, {
 					name: input.providerName,
 					apiBaseUrl: await getOrgIntegrationApiBaseUrl({
 						db: this.env.APP_DB,
 						orgId: this.ctx.props.userId,
 						name: input.providerName,
 					}),
-				})
+				}).href
 			}
-			return await this.fetchPreviewMock(new Request(resolved, init))
+			return await this.fetchPreviewMock(
+				request instanceof Request && !relativeUrl
+					? request
+					: new Request(url, request),
+			)
 		}
 		return await this.runWithAuthority({
 			callName: 'authenticatedFetch',
@@ -3826,11 +3821,9 @@ export class PackageAppRuntimeBridge {
 					}),
 					input.providerName,
 				)
-				return await authenticatedFetch(input.request.url, {
-					method: input.request.method,
-					headers: input.request.headers,
-					body: input.request.body,
-				})
+				return request instanceof Request && !relativeUrl
+					? await authenticatedFetch(request)
+					: await authenticatedFetch(relativeUrl ?? request.url, request)
 			},
 		})
 	}

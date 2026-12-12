@@ -78,6 +78,29 @@ test('preview assets require a live member session scoped to the separate previe
 		export default {
 			async fetch(request) {
 				const path = new URL(request.url).pathname
+				if (path === '/authenticated-mock-bodies') {
+					try {
+						const fetch = await createAuthenticatedFetch('relative')
+						const url = 'https://upstream.example/v1/echo'
+						const form = new FormData()
+						form.set('field', 'form value')
+						const responses = await Promise.all([
+							fetch(new Request(url)),
+							fetch(new Request(url), { method: 'HEAD' }),
+							fetch('/echo', { method: 'POST', body: form }),
+							fetch(new URL(url), { method: 'POST', body: new URLSearchParams({ field: 'encoded value' }) }),
+							fetch(url, { method: 'POST', body: new Blob([Uint8Array.of(0, 255)], { type: 'application/octet-stream' }) }),
+							fetch(new Request(url, { method: 'POST', body: Uint8Array.of(254, 1) })),
+						])
+						return Response.json(await Promise.all(responses.map((response) =>
+							response.headers.has('x-echo-head')
+								? JSON.parse(response.headers.get('x-echo-head'))
+								: response.json(),
+						)))
+					} catch (error) {
+						return new Response(error.message, { status: 500 })
+					}
+				}
 				if (path === '/authenticated-mock') {
 					try {
 						const fetch = await createAuthenticatedFetch('never-configured')
@@ -145,9 +168,19 @@ test('preview assets require a live member session scoped to the separate previe
 			mocks: {
 				mainModule: 'mock.js',
 				modules: {
-					'mock.js': `export default { fetch(request) {
+					'mock.js': `export default { async fetch(request) {
 						if (new URL(request.url).pathname === '/matched') return new Response('mocked')
 						if (request.url === 'https://upstream.example/v1/matched?limit=1') return new Response('relative mock')
+						if (request.url === 'https://upstream.example/v1/echo') {
+							const type = request.headers.get('content-type') ?? ''
+							if (request.method === 'HEAD') {
+								return new Response(null, { headers: { 'x-echo-head': JSON.stringify(['HEAD', type, request.body === null ? null : await request.text()]) } })
+							}
+							if (type.startsWith('multipart/form-data') || type.startsWith('application/x-www-form-urlencoded')) {
+								return Response.json([type.split(';')[0], (await request.formData()).get('field')])
+							}
+							return Response.json([request.method, type, request.body === null ? null : [...new Uint8Array(await request.arrayBuffer())]])
+						}
 						return Response.redirect('https://outside.example/')
 					} }`,
 				},
@@ -250,6 +283,17 @@ test('preview assets require a live member session scoped to the separate previe
 			'No mock matched this preview request.',
 		]),
 	})
+	const mockedBodies = await fetchApp('/authenticated-mock-bodies')
+	const bodies = await mockedBodies?.text()
+	expect(mockedBodies?.status, bodies).toBe(200)
+	expect(JSON.parse(bodies ?? '')).toEqual([
+		['GET', '', null],
+		['HEAD', '', null],
+		['multipart/form-data', 'form value'],
+		['application/x-www-form-urlencoded', 'encoded value'],
+		['POST', 'application/octet-stream', [0, 255]],
+		['POST', '', [254, 1]],
+	])
 	try {
 		expect((await fetchApp('/wait-until'))?.status).toBe(204)
 		await expect.poll(pendingWork, { timeout: 5000 }).toEqual({
