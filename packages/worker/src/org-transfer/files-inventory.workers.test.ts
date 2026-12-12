@@ -1,6 +1,11 @@
-import { applyD1Migrations, env, type D1Migration } from 'cloudflare:test'
+import {
+	applyD1Migrations,
+	env,
+	runInDurableObject,
+	type D1Migration,
+} from 'cloudflare:test'
 import { beforeAll, expect, test } from 'vitest'
-import { fileStoreRpc } from '#worker/files/client.ts'
+import { fileStoreName, fileStoreRpc } from '#worker/files/client.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { reviewFilesInventory } from './files-inventory.ts'
 
@@ -100,6 +105,38 @@ test('reviews persistent pages and refuses a share after target membership is re
 		'Files pending invites 1',
 		'Files target quota',
 	])
+	const target = fileStoreRpc(env, to)
+	const roomId = crypto.randomUUID()
+	await target.reserveCollaboration({
+		ownerId: to,
+		fileId: roomId,
+		bytes: 99_996,
+		maxBytes: 100_000,
+	})
+	expect((await review()).report.refusals).toEqual([
+		expect.objectContaining({ code: 'files_target_quota' }),
+	])
+	await target.releaseCollaboration(to, roomId)
+	const targetStub = env.FILE_STORE.get(
+		env.FILE_STORE.idFromName(fileStoreName(to)),
+	)
+	const writeId = crypto.randomUUID()
+	await runInDurableObject(targetStub, async (_instance, { storage }) => {
+		await storage.put(`pending:${writeId}`, {
+			writeId,
+			fileId: crypto.randomUUID(),
+			key: 'pending-object',
+			sha256: 'unused',
+			bytes: 99_996,
+		})
+	})
+	expect((await review()).report.refusals).toEqual([
+		expect.objectContaining({ code: 'files_target_quota' }),
+	])
+	await runInDurableObject(targetStub, async (_instance, { storage }) => {
+		await storage.delete(`pending:${writeId}`)
+	})
+	expect((await review()).fingerprint).toBe(first.fingerprint)
 	await db
 		.prepare(
 			'UPDATE org_memberships SET deleted_at = CURRENT_TIMESTAMP WHERE org_id = ? AND user_id = ?',

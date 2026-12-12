@@ -182,7 +182,7 @@ export async function reviewFilesInventory(input: {
 				label: 'files.transfer.target_quota',
 				timeoutMs: outboundTimeoutMs.durableObject,
 			},
-			() => target.storageUsage(to),
+			() => target.transferQuota(to),
 		),
 	)
 	const reviewed = await planFilesTransfer({
@@ -199,7 +199,7 @@ export async function reviewFilesInventory(input: {
 				.map(({ subjectId }) => subjectId),
 		),
 		occupiedTargetIds: new Set(targetItems.rows),
-		targetAvailableBytes: Math.max(0, quota.includedBytes - quota.usedBytes),
+		targetAvailableBytes: quota.availableBytes,
 		inventoryComplete: [items, revisions, targetItems, grants, invites].every(
 			({ complete }) => complete,
 		),

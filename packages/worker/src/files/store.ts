@@ -100,6 +100,7 @@ export type FileStoreRpc = Pick<
 	| 'purge'
 	| 'exportMetadata'
 	| 'transferItemPage'
+	| 'transferQuota'
 	| 'transferRevisionPage'
 	| 'transferExportItem'
 	| 'transferStageItem'
@@ -507,6 +508,29 @@ export class FileStore extends DurableObject<Env> {
 			usedBytes: this.catalog().usedBytes(),
 			external: Boolean(activeProvider),
 		}
+	}
+	async transferQuota(ownerId: OwnerId) {
+		return this.serial(async () => {
+			const { includedBytes, usedBytes } = await this.storageUsage(ownerId)
+			const [reservations, pending] = await Promise.all([
+				this.ctx.storage.list<number>({ prefix: 'reservation:' }),
+				this.ctx.storage.list<PendingObject>({ prefix: 'pending:' }),
+			])
+			const committedBytes =
+				usedBytes +
+				Array.from(reservations.values()).reduce(
+					(sum, bytes) => sum + bytes,
+					0,
+				) +
+				Array.from(pending.values()).reduce(
+					(sum, item) => sum + (item.storageId ? 0 : item.bytes),
+					0,
+				)
+			return {
+				includedBytes,
+				availableBytes: Math.max(0, includedBytes - committedBytes),
+			}
+		})
 	}
 	async storageStatus(ownerId: OwnerId) {
 		await this.scope(ownerId)
