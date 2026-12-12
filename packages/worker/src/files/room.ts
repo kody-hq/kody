@@ -2466,7 +2466,7 @@ export class FileRoom extends DurableObject<Env> {
 			await this.assertTransferReadable(ownerId, fileId)
 			const entries = await this.ctx.storage.list({
 				startAfter: cursor ?? undefined,
-				limit: transferRecordKeyLimit + 1,
+				limit: transferRecordKeyLimit + 2,
 			})
 			const state =
 				cursor === null
@@ -2489,6 +2489,7 @@ export class FileRoom extends DurableObject<Env> {
 				roomBytes,
 			})
 			for (const [key, value] of entries) {
+				if (key === 'transfer-fence') continue
 				if (scanned++ === transferRecordKeyLimit) return page(lastKey)
 				if (isTransferRecordKey(key)) {
 					const encoded = transferRecordBytes(key, value)

@@ -493,6 +493,13 @@ test('reviews an exact room page and refuses edits that still need a checkpoint'
 	const page = await room.transferReviewRecord(f.from, f.fileId, null)
 	expect(page.rows).toHaveLength(32)
 	expect(page.nextCursor).toBeNull()
+	const reviewedPage = await f.review()
+	expect(reviewedPage.fingerprint).not.toBeNull()
+	const transfer = f.prepare(reviewedPage.fingerprint!)
+	const evidence = await transfer.review()
+	await transfer.stage(evidence)
+	expect(await room.transferReviewRecord(f.from, f.fileId, null)).toEqual(page)
+	await transfer.clean(evidence)
 	await runInDurableObject(stub, async (_instance, { storage }) => {
 		await storage.put('room-log:0000000000000001', {
 			revisionId: crypto.randomUUID(),
