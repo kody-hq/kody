@@ -26,7 +26,8 @@ test('copies exact managed revision and collaboration bytes and safely replays',
 	}
 	await bucket.put(sourceKey, content)
 	await bucket.put(`${sourceKey}/yjs`, state)
-	const input = { bucket, from, to, fileId, revision }
+	const transferId = crypto.randomUUID()
+	const input = { bucket, from, to, fileId, revision, transferId }
 	const initial = await copyManagedFileRevisionObject({
 		...input,
 		object: 'content',
@@ -42,8 +43,18 @@ test('copies exact managed revision and collaboration bytes and safely replays',
 		new Uint8Array(await (await bucket.get(`${targetKey}/yjs`))!.arrayBuffer()),
 	).toEqual(state)
 	expect(await bucket.head(sourceKey)).not.toBeNull()
+	const retry = { ...input, transferId: crypto.randomUUID() }
+	for (const object of ['content', 'collaboration'] as const)
+		await expect(
+			copyManagedFileRevisionObject({ ...retry, object }),
+		).rejects.toThrow('was not staged by this transfer attempt')
+	expect((await bucket.head(targetKey))?.customMetadata?.filesTransferId).toBe(
+		transferId,
+	)
 	const other = new Uint8Array([1, 2, 3, 4])
-	await bucket.put(targetKey, other)
+	await bucket.put(targetKey, other, {
+		customMetadata: { filesTransferId: transferId },
+	})
 	await expect(
 		copyManagedFileRevisionObject({ ...input, object: 'content' }),
 	).rejects.toThrow('different digest')

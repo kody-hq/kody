@@ -14,9 +14,9 @@ export async function copyManagedFileRevisionObject(input: {
 	fileId: string
 	revision: FileRevision
 	object: 'content' | 'collaboration'
-	transferId?: string
+	transferId: string
 }) {
-	const { bucket, from, to, fileId, revision } = input
+	const { bucket, from, to, fileId, revision, transferId } = input
 	if (from === to || revision.storageId)
 		throw new Error(
 			'Files transfer requires separate owners and managed storage.',
@@ -48,6 +48,13 @@ export async function copyManagedFileRevisionObject(input: {
 					throw new Error(
 						'A transfer revision object is missing or has a different size.',
 					)
+				if (
+					key === targetKey &&
+					object.customMetadata?.filesTransferId !== transferId
+				)
+					throw new Error(
+						'The destination revision object was not staged by this transfer attempt. Retry after staging cleanup finishes.',
+					)
 				const data = await object.arrayBuffer()
 				if (data.byteLength !== bytes || (await sha256Hex(data)) !== digest)
 					throw new Error('A transfer revision object has a different digest.')
@@ -68,9 +75,7 @@ export async function copyManagedFileRevisionObject(input: {
 				onlyIf: { etagDoesNotMatch: '*' },
 				httpMetadata,
 				sha256: digest,
-				...(input.transferId && {
-					customMetadata: { filesTransferId: input.transferId },
-				}),
+				customMetadata: { filesTransferId: transferId },
 			})
 			if (!stored) await verified(targetKey)
 			return { bytes, digest }
