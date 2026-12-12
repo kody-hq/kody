@@ -1653,6 +1653,9 @@ async function servePackageAppRequestWithId(input: {
 							sourceId: savedPackage.sourceId,
 							// Every visitor gets the needs of the commit they run.
 							source: packageManifest.source,
+							manifest: packageManifest.manifest,
+							supplierSemanticsEnabled: true,
+							packageAppCache: true,
 							request: callerContext.request,
 						}),
 					),
