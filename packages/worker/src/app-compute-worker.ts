@@ -1,3 +1,5 @@
+import * as Sentry from '@sentry/cloudflare'
+import { getWorkerEntrypointSentryOptions } from './sentry-options.ts'
 import { renderCommunitySvgIcon } from './community/community-icon.ts'
 import { WorkerEntrypoint } from 'cloudflare:workers'
 import { applyWorkbookPatch } from './files/workbook-patch.ts'
@@ -12,7 +14,7 @@ import { runPackageTypecheckLanguageService } from './repo/checks.ts'
 
 // Bound only to the trusted host. There is no fetch handler, no user code
 // evaluation and no user credentials. Client Wasm uses the same bucket and denylist.
-export class AppCompute extends WorkerEntrypoint<Env> {
+class AppComputeEntrypoint extends WorkerEntrypoint<Env> {
 	async bundle(
 		input: Omit<Parameters<typeof bundleWorkerFiles>[0], 'sharedModules'>,
 		sharing: Parameters<typeof bundleWorkerFiles>[1],
@@ -63,3 +65,9 @@ export class AppCompute extends WorkerEntrypoint<Env> {
 		}
 	}
 }
+
+export const AppCompute = Sentry.withSentry(
+	getWorkerEntrypointSentryOptions,
+	AppComputeEntrypoint,
+)
+export type AppCompute = AppComputeEntrypoint

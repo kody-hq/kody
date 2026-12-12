@@ -6,7 +6,7 @@ import type { AppCompute } from './app-compute-worker.ts'
 declare global {
 	const __KODY_APP_FRONT__: boolean
 }
-export function appCompute() {
+export function appCompute(): Service<AppCompute> {
 	const { APP_COMPUTE } = env as unknown as {
 		APP_COMPUTE?: Service<AppCompute>
 	}
