@@ -754,6 +754,10 @@ export async function withSubscriberEdges(input: {
 	}
 }
 
+type TransferCheckpoint = NonNullable<
+	Parameters<typeof defaultOrgTransferEffects>[0]['stageCheckpoint']
+>
+
 type PackageTransferInput = {
 	env: Env
 	baseUrl: string
@@ -782,9 +786,8 @@ type PackageTransferInput = {
 	/** The package_transfers record id; the apply workflow passes its instance id. */
 	transferId?: string
 	background?: {
-		checkpoint: Parameters<
-			typeof defaultOrgTransferEffects
-		>[0]['stageCheckpoint']
+		checkpoint: TransferCheckpoint | undefined
+		credentialUseCheckpoint?: TransferCheckpoint
 		deadline: number
 		clock?: DeadlineClock
 		timings?: PackageTransferTimings
@@ -876,7 +879,7 @@ async function runPackageTransferPlan(
 	)
 	const measure = <T>(phase: string, call: () => Promise<T>) =>
 		timings ? timings.measure(phase, call) : call()
-	const checkpoint = input.background?.checkpoint
+	const checkpoint = input.background?.credentialUseCheckpoint
 	const credentialUse =
 		dryRun && input.packageIds.length > 0
 			? await measure('moved_package_credentials', () =>
@@ -1044,9 +1047,7 @@ export async function movedPackagesCredentialUse(input: {
 	movedCredentialIds: ReadonlySet<string>
 	budgetMs: number
 	callerScopesBudgetMs: number
-	checkpoint?: NonNullable<
-		NonNullable<PackageTransferInput['background']>['checkpoint']
-	>
+	checkpoint?: TransferCheckpoint
 }) {
 	const packages = await input.env.APP_DB.prepare(
 		`SELECT id, name, source_id FROM saved_packages

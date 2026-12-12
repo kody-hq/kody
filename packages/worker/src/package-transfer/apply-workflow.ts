@@ -3,6 +3,7 @@ import {
 	WorkflowEntrypoint,
 	type WorkflowEvent,
 	type WorkflowStep,
+	type WorkflowStepConfig,
 } from 'cloudflare:workers'
 import type { OrgTransferFinding } from '#worker/org-transfer/findings.ts'
 import { runOrgResourceTransfer } from '#worker/org-transfer/apply.ts'
@@ -25,6 +26,7 @@ import {
 	credentialSourceUsagePage,
 	driveCredentialSourceUsageScan,
 	orgTransferApplyMaxScanPages,
+	workflowCredentialUseMaxPages,
 	scanCredentialSourceUsage,
 	type CredentialSourceUsageScan,
 } from './credentials.ts'
@@ -162,7 +164,7 @@ async function pageDryRunCredentialUse(input: {
 	while (
 		page.next_cursor !== null &&
 		page.next_cursor !== from &&
-		pages < orgTransferApplyMaxScanPages &&
+		pages < workflowCredentialUseMaxPages &&
 		Date.now() < input.scanUntil
 	) {
 		const cursor: string = page.next_cursor
@@ -359,6 +361,33 @@ async function runPackageTransferDryRunJob(input: {
 				),
 		)
 		if (denied) throw new McpCallerError(denied.message)
+		const checkpointWith =
+			(config: WorkflowStepConfig, label: string) =>
+			async <T>(name: string, work: () => Promise<T>) => {
+				const result = await step.do(name, config, async () => {
+					const denial = await actorDenied(env, payload)
+					if (denial) return { refused: denial.message }
+					try {
+						return await storeDryRunCheckpoint(env, instanceId, await work())
+					} catch (error) {
+						if (error instanceof TransferCheckpointRefused)
+							return { refused: error.message }
+						throw error
+					}
+				})
+				if ('refused' in result)
+					throw new TransferCheckpointRefused(result.refused)
+				const value = await readDryRunCheckpoint<T>(
+					env,
+					result,
+					() =>
+						new TransferCheckpointRefused(
+							`Transfer refused: an oversized ${label} checkpoint is missing or changed. No fingerprint was issued.`,
+						),
+				)
+				windows.checkpointCompleted()
+				return value
+			}
 		const plan = await runPackageTransfer({
 			...payload,
 			env,
@@ -373,42 +402,17 @@ async function runPackageTransferDryRunJob(input: {
 				},
 				clock: windows.clock,
 				timings,
-				checkpoint: async <T>(name: string, work: () => Promise<T>) => {
-					const result = await step.do(
-						name,
-						{
-							timeout: `${transferCheckpointTimeoutMinutes} minutes`,
-							retries: { limit: 2, delay: '3 seconds' },
-						},
-						async () => {
-							const denial = await actorDenied(env, payload)
-							if (denial) return { refused: denial.message }
-							try {
-								return await storeDryRunCheckpoint(
-									env,
-									instanceId,
-									await work(),
-								)
-							} catch (error) {
-								if (error instanceof TransferCheckpointRefused)
-									return { refused: error.message }
-								throw error
-							}
-						},
-					)
-					if ('refused' in result)
-						throw new TransferCheckpointRefused(result.refused)
-					const value = await readDryRunCheckpoint<T>(
-						env,
-						result,
-						() =>
-							new TransferCheckpointRefused(
-								'Transfer refused: an oversized staging checkpoint is missing or changed. No fingerprint was issued.',
-							),
-					)
-					windows.checkpointCompleted()
-					return value
-				},
+				checkpoint: checkpointWith(
+					{
+						timeout: `${transferCheckpointTimeoutMinutes} minutes`,
+						retries: { limit: 2, delay: '3 seconds' },
+					},
+					'staging',
+				),
+				credentialUseCheckpoint: checkpointWith(
+					scanStepConfig,
+					'credential use',
+				),
 			},
 		})
 		const scope = plan.summary.scope as PackageTransferDetails | undefined
@@ -628,6 +632,7 @@ export async function runOrgTransferApply(input: {
 		credentialIds.size > 0
 			? await driveCredentialSourceUsageScan({
 					from: planned.from,
+					maxPages: workflowCredentialUseMaxPages,
 					runPage: async (from, index) => {
 						try {
 							return await step.do(

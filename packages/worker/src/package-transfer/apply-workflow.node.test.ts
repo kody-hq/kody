@@ -2,6 +2,7 @@ import type { WorkflowEvent, WorkflowStep } from 'cloudflare:workers'
 import { expect, test, vi } from 'vitest'
 import {
 	OrgTransferApplyWorkflow,
+	runOrgTransferApply,
 	type PackageTransferDryRunPayload,
 } from './apply-workflow.ts'
 import {
@@ -441,6 +442,46 @@ test('a combined dry-run job plans credentials and pages the credential-use scan
 	expect(scanCredentialSourceUsage).toHaveBeenCalledTimes(2)
 })
 
+test('credential-use checkpoints allow the caller-scope and lead-package budgets', async () => {
+	plannedWith(usagePage(null))
+	const plan = vi.mocked(runPackageTransfer).getMockImplementation()!
+	vi.mocked(runPackageTransfer).mockImplementationOnce(async (input) => {
+		const background = input.background!
+		await background.checkpoint!('stage release', async () => true)
+		await background.credentialUseCheckpoint!(
+			'initial credential use page',
+			async () => true,
+		)
+		await background.credentialUseCheckpoint!(
+			'moved credential use page 1',
+			async () => true,
+		)
+		return plan(input)
+	})
+	const checkpointTimeouts = new Map<string, unknown>()
+	const step = {
+		do: async (
+			name: string,
+			config: { timeout?: unknown },
+			work: () => Promise<unknown>,
+		) => {
+			checkpointTimeouts.set(name, config.timeout)
+			return work()
+		},
+	} as WorkflowStep
+	const entry = new OrgTransferApplyWorkflow({} as ExecutionContext, ownedEnv())
+	expect(await entry.run(combinedDryRun(), step)).toMatchObject({
+		outcome: 'complete',
+	})
+	expect(checkpointTimeouts.get('stage release')).toBe('2 minutes')
+	expect(checkpointTimeouts.get('initial credential use page')).toBe(
+		'3 minutes',
+	)
+	expect(checkpointTimeouts.get('moved credential use page 1')).toBe(
+		'3 minutes',
+	)
+})
+
 test('a combined dry-run job refuses on a use found on a later page', async () => {
 	vi.mocked(scanCredentialSourceUsage).mockReset()
 	const use = {
@@ -472,6 +513,44 @@ test('a combined dry-run job refuses on a use found on a later page', async () =
 	expect(runPackageTransfer).toHaveBeenLastCalledWith(
 		expect.objectContaining({ credentialUseCursor: 'package-a' }),
 	)
+})
+
+test('apply scans beyond 4000 staying packages without widening credential pages', async () => {
+	const total = 4_001
+	const blocker = {
+		code: 'credential_used_in_source',
+		message: 'The final staying package uses the credential.',
+		table: 'saved_packages',
+		subject: 'package-4000',
+	} as const
+	vi.mocked(scanCredentialSourceUsage).mockReset()
+	vi.mocked(scanCredentialSourceUsage).mockImplementation(
+		async ({ cursor, maxPackages }) => {
+			expect(maxPackages).toBe(workflowCredentialUsePageSize)
+			const offset = cursor === null ? 0 : Number(cursor)
+			const end = Math.min(total, offset + maxPackages!)
+			return usagePage(end === total ? null : String(end), {
+				scanned: end - offset,
+				cached: end - offset,
+				blockers: end === total ? [blocker] : [],
+			})
+		},
+	)
+	plannedWith(usagePage(null))
+	const { step, steps } = cachingStep()
+	expect(
+		await runOrgTransferApply({
+			env: ownedEnv(),
+			instanceId: 'job',
+			payload: { ...combinedDryRun().payload, expectedFingerprint: 'combined' },
+			step,
+		}),
+	).toMatchObject({
+		outcome: 'refused',
+		refusals: [blocker],
+		scan: { pages: 501, scanned: total, cached: total },
+	})
+	expect(steps.has('apply')).toBe(false)
 })
 
 test('a combined dry-run job stops paging when the scan stalls and reports it unscanned', async () => {
