@@ -19,6 +19,7 @@ import { parseCredentialMappingIds } from '#worker/credentials/credential-mappin
 import { resolveDeclaredCredentialNeed } from '#worker/credentials/resolve-declared-credential-need.ts'
 import { createCredentialBundleScanner } from './credential-bundle-scan.ts'
 import {
+	callerScopesDeferredReason,
 	readCredentialCallerScopes,
 	type CallerScopePaging,
 } from './credential-caller-scopes.ts'
@@ -50,8 +51,7 @@ export const workflowCredentialUseBudget = {
 	budgetMs: 8_000,
 } as const
 
-export const callerScopesDeferredReason =
-	'credential caller scopes not enumerated (scan budget)'
+export { callerScopesDeferredReason }
 
 /** A page stalled on caller scopes is transient: a retry recomputes them. */
 export function isCallerScopesDeferral(reason: string | undefined) {

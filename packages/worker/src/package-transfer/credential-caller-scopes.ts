@@ -75,6 +75,8 @@ type ScopeInput = {
 }
 
 const callerScopePageSize = 16
+export const callerScopesDeferredReason =
+	'credential caller scopes not enumerated (scan budget)'
 
 type ScopeRequest = {
 	cacheKey: string
@@ -87,9 +89,20 @@ type ScopeRequest = {
 	inputs: ScopeInputs
 }
 
+export type CallerScopeEvidence = {
+	cacheKey: string
+	scopes: CachedCallerScopes
+	readAt: string
+}
+
 export type CallerScopePaging =
-	| { mode: 'request' }
-	| { mode: 'completed'; cacheKey: string; scopes: CachedCallerScopes | null }
+	| { mode: 'request' | 'reuse'; evidence?: CallerScopeEvidence }
+	| {
+			mode: 'completed'
+			evidence: CallerScopeEvidence
+			refresh: boolean
+			validated: () => void
+	  }
 
 export type CallerScopeCheckpoint = <T>(
 	name: string,
@@ -110,43 +123,68 @@ export async function withCallerScopePages<T extends object>(input: {
 	name: string
 	checkpoint: CallerScopeCheckpoint
 	work: (paging: CallerScopePaging) => Promise<T>
+	evidence?: CallerScopeEvidence
+	onEvidence?: (evidence: CallerScopeEvidence) => void
 }): Promise<T> {
 	const { env, name, checkpoint, work } = input
-	const first = await checkpoint(name, async () => {
-		try {
-			return await work({ mode: 'request' })
-		} catch (error) {
-			if (!(error instanceof CallerScopesNeedPages)) throw error
-			return { callerScopeRequest: error.request }
-		}
-	})
-	if (!('callerScopeRequest' in first)) return first
-	const {
-		cacheKey,
-		input: scopeInput,
-		inputs,
-	} = first.callerScopeRequest as ScopeRequest
-	const callers = scopeCallers(inputs)
-	const scopes: CachedCallerScopes = {
-		version: callerScopesCacheVersion,
-		callers: [],
-	}
-	let completed = true
-	for (let start = 0; start < callers.length; start += callerScopePageSize) {
-		const batch = callers.slice(start, start + callerScopePageSize)
-		const result = await checkpoint(
-			`${name} caller scopes ${start / callerScopePageSize + 1}`,
-			() => computeScopes({ ...scopeInput, env }, inputs.candidates, batch),
-		)
-		if (!result) {
-			completed = false
-			break
-		}
-		for (const caller of result.callers) scopes.callers.push(caller)
-	}
-	return checkpoint(`${name} with caller scopes`, () =>
-		work({ mode: 'completed', cacheKey, scopes: completed ? scopes : null }),
+	const run = <R>(stepName: string, work: () => Promise<R>) =>
+		checkpoint(stepName, async () => {
+			try {
+				return await work()
+			} catch (error) {
+				if (!(error instanceof CallerScopesNeedPages)) throw error
+				return { callerScopeRequest: error.request }
+			}
+		})
+	const first = await run(name, () =>
+		work({ mode: 'request', evidence: input.evidence }),
 	)
+	if (!('callerScopeRequest' in first)) return first
+	let request = first.callerScopeRequest as ScopeRequest
+	for (const refresh of [true, false]) {
+		const { cacheKey, input: scopeInput, inputs } = request
+		const callers = scopeCallers(inputs)
+		const scopes: CachedCallerScopes = {
+			version: callerScopesCacheVersion,
+			callers: [],
+		}
+		const batchName = refresh ? name : `${name} refreshed`
+		for (let start = 0; start < callers.length; start += callerScopePageSize) {
+			const batch = callers.slice(start, start + callerScopePageSize)
+			const computed = await checkpoint(
+				`${batchName} caller scopes ${start / callerScopePageSize + 1}`,
+				async () => {
+					const scopes = await computeScopes(
+						{ ...scopeInput, env },
+						inputs.candidates,
+						batch,
+					)
+					if (!scopes) throw new Error(callerScopesDeferredReason)
+					return scopes
+				},
+			)
+			for (const caller of computed.callers) scopes.callers.push(caller)
+		}
+		const evidence = { cacheKey, scopes, readAt: inputs.now }
+		const result = await run(`${batchName} with caller scopes`, async () => {
+			let validated = false
+			const value = await work({
+				mode: 'completed',
+				evidence,
+				refresh,
+				validated: () => {
+					validated = true
+				},
+			})
+			return { value, validated }
+		})
+		if ('value' in result) {
+			if (result.validated) input.onEvidence?.(evidence)
+			return result.value
+		}
+		request = result.callerScopeRequest
+	}
+	throw new Error(callerScopesDeferredReason)
 }
 
 /**
@@ -187,24 +225,36 @@ export async function readCredentialCallerScopes(
 			access: inputs.access,
 		}),
 	)}`
+	const paging = input.paging
+	if (
+		paging?.evidence?.cacheKey === cacheKey &&
+		(paging.mode === 'completed' ||
+			Date.parse(inputs.now) - Date.parse(paging.evidence.readAt) <
+				callerScopesCacheTtlSeconds * 1_000)
+	) {
+		const { scopes } = paging.evidence
+		if (paging.mode === 'completed') {
+			paging.validated()
+			if (cache) await storeCachedScopes(cache, cacheKey, scopes)
+		}
+		return expandScopes(scopes, inputs.candidates, input.packageIds)
+	}
+	const request = () =>
+		new CallerScopesNeedPages({
+			cacheKey,
+			input: { ownerId, keyPackageIds, concurrency, timeoutMs },
+			inputs,
+		})
+	if (paging?.mode === 'completed') {
+		if (paging.refresh) throw request()
+		throw new Error(callerScopesDeferredReason)
+	}
 	const cached = cache ? await readCachedScopes(cache, cacheKey) : null
 	if (cached) return expandScopes(cached, inputs.candidates, input.packageIds)
-	let computed: CachedCallerScopes | null
-	if (input.paging?.mode === 'completed') {
-		computed = input.paging.cacheKey === cacheKey ? input.paging.scopes : null
-	} else {
-		const callers = scopeCallers(inputs)
-		if (
-			input.paging?.mode === 'request' &&
-			callers.length > callerScopePageSize
-		)
-			throw new CallerScopesNeedPages({
-				cacheKey,
-				input: { ownerId, keyPackageIds, concurrency, timeoutMs },
-				inputs,
-			})
-		computed = await computeScopes(input, inputs.candidates, callers)
-	}
+	const callers = scopeCallers(inputs)
+	if (paging?.mode === 'request' && callers.length > callerScopePageSize)
+		throw request()
+	const computed = await computeScopes(input, inputs.candidates, callers)
 	if (!computed) return null
 	if (cache) await storeCachedScopes(cache, cacheKey, computed)
 	return expandScopes(computed, inputs.candidates, input.packageIds)

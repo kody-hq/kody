@@ -23,6 +23,7 @@ import {
 import {
 	withCallerScopePages,
 	type CallerScopeCheckpoint,
+	type CallerScopeEvidence,
 } from './credential-caller-scopes.ts'
 import {
 	callerScopesUnscannedFinding,
@@ -49,6 +50,7 @@ import { McpCallerError } from '#mcp/caller-error.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import {
 	DeadlineExceededError,
+	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 import {
@@ -102,6 +104,33 @@ async function readDryRunCheckpoint<T>(
 	if (stored === null || (await sha256Hex(stored)) !== result.digest)
 		throw onMissing()
 	return JSON.parse(stored)
+}
+
+async function readCredentialUseCheckpoint<T>(
+	env: Env,
+	result: DryRunCheckpoint,
+): Promise<T> {
+	if ('completed' in result) return JSON.parse(result.completed)
+	for (let attempt = 0; attempt < 3; attempt++) {
+		try {
+			return await withDeadline(
+				{
+					label: 'package_transfer.credential_use_checkpoint',
+					timeoutMs: outboundTimeoutMs.kv,
+				},
+				() =>
+					readDryRunCheckpoint<T>(
+						env,
+						result,
+						() => new Error(callerScopesDeferredReason),
+					),
+			)
+		} catch (error) {
+			if (attempt === 2)
+				reportHandledError('transfer-credential-use-checkpoint', error)
+		}
+	}
+	throw new Error(callerScopesDeferredReason)
 }
 
 /** Transfer selection and review metadata; credentials are referenced by ID. */
@@ -372,7 +401,7 @@ async function runPackageTransferDryRunJob(input: {
 		)
 		if (denied) throw new McpCallerError(denied.message)
 		const checkpointWith =
-			(config: WorkflowStepConfig, label: string) =>
+			(config: WorkflowStepConfig, label: 'staging' | 'credential use') =>
 			async <T>(name: string, work: () => Promise<T>) => {
 				const result = await step.do(name, config, async () => {
 					const denial = await actorDenied(env, payload)
@@ -387,14 +416,17 @@ async function runPackageTransferDryRunJob(input: {
 				})
 				if ('refused' in result)
 					throw new TransferCheckpointRefused(result.refused)
-				const value = await readDryRunCheckpoint<T>(
-					env,
-					result,
-					() =>
-						new TransferCheckpointRefused(
-							`Transfer refused: an oversized ${label} checkpoint is missing or changed. No fingerprint was issued.`,
-						),
-				)
+				const value =
+					label === 'credential use'
+						? await readCredentialUseCheckpoint<T>(env, result)
+						: await readDryRunCheckpoint<T>(
+								env,
+								result,
+								() =>
+									new TransferCheckpointRefused(
+										`Transfer refused: an oversized ${label} checkpoint is missing or changed. No fingerprint was issued.`,
+									),
+							)
 				windows.checkpointCompleted()
 				return value
 			}
@@ -484,13 +516,20 @@ async function runPackageTransferDryRunJob(input: {
 		const timedOut =
 			error instanceof DeadlineExceededError &&
 			error.label === authorizationLabel
-		if (!timedOut && !(error instanceof McpCallerError)) throw error
+		const incompleteScopes =
+			error instanceof Error && isCallerScopesDeferral(error.message)
+		if (!timedOut && !incompleteScopes && !(error instanceof McpCallerError))
+			throw error
 		return {
 			...review,
 			outcome: 'refused' as const,
 			reason: timedOut
 				? 'Transfer refused: authorization did not complete within the background planning budget. No fingerprint was issued.'
-				: error.message,
+				: incompleteScopes
+					? 'Incomplete scan evidence: credential caller scopes could not be determined.'
+					: error instanceof McpCallerError
+						? error.message
+						: null,
 			plan: null,
 			...((timedOut || error instanceof PackageTransferPlanningDeadline) && {
 				progress: timings.stagingProgress(new Set(payload.packageIds).size),
@@ -541,11 +580,7 @@ function scanPageCheckpoint(input: {
 			return value as CredentialSourceUsagePage
 		})
 		if ('scopeCheckpoint' in result)
-			return readDryRunCheckpoint<T>(
-				env,
-				result.scopeCheckpoint,
-				() => new Error(callerScopesDeferredReason),
-			)
+			return readCredentialUseCheckpoint<T>(env, result.scopeCheckpoint)
 		return result as unknown as T
 	}
 }
@@ -560,6 +595,11 @@ const reconcileStepConfig = {
 	retries: { limit: 2, delay: '1 second', backoff: 'exponential' },
 	timeout: '2 minutes',
 } as const
+
+// Reserve steps for plan, apply, reconciliation and its failure handler.
+const applyScanStepLimit = 10_000 - 4
+
+class ApplyScanStepLimitReached extends Error {}
 
 type TransferCompletion = Required<
 	Pick<OrgTransferApplyOutput, 'post_commit_warnings' | 'mcp_connections'>
@@ -600,6 +640,7 @@ export async function runOrgTransferApply(input: {
 	payload: OrgTransferApplyPayload
 	step: Pick<WorkflowStep, 'do'>
 	nowMs?: () => number
+	maxScanSteps?: number
 	transfer?: typeof runPackageTransfer
 }): Promise<OrgTransferApplyOutput> {
 	const { env, payload, step } = input
@@ -668,6 +709,14 @@ export async function runOrgTransferApply(input: {
 	if (planned.refusals.length > 0) {
 		return refused(planned.refusals, planned.fingerprint, scan)
 	}
+	let remainingScanSteps = input.maxScanSteps ?? applyScanStepLimit
+	const scanCheckpoint = scanPageCheckpoint(input)
+	const checkpoint: CallerScopeCheckpoint = (name, work) => {
+		if (remainingScanSteps <= 0) throw new ApplyScanStepLimitReached()
+		remainingScanSteps--
+		return scanCheckpoint(name, work)
+	}
+	let callerScopeEvidence: CallerScopeEvidence | undefined
 	const scanned =
 		credentialIds.size > 0
 			? await driveCredentialSourceUsageScan({
@@ -678,7 +727,11 @@ export async function runOrgTransferApply(input: {
 							return await withCallerScopePages({
 								env,
 								name: `scan page ${index + 1}`,
-								checkpoint: scanPageCheckpoint(input),
+								checkpoint,
+								evidence: callerScopeEvidence,
+								onEvidence: (evidence) => {
+									callerScopeEvidence = evidence
+								},
 								work: async (callerScopePaging) => {
 									const page = credentialSourceUsagePage(
 										await scanCredentialSourceUsage({
@@ -703,15 +756,28 @@ export async function runOrgTransferApply(input: {
 								},
 							})
 						} catch (error) {
+							const stepLimitReached =
+								error instanceof ApplyScanStepLimitReached
 							if (
-								!(error instanceof Error) ||
-								!isCallerScopesDeferral(error.message)
+								!stepLimitReached &&
+								(!(error instanceof Error) ||
+									!isCallerScopesDeferral(error.message))
 							)
 								throw error
 							return {
 								next_cursor: null,
 								scanned: 0,
-								blockers: [callerScopesUnscannedFinding(planned.from.slug)],
+								blockers: [
+									stepLimitReached
+										? {
+												code: 'credential_use_unscanned',
+												message:
+													'The credential-use scan reached the workflow step limit before finishing. Nothing moved.',
+												table: 'saved_packages',
+												subject: from ?? undefined,
+											}
+										: callerScopesUnscannedFinding(planned.from.slug),
+								],
 								unknown: [],
 								digests: [],
 								cached: 0,
@@ -781,6 +847,10 @@ export async function runOrgTransferApply(input: {
 								packageIds,
 								cursor,
 								digestsOnly: true,
+								callerScopePaging: {
+									mode: 'reuse',
+									evidence: callerScopeEvidence,
+								},
 							}),
 						),
 				})
@@ -818,6 +888,10 @@ export async function runOrgTransferApply(input: {
 								packageIds,
 								cursor,
 								onlyPackageIds: changed,
+								callerScopePaging: {
+									mode: 'reuse',
+									evidence: callerScopeEvidence,
+								},
 								budget: {
 									...budget,
 									budgetMs: Math.min(budget.budgetMs, left),

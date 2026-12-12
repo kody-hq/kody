@@ -1076,9 +1076,9 @@ export async function movedPackagesCredentialUse(input: {
 		input.fromOrgId,
 		input.actorUserId,
 	)
-	const privateIds = new Set(
+	const visibleIds = new Set(
 		credentials
-			.filter((row) => !canReadSource || row.scope === 'personal')
+			.filter((row) => canReadSource && row.scope !== 'personal')
 			.map((row) => row.id),
 	)
 	const candidates = packages.results.map((row) => ({
@@ -1110,7 +1110,7 @@ export async function movedPackagesCredentialUse(input: {
 		return scanned.map((usage) => ({
 			...usage,
 			uses: usage.uses.map((use) =>
-				privateIds.has(use.credential_id)
+				!visibleIds.has(use.credential_id)
 					? {
 							...use,
 							credential: 'a private credential',
@@ -1144,7 +1144,7 @@ export async function movedPackagesCredentialUse(input: {
 			if (use.how === 'mapping' || use.how === 'literal') continue
 			if (input.movedCredentialIds.has(use.credential_id)) continue
 			const via = use.via ? ` through ${use.via}` : ''
-			if (privateIds.has(use.credential_id)) {
+			if (!visibleIds.has(use.credential_id)) {
 				warnings.push({
 					code: 'credential_stays_behind',
 					message: `${usage.package} uses a private credential${via}; its owner should set up access in @${input.toSlug}: ${connectUrl}`,
