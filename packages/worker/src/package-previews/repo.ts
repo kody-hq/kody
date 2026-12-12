@@ -177,6 +177,26 @@ export async function registerActivePreviewStorage(input: {
 		.first<{ storage_id: string }>()
 }
 
+export async function listActivePreviewStorage(input: {
+	db: D1Database
+	id: string
+	orgId: string
+	artifactDigest: string
+}) {
+	const db = input.db.withSession?.('first-primary') ?? input.db
+	const { results } = await db
+		.prepare(
+			`SELECT b.storage_id FROM package_preview_storage b
+			 JOIN package_previews p ON p.id = b.preview_id
+			 WHERE p.id = ? AND p.org_id = ? AND p.artifact_digest = ?
+			 AND ${activePreviewSql} AND b.storage_generation IS p.storage_generation
+			 ORDER BY b.storage_id`,
+		)
+		.bind(input.id, input.orgId, input.artifactDigest, new Date().toISOString())
+		.all<{ storage_id: string }>()
+	return results.map((row) => row.storage_id)
+}
+
 export async function listActivePackagePreviews(input: {
 	db: D1Database
 	orgId: string

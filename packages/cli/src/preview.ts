@@ -58,11 +58,14 @@ export async function runPreview(input: {
 	const [action, id, ...rest] = input.args
 	const valid =
 		(action === 'list' && !id) ||
+		(action === 'storage' && id && rest[0] === 'inspect' && rest.length <= 3) ||
 		(['create', 'delete', 'status', 'update'].includes(action ?? '') &&
 			id &&
 			rest.length === 0)
 	if (!valid)
-		throw new Error('Use kody preview create, list, status, update, or delete.')
+		throw new Error(
+			'Use kody preview create, list, status, storage, update, or delete.',
+		)
 	if (input.target && action !== 'create')
 		throw new Error('--target is only used with kody preview create.')
 	if (input.resetStorage && action !== 'update')
@@ -86,11 +89,13 @@ export async function runPreview(input: {
 		method: string,
 		path: string,
 		body?: Record<string, unknown>,
+		query?: Record<string, unknown>,
 	) =>
 		openApiRequest({
 			method,
 			path,
 			body,
+			query,
 			apiUrl: input.apiUrl,
 			org: input.org,
 			token: await input.token(),
@@ -100,6 +105,11 @@ export async function runPreview(input: {
 		throw new Error('Invalid preview ID.')
 	const item = `${collection}/${id}`
 	if (action === 'status') return request('GET', item)
+	if (action === 'storage')
+		return request('GET', `${item}/storage`, undefined, {
+			bucket: rest[1],
+			after: rest[2],
+		})
 	if (action === 'delete' || input.resetStorage) {
 		if (!input.yes) {
 			if (!input.confirm)

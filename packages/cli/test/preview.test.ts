@@ -77,6 +77,31 @@ test('preview delete without confirmation never looks up credentials', async () 
 	)
 })
 
+test('preview storage inspection sends an encoded bucket and cursor to its preview', async (t) => {
+	const id = '1234567890abcdef1234567890abcdef'
+	const bucket = `preview:${id}:package%3Afixture`
+	const fetch = t.mock.method(
+		globalThis,
+		'fetch',
+		async (url: URL, init: RequestInit) => {
+			assert.equal(url.pathname, `/v1/package-previews/${id}/storage`)
+			assert.equal(url.searchParams.get('bucket'), bucket)
+			assert.equal(url.searchParams.get('after'), 'one + two')
+			assert.equal(init.method, 'GET')
+			return Response.json({ entries: [] })
+		},
+	)
+	assert.deepEqual(
+		await runPreview({
+			args: ['storage', id, 'inspect', bucket, 'one + two'],
+			apiUrl: 'https://api.kody.codes',
+			token: async () => 'fixture',
+		}),
+		{ entries: [] },
+	)
+	assert.equal(fetch.mock.callCount(), 1)
+})
+
 test('preview update cannot reset storage without explicit confirmation', async () => {
 	const id = '1234567890abcdef1234567890abcdef'
 	const input = {

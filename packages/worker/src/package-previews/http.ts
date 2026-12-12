@@ -32,9 +32,13 @@ import {
 	reservePackagePreview,
 	revokePackagePreview,
 } from './repo.ts'
+import {
+	inspectPreviewStorage,
+	previewStorageInspectSchema,
+} from './storage-inspect.ts'
 
 const collection = '/v1/package-previews'
-const item = /^\/v1\/package-previews\/([a-f0-9]{32})$/
+const item = /^\/v1\/package-previews\/([a-f0-9]{32})(?:\/(storage))?$/
 const createSchema = z
 	.object({
 		packageId: z.string().min(1),
@@ -63,7 +67,7 @@ export async function handlePackagePreviewApi(
 	input: Parameters<typeof authenticateApiRequest>[0] & { url: URL },
 ) {
 	const { env, request, url, appOrigin } = input
-	const id = item.exec(url.pathname)?.[1]
+	const [, id, action] = item.exec(url.pathname) ?? []
 	if (url.pathname !== collection && !id) return null
 	const ctx = await authenticateApiRequest(input)
 	const caller = ctx.callerContext.request
@@ -84,6 +88,27 @@ export async function handlePackagePreviewApi(
 		Response.json(value, {
 			status,
 			headers: { 'Cache-Control': 'private, no-store' },
+		})
+	if (id && action === 'storage' && request.method === 'GET') {
+		const parsed = previewStorageInspectSchema.safeParse({
+			id,
+			bucket: url.searchParams.get('bucket') ?? undefined,
+			after: url.searchParams.get('after') ?? undefined,
+		})
+		if (!parsed.success)
+			throw invalidRequest(
+				'Invalid preview storage query.',
+				parsed.error.issues,
+			)
+		return json(
+			await inspectPreviewStorage({ env, request: caller }, parsed.data),
+		)
+	}
+	if (action)
+		throw new ApiError({
+			status: 405,
+			code: 'method_not_allowed',
+			message: 'Method not allowed.',
 		})
 	const existing = id ? await getActivePackagePreview({ db, id }) : null
 	if (id && existing?.org_id !== orgId) throw notFound('Preview not found.')

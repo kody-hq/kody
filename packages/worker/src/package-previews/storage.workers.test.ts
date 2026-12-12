@@ -9,6 +9,7 @@ import {
 import { buildPackageStorageId } from '#worker/storage-ids.ts'
 import { purgePackagePreviews } from './purge.ts'
 import {
+	listActivePreviewStorage,
 	registerActivePreviewStorage,
 	reservePackagePreview,
 	revokePackagePreview,
@@ -75,6 +76,9 @@ test('preview StorageRunner buckets start empty and cannot be used after revocat
 		purged: false,
 	})
 	expect((await preview.getValue({ key: 'example' })).value).toBe('preview')
+	const inventory = () =>
+		listActivePreviewStorage({ db, id, orgId, artifactDigest })
+	expect(await inventory()).toEqual([storageId])
 	expect((await live.getValue({ key: 'example' })).value).toBe('live')
 
 	const dependencyId = crypto.randomUUID()
@@ -138,6 +142,7 @@ test('preview StorageRunner buckets start empty and cannot be used after revocat
 	expect((await liveDependency.getValue({ key: 'example' })).value).toBe(
 		'live dependency',
 	)
+	expect(await inventory()).toHaveLength(2)
 	expect((await preview.getValue({ key: 'example' })).value).toBe('preview')
 
 	await db
@@ -172,6 +177,7 @@ test('preview StorageRunner buckets start empty and cannot be used after revocat
 		}),
 	).not.toBeNull()
 	const reset = storageRunnerRpc({ env, userId: orgId, storageId: newId })
+	expect(await inventory()).toEqual([newId])
 	expect((await reset.getValue({ key: 'example' })).value).toBeNull()
 	expect((await live.getValue({ key: 'example' })).value).toBe('live')
 	expect(await purgePackagePreviews(env, new Date())).toEqual({

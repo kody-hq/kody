@@ -102,6 +102,21 @@ test('preview deletion revokes under the caller account write lease', async () =
 	expect(reset.body.error?.message).toBe(
 		'Preview storage reset requires explicit confirmation.',
 	)
+	api.sqlite
+		.prepare('UPDATE package_previews SET artifact_digest = ? WHERE id = ?')
+		.run('a'.repeat(64), id)
+	const storage = `/v1/package-previews/${id}/storage`
+	const inventory = await api.call('GET', storage, { token })
+	expect(inventory.status).toBe(200)
+	expect(inventory.body).toMatchObject({ preview_id: id, buckets: [] })
+	const liveBucket = await api.call(
+		'GET',
+		`${storage}?bucket=package%3Apreview-source`,
+		{ token },
+	)
+	expect(liveBucket.status).toBe(404)
+	const storageDelete = await api.call('DELETE', storage, { token })
+	expect(storageDelete.status).toBe(405)
 	const response = await api.call('DELETE', `/v1/package-previews/${id}`, {
 		token,
 	})
