@@ -26,6 +26,8 @@ export type PackagePreviewRow = {
 	source_id: string
 	source_commit: string
 	promotion_base_commit: string | null
+	promotion_commit: string | null
+	promotion_completed_at: string | null
 	target: 'mock' | 'prod'
 	artifact_digest: string | null
 	artifact_key?: string | null
@@ -41,12 +43,16 @@ export type PackagePreviewRow = {
 }
 
 const liveSourceSql = `s.deleting_at IS NULL${andLiveDeletedAtSql('s')}`
-const activePreviewSql = `p.revoked_at IS NULL AND p.expires_at > ?
+const finishingPromotionSql = `p.promotion_commit IS NOT NULL AND p.promotion_completed_at IS NULL`
+const livePreviewParentSql = `
 	AND EXISTS (SELECT 1 FROM orgs o WHERE o.id = p.org_id${andActiveOrgSql('o')})
 	AND EXISTS (
 		SELECT 1 FROM saved_packages s WHERE s.id = p.source_package_id
 			AND s.user_id = p.org_id AND s.source_id = p.source_id AND ${liveSourceSql}
 	)`
+const activePreviewSql = `p.revoked_at IS NULL AND p.expires_at > ? ${livePreviewParentSql}`
+const recoverablePreviewSql = `p.revoked_at IS NULL AND
+	(p.expires_at > ? OR (${finishingPromotionSql})) ${livePreviewParentSql}`
 
 export async function reservePackagePreview(input: {
 	db: D1Database
@@ -113,14 +119,63 @@ export async function getActivePackagePreview(input: {
 	db: D1Database
 	id: string
 	now?: number
+	includeFinishing?: boolean
 }) {
 	const db = input.db.withSession?.('first-primary') ?? input.db
 	return await db
 		.prepare(
-			`SELECT p.* FROM package_previews p WHERE p.id = ? AND ${activePreviewSql}`,
+			`SELECT p.* FROM package_previews p WHERE p.id = ? AND
+				${input.includeFinishing ? recoverablePreviewSql : activePreviewSql}`,
 		)
 		.bind(input.id, new Date(input.now ?? Date.now()).toISOString())
 		.first<PackagePreviewRow>()
+}
+
+export async function recordPreviewPromotion(input: {
+	db: D1Database
+	id: string
+	orgId: string
+	artifactDigest: string
+	commit: string
+}) {
+	const now = new Date().toISOString()
+	return await input.db
+		.prepare(
+			`UPDATE package_previews AS p SET promotion_commit = ?
+		 WHERE p.id = ? AND p.org_id = ? AND p.artifact_digest = ?
+		 AND (p.promotion_commit IS NULL OR p.promotion_commit = ?) AND ${activePreviewSql}
+		 RETURNING id`,
+		)
+		.bind(
+			input.commit,
+			input.id,
+			input.orgId,
+			input.artifactDigest,
+			input.commit,
+			now,
+		)
+		.first<{ id: string }>()
+}
+
+export async function settlePreviewPromotion(input: {
+	db: D1Database
+	id: string
+	commit: string
+	completed: boolean
+}) {
+	return await input.db
+		.prepare(
+			`UPDATE package_previews
+		 SET promotion_commit = ?, promotion_completed_at = ?
+		 WHERE id = ? AND promotion_commit = ? AND promotion_completed_at IS NULL`,
+		)
+		.bind(
+			input.completed ? input.commit : null,
+			input.completed ? new Date().toISOString() : null,
+			input.id,
+			input.commit,
+		)
+		.run()
 }
 
 type PackagePreviewShare = {
@@ -417,11 +472,12 @@ export async function listActivePackagePreviews(input: {
 	db: D1Database
 	orgId: string
 	now?: number
+	includeFinishing?: boolean
 }) {
 	const { results } = await input.db
 		.prepare(
 			`SELECT p.* FROM package_previews p
-			 WHERE p.org_id = ? AND ${activePreviewSql}
+			 WHERE p.org_id = ? AND ${input.includeFinishing ? recoverablePreviewSql : activePreviewSql}
 			 ORDER BY p.created_at DESC, p.id`,
 		)
 		.bind(input.orgId, new Date(input.now ?? Date.now()).toISOString())
@@ -476,6 +532,7 @@ export async function reservePackagePreviewRevision(input: {
 			 SELECT p.id, ? FROM package_previews p
 			 WHERE p.id = ? AND p.org_id = ? AND p.target = ?
 				AND p.artifact_digest = ? AND ${activePreviewSql}
+				AND p.promotion_commit IS NULL
 				AND (SELECT COUNT(*) FROM package_preview_revisions r WHERE r.preview_id = p.id) < ?
 			 RETURNING artifact_key`,
 		)
@@ -606,8 +663,9 @@ export async function revokePackagePreview(input: {
 	const revokedAt = new Date(input.now ?? Date.now()).toISOString()
 	return await input.db
 		.prepare(
-			`UPDATE package_previews SET revoked_at = ?
+			`UPDATE package_previews AS p SET revoked_at = ?
 			 WHERE id = ? AND org_id = ? AND revoked_at IS NULL
+				AND NOT (${finishingPromotionSql})
 			 RETURNING id`,
 		)
 		.bind(revokedAt, input.id, input.orgId)
@@ -622,7 +680,8 @@ export async function listPackagePreviewsForPurge(
 	const { results } = await db
 		.prepare(
 			`SELECT p.id, p.org_id, p.artifact_digest,
-			 (p.expires_at <= ? OR coalesce(p.revoked_at <= ?, 0)) AS terminal
+			 ((p.expires_at <= ? OR coalesce(p.revoked_at <= ?, 0))
+				AND NOT (${finishingPromotionSql})) AS terminal
 			 FROM package_previews p
 			 WHERE (terminal OR EXISTS (
 				SELECT 1 FROM package_preview_storage b WHERE b.preview_id = p.id
@@ -689,8 +748,9 @@ export async function deletePurgedPackagePreview(
 ) {
 	await db
 		.prepare(
-			`DELETE FROM package_previews WHERE id = ?
+			`DELETE FROM package_previews AS p WHERE id = ?
 			 AND (expires_at <= ? OR revoked_at <= ?)
+			 AND NOT (${finishingPromotionSql})
 			 AND NOT EXISTS (SELECT 1 FROM package_preview_storage WHERE preview_id = ?)
 			 AND NOT EXISTS (SELECT 1 FROM package_preview_revisions WHERE preview_id = ?)`,
 		)

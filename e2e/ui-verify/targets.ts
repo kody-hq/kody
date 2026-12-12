@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { executeE2eD1Command, seedUserInE2eDatabase } from '../d1-utils.ts'
 import { seedStableUserIdFromEmail } from '../../tools/seed-sql.ts'
 import { expect } from '../playwright-utils.ts'
+import { primaryTestUser } from '../auth-test-user.ts'
 
 export type Theme = 'light' | 'dark'
 export const themes: Array<Theme> = ['light', 'dark']
@@ -49,6 +50,48 @@ async function expectSubmitSettled(page: Page) {
 }
 
 export const uiVerifyTargets: Array<UiVerifyTarget> = [
+	{
+		id: 'package-previews',
+		path: '/@kody/ui-verify-previews',
+		session: 'user',
+		visual: {
+			kind: 'none',
+			reason: 'hosted URLs and preview expiry vary by environment',
+		},
+		prepare: async () => {
+			const ownerId = seedStableUserIdFromEmail(primaryTestUser.email)
+			const now = new Date().toISOString()
+			const expires = new Date(Date.now() + 86_400_000).toISOString()
+			const preview = 'f'.repeat(32)
+			executeE2eD1Command(`
+				INSERT OR IGNORE INTO saved_packages
+				(id, user_id, name, kody_id, description, source_id, has_app, is_private, created_at, updated_at)
+				VALUES ('ui-verify-previews-package', '${ownerId}', '@kody/ui-verify-previews',
+					'ui-verify-previews', 'Preview verification app', 'ui-verify-previews-source', 1, 1, '${now}', '${now}');
+				INSERT INTO package_previews
+				(id, org_id, creator_user_id, source_package_id, source_id, source_commit, target, artifact_digest,
+				 created_at, expires_at, promotion_commit, promotion_base_commit)
+				VALUES ('${preview}', '${ownerId}', '${ownerId}', 'ui-verify-previews-package', 'ui-verify-previews-source',
+					'${'a'.repeat(40)}', 'mock', '${'b'.repeat(64)}', '${now}', '${expires}', '${'a'.repeat(40)}', '${'c'.repeat(40)}')
+				ON CONFLICT(id) DO UPDATE SET expires_at = excluded.expires_at;
+			`)
+		},
+		ready: async (page) => {
+			await page.getByRole('tab', { name: 'Previews' }).click()
+			await expect(
+				page.getByRole('heading', { name: 'Mock preview' }),
+			).toBeVisible()
+			await expect(
+				page.getByText('Finishing publish', { exact: true }),
+			).toBeVisible()
+			await expect(
+				page.getByRole('button', { name: 'Retry publish' }),
+			).toBeEnabled()
+			await expect(
+				page.getByRole('button', { name: 'Delete preview' }),
+			).toBeDisabled()
+		},
+	},
 	{
 		id: 'guest-claim-merge',
 		path: '/claim/uiverifyguestclaimabcdef',

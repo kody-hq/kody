@@ -29,6 +29,7 @@ const mocks = vi.hoisted(() => ({
 		add: vi.fn(),
 		statusMatrix: vi.fn(),
 		readCommit: vi.fn(),
+		readBlob: vi.fn(),
 		writeRef: vi.fn(),
 		commit: vi.fn(),
 		push: vi.fn(),
@@ -36,6 +37,7 @@ const mocks = vi.hoisted(() => ({
 	},
 	filesystem: {
 		rm: vi.fn(),
+		lstat: vi.fn(),
 		mkdir: vi.fn(),
 		writeFileBytes: vi.fn(),
 	},
@@ -68,6 +70,7 @@ const {
 	deleteStagedPackageTransferRef,
 	fastForwardPackageCodemodBranch,
 	reconcileStagedPackageTransferBranch,
+	stagePackagePreviewCommit,
 	stagePackageTransferCommit,
 	writeIndependentPackageDraft,
 	writePackageCodemodBranch,
@@ -125,6 +128,67 @@ beforeEach(() => {
 	mocks.git.push.mockResolvedValue(undefined)
 	mocks.git.isDescendent.mockResolvedValue(true)
 	mocks.listArtifactServerRefs.mockResolvedValue([])
+	mocks.filesystem.lstat.mockResolvedValue(null)
+})
+
+test('stages the original commit when it is a fast-forward and matches the reviewed files', async () => {
+	const branch = 'kody/preview/id/digest'
+	mocks.listArtifactServerRefs
+		.mockResolvedValueOnce([{ ref: 'refs/heads/reviewed', oid: 'reviewed' }])
+		.mockResolvedValueOnce([{ ref: `refs/heads/${branch}`, oid: 'reviewed' }])
+	mocks.git.readBlob.mockResolvedValue({
+		blob: new TextEncoder().encode('reviewed'),
+	})
+	expect(
+		await stagePackagePreviewCommit({
+			env,
+			repoId: 'repo',
+			branch,
+			sourceRoot: '/',
+			baseCommit: 'base',
+			sourceCommit: 'reviewed',
+			files: { 'index.ts': 'reviewed' },
+		}),
+	).toBe('reviewed')
+	expect(mocks.git.commit).not.toHaveBeenCalled()
+	expect(mocks.git.isDescendent).toHaveBeenCalledWith(
+		expect.objectContaining({ oid: 'reviewed', ancestor: 'base' }),
+	)
+	expect(mocks.git.push).toHaveBeenCalledWith(
+		expect.objectContaining({ remoteRef: `refs/heads/${branch}` }),
+	)
+})
+
+test('stages the reviewed working-tree bytes without replacing files outside the package root', async () => {
+	const branch = 'kody/preview/id/digest'
+	mocks.git.listFiles.mockResolvedValue(['LICENSE', 'pkg/index.ts'])
+	mocks.git.readBlob.mockImplementation(async ({ oid }) => ({
+		blob: new TextEncoder().encode(
+			oid === 'commit-codemod' ? 'reviewed' : 'old',
+		),
+	}))
+	mocks.git.readCommit.mockResolvedValue({
+		commit: { committer: { timestamp: 1 } },
+	})
+	mocks.listArtifactServerRefs.mockResolvedValueOnce([
+		{ ref: `refs/heads/${branch}`, oid: 'commit-codemod' },
+	])
+	expect(
+		await stagePackagePreviewCommit({
+			env,
+			repoId: 'repo',
+			branch,
+			sourceRoot: '/pkg',
+			baseCommit: 'base',
+			sourceCommit: 'base',
+			files: { 'index.ts': 'reviewed' },
+		}),
+	).toBe('commit-codemod')
+	expect(mocks.filesystem.writeFileBytes).toHaveBeenCalledExactlyOnceWith(
+		'/workspace/pkg/index.ts',
+		new TextEncoder().encode('reviewed'),
+	)
+	expect(mocks.git.remove).not.toHaveBeenCalled()
 })
 
 test('writes an independent root commit from the pinned revision without publishing', async () => {

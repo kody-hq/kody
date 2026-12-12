@@ -28,9 +28,10 @@ Run the normal publish checks and approvals before advancing it. Fast-forward to
 the verified source commit or commit the sealed source snapshot. Then use the
 normal publish path for that exact `main` commit. Never copy preview data,
 mocks, or grants into production. If finalization fails after advancing `main`,
-keep the durable operation in **Finishing publish** and retry the same commit.
-Report success only when Git `main`, the published commit, and the serving
-commit all match the promotion commit.
+keep the saved operation in **Finishing publish**. Calling promote again retries
+the same candidate, without a background scheduler. Report success only when Git
+`main`, the published commit, and the serving commit all match the promotion
+commit.
 
 In v1, promotion refuses before changing `main` if an internet-visible app would
 need a new public-app serving approval. Use the normal publish workflow to

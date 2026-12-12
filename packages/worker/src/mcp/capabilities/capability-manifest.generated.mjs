@@ -77821,6 +77821,65 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type PackagePreviewShareOutput = {\n\tshares: Array<{\n\tid: string\n\tcreated_at: string\n\texpires_at: string\n}>\n} | {\n\tid: string\n\tcreated_at: string\n\texpires_at: string\n\turl: string\n} | {\n\tid: string\n\trevoked: true\n}"
 				},
 				{
+					"name": "packagePreviewPromote",
+					"domain": "packages",
+					"description": "Promote an exact hosted preview revision to main and production, or finish publishing the same candidate on retry.",
+					"keywords": [
+						"preview",
+						"promote",
+						"publish"
+					],
+					"readOnly": false,
+					"idempotent": true,
+					"destructive": true,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"id": {
+								"type": "string",
+								"pattern": "^[a-f0-9]{32}$"
+							},
+							"artifactDigest": {
+								"type": "string",
+								"pattern": "^[a-f0-9]{64}$"
+							}
+						},
+						"required": [
+							"id",
+							"artifactDigest"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"status": {
+								"type": "string",
+								"enum": [
+									"published",
+									"finish_publishing"
+								]
+							},
+							"commit": {
+								"type": "string"
+							}
+						},
+						"required": [
+							"status",
+							"commit"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type PackagePreviewPromoteInput = {\n\tid: string\n\tartifactDigest: string\n}",
+					"outputTypeDefinition": "type PackagePreviewPromoteOutput = {\n\tstatus: \"published\" | \"finish_publishing\"\n\tcommit: string\n}"
+				},
+				{
 					"name": "packagePublishExternalPush",
 					"domain": "packages",
 					"description": "Publish pushed Artifacts HEAD after packageGetGitRemote clone/edit/push. Non-fast-forward requires explicit destructive overwrite confirmation and a verified restorable backup. Bundle validation runs during artifact rebuild; failure returns checks_failed. The durable call returns dispatched with workflow_id; poll packageRunResult({ workflow_id }) to terminal status for the full result. Calls dedupe by caller and complete semantic input (including force/overwrite); active and published runs dedupe, but retrying a terminal failure starts a new workflow. checks_failed, not_fast_forward, locked, approval_required and held_for_approval end errored with last_error. locked and approval_required block before publish; held_for_approval builds but keeps serving_commit live until the owner approves held_commit at approval_url (ADR 0069). already_published means HEAD matched the pre-request tip; missing or stale checker stamps still rerun checks and set checks_rerun. If the tip moved, even on durable retry, status is published and previous_commit is the original tip. Success or hold reports any hosted_app_url and bounded dependent metadata; inspect stale kody:@ snapshots or republish dependents yourself. See packageRunResult and the result schema for artifacts_rebuilt and phase_timings.",

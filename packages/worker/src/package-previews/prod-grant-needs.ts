@@ -167,6 +167,7 @@ export async function computeProdPreviewGrantNeeds(input: {
 			? ('admin' as const)
 			: null,
 	}
+	const profileNeeds = [...review.needs]
 	for (const entry of capabilityEntries) {
 		if (
 			entry.kind !== 'credential' ||
@@ -182,5 +183,10 @@ export async function computeProdPreviewGrantNeeds(input: {
 			label: `configuration for integration "${entry.name ?? entry.credentialId}"`,
 		})
 	}
-	return { review, credentialNeeds }
+	return {
+		review,
+		credentialNeeds,
+		capabilitySet: computed.capabilitySet,
+		profileNeeds,
+	}
 }

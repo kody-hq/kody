@@ -34,6 +34,7 @@ import {
 	revokePackagePreview,
 	revokePackagePreviewShare,
 	sealPackagePreview,
+	settlePreviewPromotion,
 	activatePackagePreviewRevision,
 } from './repo.ts'
 
@@ -113,6 +114,15 @@ function fixture(createdAt = now) {
 		readFileSync(
 			new URL(
 				'../../migrations/0412-package-preview-promotion-base.sql',
+				import.meta.url,
+			),
+			'utf8',
+		),
+	)
+	sqlite.exec(
+		readFileSync(
+			new URL(
+				'../../migrations/0413-package-preview-promotion-candidate.sql',
 				import.meta.url,
 			),
 			'utf8',
@@ -829,6 +839,43 @@ test('reserves mock previews separately from saved packages and expires on read'
 		expect(await read('preview', now + 1000)).toBeNull()
 		expect(sqlite.prepare('SELECT id FROM saved_packages').all()).toEqual([
 			{ id: 'app' },
+		])
+	} finally {
+		sqlite.close()
+	}
+})
+
+test('an expired finishing promotion can still be retried without renewing preview access', async () => {
+	const { db, sqlite, reserve, read } = fixture()
+	const id = 'finishing'
+	const later = now + 60_000
+	const before = new Date(later).toISOString()
+	try {
+		await reserve(id, 'app', 1)
+		sqlite
+			.prepare('UPDATE package_previews SET promotion_commit = ? WHERE id = ?')
+			.run('candidate', id)
+		expect(await read(id, later)).toBeNull()
+		expect(
+			await getActivePackagePreview({
+				db,
+				id,
+				now: later,
+				includeFinishing: true,
+			}),
+		).toMatchObject({ promotion_commit: 'candidate' })
+		expect(await listPackagePreviewsForPurge(db, before, before)).toEqual([])
+		expect(
+			await revokePackagePreview({ db, id, orgId: 'org-a', now: later }),
+		).toBeNull()
+		await settlePreviewPromotion({
+			db,
+			id,
+			commit: 'candidate',
+			completed: true,
+		})
+		expect(await listPackagePreviewsForPurge(db, before, before)).toEqual([
+			expect.objectContaining({ id, terminal: 1 }),
 		])
 	} finally {
 		sqlite.close()

@@ -42,6 +42,7 @@ import {
 	readProdPreviewGrantReview,
 } from './prod-review.ts'
 import { computeProdPreviewGrantNeeds } from './prod-grant-needs.ts'
+import { promotePackagePreview, previewPromoteSchema } from './promote.ts'
 import {
 	getActivePackagePreview,
 	getLatestPreviewRun,
@@ -77,6 +78,11 @@ function previewResult(
 		...metadata,
 		url: packagePreviewOpenUrl(env, row.id),
 		build_status: previewBuildStatus(row),
+		promotion_status: row.promotion_completed_at
+			? 'published'
+			: row.promotion_commit
+				? 'finish_publishing'
+				: null,
 		...(row.target === 'prod' && {
 			grant_review: readProdPreviewGrantReview(grant_review_json),
 		}),
@@ -84,7 +90,7 @@ function previewResult(
 }
 
 const item =
-	/^\/v1\/package-previews\/([a-f0-9]{32})(?:\/(storage|fetch|logs|dispatch|approval|shares)(?:\/([a-f0-9]{32}))?)?$/
+	/^\/v1\/package-previews\/([a-f0-9]{32})(?:\/(storage|fetch|logs|dispatch|approval|shares|promote)(?:\/([a-f0-9]{32}))?)?$/
 const createSchema = z
 	.object({
 		packageId: z.string().min(1),
@@ -136,6 +142,22 @@ export async function handlePackagePreviewApi(
 			status,
 			headers: { 'Cache-Control': 'private, no-store' },
 		})
+	if (id && action === 'promote' && request.method === 'POST') {
+		const body = await readJsonBody(request)
+		const parsed =
+			body.kind === 'ok' &&
+			previewPromoteSchema.omit({ id: true }).safeParse(body.body)
+		if (!parsed || !parsed.success)
+			throw invalidRequest('Invalid preview promotion request.')
+		return write('packagePreviewPromote', async () =>
+			json(
+				await promotePackagePreview(
+					{ env, request: caller },
+					{ ...parsed.data, id },
+				),
+			),
+		)
+	}
 	if (id && action === 'shares') {
 		const ctx = { env, request: caller }
 		if (!shareId && request.method === 'GET') {
@@ -261,7 +283,13 @@ export async function handlePackagePreviewApi(
 			code: 'method_not_allowed',
 			message: 'Method not allowed.',
 		})
-	const existing = id ? await getActivePackagePreview({ db, id }) : null
+	const existing = id
+		? await getActivePackagePreview({
+				db,
+				id,
+				includeFinishing: request.method === 'GET',
+			})
+		: null
 	if (id && existing?.org_id !== orgId) throw notFound('Preview not found.')
 	if (existing && request.method === 'GET') {
 		await authorizePackageRead(
@@ -292,7 +320,11 @@ export async function handlePackagePreviewApi(
 	}
 	if (!id && request.method === 'GET') {
 		const previews = []
-		for (const row of await listActivePackagePreviews({ db, orgId })) {
+		for (const row of await listActivePackagePreviews({
+			db,
+			orgId,
+			includeFinishing: true,
+		})) {
 			try {
 				await authorizePackageRead(
 					{ env, request: caller },

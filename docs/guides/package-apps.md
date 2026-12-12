@@ -1333,6 +1333,15 @@ The link grants no identity, capability or live credentials, including on a
 operations. Treat it as a private link and revoke it if it reaches someone you
 did not intend to share it with.
 
+On the package page, open **Previews** to see expiry times, create or revoke
+links, promote a reviewed revision, or delete a preview. From the CLI, run
+`kody preview promote <preview-id> <artifact-digest>` to promote that exact
+revision. Promotion runs the normal publish checks and refuses if Git `main`
+moved or an internet-visible app needs a new serving approval. Use the normal
+publish workflow if serving approval is required. If you see **Finishing
+publish**, retry the same promotion; it resumes the saved commit rather than
+building or publishing another revision.
+
 ## Scaffolder contract
 
 `create-package-app` (the `@kentcdodds/package-app-kit` scaffolder) emits the

@@ -28,6 +28,8 @@ import {
 import { PackageInstallContext } from '../components/package-title-actions.tsx'
 import { renderMarkdownNodes } from '../components/markdown-view.tsx'
 import { PublicPackageSecurityAuditSection } from '../components/package-security-audit-report.tsx'
+import { Tab, TabList, TabPanel, Tabs } from '../components/tabs.tsx'
+import { PackagePreviews } from './package-previews.tsx'
 import {
 	detailArticleCss,
 	renderInstallStrip,
@@ -179,6 +181,39 @@ export function CommunityDetailRoute({
 		}
 	}
 
+	const [activeTab, setActiveTab] = useState('overview')
+	const previewPackage =
+		data.viewerCanManage && data.ownerPackage?.hasApp ? data.ownerPackage : null
+	const overview = (
+		<>
+			<PackageFollowPanel />
+			{listingId
+				? renderInstallStrip({ installMessage, installOutcome })
+				: null}
+			{data.readmeContent
+				? renderReadmeSection(readme, agentsDocsHref)
+				: renderEmptyReadme(agentsDocsHref)}
+			{data.securityAudit ? (
+				<PublicPackageSecurityAuditSection audit={data.securityAudit} />
+			) : null}
+			{listingId && data.viewerIsAdmin ? (
+				<AdminFeatureSection
+					featured={listing?.featured ?? false}
+					featureState={featureState}
+					onToggleFeature={() => void feature()}
+				/>
+			) : null}
+			{listingId ? (
+				<ReportDisclosure
+					loggedIn={data.loggedIn}
+					reportReason={reportReason}
+					reportState={reportState}
+					onReasonInput={setReportReason}
+					onSubmitReport={() => void report()}
+				/>
+			) : null}
+		</>
+	)
 	return (
 		<PackageFollowProvider
 			username={data.username}
@@ -216,36 +251,30 @@ export function CommunityDetailRoute({
 								</TextLink>
 							</Alert>
 						) : null}
-						<PackageFollowPanel />
-						{listingId
-							? renderInstallStrip({ installMessage, installOutcome })
-							: null}
-						{data.readmeContent
-							? renderReadmeSection(readme, agentsDocsHref)
-							: renderEmptyReadme(agentsDocsHref)}
-						{data.securityAudit ? (
-							<PublicPackageSecurityAuditSection audit={data.securityAudit} />
-						) : null}
-						{listingId && data.viewerIsAdmin ? (
-							<AdminFeatureSection
-								{...{
-									featured: listing?.featured ?? false,
-									featureState,
-									onToggleFeature: () => void feature(),
-								}}
-							/>
-						) : null}
-						{listingId ? (
-							<ReportDisclosure
-								{...{
-									loggedIn: data.loggedIn,
-									reportReason,
-									reportState,
-									onReasonInput: setReportReason,
-									onSubmitReport: () => void report(),
-								}}
-							/>
-						) : null}
+						{previewPackage ? (
+							<Tabs
+								variant="underline"
+								activeTab={activeTab}
+								onActiveTabChange={setActiveTab}
+							>
+								<TabList aria-label="App views">
+									<Tab name="overview">Overview</Tab>
+									<Tab name="previews">Previews</Tab>
+								</TabList>
+								<TabPanel name="overview">{overview}</TabPanel>
+								<TabPanel name="previews">
+									{activeTab === 'previews' ? (
+										<PackagePreviews
+											orgSlug={data.username}
+											packageId={previewPackage.id}
+											canPublish={data.viewerCanPublish === true}
+										/>
+									) : null}
+								</TabPanel>
+							</Tabs>
+						) : (
+							overview
+						)}
 					</CommunityDetailContent>
 				</article>
 			</PackageInstallContext.Provider>

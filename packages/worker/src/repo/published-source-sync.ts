@@ -1,6 +1,11 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
-import { snapshotStringToBytes } from '#universal/package-file-media.ts'
+import {
+	bytesToSnapshotString,
+	snapshotStringToBytes,
+} from '#universal/package-file-media.ts'
+import { createKodyIgnoreMatcher } from './kodyignore.ts'
+import { normalizeRepoWorkspacePath } from './manifest.ts'
 import {
 	buildArtifactsGitAuth,
 	buildAuthenticatedArtifactsRemote,
@@ -32,6 +37,153 @@ const packageCodemodCommitAuthor = {
 
 const stagedTransferRefPrefix = 'refs/kody/staged/'
 const absentGitRef = '0'.repeat(40)
+
+export async function stagePackagePreviewCommit(input: {
+	env: Env
+	repoId: string
+	sourceRoot: string
+	sourceCommit: string
+	baseCommit: string
+	branch: string
+	files: Record<string, string>
+}) {
+	const access = await ensureWriteAccess(input)
+	if (access.defaultBranch !== 'main') {
+		throw new Error('Preview promotion requires main to be the default branch.')
+	}
+	const prefix = normalizeRepoWorkspacePath(input.sourceRoot).replace(
+		/\/+$/,
+		'',
+	)
+	const root = !prefix || prefix === '.' ? '' : `${prefix}/`
+	const ignored = createKodyIgnoreMatcher(input.files['.kodyignore'])
+	const files = Object.fromEntries(
+		Object.entries(input.files).filter(([path]) => !ignored?.(path)),
+	)
+	const main = await materializePublishedCommitWorkspace({
+		...access,
+		publishedCommit: input.baseCommit,
+	})
+	const auth = main.onAuth
+	const { git, http, workspace } = main
+	const { fs, dir, filesystem } = workspace
+	const ref = `refs/heads/${input.branch}`
+	const matches = async (oid: string) => {
+		const paths = (await git.listFiles({ fs, dir, ref: oid })).filter(
+			(path) => path.startsWith(root) && !ignored?.(path.slice(root.length)),
+		)
+		if (paths.length !== Object.keys(files).length) return false
+		for (const path of paths) {
+			const expected = files[path.slice(root.length)]
+			if (expected === undefined) return false
+			const { blob } = await git.readBlob({ fs, dir, oid, filepath: path })
+			if (bytesToSnapshotString(blob, path) !== expected) return false
+		}
+		return true
+	}
+	let commit = input.baseCommit
+	if (input.sourceCommit !== input.baseCommit) {
+		const refs = await listArtifactServerRefs(access)
+		const reviewed = refs.find(
+			(entry) =>
+				entry.ref.startsWith('refs/heads/') && entry.oid === input.sourceCommit,
+		)
+		if (reviewed) {
+			await withDeadline(
+				{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
+				() =>
+					git.fetch({
+						fs,
+						http,
+						dir,
+						remote: 'origin',
+						ref: reviewed.ref,
+						onAuth: auth,
+					}),
+			)
+			if (
+				(await git.isDescendent({
+					fs,
+					dir,
+					oid: input.sourceCommit,
+					ancestor: input.baseCommit,
+				})) &&
+				(await matches(input.sourceCommit))
+			)
+				commit = input.sourceCommit
+		}
+	}
+	if (commit === input.baseCommit && !(await matches(commit))) {
+		const existing = await git.listFiles({ fs, dir })
+		const next = Object.fromEntries(
+			Object.entries(files).map(([path, content]) => [
+				`${root}${path}`,
+				content,
+			]),
+		)
+		const remove = existing.filter(
+			(path) =>
+				path.startsWith(root) &&
+				!ignored?.(path.slice(root.length)) &&
+				!Object.hasOwn(next, path),
+		)
+		await applyPublishedSourceEdits({
+			git,
+			workspace,
+			files: next,
+			editPaths: remove,
+		})
+		for (const path of existing) {
+			if (!Object.hasOwn(next, path)) continue
+			const fullPath = `${dir}/${path}`
+			const metadata = await filesystem.lstat(fullPath)
+			if (metadata?.type === 'symlink') await filesystem.rm(fullPath)
+		}
+		await applyPublishedSourceEdits({
+			git,
+			workspace,
+			files: next,
+			editPaths: Object.keys(next),
+		})
+		const parent = await git.readCommit({ fs, dir, oid: commit })
+		commit = await commitPublishedOnlyTree({
+			git,
+			fs,
+			dir,
+			message: 'Promote hosted package preview',
+			parentCommit: commit,
+			author: {
+				name: 'Kody Preview Promotion',
+				email: 'preview-promotion@local.invalid',
+				timestamp: parent.commit.committer.timestamp,
+				timezoneOffset: 0,
+			},
+		})
+		if (!(await matches(commit))) {
+			throw new Error(
+				'The saved Git tree does not match the reviewed preview files.',
+			)
+		}
+	}
+	await git.writeRef({ fs, dir, ref, value: commit })
+	await withDeadline(
+		{ label: 'git.push', timeoutMs: outboundTimeoutMs.git },
+		() =>
+			git.push({
+				fs,
+				http,
+				dir,
+				remote: 'origin',
+				ref,
+				remoteRef: ref,
+				onAuth: auth,
+				onPrePush: ({ remoteRef }) =>
+					remoteRef.oid === absentGitRef || remoteRef.oid === commit,
+			}),
+	)
+	await confirmRemoteRefAtCommit({ ...access, ref, commit })
+	return commit
+}
 
 function canSyncPublishedSource(env: Env) {
 	const runtimeEnv = env as Env & {
