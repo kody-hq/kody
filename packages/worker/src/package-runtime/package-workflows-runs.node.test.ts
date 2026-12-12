@@ -1866,3 +1866,108 @@ test('a durable publish that could not read permissions stays a reported, retrya
 	expect(isAuthorizationUnavailableError(failure)).toBe(true)
 	expect(sentryEventFor(failure)).not.toBeNull()
 })
+
+test('createDynamicCallableWorkflow reclaims a stale errored workflow projection before rejecting on concurrent_workflows', async () => {
+	runRecordMocks.resetProjections()
+	const staleId = 'dynwf-stale-errored-publish'
+	const workflowBinding = {
+		get: vi.fn(async (id: string) => {
+			if (id === staleId) {
+				return {
+					id,
+					status: async () => ({
+						status: 'errored',
+						error: {
+							message: 'Publish failed before projecting terminal status',
+						},
+					}),
+					terminate: vi.fn(async () => {}),
+				}
+			}
+			throw new Error('workflow instance does not exist')
+		}),
+		create: vi.fn(async (input: { id?: string }) => ({
+			id: input.id ?? 'dynwf-new',
+			status: async () => ({ status: 'queued' }),
+			terminate: vi.fn(async () => {}),
+		})),
+	} as unknown as Workflow
+	const env = createWorkflowEnv({
+		workflow: workflowBinding,
+		appDb: createWorkflowRunsDatabase({
+			users: [{ email: 'free-stale@example.com', plan: 'free' }],
+		}),
+	})
+	await runRecordMocks.upsertWorkflowProjection({
+		env,
+		userId: 'user-1',
+		projection: {
+			id: staleId,
+			bindingName: dynamicCallableWorkflowsBindingName,
+			sourceType: 'inline',
+			workflowName: 'packagePublishExternalPush',
+			idempotencyKey: 'stale-publish-key',
+			runAt: '2026-05-08T19:00:00.000Z',
+			status: 'running',
+			createdAt: '2026-05-08T19:00:00.000Z',
+			updatedAt: '2026-05-08T19:00:00.000Z',
+		},
+	})
+
+	const created = await createInline(env, {
+		userEmail: 'free-stale@example.com',
+		workflowName: 'packagePublishExternalPush',
+		idempotencyKey: 'retry-after-stale-errored',
+	})
+
+	expect(created.status).toBe('queued')
+	expect(findRun(staleId)?.status).toBe('errored')
+	expect(findRun(created.id)?.status).toBe('queued')
+})
+
+test('createDynamicCallableWorkflow reclaims an old missing workflow instance slot on concurrent_workflows limit', async () => {
+	runRecordMocks.resetProjections()
+	const orphanId = 'dynwf-orphan-missing-publish'
+	const workflowBinding = {
+		get: vi.fn(async () => {
+			throw new Error('workflow instance does not exist')
+		}),
+		create: vi.fn(async (input: { id?: string }) => ({
+			id: input.id ?? 'dynwf-new',
+			status: async () => ({ status: 'queued' }),
+			terminate: vi.fn(async () => {}),
+		})),
+	} as unknown as Workflow
+	const env = createWorkflowEnv({
+		workflow: workflowBinding,
+		appDb: createWorkflowRunsDatabase({
+			users: [{ email: 'free-orphan@example.com', plan: 'free' }],
+		}),
+	})
+	const oldTimestamp = new Date(Date.now() - 10 * 60_000).toISOString()
+	await runRecordMocks.upsertWorkflowProjection({
+		env,
+		userId: 'user-1',
+		projection: {
+			id: orphanId,
+			bindingName: dynamicCallableWorkflowsBindingName,
+			sourceType: 'inline',
+			workflowName: 'packagePublishExternalPush',
+			idempotencyKey: 'orphan-publish-key',
+			runAt: oldTimestamp,
+			status: 'running',
+			createdAt: oldTimestamp,
+			updatedAt: oldTimestamp,
+		},
+	})
+
+	const created = await createInline(env, {
+		userEmail: 'free-orphan@example.com',
+		workflowName: 'packagePublishExternalPush',
+		idempotencyKey: 'retry-after-orphan-reclaim',
+	})
+
+	expect(created.status).toBe('queued')
+	expect(findRun(orphanId)?.status).toBe('terminated')
+	expect(findRun(created.id)?.status).toBe('queued')
+})
