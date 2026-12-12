@@ -7,6 +7,7 @@ import {
 	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
+import { moveReviewedFileGrantsStatement } from './batch.ts'
 import { copyManagedFileRevisionObject } from './files-blob-copy.ts'
 import { reviewFilesInventory } from './files-inventory.ts'
 import type { FilesTransferSelection } from './files-plan.ts'
@@ -277,11 +278,7 @@ export function filesTransferApply(input: {
 						shares,
 						items,
 					),
-				db
-					.prepare(`UPDATE grants SET org_id=?
-					WHERE org_id=? AND resource_type='file' AND deleted_at IS NULL
-					AND id IN (SELECT json_extract(value,'$.id') FROM json_each(?))`)
-					.bind(target, source, shares),
+				moveReviewedFileGrantsStatement(db, source, target, shares),
 				db
 					.prepare(`UPDATE file_public_root_aliases SET target_org_id=?
 					WHERE target_org_id=? AND root_id IN (SELECT value FROM json_each(?))`)
