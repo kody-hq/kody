@@ -302,6 +302,10 @@ test('preview deletion revokes under the caller account write lease', async () =
 	const storageDelete = await api.call('DELETE', storage, { token })
 	expect(storageDelete.status).toBe(405)
 	const logPath = `/v1/package-previews/${id}/logs`
+	expect(await api.call('GET', logPath, { token })).toMatchObject({
+		status: 200,
+		body: { runs: [], next_after: 0 },
+	})
 	const record = (runId: string, artifactDigest = 'a'.repeat(64)) =>
 		recordPreviewRun({
 			db: api.env.APP_DB,
@@ -328,7 +332,7 @@ test('preview deletion revokes under the caller account write lease', async () =
 		}),
 	).toMatchObject({
 		status: 200,
-		body: { runs: [], next_after: null },
+		body: { runs: [], next_after: logs.body.next_after },
 	})
 	expect(await api.call('GET', `${logPath}?after=-1`, { token })).toMatchObject(
 		{ status: 400 },

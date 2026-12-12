@@ -77615,16 +77615,9 @@ export const capabilityManifest = {
 								}
 							},
 							"next_after": {
-								"anyOf": [
-									{
-										"type": "integer",
-										"minimum": -9007199254740991,
-										"maximum": 9007199254740991
-									},
-									{
-										"type": "null"
-									}
-								]
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
 							}
 						},
 						"required": [
@@ -77634,7 +77627,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type PackagePreviewLogsInput = {\n\tid: string\n\tafter?: number\n}",
-					"outputTypeDefinition": "type PackagePreviewLogsOutput = {\n\truns: Array<{\n\tsequence: number\n\trun_id: string\n\tartifact_digest: string\n\tsurface: string\n\tstatus: \"success\" | \"error\"\n\tfinished_at: string\n\tlogs: Array<{\n\tlevel: string\n\tmessage: string\n}>\n}>\n\tnext_after: number | null\n}"
+					"outputTypeDefinition": "type PackagePreviewLogsOutput = {\n\truns: Array<{\n\tsequence: number\n\trun_id: string\n\tartifact_digest: string\n\tsurface: string\n\tstatus: \"success\" | \"error\"\n\tfinished_at: string\n\tlogs: Array<{\n\tlevel: string\n\tmessage: string\n}>\n}>\n\tnext_after: number\n}"
 				},
 				{
 					"name": "packagePublishExternalPush",

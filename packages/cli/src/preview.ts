@@ -168,10 +168,10 @@ export async function runPreview(input: {
 				after,
 			})) as {
 				runs: Array<unknown>
-				next_after: number | null
+				next_after: number
 			}
 			for (const run of page.runs) input.write(`${JSON.stringify(run)}\n`)
-			after = page.next_after ?? after
+			after = page.next_after
 			await delay(1000)
 		}
 	}

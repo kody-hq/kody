@@ -62,6 +62,39 @@ test('preview logs follow prints runs and polls using the returned cursor', asyn
 	assert.deepEqual(lines, [`${JSON.stringify(run)}\n`])
 })
 
+test('preview logs follow reads every page when runs arrive after an empty poll', async (t) => {
+	const id = '1234567890abcdef1234567890abcdef'
+	const cursors: Array<string | null> = []
+	const runs = Array.from({ length: 12 }, (_, i) => ({ sequence: i + 1 }))
+	const lines: Array<string> = []
+	t.mock.method(globalThis, 'fetch', async (url: URL) => {
+		const after = url.searchParams.get('after')
+		cursors.push(after)
+		if (cursors.length === 1) return Response.json({ runs: [], next_after: 0 })
+		if (cursors.length > 3) throw new Error('stop polling')
+		const page =
+			after === null
+				? runs.slice(-8)
+				: runs.slice(Number(after), Number(after) + 8)
+		return Response.json({ runs: page, next_after: page.at(-1)?.sequence })
+	})
+	await assert.rejects(
+		runPreview({
+			args: ['logs', id],
+			follow: true,
+			write: (line) => lines.push(line),
+			apiUrl: 'https://api.kody.codes',
+			token: async () => 'fixture',
+		}),
+		/stop polling/,
+	)
+	assert.deepEqual(cursors, [null, '0', '8', '12'])
+	assert.deepEqual(
+		lines,
+		runs.map((run) => `${JSON.stringify(run)}\n`),
+	)
+})
+
 test('preview refuses an invalid target before resolving credentials', async () => {
 	await assert.rejects(
 		runPreview({

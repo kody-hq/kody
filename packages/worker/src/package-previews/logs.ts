@@ -23,7 +23,7 @@ export const previewLogsResultSchema = z.object({
 			logs: z.array(z.object({ level: z.string(), message: z.string() })),
 		}),
 	),
-	next_after: z.number().int().nullable(),
+	next_after: z.number().int().nonnegative(),
 })
 
 export async function readPreviewLogs(
@@ -47,5 +47,5 @@ export async function readPreviewLogs(
 		orgId,
 		after: input.after,
 	})
-	return { runs, next_after: runs.at(-1)?.sequence ?? null }
+	return { runs, next_after: runs.at(-1)?.sequence ?? input.after ?? 0 }
 }
