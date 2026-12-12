@@ -1,4 +1,5 @@
 import { DurableObject } from 'cloudflare:workers'
+import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
 
 const packageAppRateLimitBounds = {
 	limitMin: 1,
@@ -28,6 +29,21 @@ export async function packageAppRateLimitBucketName(
 }
 
 type StoredWindow = { windowStart: number; resetAtMs: number; count: number }
+export type PackageAppRateLimitTake = {
+	limit: number
+	windowStart: number
+	resetAtMs: number
+}
+
+const storageBucketPrefix = 'package-app-rate-limit:'
+
+export function packageAppRateLimitStorageName(bucketName: string) {
+	return `${storageBucketPrefix}${bucketName}`
+}
+
+export function isPackageAppRateLimitStorageName(name: string | undefined) {
+	return name?.startsWith(storageBucketPrefix) === true
+}
 
 const windowStorageKey = 'window'
 const leaseDivisor = 16
@@ -42,6 +58,10 @@ type Lease = {
 
 /** Tokens this isolate holds per bucket for the current window. */
 const leases = new Map<string, Lease>()
+const leaseRefills = new PromiseLruCache<void>({
+	limit: maxLeases,
+	retainSettled: false,
+})
 
 function rememberLease(name: string, lease: Lease) {
 	leases.delete(name)
@@ -62,41 +82,53 @@ function rememberLease(name: string, lease: Lease) {
  * window end deletes it.
  */
 export class PackageAppRateLimitBucket extends DurableObject {
-	async take(input: { limit: number; windowStart: number; resetAtMs: number }) {
-		const stored = this.ctx.storage.kv.get<StoredWindow>(windowStorageKey)
-		const current = stored?.windowStart === input.windowStart ? stored : null
-		const count = current?.count ?? 0
-		if (count >= input.limit) return { granted: 0, count }
-		const granted = Math.max(
-			1,
-			Math.floor((input.limit - count) / leaseDivisor),
-		)
-		this.ctx.storage.kv.put(windowStorageKey, {
-			windowStart: input.windowStart,
-			resetAtMs: input.resetAtMs,
-			count: count + granted,
-		} satisfies StoredWindow)
-		if (!current) await this.ctx.storage.setAlarm(input.resetAtMs)
-		return { granted, count: count + granted }
+	async take(input: PackageAppRateLimitTake) {
+		return await takePackageAppRateLimit(this.ctx, input)
 	}
 
 	async alarm() {
-		const stored = this.ctx.storage.kv.get<StoredWindow>(windowStorageKey)
-		if (stored && stored.resetAtMs > Date.now()) {
-			await this.ctx.storage.setAlarm(stored.resetAtMs)
-			return
-		}
-		await this.ctx.storage.deleteAll()
+		await expirePackageAppRateLimit(this.ctx.storage)
 	}
 }
 
+export async function takePackageAppRateLimit(
+	ctx: DurableObjectState,
+	input: PackageAppRateLimitTake,
+) {
+	const stored = ctx.storage.kv.get<StoredWindow>(windowStorageKey)
+	const current = stored?.windowStart === input.windowStart ? stored : null
+	const count = current?.count ?? 0
+	if (count >= input.limit) return { granted: 0, count }
+	const granted = Math.max(1, Math.floor((input.limit - count) / leaseDivisor))
+	ctx.storage.kv.put(windowStorageKey, {
+		windowStart: input.windowStart,
+		resetAtMs: input.resetAtMs,
+		count: count + granted,
+	} satisfies StoredWindow)
+	if (!current) await ctx.storage.setAlarm(input.resetAtMs)
+	return { granted, count: count + granted }
+}
+
+export async function expirePackageAppRateLimit(storage: DurableObjectStorage) {
+	const stored = storage.kv.get<StoredWindow>(windowStorageKey)
+	if (stored && stored.resetAtMs > Date.now()) {
+		await storage.setAlarm(stored.resetAtMs)
+		return
+	}
+	await storage.deleteAll()
+}
+
 export async function checkPackageAppRateLimit(input: {
-	buckets: DurableObjectNamespace<PackageAppRateLimitBucket>
+	take: (
+		name: string,
+		input: PackageAppRateLimitTake,
+	) => Promise<{ granted: number; count: number }>
 	packageId: string
 	key: unknown
 	limit: unknown
 	windowSeconds: unknown
 	nowMilliseconds?: number
+	onLease?: (lease: 'hit' | 'miss') => void
 }) {
 	if (
 		typeof input.key !== 'string' ||
@@ -129,31 +161,46 @@ export async function checkPackageAppRateLimit(input: {
 			? null
 			: Math.max(1, windowStart + windowSeconds - now),
 	})
-	const lease = leases.get(name)
-	const current =
-		lease?.windowStart === windowStart && lease.limit === limit ? lease : null
-	if (current && current.tokens > 0) {
-		current.tokens -= 1
-		current.remaining = Math.max(current.tokens, current.remaining - 1)
-		return result(true, current.remaining)
+	const currentLease = () => {
+		const lease = leases.get(name)
+		return lease?.windowStart === windowStart && lease.limit === limit
+			? lease
+			: null
 	}
-	if (current?.remaining === 0) return result(false, 0)
-	const { granted, count } = await input.buckets
-		.getByName(name)
-		.take({ limit, windowStart, resetAtMs })
-	// Overlapping checks in this isolate can each take a lease; keep every
-	// leased token, since the bucket already counted them all.
-	const settled = leases.get(name)
-	const held =
-		settled?.windowStart === windowStart && settled.limit === limit
-			? settled.tokens
-			: 0
-	const tokens = held + granted
-	if (tokens === 0) {
-		rememberLease(name, { windowStart, limit, tokens: 0, remaining: 0 })
-		return result(false, 0)
+	const cacheKey = JSON.stringify([name, windowStart, limit])
+	let waitedForRefill = false
+	for (;;) {
+		const current = currentLease()
+		if (current && current.tokens > 0) {
+			input.onLease?.(waitedForRefill ? 'miss' : 'hit')
+			current.tokens -= 1
+			current.remaining = Math.max(current.tokens, current.remaining - 1)
+			return result(true, current.remaining)
+		}
+		if (current?.remaining === 0) {
+			input.onLease?.(waitedForRefill ? 'miss' : 'hit')
+			return result(false, 0)
+		}
+		waitedForRefill = true
+		await leaseRefills.getOrCreate({
+			cacheKey,
+			create: async () => {
+				const existing = currentLease()
+				if (existing && (existing.tokens > 0 || existing.remaining === 0))
+					return
+				const { granted, count } = await input.take(name, {
+					limit,
+					windowStart,
+					resetAtMs,
+				})
+				const tokens = (currentLease()?.tokens ?? 0) + granted
+				rememberLease(name, {
+					windowStart,
+					limit,
+					tokens,
+					remaining: tokens > 0 ? Math.max(tokens, limit - count + tokens) : 0,
+				})
+			},
+		})
 	}
-	const remaining = Math.max(tokens - 1, limit - count + tokens - 1)
-	rememberLease(name, { windowStart, limit, tokens: tokens - 1, remaining })
-	return result(true, remaining)
 }

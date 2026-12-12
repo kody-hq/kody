@@ -1361,6 +1361,13 @@ test.each([
 	},
 	{ marker: 'invalid', entries: [] },
 	{ marker: null, entries: [] },
+	{
+		marker: '0,1000,,,miss',
+		entries: [
+			{ name: 'appIsolate', durationMs: 0, desc: 'warm' },
+			{ name: 'appRateLimitLease', durationMs: 0, desc: 'miss' },
+		],
+	},
 ])(
 	'app dispatch timing is merged and the internal header is stripped ($marker)',
 	async ({ marker, entries }) => {
@@ -1391,7 +1398,12 @@ test.each([
 			expect(timings).toContainEqual({ name: 'entrypoint', durationMs: 100 })
 			expect(
 				timings.filter(({ name }) =>
-					['appIsolate', 'appUserModule', 'appHandler'].includes(name),
+					[
+						'appIsolate',
+						'appUserModule',
+						'appHandler',
+						'appRateLimitLease',
+					].includes(name),
 				),
 			).toEqual(entries)
 			await expect(response.text()).resolves.toBe('body')

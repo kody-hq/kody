@@ -1,8 +1,13 @@
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
+import { runInDurableObject } from 'cloudflare:test'
 import { expect, test } from 'vitest'
 import { setupServedPackageApp } from '#worker/test-support/served-package-app.ts'
 import { packageAppDispatchTimingHeader } from './package-app-diagnostics.ts'
+import {
+	packageAppRateLimitBucketName,
+	packageAppRateLimitStorageName,
+} from './package-app-rate-limit.ts'
 import { endPackageAppVisit } from './package-app-visit-ticket.ts'
 
 /**
@@ -130,13 +135,31 @@ test(
 	{ timeout: 120_000 },
 	async () => {
 		const t = await setupServedPackageApp({ appSource })
-		const first = await t.serve({ visitor: null })
+		const response = await t.fetchApp({ visitor: null })
+		expect(response.status).toBe(200)
+		expect(response.headers.get(packageAppDispatchTimingHeader)).toMatch(
+			/,miss$/,
+		)
+		const first = await response.json<Record<string, unknown>>()
 		expect(first.limitError).toBeUndefined()
 		expect(first.limit).toMatchObject({
 			allowed: true,
 			remaining: 0,
 			retryAfterSeconds: null,
 		})
+		const name = await packageAppRateLimitBucketName(
+			t.packageId,
+			'visits',
+			3600,
+		)
+		const bucket = env.STORAGE_RUNNER.getByName(
+			packageAppRateLimitStorageName(name),
+		)
+		await expect(
+			runInDurableObject(bucket, (_instance, state) =>
+				state.storage.kv.get('window'),
+			),
+		).resolves.toMatchObject({ count: 1 })
 		expect(first.publisherError).toBeUndefined()
 		expect(first.publisher).toEqual({
 			user_id: t.ownerId,

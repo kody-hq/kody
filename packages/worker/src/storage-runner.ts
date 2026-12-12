@@ -35,6 +35,12 @@ import {
 } from '#worker/storage-estimate-error.ts'
 import { reportInfraHiccup } from '#worker/infra-hiccup-sentry.ts'
 import {
+	expirePackageAppRateLimit,
+	isPackageAppRateLimitStorageName,
+	takePackageAppRateLimit,
+	type PackageAppRateLimitTake,
+} from '#worker/package-runtime/package-app-rate-limit.ts'
+import {
 	countStorageSqlRows,
 	readStorageSqlRowsPage,
 	readStorageSqlSchema,
@@ -578,6 +584,19 @@ const storageTransferFreezeMaxMs = 5 * 60_000
 
 class StorageRunnerBase extends DurableObject<Env> {
 	#transferFreezeUntilMs = 0
+
+	async takePackageAppRateLimit(input: PackageAppRateLimitTake) {
+		if (!isPackageAppRateLimitStorageName(this.ctx.id.name)) {
+			throw new Error('Expected a package app rate limit bucket.')
+		}
+		return await takePackageAppRateLimit(this.ctx, input)
+	}
+
+	async alarm() {
+		if (isPackageAppRateLimitStorageName(this.ctx.id.name)) {
+			await expirePackageAppRateLimit(this.ctx.storage)
+		}
+	}
 
 	#assertNotFrozenForTransfer() {
 		if (Date.now() < this.#transferFreezeUntilMs) {

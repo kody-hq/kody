@@ -925,10 +925,11 @@ function recordPackageAppDispatchTiming(
 	if (response.webSocket || response.status === 101) return
 	const value = response.headers.get(packageAppDispatchTimingHeader)
 	const match = value?.match(
-		/^([01]),([0-9]{1,15}),([0-9]{0,15}),([0-9]{0,15})$/,
+		/^([01]),([0-9]{1,15}),([0-9]{0,15}),([0-9]{0,15})(?:,(hit|miss))?$/,
 	)
 	if (!match) return
-	const [, cold, childStartedAt, userModuleMs, handlerMs] = match
+	const [, cold, childStartedAt, userModuleMs, handlerMs, rateLimitLease] =
+		match
 	const dispatchMs = Math.max(0, endedAt - startedAt)
 	timings.push({
 		name: 'appIsolate',
@@ -948,6 +949,13 @@ function recordPackageAppDispatchTiming(
 		timings.push({
 			name: 'appHandler',
 			durationMs: Math.min(dispatchMs, Number(handlerMs)),
+		})
+	}
+	if (rateLimitLease) {
+		timings.push({
+			name: 'appRateLimitLease',
+			durationMs: 0,
+			desc: rateLimitLease,
 		})
 	}
 }

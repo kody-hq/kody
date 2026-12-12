@@ -1,4 +1,5 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import {
 	captureReportedCallerSource,
 	reportedCallerHeader,
@@ -209,7 +210,10 @@ import {
 import { listPackageAppOrigins } from '#worker/app-base-url.ts'
 import { createPackageAppSetCookieScrubHostSource } from '#worker/package-runtime/package-app-set-cookie.ts'
 import { packageAppCookiePrefix } from '#worker/package-runtime/package-app-cookie-prefix.ts'
-import { checkPackageAppRateLimit } from '#worker/package-runtime/package-app-rate-limit.ts'
+import {
+	checkPackageAppRateLimit,
+	packageAppRateLimitStorageName,
+} from '#worker/package-runtime/package-app-rate-limit.ts'
 import { loadPackageAppSpendCached } from '#worker/package-runtime/package-app-spend.ts'
 import {
 	resolveCanonicalPackageAppLocation,
@@ -487,6 +491,7 @@ const __kodyVisitTicketHeaderName = ${JSON.stringify(packageAppVisitTicketHeader
 const __kodyAnonymousVisitTicketPrefix = ${JSON.stringify(packageAppAnonymousVisitTicketPrefix)};
 const __kodyStringStartsWithCaptured = String.prototype.startsWith;
 const __kodyVisitStorage = new AsyncLocalStorage();
+const __kodyLeaseTiming = new AsyncLocalStorage();
 
 export function __kodyPackageAppWaitUntil(work) {
 	const waitUntil = __kodyVisitStorage.getStore()?.waitUntil ?? __kodyWorkers.waitUntil;
@@ -628,6 +633,10 @@ function __kodySettledBridge(raw) {
 			}
 			return async (...args) => {
 				const outcome = await __kodyReflectApplyCaptured(settle, raw, [name, args]);
+				const timing = __kodyLeaseTiming.getStore();
+				if (timing && outcome?.ok === true && timing.rateLimitLease == null) {
+					timing.rateLimitLease = outcome.rateLimitLease;
+				}
 				if (outcome?.ok === true) return outcome.value;
 				throw outcome?.error;
 			};
@@ -1672,14 +1681,14 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 		const cold = !__kodyIsolateServedFetch;
 		__kodyIsolateServedFetch = true;
 		__kodyMarkCpuSample(request, cold);
-		const timing = { userModule: null, handler: null };
+		const timing = { userModule: null, handler: null, rateLimitLease: null };
 		const response = await __kodyTraceAppPhase('kody.app.request', (span) => {
 			if (span?.isTraced) {
 				span.setAttribute('kody.app.cold', cold);
 				const requestId = request.headers.get(${JSON.stringify(packageAppRequestIdHeader)});
 				if (requestId) span.setAttribute('kody.request_id', requestId);
 			}
-			return this.#serveAppRequest(request, timing);
+			return __kodyLeaseTiming.run(timing, () => this.#serveAppRequest(request, timing));
 		});
 		if (!response || response.webSocket || response.status === 101) return response;
 		try {
@@ -1687,7 +1696,8 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 			tagged.headers.set(
 				${JSON.stringify(packageAppDispatchTimingHeader)},
 				(cold ? '1,' : '0,') + startedAt + ',' +
-					(timing.userModule ?? '') + ',' + (timing.handler ?? ''),
+					(timing.userModule ?? '') + ',' + (timing.handler ?? '') +
+					(timing.rateLimitLease ? ',' + timing.rateLimitLease : ''),
 			);
 			return tagged;
 		} catch {
@@ -1950,6 +1960,10 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 `.trim()
 }
 
+const packageAppLeaseTiming = new AsyncLocalStorage<{
+	rateLimitLease?: 'hit' | 'miss'
+}>()
+
 type PackageAppRuntimeBridgeProps = {
 	baseUrl: string
 	/** The org that owns the app. */
@@ -2094,7 +2108,10 @@ export class PackageAppRuntimeBridge {
 	async settle(
 		method: string,
 		args: Array<unknown>,
-	): Promise<{ ok: true; value: unknown } | { ok: false; error: unknown }> {
+	): Promise<
+		| { ok: true; value: unknown; rateLimitLease?: 'hit' | 'miss' }
+		| { ok: false; error: unknown }
+	> {
 		if (!isPackageAppSandboxBridgeMethod(method)) {
 			return {
 				ok: false,
@@ -2103,9 +2120,19 @@ export class PackageAppRuntimeBridge {
 		}
 		try {
 			const call = this[method] as (...input: Array<unknown>) => unknown
+			const invoke = () => call.apply(this, Array.isArray(args) ? args : [])
+			if (
+				method === 'appRateLimit' ||
+				method === 'callCapability' ||
+				method === 'packageBoundCall'
+			) {
+				const timing: { rateLimitLease?: 'hit' | 'miss' } = {}
+				const value = await packageAppLeaseTiming.run(timing, invoke)
+				return { ok: true, value, ...timing }
+			}
 			return {
 				ok: true,
-				value: await call.apply(this, Array.isArray(args) ? args : []),
+				value: await invoke(),
 			}
 		} catch (error) {
 			return { ok: false, error }
@@ -3251,12 +3278,28 @@ export class PackageAppRuntimeBridge {
 		limit?: unknown
 		windowSeconds?: unknown
 	}) {
+		const timing = packageAppLeaseTiming.getStore()
 		return await checkPackageAppRateLimit({
-			buckets: this.env.PACKAGE_APP_RATE_LIMIT_BUCKET,
+			take: (name, takeInput) =>
+				withDeadline(
+					{
+						label: 'package_app_rate_limit.take',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						this.env.STORAGE_RUNNER.getByName(
+							packageAppRateLimitStorageName(name),
+						).takePackageAppRateLimit(takeInput),
+				),
 			packageId: this.ctx.props.packageId,
 			key: input?.key,
 			limit: input?.limit,
 			windowSeconds: input?.windowSeconds,
+			onLease:
+				timing &&
+				((lease) => {
+					timing.rateLimitLease = lease
+				}),
 		})
 	}
 

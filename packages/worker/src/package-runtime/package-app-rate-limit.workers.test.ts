@@ -4,9 +4,14 @@ import { expect, test } from 'vitest'
 import {
 	checkPackageAppRateLimit,
 	packageAppRateLimitBucketName,
+	packageAppRateLimitStorageName,
+	type PackageAppRateLimitTake,
 } from './package-app-rate-limit.ts'
 
-const buckets = env.PACKAGE_APP_RATE_LIMIT_BUCKET
+const getBucket = (name: string) =>
+	env.STORAGE_RUNNER.getByName(packageAppRateLimitStorageName(name))
+const take = (name: string, input: PackageAppRateLimitTake) =>
+	getBucket(name).takePackageAppRateLimit(input)
 
 test('package app rate limit enforces a fixed window and resets at its boundary', async () => {
 	// A window that starts in the future, so its end-of-window alarm cannot
@@ -14,7 +19,7 @@ test('package app rate limit enforces a fixed window and resets at its boundary'
 	const windowStart = (Math.floor(Date.now() / 60_000) + 1) * 60_000
 	const iso = (ms: number) => new Date(ms).toISOString()
 	const options = {
-		buckets,
+		take,
 		packageId: `package-${crypto.randomUUID()}`,
 		key: 'export-task',
 		limit: 2,
@@ -53,7 +58,7 @@ test('package app rate limit enforces a fixed window and resets at its boundary'
 test('package app rate limits isolate package ids and name buckets by a hash of the key', async () => {
 	const packageId = `package-${crypto.randomUUID()}`
 	const options = {
-		buckets,
+		take,
 		packageId,
 		key: 'private-user-key',
 		limit: 1,
@@ -79,11 +84,34 @@ test('package app rate limits isolate package ids and name buckets by a hash of 
 	expect(name).toMatch(new RegExp(`^${packageId}:60:[0-9a-f]{64}$`))
 })
 
+test('package app rate limit reports local and bucket acquisitions without changing its result', async () => {
+	const observed: Array<string> = []
+	const options = {
+		take,
+		packageId: `package-${crypto.randomUUID()}`,
+		key: 'visitor',
+		limit: 32,
+		windowSeconds: 60,
+		nowMilliseconds: Date.now(),
+		onLease: (lease: string) => observed.push(lease),
+	}
+	const first = await checkPackageAppRateLimit(options)
+	const second = await checkPackageAppRateLimit(options)
+	expect(first).toEqual({
+		allowed: true,
+		remaining: 31,
+		resetAt: expect.any(String),
+		retryAfterSeconds: null,
+	})
+	expect(second).toEqual({ ...first, remaining: 30 })
+	expect(observed).toEqual(['miss', 'hit'])
+})
+
 test('package app rate limit counts live in the bucket Durable Object with an alarm at the window end', async () => {
 	const packageId = `package-${crypto.randomUUID()}`
 	const windowStart = (Math.floor(Date.now() / 60_000) + 1) * 60_000
 	const options = {
-		buckets,
+		take,
 		packageId,
 		key: 'visitor',
 		limit: 5,
@@ -92,7 +120,7 @@ test('package app rate limit counts live in the bucket Durable Object with an al
 	}
 	await checkPackageAppRateLimit(options)
 	await checkPackageAppRateLimit(options)
-	const stub = buckets.getByName(
+	const stub = getBucket(
 		await packageAppRateLimitBucketName(packageId, 'visitor', 60),
 	)
 
@@ -107,17 +135,20 @@ test('package app rate limit counts live in the bucket Durable Object with an al
 test('package app rate limit buckets delete their count once the window has ended', async () => {
 	const packageId = `package-${crypto.randomUUID()}`
 	await checkPackageAppRateLimit({
-		buckets,
+		take,
 		packageId,
 		key: 'visitor',
 		limit: 5,
 		windowSeconds: 60,
 		nowMilliseconds: Date.now() - 120_000,
 	})
-	const stub = buckets.getByName(
+	const stub = getBucket(
 		await packageAppRateLimitBucketName(packageId, 'visitor', 60),
 	)
 
+	await runInDurableObject(stub, async (_instance, state) => {
+		await state.storage.setAlarm(Date.now() + 60_000)
+	})
 	await runDurableObjectAlarm(stub)
 	await expect(
 		runInDurableObject(stub, (_instance, state) =>
@@ -126,9 +157,30 @@ test('package app rate limit buckets delete their count once the window has ende
 	).resolves.toBeUndefined()
 })
 
+test('limiter storage and expiry cannot operate on a package storage bucket', async () => {
+	const stub = env.STORAGE_RUNNER.getByName(
+		JSON.stringify(['org-example', `package:${crypto.randomUUID()}`]),
+	)
+	await stub.setValue({ key: 'window', value: 'app data' })
+	await runInDurableObject(stub, async (instance) => {
+		await expect(
+			instance.takePackageAppRateLimit({
+				limit: 5,
+				windowStart: 0,
+				resetAtMs: 1000,
+			}),
+		).rejects.toThrow('Expected a package app rate limit bucket.')
+		await instance.alarm()
+	})
+	await expect(stub.getValue({ key: 'window' })).resolves.toEqual({
+		key: 'window',
+		value: 'app data',
+	})
+})
+
 test('package app rate limits validate the documented bounds', async () => {
 	const base = {
-		buckets,
+		take,
 		packageId: 'package-a',
 		key: 'task',
 		limit: 1,
@@ -152,14 +204,14 @@ test('package app rate limits spend a leased share of the window without a Durab
 	const packageId = `package-${crypto.randomUUID()}`
 	const windowStart = (Math.floor(Date.now() / 60_000) + 1) * 60_000
 	const options = {
-		buckets,
+		take,
 		packageId,
 		key: 'reader',
 		limit: 160,
 		windowSeconds: 60,
 		nowMilliseconds: windowStart + 1,
 	}
-	const stub = buckets.getByName(
+	const stub = getBucket(
 		await packageAppRateLimitBucketName(packageId, 'reader', 60),
 	)
 	const storedCount = () =>
@@ -192,21 +244,31 @@ test('package app rate limits keep every token leased by overlapping checks in o
 	const packageId = `package-${crypto.randomUUID()}`
 	const windowStart = (Math.floor(Date.now() / 60_000) + 1) * 60_000
 	const options = {
-		buckets,
+		take,
 		packageId,
 		key: 'burst',
 		limit: 160,
 		windowSeconds: 60,
 		nowMilliseconds: windowStart + 1,
 	}
-	const stub = buckets.getByName(
+	const stub = getBucket(
 		await packageAppRateLimitBucketName(packageId, 'burst', 60),
 	)
 
-	await Promise.all([
+	const overlapping = await Promise.all([
 		checkPackageAppRateLimit(options),
 		checkPackageAppRateLimit(options),
 	])
+	expect(overlapping.map(({ remaining }) => remaining).sort()).toEqual([
+		158, 159,
+	])
+	await expect(
+		runInDurableObject(
+			stub,
+			(_instance, state) =>
+				state.storage.kv.get<{ count: number }>('window')?.count,
+		),
+	).resolves.toBe(10)
 	for (let index = 0; index < 17; index++) {
 		await expect(checkPackageAppRateLimit(options)).resolves.toMatchObject({
 			allowed: true,
