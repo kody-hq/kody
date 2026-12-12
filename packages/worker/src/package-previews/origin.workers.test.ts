@@ -73,7 +73,13 @@ test('preview assets require a live member session scoped to the separate previe
 	).not.toBeNull()
 	const sourceFiles = {
 		'app.js': `import { waitUntil } from 'cloudflare:workers'
-		import { createAuthenticatedFetch } from 'kody:runtime'
+		import { createAuthenticatedFetch, kody } from 'kody:runtime'
+		export async function handleRealtimeEvent({ event }) {
+			if (event === 'connect') {
+				const visitor = await kody.metaGetCurrentUser()
+				return [{ type: 'subscribe', topic: visitor.user_id }]
+			}
+		}
 		let releaseWork
 		export default {
 			async fetch(request) {
@@ -326,7 +332,11 @@ test('preview assets require a live member session scoped to the separate previe
 			preview: { id, artifactDigest: sealed!.artifact_digest!, origin },
 		})
 		expect((await realtime.listSessions()).sessions).toMatchObject([
-			{ anonymous: false, visitor: { userId: orgId, role: 'owner' } },
+			{
+				anonymous: false,
+				topics: [orgId],
+				visitor: { userId: orgId, role: 'owner' },
+			},
 		])
 	} finally {
 		upgrade?.webSocket?.close()

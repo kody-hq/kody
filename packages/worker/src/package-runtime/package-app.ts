@@ -563,37 +563,40 @@ function __kodyReadIdentityOnlyVisitor(request) {
 	}
 	if (!raw) return null;
 	try {
-		const parsed = __kodyJsonParseCaptured(raw);
-		if (
-			!parsed ||
-			typeof parsed.userId !== 'string' ||
-			!parsed.userId ||
-			typeof parsed.username !== 'string'
-		) {
-			return null;
-		}
-		return __kodyObjectFreezeCaptured({
-			user_id: parsed.userId,
-			username: parsed.username,
-			email: '',
-			display_name: parsed.username,
-			org: __kodyObjectFreezeCaptured({ slug: __kodyIdentityOnlyOrgSlug }),
-			profile:
-				parsed.profile &&
-				typeof parsed.profile.id === 'string' &&
-				typeof parsed.profile.name === 'string'
-					? __kodyObjectFreezeCaptured({
-							id: parsed.profile.id,
-							name: parsed.profile.name,
-						})
-					: null,
-			scopes: Array.isArray(parsed.scopes)
-				? parsed.scopes.filter((scope) => typeof scope === 'string')
-				: [],
-		});
+		return __kodyIdentityOnlyVisitor(__kodyJsonParseCaptured(raw));
 	} catch {
 		return null;
 	}
+}
+function __kodyIdentityOnlyVisitor(parsed) {
+	if (__kodyIdentityOnlyOrgSlug === null) return null;
+	if (
+		!parsed ||
+		typeof parsed.userId !== 'string' ||
+		!parsed.userId ||
+		typeof parsed.username !== 'string'
+	) {
+		return null;
+	}
+	return __kodyObjectFreezeCaptured({
+		user_id: parsed.userId,
+		username: parsed.username,
+		email: '',
+		display_name: parsed.username,
+		org: __kodyObjectFreezeCaptured({ slug: __kodyIdentityOnlyOrgSlug }),
+		profile:
+			parsed.profile &&
+			typeof parsed.profile.id === 'string' &&
+			typeof parsed.profile.name === 'string'
+				? __kodyObjectFreezeCaptured({
+						id: parsed.profile.id,
+						name: parsed.profile.name,
+					})
+				: null,
+		scopes: Array.isArray(parsed.scopes)
+			? parsed.scopes.filter((scope) => typeof scope === 'string')
+			: [],
+	});
 }
 function hasScope(request, scope) {
 	if (typeof scope !== 'string') return false;
@@ -1920,6 +1923,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 				? payload.__kodyVisitTicket
 				: null;
 		const { __kodyVisitTicket: _visitTicket, ...userPayload } = payload ?? {};
+		const identityOnlyVisitor = ${input.preview ? '__kodyIdentityOnlyVisitor(userPayload.visitor)' : 'null'};
 		const runtimeRun = startRuntimeRun(runtimeBridge, {
 			surface: 'app_realtime',
 			name: buildFacetName(payload?.facet),
@@ -1936,6 +1940,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 			this.env.__kodyPackageContext ?? null,
 			this.env.__kodyPackageApps ?? null,
 			${mcpServerNamesExpr},
+			identityOnlyVisitor,
 		);
 		let visitWork;
 		try {
@@ -1965,7 +1970,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 					throw new Error(\`Package app facet "\${buildFacetName(userPayload?.facet)}" must implement onRealtimeEvent().\`);
 				}
 				return await instance.onRealtimeEvent(userPayload, runtimeEnv, visitWork.ctx);
-			})));
+			}, identityOnlyVisitor)));
 			finishRuntimeRun(runtimeBridge, this.ctx, {
 				run: runtimeRun,
 				status: 'success',
