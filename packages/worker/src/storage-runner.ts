@@ -212,6 +212,8 @@ async function withStorageEstimateReadTimeout<T>(
 }
 
 export type StorageRunnerTransferStub = {
+	isEmptyForTransfer: () => Promise<boolean>
+	countKvEntriesForTransfer: () => Promise<number>
 	exportStorage: (payload: {
 		pageSize?: number
 		startAfter?: string | null

@@ -5,6 +5,16 @@ test('verifies real emitters without parsing generated bundles and refuses retai
 	const dist = 'dist/dashboard.js'
 	const hashChunk = 'dashboard-CWGAZK3J.js'
 	const emitter = 'handlers.handleUpdate.js'
+	const harnessFiles = {
+		'vite.config.ts': 'const external = ["kody:runtime"];',
+		'types/kody-runtime.d.ts': 'declare module "kody:runtime" {}',
+		'types/dashboard/kody-runtime.d.ts': 'declare module "kody:runtime" {}',
+		'test/dashboard/harness/hooks.mjs': 'const specifier = "kody:runtime";',
+		'test/unit/app.test.ts': 'vi.mock("kody:runtime");',
+		'test/unit/email-capability.test.ts': 'vi.mock("kody:runtime");',
+		'test/unit/inspection.test.ts': 'vi.mock("kody:runtime");',
+		'src/ambient.ts': 'declare module "kody:runtime" {}',
+	}
 	const largeBundle =
 		'import { packageStorage as events } from "kody:runtime";' +
 		'const helper = require("kody:runtime").packageStorage; helper.events;' +
@@ -14,6 +24,7 @@ test('verifies real emitters without parsing generated bundles and refuses retai
 		'console.log(events[0]);'
 	const input = {
 		files: {
+			...harnessFiles,
 			'package.json': JSON.stringify({
 				name: '@source/demo',
 				version: '0.0.1',
@@ -39,6 +50,16 @@ events.dispatch({ topic: '@source/demo.updated' })`,
 	expect(result.files[dist]).toBe(largeBundle)
 	expect(result.files[hashChunk]).toBe(largeBundle)
 	expect(result.files[emitter]).toContain('@target/demo.updated')
+	expect(result.files).toMatchObject(harnessFiles)
+	await expect(
+		rewriteTransferRelease({
+			...input,
+			files: {
+				...input.files,
+				'src/loader.ts': 'await import("kody:runtime")',
+			},
+		}),
+	).rejects.toThrow('Could not verify dispatch')
 	await expect(
 		rewriteTransferRelease({
 			...input,

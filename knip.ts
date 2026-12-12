@@ -86,6 +86,7 @@ export default defineConfig({
 				'src/app-state-worker.ts',
 				'src/app-compute-worker.ts',
 				'src/package-app-front.ts',
+				'src/app-state-limiter-worker.ts',
 				// The Vite environment and preview workflow load these by path.
 				defaultProductionEntryPath,
 				'src/og/harfbuzz-worker.ts',

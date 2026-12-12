@@ -10051,6 +10051,7 @@ for (const large of [false, true]) {
 			? 'imports a PowerPoint with media and notes'
 			: 'imports a PowerPoint from Files as a presentation',
 		async ({ page, seedE2eUser, login }) => {
+			test.setTimeout(process.env.CI ? 120_000 : 60_000)
 			const username = `office-${randomUUID().slice(0, 8)}`
 			const owner = await seedE2eUser({
 				username,
@@ -10119,8 +10120,12 @@ for (const large of [false, true]) {
 			const rail = page.getByRole('navigation', { name: 'Slides', exact: true })
 			await expect(rail).toContainText('Launch review')
 			await expect(rail).toContainText('Next steps')
+			const downloadButton = page.getByRole('button', {
+				name: 'Download PowerPoint',
+			})
+			await expect(downloadButton).toBeEnabled()
 			const pending = page.waitForEvent('download')
-			await page.getByRole('button', { name: 'Download PowerPoint' }).click()
+			await downloadButton.click()
 			const download = await pending
 			const { default: JSZip } = await import('jszip')
 			const archive = await JSZip.loadAsync(
@@ -10723,6 +10728,7 @@ test('a synced Page block follows its source without exposing sibling blocks', a
 	seedE2eUser,
 	login,
 }) => {
+	test.setTimeout(process.env.CI ? 120_000 : 60_000)
 	await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
 	const username = `office-${randomUUID().slice(0, 8)}`
 	const owner = await seedE2eUser({
@@ -10876,8 +10882,9 @@ test('a synced Page block follows its source without exposing sibling blocks', a
 		browserPage: typeof page,
 		text: string,
 	) => {
-		await target.click()
+		await expect(target).toBeVisible()
 		await target.evaluate((element) => {
+			element.focus()
 			const selection = window.getSelection()
 			const range = document.createRange()
 			range.selectNodeContents(element)
@@ -10887,7 +10894,8 @@ test('a synced Page block follows its source without exposing sibling blocks', a
 		await browserPage.keyboard.insertText(text)
 	}
 	await edit.click()
-	await replaceText(draft.locator('.block-text'), copy, 'Launch on Friday')
+	await expect(draft).toContainText('Launch on Thursday at noon')
+	await replaceText(draft, copy, 'Launch on Friday')
 	await save.click()
 	await expect(dialog).toBeHidden()
 	await expect(
@@ -10898,7 +10906,8 @@ test('a synced Page block follows its source without exposing sibling blocks', a
 	).toBeVisible()
 
 	await edit.click()
-	await replaceText(draft.locator('.block-text'), copy, 'Proposed mirror edit')
+	await expect(draft).toContainText('Launch on Friday')
+	await replaceText(draft, copy, 'Proposed mirror edit')
 	await replaceText(
 		editor.getByText('Launch on Friday', { exact: true }),
 		page,

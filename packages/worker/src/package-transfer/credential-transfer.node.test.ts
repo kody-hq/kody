@@ -42,6 +42,7 @@ import type { PackageTransferDetails } from '#worker/package-transfer/review.ts'
 import {
 	credentialUseScannerVersion,
 	packageTransferCredentialUseBudget,
+	workflowCredentialUsePageSize,
 } from '#worker/package-transfer/credential-use.ts'
 import {
 	credentialSourceUsageDryRunRefusals,
@@ -617,6 +618,51 @@ test('a package dry run reports credentials used through imports, and unknown wh
 	const codes = warnings.map((finding) => finding.code)
 	expect(codes).toContain('credential_stays_behind')
 	expect(codes).toContain('credential_use_unknown')
+})
+
+test('a background dry run scans each moved package in its own durable step', async () => {
+	const { sqlite, db } = await seedCredential()
+	const packageIds = new Set(
+		Array.from({ length: 9 }, (_, index) =>
+			addPackage(sqlite, `moved-${index}`, 'export const ready = true'),
+		),
+	)
+	const pages: Array<string> = []
+	const persisted = new Map<string, unknown>()
+	const checkpoint = async <T>(
+		name: string,
+		work: () => Promise<T>,
+	): Promise<T> => {
+		if (!persisted.has(name)) {
+			pages.push(name)
+			const result = await work()
+			expect(result).toHaveLength(1)
+			persisted.set(name, JSON.parse(JSON.stringify(result)))
+		}
+		return persisted.get(name) as T
+	}
+	const scan = () =>
+		movedPackagesCredentialUse({
+			actorUserId: 'person-brad',
+			env: testEnv(db),
+			fromOrgId: src,
+			fromSlug: 'source',
+			toSlug: 'target',
+			baseUrl: 'https://kody.test',
+			packageIds,
+			movedCredentialIds: new Set(),
+			budgetMs: packageTransferCredentialUseBudget.budgetMs,
+			callerScopesBudgetMs:
+				packageTransferCredentialUseBudget.callerScopesBudgetMs,
+			checkpoint,
+		})
+	const scanned = await scan()
+	expect(new Set(scanned.uses.map((usage) => usage.package_id))).toEqual(
+		packageIds,
+	)
+	expect(scanned.warnings).toEqual([])
+	expect(await scan()).toEqual(scanned)
+	expect(pages).toHaveLength(packageIds.size)
 })
 
 test('a legacy publish needs a stored closure before the transfer scanner reads its manifest', async () => {
@@ -1332,6 +1378,15 @@ test('the apply workflow scans a cold kentcdodds-sized org in durable pages past
 	expect(names.filter((name) => name.startsWith('scan page '))).toHaveLength(
 		result.scan.pages,
 	)
+	const pages = outputs.flatMap((output) => {
+		const value = JSON.parse(output)
+		return typeof value.scanned === 'number' ? [value] : []
+	})
+	expect(pages).toHaveLength(result.scan.pages)
+	expect(pages[0].scanned).toBe(workflowCredentialUsePageSize)
+	expect(
+		pages.every(({ scanned }) => scanned <= workflowCredentialUsePageSize),
+	).toBe(true)
 	expect(result.scan.pages).toBeLessThan(orgTransferApplyMaxScanPages)
 	// Step outputs are what Workflows persists: ids, cursors, digests only.
 	const persisted = outputs.join('\n')

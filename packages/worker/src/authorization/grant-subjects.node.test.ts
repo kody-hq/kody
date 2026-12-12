@@ -86,6 +86,11 @@ const handWrittenSubjectMatches: Record<
 		count: 1,
 		reason: 'Joins profile metadata for transfer planning and reporting.',
 	},
+	'org-transfer/files-apply.ts': {
+		count: 1,
+		reason:
+			'Verifies the exact reviewed user grant before moving it, not whether a caller matches the grant.',
+	},
 	'package-transfer/credential-caller-scopes.ts': {
 		count: 2,
 		reason: 'Enumerates guest callers by expanding live user and team grants.',

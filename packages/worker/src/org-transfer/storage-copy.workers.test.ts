@@ -12,6 +12,7 @@ import { ensureUsageRollupsTestSchema } from '#worker/usage/test-schema.ts'
 import {
 	clearOwnerStorage,
 	copyOwnerStorage,
+	isOwnerStorageEmpty,
 	OrgTransferStorageNotEmptyError,
 } from './storage-copy.ts'
 
@@ -145,4 +146,18 @@ test('clearOwnerStorage empties the copy so a retry can start over', async () =>
 	await expect(
 		copyOwnerStorage({ env, fromUserId, toUserId, storageId }),
 	).resolves.toMatchObject({ kvEntries: 205 })
+})
+
+test('the transfer emptiness probe detects a SQL-only store with no rows', async () => {
+	await ensureUserStorageBucketsTestSchema(env.APP_DB)
+	await ensureUsageRollupsTestSchema(env.APP_DB)
+	const userId = ownerIdFromStored(`org-${crypto.randomUUID()}`)
+	const storageId = `package:${crypto.randomUUID()}`
+	const input = { env, userId, storageId }
+	await expect(isOwnerStorageEmpty(input)).resolves.toBe(true)
+	await storageRunnerRpc(input).sqlQuery({
+		query: 'create table notes (id integer primary key)',
+		writable: true,
+	})
+	await expect(isOwnerStorageEmpty(input)).resolves.toBe(false)
 })

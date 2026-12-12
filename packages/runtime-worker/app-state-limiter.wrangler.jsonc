@@ -1,0 +1,16 @@
+{
+	"$schema": "../../node_modules/wrangler/config-schema.json",
+	"name": "kody-app-state",
+	"main": "../worker/src/app-state-limiter-worker.ts",
+	"compatibility_date": "2026-10-01",
+	"compatibility_flags": ["nodejs_compat"],
+	"workers_dev": false,
+	"preview_urls": false,
+	"minify": true,
+	"migrations": [
+		{
+			"tag": "limiter-v1",
+			"new_sqlite_classes": ["PackageAppRateLimitBucketV2"],
+		},
+	],
+}

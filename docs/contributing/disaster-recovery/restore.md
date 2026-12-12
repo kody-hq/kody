@@ -24,9 +24,11 @@ Routes (all require Access JWT):
 `POST https://kody.codes/__maintenance/dr-paced-force-full-base?day=YYYY-MM-DD`
 with `Authorization: Bearer $DR_RESTORE_SECRET` makes the paced lane cut a full
 base for that night instead of deltas. Use it when a restore drill needs a base
-newer than the last Sunday. `day` must be today or tomorrow (UTC), and the
-request is refused with 409 once any paced source has started that night. The
-night keeps its weekday `daily` tier, and later delta nights chain back to it.
+newer than the last Sunday. `day` must be today or tomorrow (UTC). The
+[request returns 409](../../../packages/worker/src/dr/d1-paced-backup.node.test.ts)
+if the backup lane lease is held or any configured source already has night
+metadata for that day. The night keeps its weekday `daily` tier, and later delta
+nights chain back to it.
 
 ### Agent seal API (`DR_OPS_SECRET`)
 
