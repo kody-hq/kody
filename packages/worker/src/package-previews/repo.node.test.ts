@@ -22,7 +22,9 @@ import {
 	getActivePackagePreview,
 	listActivePackagePreviews,
 	listPackagePreviewsForPurge,
+	listPreviewRuns,
 	maxPreviewStorageBuckets,
+	recordPreviewRun,
 	registerActivePreviewStorage,
 	reservePackagePreview,
 	reservePackagePreviewRevision,
@@ -70,6 +72,15 @@ function fixture(createdAt = now) {
 	sqlite.exec(
 		readFileSync(
 			new URL(
+				'../../migrations/0408-package-preview-runs.sql',
+				import.meta.url,
+			),
+			'utf8',
+		),
+	)
+	sqlite.exec(
+		readFileSync(
+			new URL(
 				'../../migrations/0409-package-preview-revisions.sql',
 				import.meta.url,
 			),
@@ -104,6 +115,42 @@ function fixture(createdAt = now) {
 			getActivePackagePreview({ db, id, now: at }),
 	}
 }
+
+test('preview logs start at the newest page and continue forward from a cursor', async () => {
+	const { db, sqlite, reserve } = fixture(Date.now())
+	const id = 'preview-logs'
+	const artifactDigest = 'digest'
+	try {
+		await reserve(id)
+		await sealPackagePreview({
+			db,
+			id,
+			orgId: 'org-a',
+			creatorUserId: 'person-a',
+			sourceCommit: 'commit-a',
+			artifactDigest,
+		})
+		for (let sequence = 1; sequence <= 12; sequence++) {
+			await recordPreviewRun({
+				db,
+				id,
+				artifactDigest,
+				runId: String(sequence),
+				surface: 'invoke',
+				status: 'success',
+				logs: [],
+			})
+		}
+		const input = { db, id, orgId: 'org-a' }
+		const sequences = async (after?: number) =>
+			(await listPreviewRuns({ ...input, after })).map((run) => run.sequence)
+		expect(await sequences()).toEqual([5, 6, 7, 8, 9, 10, 11, 12])
+		expect(await sequences(0)).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
+		expect(await sequences(8)).toEqual([9, 10, 11, 12])
+	} finally {
+		sqlite.close()
+	}
+})
 
 test('prod revisions require their own grant review and clear earlier approval', async () => {
 	const { db, sqlite } = fixture(Date.now())

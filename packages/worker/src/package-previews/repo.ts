@@ -197,16 +197,17 @@ export async function listPreviewRuns(input: {
 	after?: number
 }) {
 	const db = input.db.withSession?.('first-primary') ?? input.db
+	const latestPage = input.after === undefined
 	const { results } = await db
 		.prepare(
 			`SELECT r.sequence, r.run_id, r.artifact_digest, r.surface, r.status, r.finished_at, r.logs
 		 FROM package_preview_runs r JOIN package_previews p ON p.id = r.preview_id
 		 WHERE p.id = ? AND p.org_id = ? AND r.sequence > ? AND ${activePreviewSql}
-		 ORDER BY r.sequence ASC LIMIT 8`,
+		 ORDER BY r.sequence ${latestPage ? 'DESC' : 'ASC'} LIMIT 8`,
 		)
 		.bind(input.id, input.orgId, input.after ?? 0, new Date().toISOString())
 		.all<PreviewRunSummary & { logs: string }>()
-	return results.map(({ logs, ...run }) => ({
+	return (latestPage ? results.reverse() : results).map(({ logs, ...run }) => ({
 		...run,
 		logs: JSON.parse(logs) as Array<{ level: string; message: string }>,
 	}))
