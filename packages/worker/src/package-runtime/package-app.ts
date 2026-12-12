@@ -93,7 +93,9 @@ import { listVisibleEnabledMcpServerRefsCached } from '#worker/mcp-client/settin
 import {
 	createAuthenticatedFetch,
 	INTEGRATION_RUNTIME_CONFIG_TOOL_NAME,
+	resolveRelativeUrl,
 } from '#mcp/execute-modules/kody-runtime-utils.ts'
+import { getOrgIntegrationApiBaseUrl } from '#worker/integrations/repo.ts'
 import {
 	buildKodyAppBundle,
 	createPublishedPackageAppBundleCacheKey,
@@ -3790,9 +3792,22 @@ export class PackageAppRuntimeBridge {
 			body?: string
 		}
 	}) {
-		if (this.ctx.props.preview) {
+		const preview = this.ctx.props.preview
+		if (preview) {
 			const { url, ...init } = input.request
-			return await this.fetchPreviewMock(new Request(url, init))
+			let resolved: string | URL = url
+			if (url.startsWith('/')) {
+				await this.assertPreviewActive(preview)
+				resolved = resolveRelativeUrl(url, {
+					name: input.providerName,
+					apiBaseUrl: await getOrgIntegrationApiBaseUrl({
+						db: this.env.APP_DB,
+						orgId: this.ctx.props.userId,
+						name: input.providerName,
+					}),
+				})
+			}
+			return await this.fetchPreviewMock(new Request(resolved, init))
 		}
 		return await this.runWithAuthority({
 			callName: 'authenticatedFetch',
