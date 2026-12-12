@@ -25,6 +25,7 @@ import { packagePreviewStorageInspectCapability } from './preview-storage-inspec
 import { packagePreviewFetchCapability } from './preview-fetch.ts'
 import { packagePreviewDispatchCapability } from './preview-dispatch.ts'
 import { packagePreviewLogsCapability } from './preview-logs.ts'
+import { packagePreviewShareCapability } from './preview-share.ts'
 import { publishBuildCreateCapability } from './publish-build-create.ts'
 import { publishExternalPushCapability } from './publish-external-push.ts'
 import { savePackageCapability } from './save-package.ts'
@@ -80,6 +81,7 @@ export const packagesDomain = defineDomain({
 		packagePreviewFetchCapability,
 		packagePreviewDispatchCapability,
 		packagePreviewLogsCapability,
+		packagePreviewShareCapability,
 		publishExternalPushCapability,
 		publishBuildCreateCapability,
 		packageCheckCapability,

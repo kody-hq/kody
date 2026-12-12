@@ -1,9 +1,79 @@
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
+import type { RequestContext } from '@kody-internal/shared/request-context.ts'
+import { z } from 'zod'
 import {
 	getPackageAppBaseUrl,
 	getPackageAppOriginConfigurationError,
 } from '#worker/app-base-url.ts'
-import { createPackagePreviewShare, getSharedPackagePreview } from './repo.ts'
+import { authorizePackageWrite } from '#worker/authorization/authorize.ts'
+import { notFound } from '#worker/open-api/errors.ts'
+import {
+	createPackagePreviewShare,
+	getActivePackagePreview,
+	getSharedPackagePreview,
+	listPackagePreviewShares,
+	revokePackagePreviewShare,
+} from './repo.ts'
+
+export const previewShareCreateSchema = z
+	.object({
+		artifactDigest: z.string().regex(/^[a-f0-9]{64}$/),
+		ttlSeconds: z
+			.number()
+			.int()
+			.min(1)
+			.max(30 * 86_400)
+			.default(86_400),
+	})
+	.strict()
+
+export const previewShareSchema = z.object({
+	id: z.string().regex(/^[a-f0-9]{32}$/),
+	created_at: z.string(),
+	expires_at: z.string(),
+})
+
+export async function managePackagePreviewShare(
+	ctx: { env: Env; request: RequestContext | null },
+	input: { id: string } & (
+		| { operation: 'list' }
+		| { operation: 'create'; artifactDigest: string; ttlSeconds: number }
+		| { operation: 'revoke'; shareId: string }
+	),
+) {
+	const { env, request } = ctx
+	const orgId = request?.org.id
+	const db = env.APP_DB
+	const row = await getActivePackagePreview({ db, id: input.id })
+	if (!orgId || !request.membership || row?.org_id !== orgId)
+		throw notFound('Preview not found.')
+	await authorizePackageWrite(ctx, { id: row.source_package_id, userId: orgId })
+	const scope = { db, previewId: row.id, orgId }
+	switch (input.operation) {
+		case 'list':
+			return { shares: await listPackagePreviewShares(scope) }
+		case 'create': {
+			const share = await issuePackagePreviewShare({
+				env,
+				previewId: row.id,
+				orgId,
+				artifactDigest: input.artifactDigest,
+				expiresAt: new Date(Date.now() + input.ttlSeconds * 1000).toISOString(),
+			})
+			if (!share)
+				throw notFound('Preview revision or hosted share origin unavailable.')
+			return share
+		}
+		case 'revoke': {
+			const share = await revokePackagePreviewShare({
+				...scope,
+				id: input.shareId,
+			})
+			if (!share) throw notFound('Preview share not found.')
+			return { ...share, revoked: true as const }
+		}
+	}
+}
 
 const shareLabel = 'preview-share-'
 const shareCookie = '__Host-kody_preview_share'

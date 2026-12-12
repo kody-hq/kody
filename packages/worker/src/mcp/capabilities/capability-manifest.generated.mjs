@@ -77645,6 +77645,182 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type PackagePreviewLogsOutput = {\n\truns: Array<{\n\tsequence: number\n\trun_id: string\n\tartifact_digest: string\n\tsurface: string\n\tstatus: \"success\" | \"error\"\n\tfinished_at: string\n\tlogs: Array<{\n\tlevel: string\n\tmessage: string\n}>\n}>\n\tnext_after: number\n}"
 				},
 				{
+					"name": "packagePreviewShare",
+					"domain": "packages",
+					"description": "Create, list, or revoke anonymous HTTP-only links to a sealed hosted preview revision. The bearer URL is returned only when created.",
+					"keywords": [
+						"preview",
+						"share",
+						"link",
+						"revoke"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": true,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"oneOf": [
+							{
+								"type": "object",
+								"properties": {
+									"id": {
+										"type": "string",
+										"pattern": "^[a-f0-9]{32}$"
+									},
+									"operation": {
+										"type": "string",
+										"const": "list"
+									}
+								},
+								"required": [
+									"id",
+									"operation"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"artifactDigest": {
+										"type": "string",
+										"pattern": "^[a-f0-9]{64}$"
+									},
+									"ttlSeconds": {
+										"default": 86400,
+										"type": "integer",
+										"minimum": 1,
+										"maximum": 2592000
+									},
+									"id": {
+										"type": "string",
+										"pattern": "^[a-f0-9]{32}$"
+									},
+									"operation": {
+										"type": "string",
+										"const": "create"
+									}
+								},
+								"required": [
+									"artifactDigest",
+									"id",
+									"operation"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"id": {
+										"type": "string",
+										"pattern": "^[a-f0-9]{32}$"
+									},
+									"operation": {
+										"type": "string",
+										"const": "revoke"
+									},
+									"shareId": {
+										"type": "string",
+										"pattern": "^[a-f0-9]{32}$"
+									}
+								},
+								"required": [
+									"id",
+									"operation",
+									"shareId"
+								],
+								"additionalProperties": false
+							}
+						]
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"anyOf": [
+							{
+								"type": "object",
+								"properties": {
+									"shares": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"id": {
+													"type": "string",
+													"pattern": "^[a-f0-9]{32}$"
+												},
+												"created_at": {
+													"type": "string"
+												},
+												"expires_at": {
+													"type": "string"
+												}
+											},
+											"required": [
+												"id",
+												"created_at",
+												"expires_at"
+											],
+											"additionalProperties": false
+										}
+									}
+								},
+								"required": [
+									"shares"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"id": {
+										"type": "string",
+										"pattern": "^[a-f0-9]{32}$"
+									},
+									"created_at": {
+										"type": "string"
+									},
+									"expires_at": {
+										"type": "string"
+									},
+									"url": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"id",
+									"created_at",
+									"expires_at",
+									"url"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"id": {
+										"type": "string",
+										"pattern": "^[a-f0-9]{32}$"
+									},
+									"revoked": {
+										"type": "boolean",
+										"const": true
+									}
+								},
+								"required": [
+									"id",
+									"revoked"
+								],
+								"additionalProperties": false
+							}
+						]
+					},
+					"inputTypeDefinition": "type PackagePreviewShareInput = {\n\tid: string\n\toperation: \"list\"\n} | {\n\tartifactDigest: string\n\tttlSeconds?: number\n\tid: string\n\toperation: \"create\"\n} | {\n\tid: string\n\toperation: \"revoke\"\n\tshareId: string\n}",
+					"outputTypeDefinition": "type PackagePreviewShareOutput = {\n\tshares: Array<{\n\tid: string\n\tcreated_at: string\n\texpires_at: string\n}>\n} | {\n\tid: string\n\tcreated_at: string\n\texpires_at: string\n\turl: string\n} | {\n\tid: string\n\trevoked: true\n}"
+				},
+				{
 					"name": "packagePublishExternalPush",
 					"domain": "packages",
 					"description": "Publish pushed Artifacts HEAD after packageGetGitRemote clone/edit/push. Non-fast-forward requires explicit destructive overwrite confirmation and a verified restorable backup. Bundle validation runs during artifact rebuild; failure returns checks_failed. The durable call returns dispatched with workflow_id; poll packageRunResult({ workflow_id }) to terminal status for the full result. Calls dedupe by caller and complete semantic input (including force/overwrite); active and published runs dedupe, but retrying a terminal failure starts a new workflow. checks_failed, not_fast_forward, locked, approval_required and held_for_approval end errored with last_error. locked and approval_required block before publish; held_for_approval builds but keeps serving_commit live until the owner approves held_commit at approval_url (ADR 0069). already_published means HEAD matched the pre-request tip; missing or stale checker stamps still rerun checks and set checks_rerun. If the tip moved, even on durable retry, status is published and previous_commit is the original tip. Success or hold reports any hosted_app_url and bounded dependent metadata; inspect stale kody:@ snapshots or republish dependents yourself. See packageRunResult and the result schema for artifacts_rebuilt and phase_timings.",

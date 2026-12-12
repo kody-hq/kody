@@ -44,12 +44,13 @@ import {
 	getActivePackagePreview,
 	getLatestPreviewRun,
 	listActivePackagePreviews,
-	listPackagePreviewShares,
 	reservePackagePreview,
 	revokePackagePreview,
-	revokePackagePreviewShare,
 } from './repo.ts'
-import { issuePackagePreviewShare } from './shares.ts'
+import {
+	managePackagePreviewShare,
+	previewShareCreateSchema,
+} from './shares.ts'
 import {
 	inspectPreviewStorage,
 	previewStorageInspectSchema,
@@ -82,17 +83,6 @@ function previewResult(
 
 const item =
 	/^\/v1\/package-previews\/([a-f0-9]{32})(?:\/(storage|fetch|logs|dispatch|approval|shares)(?:\/([a-f0-9]{32}))?)?$/
-const shareSchema = z
-	.object({
-		artifactDigest: z.string().regex(/^[a-f0-9]{64}$/),
-		ttlSeconds: z
-			.number()
-			.int()
-			.min(1)
-			.max(30 * 86_400)
-			.default(86_400),
-	})
-	.strict()
 const createSchema = z
 	.object({
 		packageId: z.string().min(1),
@@ -145,50 +135,38 @@ export async function handlePackagePreviewApi(
 			headers: { 'Cache-Control': 'private, no-store' },
 		})
 	if (id && action === 'shares') {
-		const row = await getActivePackagePreview({ db, id })
-		if (!row || row.org_id !== orgId) throw notFound('Preview not found.')
-		await authorizePackageWrite(
-			{ env, request: caller },
-			{
-				id: row.source_package_id,
-				userId: orgId,
-			},
-		)
+		const ctx = { env, request: caller }
 		if (!shareId && request.method === 'GET') {
-			return json({
-				shares: await listPackagePreviewShares({ db, previewId: id, orgId }),
-			})
+			return json(
+				await managePackagePreviewShare(ctx, { id, operation: 'list' }),
+			)
 		}
 		if (!shareId && request.method === 'POST') {
 			const body = await readJsonBody(request)
-			const parsed = body.kind === 'ok' && shareSchema.safeParse(body.body)
+			const parsed =
+				body.kind === 'ok' && previewShareCreateSchema.safeParse(body.body)
 			if (!parsed || !parsed.success)
 				throw invalidRequest('Invalid preview share request.')
 			return write('packagePreviewShareCreate', async () => {
-				const share = await issuePackagePreviewShare({
-					env,
-					previewId: id,
-					orgId,
-					artifactDigest: parsed.data.artifactDigest,
-					expiresAt: new Date(
-						Date.now() + parsed.data.ttlSeconds * 1000,
-					).toISOString(),
-				})
-				if (!share)
-					throw notFound('Preview revision or hosted share origin unavailable.')
-				return json(share, 201)
+				return json(
+					await managePackagePreviewShare(ctx, {
+						id,
+						operation: 'create',
+						...parsed.data,
+					}),
+					201,
+				)
 			})
 		}
 		if (shareId && request.method === 'DELETE') {
 			return write('packagePreviewShareRevoke', async () => {
-				const share = await revokePackagePreviewShare({
-					db,
-					id: shareId,
-					previewId: id,
-					orgId,
-				})
-				if (!share) throw notFound('Preview share not found.')
-				return json({ ...share, revoked: true })
+				return json(
+					await managePackagePreviewShare(ctx, {
+						id,
+						operation: 'revoke',
+						shareId,
+					}),
+				)
 			})
 		}
 	}
