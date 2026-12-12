@@ -471,7 +471,17 @@ function assertSafeCommunitySvg(source: string) {
 	}
 }
 
-async function renderCommunitySvgIcon(source: string) {
+export async function renderCommunitySvgIcon(
+	source: string,
+): Promise<Uint8Array> {
+	if (typeof __KODY_APP_FRONT__ !== 'undefined' && __KODY_APP_FRONT__) {
+		const { appCompute } = await import('#worker/app-compute-binding.ts')
+		return appCompute().renderIcon(source)
+	} else {
+		return renderLocalCommunitySvgIcon(source)
+	}
+}
+async function renderLocalCommunitySvgIcon(source: string) {
 	// SVG icons are uncommon. Keep Resvg's WASM glue and module-scope setup
 	// outside the startup path of every Worker that imports the community
 	// capability graph.

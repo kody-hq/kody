@@ -510,3 +510,132 @@ misses, zero on hits or server-only apps. The measured loader totals of 61–190
 ms bound the entire opportunity in these probes. The focused artifact and
 identity suites passed 72 tests and the Worker test typecheck passed with a 12
 GiB Node heap.
+
+## Standalone front and Worker Loader experiment, Dec 11
+
+**Take the front split to CI review. Keep the wildcard on its current owner
+until a hosted canary proves the binding graph and request latency.** This
+branch has no live route, migration or deployment changes. The strongest
+measured effect is on starting a fresh parent. The production child pre-entry
+gap remains unexplained.
+
+### What changed
+
+- `src/package-app-front.ts:1–7` exposes HTTP and the bridge, gateway and usage
+  tail needed for local loopback. `src/package-app-http.ts:31–119` now owns the
+  same HTTPS, canonical/custom hostname, Sentry, budget and dispatch logic
+  shared with `src/runtime-worker.ts:18–19`. The front never forwards the
+  ordinary request to RuntimeWorkerService. The runtime keeps its service,
+  workflow and DO exports. Keep Wave 1's additional runtime exports when
+  rebasing.
+- `tools/build-app-front.ts:24–100` builds independent ESM artifacts, injects
+  the publish builder digest and preserves explicitly named lazy modules. Only
+  the front defines the optimization flag as true. The build rejects the runtime
+  entry, compiler/render engine leaks, unexpected external assets and a front
+  entry over 12 MB. Use the dedicated build. Running Wrangler directly on the
+  source without its define retains the local implementations.
+- `src/app-compute-worker.ts:15–65` is a private named RPC service. The
+  compiler, browser bundler, typecheck, retained import probe, SVG renderer and
+  workbook transforms move off the hot script. The host retains the promise
+  cache and merges the structured-cloned recorder after compilation
+  (`src/package-runtime/module-graph-bundle-builders.ts:332–348`). The host
+  authorizes both pinned workbook reads and the write
+  (`src/files/service.ts:775–825`). Copy-source authorization now precedes
+  transformation, which can change which error surfaces first on bad input.
+  Compute gets data only. The client build refuses an environment-backed request
+  if either Wasm policy binding is absent. No authority, visitor, limiter,
+  entitlement, loader ID or waitUntil behavior was relaxed.
+
+### Local measurements
+
+Run `npm run runtime:build` (Wrangler dry run), then
+`node tools/benchmark-app-front.ts`. For persistent artifacts use
+`node tools/build-app-front.ts .tmp/app-front-build` with a fresh directory. The
+benchmark uses Node 26.5, Miniflare/workerd, five fresh processes per cell,
+alternating parent order, and reports medians in ms. Module sizes exclude maps.
+The rebuilt runtime is 2,384 bytes larger than the original 41,781,669-byte
+baseline. Measured against the rebuilt runtime, total front bytes fell 73.1%.
+
+| Artifact                                       | Main JS bytes | All module bytes |
+| ---------------------------------------------- | ------------: | ---------------: |
+| Runtime                                        |    16,027,052 |       41,784,053 |
+| Front                                          |     7,333,115 |       11,241,303 |
+| Private compute                                |    14,362,471 |       30,781,197 |
+| Generated fixture child, including user module |               |          128,819 |
+
+| Parent and fixture     |  Ready | Through health | First child | Warm same ID | New ID | First pre-entry | Through first child |
+| ---------------------- | -----: | -------------: | ----------: | -----------: | -----: | --------------: | ------------------: |
+| Runtime with real tail | 325.38 |         330.12 |       15.45 |         1.32 |   5.57 |               4 |              345.34 |
+| Front with real tail   | 185.80 |         190.27 |        6.46 |         1.22 |   5.28 |               3 |              196.81 |
+| Runtime control        | 323.27 |         327.75 |        5.59 |         1.00 |   5.17 |               3 |              333.34 |
+| Front control          | 184.62 |         188.60 |        5.52 |         1.02 |   5.11 |               3 |              193.86 |
+
+The totals are medians of paired times. Local startup through health saves
+139.85 ms. Through the following first child response the saving is 148.53 ms.
+Miniflare startup includes reading and instantiating scripts. It eagerly loads
+configured services, so the independent compute RPC verification runs outside
+the timed processes. These numbers cannot be subtracted from the 6.8 s
+production figure or compared directly to the 317 ms remote baseline.
+
+### What the child experiment isolates
+
+`tools/benchmark-app-front.ts:19–80,97–230` generates the actual app wrapper and
+virtual runtime with a test-only esbuild export, a counter handler, real
+compatibility settings, outbound gateway and optional real loopback tail. A
+fixture bridge accepts only run start/finish. Anonymous fixture requests have no
+ticket, DB, auth, app assets, storage, rate-limit or network work. The harness
+checks the factory, counter and wrapper cold marker on first use, reuse and
+changed ID. The control omits the tail in memory only. The shipped front always
+exports the existing tail. A separate check calls the real bridge with an
+unknown method and verifies denial.
+
+The first tailed dispatch saves 8.99 ms. The production-style interval from
+immediately before fetch to the child's first clock read only changes by one
+integer millisecond
+(`src/package-runtime/package-app-serve.ts:919–953,1957–1971`). The control and
+changed-ID results point to first-use work associated with the parent/tail, not
+a recurring cost per module graph. Moving the existing tail to a factory script
+in a discarded experiment pulled in 40,435,985 bytes and moved work into the
+following request. Keep the loopback. Do not remove metering or hoist dynamic
+imports above the ALS context to chase this timer.
+
+The next discriminating hosted experiment needs the same app artifact, colo,
+version and real visit path. Pair first-child samples with fresh IDs on an
+already-warm parent and with repeats on the same ID. Join factory invocation,
+serialized module count and bytes, tail version, parent instance, dispatch
+start, child first clock and child CPU via request ID. Compare a tiny handler
+with the same bindings to the real graph. A slow tiny child on fresh parents
+points to host startup or placement. A delta that tracks the real graph on warm
+parents warrants shrinking the loader payload. Never log props or tickets.
+Neither the 150–200 ms hosted child target nor the 300–500 ms app target is
+verified by this local test.
+
+### CI handoff
+
+- The scoped index change in f7b2d16e2 can ship independently. The isolated
+  state host in ca15ced62 still requires the namespace procedure above. The
+  front build and benchmark are reviewable as a non-routing slice. No production
+  traffic benefits until release wiring lands.
+- Bind APP_COMPUTE only on the trusted front to AppCompute, never on the child.
+  Provision matching PACKAGE_WASM and BUNDLE_ARTIFACTS_KV for compute, no public
+  ingress, no auth secrets. Preserve runtime loader, service, outbound, rate
+  limiter, KV, D1, R2, secret and observability configuration on the front per
+  environment. Bind existing DO and workflow owners explicitly by script name.
+  Avoid a new namespace. Verify Wave 1's limiter owner first. Keep wildcard and
+  custom-domain changes separate. Roll back by restoring the old wildcard route
+  while leaving namespace ownership unchanged.
+- Before traffic, check compressed upload limits, source maps and version skew,
+  maximum-size RPC transfers and compiler error fidelity, real Wasm denial,
+  cross-tenant credentials, disconnects, sample persistence and full GratiText
+  responses. The front still carries substantial capability code. A compiler
+  miss can wake the 30.8 MB companion.
+- Focused Vitest passed 956 Node tests in 129 files and 146 Workers tests in 20
+  files. Workers logged cancellation and teardown exceptions despite the passing
+  exit. Coverage includes package-app, GHSA-5fv3, HTTPS, module graphs, repo
+  checks, files, workbooks, icon and CPU sample ownership. Worker source, Worker
+  tests and tools tsc all passed with a 12 GiB heap. Wrangler dry run,
+  changed-file oxlint and formatting passed. The workerd harness exercised HSTS,
+  redirect preservation, invalid host rejection, all lazy imports, compiler and
+  client output, sharing metadata, import retention, typecheck, PNG output,
+  invalid workbook rejection and missing Wasm policy bindings. Full repository
+  validation and hosted CI remain outstanding.

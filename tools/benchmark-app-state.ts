@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import { stat } from 'node:fs/promises'

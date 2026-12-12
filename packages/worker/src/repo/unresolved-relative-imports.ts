@@ -45,7 +45,18 @@ function hasTypeScriptDeclaration(
 	)
 }
 
-async function collectRetainedStaticImports(
+export async function collectRetainedStaticImports(
+	...args: Parameters<typeof collectRetainedStaticImportsLocal>
+): ReturnType<typeof collectRetainedStaticImportsLocal> {
+	if (typeof __KODY_APP_FRONT__ !== 'undefined' && __KODY_APP_FRONT__) {
+		const { appCompute } = await import('#worker/app-compute-binding.ts')
+		return appCompute().retained(...args)
+	} else {
+		return collectRetainedStaticImportsLocal(...args)
+	}
+}
+
+async function collectRetainedStaticImportsLocal(
 	files: Record<string, string>,
 	filePath: string,
 	source: string,
