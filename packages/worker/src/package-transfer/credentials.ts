@@ -1218,6 +1218,7 @@ export async function driveCredentialSourceUsageScan(input: {
 		progress: CredentialSourceUsageProgress,
 	) => Promise<OrgTransferFinding | null>
 	onPage?: (page: CredentialSourceUsagePage) => void
+	keepDigests?: boolean
 }): Promise<{
 	refusals: Array<OrgTransferFinding>
 	progress: CredentialSourceUsageProgress
@@ -1266,7 +1267,8 @@ export async function driveCredentialSourceUsageScan(input: {
 		progress.cache_bound &&= page.cache_bound
 		blockers.push(...page.blockers)
 		unknown.push(...page.unknown)
-		for (const [id, digest] of page.digests) digests.set(id, digest)
+		if (input.keepDigests !== false)
+			for (const [id, digest] of page.digests) digests.set(id, digest)
 		input.onPage?.(page)
 		if (page.next_cursor !== null && page.next_cursor === from) {
 			// A caller's own cap running out explains the stall better.

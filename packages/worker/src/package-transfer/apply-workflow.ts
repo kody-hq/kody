@@ -657,6 +657,28 @@ const reconcileStepConfig = {
 
 // Reserve steps for plan, apply, reconciliation and its failure handler.
 const applyScanStepLimit = 10_000 - 4
+const gateCredentialUseMaxPages =
+	workflowCredentialUseMaxPages * workflowCredentialUsePageSize
+
+async function observeGatePage(
+	phase: string,
+	index: number,
+	work: () => Promise<CredentialSourceUsagePage>,
+) {
+	const started = Date.now()
+	const page = index + 1
+	logOrgTransferPhase(`${phase} start`, { page })
+	const result = await work()
+	logOrgTransferPhase(`${phase} complete`, {
+		page,
+		durationMs: Date.now() - started,
+		packages: result.scanned,
+		digests: result.digests.length,
+		blockers: result.blockers.length,
+		unknown: result.unknown.length,
+	})
+	return result
+}
 
 class ApplyScanStepLimitReached extends Error {}
 
@@ -1023,29 +1045,46 @@ export async function runOrgTransferApply(input: {
 			applyGate: async () => {
 				// Under both write leases: the actor may have lost admin or
 				// ownership since the request that started this instance.
+				const authStarted = Date.now()
+				logOrgTransferPhase('under-lease reauthorize start')
 				const denied = await actorDenied(env, payload)
+				logOrgTransferPhase('under-lease reauthorize complete', {
+					durationMs: Date.now() - authStarted,
+					refusals: Number(denied !== null),
+				})
 				if (denied) return [denied]
 				if (credentialIds.size === 0) return []
 				const digestStartedAt = Date.now()
 				logOrgTransferPhase('under-lease credential digest scan start')
+				const changed = new Set<string>()
 				const now = await driveCredentialSourceUsageScan({
 					from: planned.from,
-					maxPages: workflowCredentialUseMaxPages,
-					runPage: async (cursor) =>
-						credentialSourceUsagePage(
-							await scanCredentialSourceUsage({
-								env,
-								from: planned.from,
-								credentialIds,
-								packageIds,
-								cursor,
-								maxPackages: workflowCredentialUsePageSize,
-								digestsOnly: true,
-								callerScopePaging: {
-									mode: 'reuse',
-									evidence: callerScopeEvidence,
-								},
-							}),
+					maxPages: gateCredentialUseMaxPages,
+					keepDigests: false,
+					onPage: (page) => {
+						for (const [id, digest] of page.digests)
+							if (digests.get(id) !== digest) changed.add(id)
+					},
+					runPage: (cursor, index) =>
+						observeGatePage(
+							'under-lease credential digest page',
+							index,
+							async () =>
+								credentialSourceUsagePage(
+									await scanCredentialSourceUsage({
+										env,
+										from: planned.from,
+										credentialIds,
+										packageIds,
+										cursor,
+										maxPackages: 1,
+										digestsOnly: true,
+										callerScopePaging: {
+											mode: 'reuse',
+											evidence: callerScopeEvidence,
+										},
+									}),
+								),
 						),
 				})
 				logOrgTransferPhase('under-lease credential digest scan complete', {
@@ -1055,11 +1094,6 @@ export async function runOrgTransferApply(input: {
 					refusals: now.refusals.length,
 				})
 				if (now.refusals.length > 0) return now.refusals
-				const changed = new Set(
-					[...now.digests]
-						.filter(([id, digest]) => digests.get(id) !== digest)
-						.map(([id]) => id),
-				)
 				rechecked = changed.size
 				if (changed.size === 0) return []
 				const nowMs = input.nowMs ?? Date.now
@@ -1077,32 +1111,38 @@ export async function runOrgTransferApply(input: {
 						: null
 				const recheck = await driveCredentialSourceUsageScan({
 					from: planned.from,
-					maxPages: workflowCredentialUseMaxPages,
+					maxPages: gateCredentialUseMaxPages,
+					keepDigests: false,
 					stop: async () => expired(),
-					runPage: async (cursor) => {
-						const left = Math.max(1, remainingMs())
-						return credentialSourceUsagePage(
-							await scanCredentialSourceUsage({
-								env,
-								from: planned.from,
-								credentialIds,
-								packageIds,
-								cursor,
-								maxPackages: workflowCredentialUsePageSize,
-								onlyPackageIds: changed,
-								callerScopePaging: {
-									mode: 'reuse',
-									evidence: callerScopeEvidence,
-								},
-								budget: {
-									...budget,
-									budgetMs: Math.min(budget.budgetMs, left),
-									leadBudgetMs: left,
-								},
-								nowMs,
-							}),
-						)
-					},
+					runPage: (cursor, index) =>
+						observeGatePage(
+							'under-lease changed credential page',
+							index,
+							async () => {
+								const left = Math.max(1, remainingMs())
+								return credentialSourceUsagePage(
+									await scanCredentialSourceUsage({
+										env,
+										from: planned.from,
+										credentialIds,
+										packageIds,
+										cursor,
+										maxPackages: 1,
+										onlyPackageIds: changed,
+										callerScopePaging: {
+											mode: 'reuse',
+											evidence: callerScopeEvidence,
+										},
+										budget: {
+											...budget,
+											budgetMs: Math.min(budget.budgetMs, left),
+											leadBudgetMs: left,
+										},
+										nowMs,
+									}),
+								)
+							},
+						),
 				})
 				if (recheck.refusals.length > 0) return recheck.refusals
 				const pastDeadline = expired()

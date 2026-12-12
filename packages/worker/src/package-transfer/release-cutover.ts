@@ -40,8 +40,8 @@ export async function prepareTransferReleaseCutover(input: {
 		packageIndex++
 		const snapshotStarted = Date.now()
 		logOrgTransferPhase('cutover source snapshot start', { packageIndex })
-		const capabilities = pkg.reviewedCapabilities
-		if (!capabilities || stage.expiresAt <= Date.now())
+		const cutover = pkg.cutover
+		if (!cutover || stage.expiresAt <= Date.now())
 			throw new Error('The staged release expired.')
 		await requireStagedTransferCredentialNeeds({ env, ...stage })
 		const [source, files] = await Promise.all([
@@ -143,7 +143,7 @@ export async function prepareTransferReleaseCutover(input: {
 				...bundle,
 				packageContext: {
 					packageId: pkg.id,
-					kodyId: capabilities.dependencySnapshot.root.kodyId,
+					kodyId: cutover.kodyId,
 					sourceId: stage.sourceId,
 				},
 			})
@@ -183,6 +183,9 @@ export async function prepareTransferReleaseCutover(input: {
 			dependencyMetadataBytes,
 		})
 		for (const previous of pkg.approvals.carried) {
+			const approval = cutover.approval
+			if (!approval)
+				throw new Error('The staged capability approval is unavailable.')
 			statements.push(
 				db
 					.prepare(`INSERT INTO package_capability_approvals (
@@ -194,9 +197,9 @@ export async function prepareTransferReleaseCutover(input: {
 						pkg.id,
 						to,
 						stage.commit,
-						capabilities.capabilitySet.fingerprint,
-						JSON.stringify(capabilities.capabilitySet.entries),
-						JSON.stringify(capabilities.dependencySnapshot),
+						approval.capabilitySet.fingerprint,
+						JSON.stringify(approval.capabilitySet.entries),
+						JSON.stringify(approval.dependencySnapshot),
 						input.actorUserId,
 						now,
 						now,

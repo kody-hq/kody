@@ -3,7 +3,10 @@ import type { DatabaseSync } from 'node:sqlite'
 import { consoleInfo } from '#worker/test-support/console-spies.ts'
 import { OrgTransferApplyWorkflow } from '#worker/package-transfer/apply-workflow.ts'
 import { packageTransferCredentialUseBudget } from '#worker/package-transfer/credential-use.ts'
-import { credentialSourceUsageDryRunRefusals } from '#worker/package-transfer/credentials.ts'
+import {
+	credentialSourceUsageDryRunRefusals,
+	scanCredentialSourceUsage,
+} from '#worker/package-transfer/credentials.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import {
 	cacheValues,
@@ -360,6 +363,50 @@ test('the apply gate reuses validated caller scopes even when scope-cache writes
 	} finally {
 		put.mockRestore()
 	}
+})
+
+test('the apply fallback enumerates one caller batch at a time and preserves digests and conflicts', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	boundedCallerReads(db, sqlite)
+	insertArtifact(sqlite, {
+		kodyId: 'beta',
+		needs: [
+			{
+				key: 'example',
+				kind: 'secret',
+				provider: 'example',
+				description: 'API.',
+				multiple: false,
+			},
+		],
+	})
+	const scan = {
+		env: {
+			...testEnv(db),
+			CREDENTIAL_USE_CACHE_KV: undefined,
+		} as unknown as Env,
+		from: { id: src, slug: 'source' },
+		packageIds: new Set([pkgA, pkgC]),
+		credentialIds: new Set([credentialId]),
+		cursor: null,
+		maxPackages: 1,
+	}
+	const baseline = await scanCredentialSourceUsage(scan)
+	expect(baseline.blockers).toMatchObject([
+		{ code: 'credential_used_in_source' },
+	])
+	consoleInfo.mockClear()
+	const bounded = await scanCredentialSourceUsage({
+		...scan,
+		callerScopePaging: { mode: 'reuse' },
+	})
+	expect(bounded).toEqual(baseline)
+	expect(
+		consoleInfo.mock.calls
+			.flat()
+			.filter((line) => String(line).includes('under-lease caller batch start'))
+			.map((line) => JSON.parse(String(line)).callers),
+	).toEqual([16, 16, 4])
 })
 
 test.each([false, true])(

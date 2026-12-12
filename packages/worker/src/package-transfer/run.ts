@@ -13,6 +13,7 @@ import {
 	type OrgTransferScope,
 } from '#worker/org-transfer/apply.ts'
 import { defaultOrgTransferEffects } from '#worker/org-transfer/effects.ts'
+import { logOrgTransferPhase } from '#worker/org-transfer/diagnostics.ts'
 import type { EnablementTransferMode } from '#worker/org-transfer/plan.ts'
 import type { OrgTransferFinding } from '#worker/org-transfer/findings.ts'
 import {
@@ -561,6 +562,8 @@ export function packageTransferScope(input: {
 									.map((orphan) => String(orphan.row['id'])),
 							]),
 						]
+						const fenceStarted = Date.now()
+						logOrgTransferPhase('under-lease scope fence start')
 						const [stayingSources, stayingPackages] = await Promise.all([
 							env.APP_DB.prepare(
 								`SELECT rowid AS r, id, published_commit AS p, serving_commit AS s
@@ -588,6 +591,11 @@ export function packageTransferScope(input: {
 							sources: stayingSources.results,
 							stayingPackageCount: Number(stayingPackages?.count ?? 0),
 						}
+						logOrgTransferPhase('under-lease scope fence complete', {
+							durationMs: Date.now() - fenceStarted,
+							stayingSources: stayingSourceFence.sources.length,
+							stayingPackages: stayingSourceFence.stayingPackageCount,
+						})
 						return (
 							input.applyGate?.() ??
 							credentialSourceUsageGate({
