@@ -1148,6 +1148,17 @@ jobs:
           RELEASE_VERSIONS: ${{ steps.deploy.outputs.versions }}
         run: node tools/ci/production-worker-ledger.ts record
 
+      - name: Save deployed production client assets
+        if: >-
+          steps.release_verdict.outcome == 'success' &&
+          steps.deploy.outputs.origin_changed == 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: production-client-assets
+          path: .tmp/deployed-client-assets/
+          if-no-files-found: error
+          retention-days: 8
+
       - name: Release unrouted package-app Workers
         if: >-
           steps.release_verdict.outcome == 'success' &&
@@ -1161,17 +1172,6 @@ jobs:
           RUNTIME_CONFIG:
             ${{ steps.runtime_config.outputs.runtime_wrangler_config }}
         run: node tools/ci/package-app-release.ts deploy .tmp/worker-release
-
-      - name: Save deployed production client assets
-        if: >-
-          steps.release_verdict.outcome == 'success' &&
-          steps.deploy.outputs.origin_changed == 'true'
-        uses: actions/upload-artifact@v6
-        with:
-          name: production-client-assets
-          path: .tmp/deployed-client-assets/
-          if-no-files-found: error
-          retention-days: 8
 
       - name: 📤 Upload Worker source maps to Sentry
         if: >-
