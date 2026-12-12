@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { readEntitlementResourceUsage } from '#worker/entitlements/service.ts'
 import {
 	listSavedPackagesByUserId,
@@ -86,8 +86,13 @@ test('seals preview artifacts, refuses replacement and tampering, and purges rev
 	try {
 		await reserve('preview')
 		const values = new Map<string, string>()
+		const purgePreviewRealtime = vi.fn(async () => ({ purged: true }))
 		const env = {
 			APP_DB: db,
+			PACKAGE_REALTIME_SESSION: {
+				idFromName: (name: string) => name,
+				get: () => ({ purgePreviewRealtime }),
+			},
 			BUNDLE_ARTIFACTS_KV: {
 				put: async (key: string, value: string) => values.set(key, value),
 				get: async (key: string) => values.get(key) ?? null,
@@ -160,6 +165,7 @@ test('seals preview artifacts, refuses replacement and tampering, and purges rev
 			failures: 0,
 		})
 		expect(values.size).toBe(0)
+		expect(purgePreviewRealtime).toHaveBeenCalledOnce()
 	} finally {
 		sqlite.close()
 	}

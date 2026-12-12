@@ -1,4 +1,9 @@
-import { applyD1Migrations, env, type D1Migration } from 'cloudflare:test'
+import {
+	applyD1Migrations,
+	env,
+	runInDurableObject,
+	type D1Migration,
+} from 'cloudflare:test'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import { createPackageAppSessionCookie } from '#app/package-app-session.ts'
@@ -7,8 +12,10 @@ import { packageRealtimeSessionRpc } from '#worker/package-runtime/realtime-sess
 import { isRuntimeWorkerOwnedRequest } from '#worker/runtime-worker-routing.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { seedAccount } from '#worker/test-support/workers-seed.ts'
+import { packageRealtimeSessionDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
 import { persistPackagePreviewArtifact } from './artifact.ts'
 import { handlePackagePreviewOrigin, packagePreviewOpenUrl } from './origin.ts'
+import { purgePackagePreviews } from './purge.ts'
 import { reservePackagePreview, revokePackagePreview } from './repo.ts'
 
 test('preview assets require a live member session scoped to the separate preview host', async () => {
@@ -240,4 +247,23 @@ test('preview assets require a live member session scoped to the separate previe
 	expect(
 		await handlePackagePreviewOrigin(request(cookie), config),
 	).toMatchObject({ status: 404 })
+	const namespace = env.PACKAGE_REALTIME_SESSION
+	const stub = namespace.get(
+		namespace.idFromName(
+			packageRealtimeSessionDurableObjectName({
+				userId: ownerIdFromStored(orgId),
+				packageId: `preview:${id}`,
+			}),
+		),
+	)
+	const stored = () =>
+		runInDurableObject(
+			stub,
+			async (_instance, state) => (await state.storage.list()).size,
+		)
+	expect(await stored()).toBeGreaterThan(0)
+	expect(
+		await purgePackagePreviews(config, new Date(Date.now() + 6 * 60_000)),
+	).toMatchObject({ failures: 0 })
+	expect(await stored()).toBe(0)
 })

@@ -20,7 +20,10 @@ import { loadServingPackageSourceBySourceId } from '#worker/package-registry/sou
 import { packageRealtimeSessionDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
 import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
 import { loadPackagePreviewArtifact } from '#worker/package-previews/artifact.ts'
-import { getActivePackagePreview } from '#worker/package-previews/repo.ts'
+import {
+	getActivePackagePreview,
+	isPackagePreviewStoragePurgeable,
+} from '#worker/package-previews/repo.ts'
 import { loadPreviewMember } from '#worker/package-previews/origin.ts'
 import type { PackagePreviewRuntimeIdentity } from '#worker/package-previews/runtime-identity.ts'
 import { resolveInternetVisibleApprovedCommit } from '#worker/app/package-app-internet-visible.ts'
@@ -905,9 +908,41 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		this.cachedAppWorkerBuildInputPromise = null
 		this.publicAccessLookup = null
 		await this.ctx.storage.deleteAll()
+		await this.ctx.storage.deleteAlarm()
 	}
 
+	async purgePreviewRealtime() {
+		const name = this.ctx.id.name
+		if (!name?.includes(',"preview:')) return { purged: false }
+		const [orgId, packageId] = JSON.parse(name) as [string, string]
+		if (
+			!packageId.startsWith('preview:') ||
+			!(await isPackagePreviewStoragePurgeable({
+				db: this.env.APP_DB,
+				id: packageId.slice('preview:'.length),
+				orgId,
+			}))
+		)
+			return { purged: false }
+		this.previewPurged = true
+		await this.purgeSessionState()
+		return { purged: true }
+	}
+
+	private previewPurged = false
+
 	private async initializeBinding(binding: PackageRealtimeBindingState) {
+		if (
+			binding.preview &&
+			(this.previewPurged ||
+				(!this.stateSnapshot.binding &&
+					(await isPackagePreviewStoragePurgeable({
+						db: this.env.APP_DB,
+						id: binding.preview.id,
+						orgId: binding.userId,
+					}))))
+		)
+			throw new Error('Preview unavailable.')
 		if (!this.stateSnapshot.binding) {
 			this.stateSnapshot.binding = binding
 			await this.ctx.storage.put(bindingStorageKey, binding)
@@ -1933,6 +1968,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 
 type PackageRealtimeSessionRpc = {
 	fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
+	purgePreviewRealtime: () => Promise<{ purged: boolean }>
 }
 
 function getPackageRealtimeNamespace(env: Env) {
@@ -1955,6 +1991,22 @@ function getPackageRealtimeStub(input: {
 		}),
 	)
 	return namespace.get(id) as unknown as PackageRealtimeSessionRpc
+}
+
+export function purgePackagePreviewRealtime(input: {
+	env: Env
+	userId: OwnerId
+	previewId: string
+	timeoutMs: number
+}) {
+	const stub = getPackageRealtimeStub({
+		...input,
+		packageId: `preview:${input.previewId}`,
+	})
+	return withDeadline(
+		{ label: 'preview_realtime.purge', timeoutMs: input.timeoutMs },
+		() => stub.purgePreviewRealtime(),
+	)
 }
 
 /**

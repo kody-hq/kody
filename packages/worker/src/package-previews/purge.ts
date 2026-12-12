@@ -1,6 +1,7 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 import { storageRunnerTransferStub } from '#worker/storage-runner.ts'
+import { purgePackagePreviewRealtime } from '#worker/package-runtime/realtime-session.ts'
 import { deletePackagePreviewArtifact } from './artifact.ts'
 import {
 	deferPackagePreviewPurge,
@@ -47,6 +48,14 @@ export async function purgePackagePreviews(env: Env, now: Date) {
 			}
 			if (Date.now() >= previewDeadline) continue
 			if (preview.artifact_digest) {
+				const realtime = await purgePackagePreviewRealtime({
+					env,
+					userId: ownerIdFromStored(preview.org_id),
+					previewId: preview.id,
+					timeoutMs: previewDeadline - Date.now(),
+				})
+				if (!realtime.purged)
+					throw new Error('Cannot purge active preview realtime.')
 				await withDeadline(
 					{
 						label: 'preview_artifact.purge',
