@@ -66,6 +66,16 @@ async function dispatchRuntimeWorkerRequest(
 	resolveCustomHostname: ResolveVerifiedCustomHostname,
 ) {
 	const url = new URL(request.url)
+	const computeCanary =
+		typeof __KODY_APP_FRONT__ !== 'undefined' &&
+		__KODY_APP_FRONT__ &&
+		(env as { PACKAGE_APP_COMPUTE_CANARY?: string })
+			.PACKAGE_APP_COMPUTE_CANARY === 'true'
+	if (
+		computeCanary &&
+		(request.method !== 'GET' || url.pathname !== runtimeWorkerHealthPath)
+	)
+		return new Response('Not Found', { status: 404 })
 
 	if (
 		url.pathname === runtimeWorkerHealthPath &&
@@ -75,6 +85,16 @@ async function dispatchRuntimeWorkerRequest(
 			allowedHealthPath: runtimeWorkerHealthPath,
 		})
 	) {
+		if (computeCanary) {
+			const { appCompute } = await import('./app-compute-binding.ts')
+			const compute = appCompute()
+			await compute.checkPolicyBindings()
+			const png = await compute.renderIcon(
+				'<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="black"/></svg>',
+			)
+			if (png[0] !== 137 || png[1] !== 80 || png[2] !== 78 || png[3] !== 71)
+				throw new Error('Private compute did not return a PNG')
+		}
 		return Response.json(
 			buildRuntimeWorkerHealth({
 				commitSha: (env as { APP_COMMIT_SHA?: string }).APP_COMMIT_SHA,

@@ -18,6 +18,7 @@ import {
 	previewFleetScriptNames,
 } from './origin-production-deploy-state.ts'
 import { cloudflareApiRequest } from './resource-utils.ts'
+import { deployPackageAppRelease } from './package-app-release.ts'
 import {
 	promoteWorkerVersion,
 	readLiveWorkerVersion,
@@ -253,6 +254,7 @@ export function assertCandidateBindings(
 		`${stack}-jobs`,
 		`${stack}-highlight`,
 		`${stack}-push-queue`,
+		`${stack}-app-compute`,
 	])
 	if (
 		bindings.some((name) => !allowed.has(name)) ||
@@ -636,6 +638,37 @@ export async function prepareCandidateStack(input: {
 	return {
 		...origins,
 		config: origin,
+		async probePackageAppFront() {
+			if (!prRehearsalStackPattern.test(stack))
+				throw new Error('Package-app canary requires a temporary PR fleet.')
+			await deployPackageAppRelease({
+				root,
+				tree,
+				commit,
+				runtimePath: runtime,
+				envName: 'preview',
+				runtimeName: `${stack}-runtime`,
+				frontName: `${stack}-app-front`,
+				computeName: `${stack}-app-compute`,
+				canary: true,
+				assertBindings: (config) => assertCandidateBindings(config, stack),
+			})
+			const url = new URL(origins.origin)
+			url.hostname = url.hostname.replace(stack + '.', stack + '-app-front.')
+			url.pathname = '/__runtime/health'
+			const response = await fetch(url, {
+				redirect: 'error',
+				signal: AbortSignal.timeout(15000),
+			})
+			const health = (await response.json()) as { commitSha?: string }
+			if (!response.ok || health.commitSha !== commit)
+				throw new Error(
+					'Package-app front or private compute RPC failed its canary.',
+				)
+			console.log(
+				'Package-app front and private compute RPC passed the canary.',
+			)
+		},
 		async readLive() {
 			const [platform, runtime, origin] = await Promise.all([
 				readLiveWorkerVersion(targets.platform),

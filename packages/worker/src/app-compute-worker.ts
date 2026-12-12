@@ -20,6 +20,12 @@ import { runPackageTypecheckLanguageService } from './repo/checks.ts'
 // Bound only to the trusted host. There is no fetch handler, no user code
 // evaluation and no user credentials. Client Wasm uses the same bucket and denylist.
 class AppComputeEntrypoint extends WorkerEntrypoint<Env> {
+	checkPolicyBindings() {
+		if (!this.env.PACKAGE_WASM || !this.env.BUNDLE_ARTIFACTS_KV)
+			throw new Error('Missing private compute Wasm policy bindings')
+		return true
+	}
+
 	async bundle(
 		options: Omit<
 			Parameters<typeof bundleWorkerFiles>[0],
@@ -54,9 +60,7 @@ class AppComputeEntrypoint extends WorkerEntrypoint<Env> {
 	) {
 		// The shared reader tolerates absent KV in local stacks. A partial
 		// service rollout must never turn that into a denylist bypass.
-		if (hasEnv && (!this.env.PACKAGE_WASM || !this.env.BUNDLE_ARTIFACTS_KV)) {
-			throw new Error('Missing private compute Wasm policy bindings')
-		}
+		if (hasEnv) this.checkPolicyBindings()
 		const bundle = await buildKodyAppClientBundle({
 			...options,
 			sourceFiles: await readBundleJson<Record<string, string>>(snapshot),

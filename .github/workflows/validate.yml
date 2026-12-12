@@ -357,6 +357,9 @@ jobs:
           export KODY_APP_COMMIT_SHA="$tree"
           node tools/check-worker-startup-bundles.ts --keep-outdir .tmp/worker-release
           node tools/ci/verify-redact-build.mjs .tmp/worker-release/origin
+          node tools/ci/package-app-release.ts build .tmp/worker-release
+          KODY_TEST_APP_RELEASE_BUNDLE="$PWD/.tmp/worker-release" \
+            node tools/run-node-tests.ts package-app-release-canary
           node tools/ci/worker-release-bundles.ts record .tmp/worker-release
           tar -C .tmp/worker-release -czf .tmp/worker-release.tar.gz .
 
