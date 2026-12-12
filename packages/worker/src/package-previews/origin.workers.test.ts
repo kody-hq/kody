@@ -13,6 +13,7 @@ import { expect, test, vi } from 'vitest'
 import { createPackageAppSessionCookie } from '#app/package-app-session.ts'
 import { runWithDeferredWork } from '#worker/deferred-work.ts'
 import { persistIntegrationTokens } from '#worker/integrations/credentials.ts'
+import { listOrgIntegrationApiBaseUrls } from '#worker/integrations/repo.ts'
 import { upsertIntegration } from '#worker/integrations/service.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import { loadPackageAppRunsAs } from '#worker/package-runtime/package-app-authority.ts'
@@ -170,6 +171,7 @@ test('approved prod preview authenticates hosted fetches and runs realtime until
 		artifact: {
 			manifest,
 			sourceFiles,
+			mockIntegrationApiBaseUrls: {},
 			credentialNeeds,
 			client: null,
 			bundle: {
@@ -399,6 +401,7 @@ test.each(['mock', 'prod'] as const)(
 				bundle: { ...bundle, hydrated },
 				client: null,
 				sourceFiles,
+				mockIntegrationApiBaseUrls: {},
 				dispatch: true,
 			},
 		})
@@ -602,7 +605,13 @@ test('preview assets require a live member session scoped to the separate previe
 	).not.toBeNull()
 	const sourceFiles = {
 		'app.js': `import { waitUntil } from 'cloudflare:workers'
-		import { createAuthenticatedFetch } from 'kody:runtime'
+		import { createAuthenticatedFetch, kody } from 'kody:runtime'
+		export async function handleRealtimeEvent({ event }) {
+			if (event === 'connect') {
+				const visitor = await kody.metaGetCurrentUser()
+				return [{ type: 'subscribe', topic: visitor.user_id }]
+			}
+		}
 		let releaseWork
 		export default {
 			async fetch(request) {
@@ -610,6 +619,15 @@ test('preview assets require a live member session scoped to the separate previe
 				if (path === '/preview-log') {
 					console.info('preview log fixture')
 					return new Response(null, { status: 500 })
+				}
+				if (path === '/visitor') {
+					const visitor = await kody.metaGetCurrentUser()
+					try {
+						await kody.integrationGet({ name: 'relative' })
+					} catch (error) {
+						return Response.json({ visitor, denied: error.message })
+					}
+					return new Response('Live capability unexpectedly succeeded', { status: 500 })
 				}
 				if (path === '/authenticated-mock-bodies') {
 					try {
@@ -719,6 +737,10 @@ test('preview assets require a live member session scoped to the separate previe
 				},
 			},
 			sourceFiles,
+			mockIntegrationApiBaseUrls: await listOrgIntegrationApiBaseUrls({
+				db,
+				orgId,
+			}),
 		},
 	})
 	const origin = `https://preview---${id}.packages.isolated.test`
@@ -843,6 +865,23 @@ test('preview assets require a live member session scoped to the separate previe
 		body: 'no cookies',
 	})
 	expect(body).toBe('no cookies')
+	const memberIdentity = await handlePackagePreviewOrigin(
+		new Request(origin + '/visitor', {
+			headers: {
+				Cookie: cookie,
+				'X-Kody-Visitor': JSON.stringify({
+					userId: 'forged',
+					username: 'forged',
+				}),
+			},
+		}),
+		config,
+	)
+	expect(memberIdentity?.status).toBe(200)
+	expect(await memberIdentity?.json()).toMatchObject({
+		visitor: { user_id: orgId, email: '', scopes: [], profile: null },
+		denied: 'This operation is unavailable in mock previews.',
+	})
 	const fetchApp = (path: string) =>
 		handlePackagePreviewOrigin(
 			new Request(origin + path, { headers: { Cookie: cookie } }),
@@ -854,6 +893,12 @@ test('preview assets require a live member session scoped to the separate previe
 				'SELECT work_pending, response_done FROM package_app_visits WHERE work_pending = 1',
 			)
 			.first()
+	await db
+		.prepare(
+			"UPDATE user_integrations SET deleted_at = ? WHERE user_id = ? AND name = 'relative'",
+		)
+		.bind(new Date().toISOString(), orgId)
+		.run()
 	const mocked = await fetchApp('/authenticated-mock')
 	expect({ status: mocked?.status, body: await mocked?.text() }).toEqual({
 		status: 200,
@@ -906,7 +951,11 @@ test('preview assets require a live member session scoped to the separate previe
 			preview: { id, artifactDigest: sealed!.artifact_digest!, origin },
 		})
 		expect((await realtime.listSessions()).sessions).toMatchObject([
-			{ anonymous: false, visitor: { userId: orgId, role: 'owner' } },
+			{
+				anonymous: false,
+				topics: [orgId],
+				visitor: { userId: orgId, role: 'owner' },
+			},
 		])
 	} finally {
 		upgrade?.webSocket?.close()

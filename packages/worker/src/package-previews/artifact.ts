@@ -143,6 +143,7 @@ export async function loadPackagePreviewArtifact(input: {
 		bundle,
 		client,
 		mocks,
+		mockIntegrationApiBaseUrls,
 		sourceFiles,
 		manifest,
 		dispatch,
@@ -158,6 +159,7 @@ export async function loadPackagePreviewArtifact(input: {
 		manifest,
 		dispatch,
 		credentialNeeds,
+		mockIntegrationApiBaseUrls,
 		bundle: {
 			...bundle,
 			modules: decodeModules(bundle.modules),

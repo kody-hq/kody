@@ -7,6 +7,7 @@ import {
 	authorizePackageRead,
 	authorizePackageWrite,
 } from '#worker/authorization/authorize.ts'
+import { listOrgIntegrationApiBaseUrls } from '#worker/integrations/repo.ts'
 import { maxPackagePreviewUploadBytes } from '#worker/open-api/api-body-limits.ts'
 import { authenticateApiRequest } from '#worker/open-api/authenticate.ts'
 import { ApiError, invalidRequest, notFound } from '#worker/open-api/errors.ts'
@@ -360,7 +361,7 @@ export async function handlePackagePreviewApi(
 					? { ...files, [dispatchEntry.entry]: dispatchEntry.source }
 					: files
 				const serverEntry = dispatchEntry?.entry ?? entryPoint
-				const [bundle, client] = await Promise.all([
+				const [bundle, client, mockIntegrationApiBaseUrls] = await Promise.all([
 					buildKodyAppBundle({
 						env,
 						baseUrl: appOrigin,
@@ -378,6 +379,7 @@ export async function handlePackagePreviewApi(
 								entryPoint: clientEntry,
 							})
 						: null,
+					target === 'mock' ? listOrgIntegrationApiBaseUrls({ db, orgId }) : {},
 				])
 				const hydrated = await hydrateKodyRuntimeModules({
 					env,
@@ -413,6 +415,7 @@ export async function handlePackagePreviewApi(
 						manifest,
 						bundle: { ...bundle, hydrated },
 						client,
+						mockIntegrationApiBaseUrls,
 						sourceFiles: files,
 						...(prod && { credentialNeeds: prod.credentialNeeds }),
 						...(dispatchEntry && { dispatch: true }),

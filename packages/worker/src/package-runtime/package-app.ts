@@ -97,7 +97,7 @@ import {
 	INTEGRATION_RUNTIME_CONFIG_TOOL_NAME,
 	resolveRelativeUrl,
 } from '#mcp/execute-modules/kody-runtime-utils.ts'
-import { getOrgIntegrationApiBaseUrl } from '#worker/integrations/repo.ts'
+import { normalizeProviderKey } from '@kody-internal/shared/url-hosts.ts'
 import {
 	buildKodyAppBundle,
 	createPublishedPackageAppBundleCacheKey,
@@ -572,37 +572,40 @@ function __kodyReadIdentityOnlyVisitor(request) {
 	}
 	if (!raw) return null;
 	try {
-		const parsed = __kodyJsonParseCaptured(raw);
-		if (
-			!parsed ||
-			typeof parsed.userId !== 'string' ||
-			!parsed.userId ||
-			typeof parsed.username !== 'string'
-		) {
-			return null;
-		}
-		return __kodyObjectFreezeCaptured({
-			user_id: parsed.userId,
-			username: parsed.username,
-			email: '',
-			display_name: parsed.username,
-			org: __kodyObjectFreezeCaptured({ slug: __kodyIdentityOnlyOrgSlug }),
-			profile:
-				parsed.profile &&
-				typeof parsed.profile.id === 'string' &&
-				typeof parsed.profile.name === 'string'
-					? __kodyObjectFreezeCaptured({
-							id: parsed.profile.id,
-							name: parsed.profile.name,
-						})
-					: null,
-			scopes: Array.isArray(parsed.scopes)
-				? parsed.scopes.filter((scope) => typeof scope === 'string')
-				: [],
-		});
+		return __kodyIdentityOnlyVisitor(__kodyJsonParseCaptured(raw));
 	} catch {
 		return null;
 	}
+}
+function __kodyIdentityOnlyVisitor(parsed) {
+	if (__kodyIdentityOnlyOrgSlug === null) return null;
+	if (
+		!parsed ||
+		typeof parsed.userId !== 'string' ||
+		!parsed.userId ||
+		typeof parsed.username !== 'string'
+	) {
+		return null;
+	}
+	return __kodyObjectFreezeCaptured({
+		user_id: parsed.userId,
+		username: parsed.username,
+		email: '',
+		display_name: parsed.username,
+		org: __kodyObjectFreezeCaptured({ slug: __kodyIdentityOnlyOrgSlug }),
+		profile:
+			parsed.profile &&
+			typeof parsed.profile.id === 'string' &&
+			typeof parsed.profile.name === 'string'
+				? __kodyObjectFreezeCaptured({
+						id: parsed.profile.id,
+						name: parsed.profile.name,
+					})
+				: null,
+		scopes: Array.isArray(parsed.scopes)
+			? parsed.scopes.filter((scope) => typeof scope === 'string')
+			: [],
+	});
 }
 function hasScope(request, scope) {
 	if (typeof scope !== 'string') return false;
@@ -2001,6 +2004,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 				? payload.__kodyVisitTicket
 				: null;
 		const { __kodyVisitTicket: _visitTicket, ...userPayload } = payload ?? {};
+		const identityOnlyVisitor = ${input.preview ? '__kodyIdentityOnlyVisitor(userPayload.visitor)' : 'null'};
 		const runtimeRun = startRuntimeRun(${input.preview ? 'bindPreviewRunBridge(runtimeBridge)' : 'runtimeBridge'}, {
 			surface: 'app_realtime',
 			name: buildFacetName(payload?.facet),
@@ -2017,6 +2021,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 			this.env.__kodyPackageContext ?? null,
 			this.env.__kodyPackageApps ?? null,
 			${mcpServerNamesExpr},
+			identityOnlyVisitor,
 		);
 		let visitWork;
 		try {
@@ -2046,7 +2051,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 					throw new Error(\`Package app facet "\${buildFacetName(userPayload?.facet)}" must implement onRealtimeEvent().\`);
 				}
 				return await instance.onRealtimeEvent(userPayload, runtimeEnv, visitWork.ctx);
-			})))${input.preview ? ')' : ''};
+			}, identityOnlyVisitor)))${input.preview ? ')' : ''};
 			finishRuntimeRun(${input.preview ? 'bindPreviewRunBridge(runtimeBridge)' : 'runtimeBridge'}, this.ctx, {
 				run: runtimeRun,
 				status: 'success',
@@ -2080,6 +2085,7 @@ type PackageAppRuntimeBridgeProps = {
 	baseUrl: string
 	preview?: PackagePreviewRuntimeIdentity
 	previewMocks?: SealedPackagePreviewMocks
+	previewMockIntegrationApiBaseUrls?: Readonly<Record<string, string>>
 	previewCredentialNeeds?: ReadonlyArray<CredentialNeed>
 	/** The org that owns the app. */
 	userId: OwnerId
@@ -3996,15 +4002,18 @@ export class PackageAppRuntimeBridge {
 		if (preview && !preview.target) {
 			let url = request.url
 			if (relativeUrl) {
-				await this.assertPreviewActive(preview)
-				url = resolveRelativeUrl(relativeUrl, {
-					name: input.providerName,
-					apiBaseUrl: await getOrgIntegrationApiBaseUrl({
-						db: this.env.APP_DB,
-						orgId: this.ctx.props.userId,
+				try {
+					const bases = this.ctx.props.previewMockIntegrationApiBaseUrls
+					const name = normalizeProviderKey(input.providerName)
+					const apiBaseUrl =
+						bases && Object.hasOwn(bases, name) ? bases[name] : null
+					url = resolveRelativeUrl(relativeUrl, {
 						name: input.providerName,
-					}),
-				}).href
+						apiBaseUrl,
+					}).href
+				} catch (error) {
+					return gatewayErrorResponse(error)
+				}
 			}
 			return await this.fetchPreviewMock(
 				request instanceof Request && !relativeUrl
@@ -4974,6 +4983,7 @@ export type SealedPackageAppPreview = PackagePreviewRuntimeIdentity & {
 	client: PackageAppClientArtifact | null
 	manifest: AuthoredPackageJson
 	mocks?: SealedPackagePreviewMocks
+	mockIntegrationApiBaseUrls: Readonly<Record<string, string>>
 	dispatch?: boolean
 	credentialNeeds?: ReadonlyArray<CredentialNeed>
 }
@@ -5669,6 +5679,8 @@ async function buildPackageAppWorkerOptionsUncached(
 					storageGeneration: input.preview.storageGeneration,
 				},
 				previewMocks: input.preview.mocks,
+				previewMockIntegrationApiBaseUrls:
+					input.preview.mockIntegrationApiBaseUrls,
 				previewCredentialNeeds: input.preview.credentialNeeds,
 			}),
 			userId: input.userId,
