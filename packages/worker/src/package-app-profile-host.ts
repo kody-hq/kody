@@ -1,5 +1,4 @@
 import { resolvePackageAppOauthClient } from '#app/package-app-oauth-client-resolve.ts'
-import { readPackageAppAdmission } from '#app/package-app-admission.ts'
 
 /**
  * True when the owner of `{username}.<package-app host>` has a profile package
@@ -16,14 +15,6 @@ export async function hasProfilePackageApp(input: {
 		env: input.env,
 		username: input.username,
 		kodyId: input.username,
-		loadSlug: async ({ username, org, slug }) => {
-			const admission = await readPackageAppAdmission({
-				db: input.env.APP_DB,
-				handle: username,
-				slug,
-			})
-			return admission?.org.userId === org.userId ? admission.lookup : null
-		},
 	})
 	return resolved !== null
 }

@@ -8,7 +8,6 @@ import {
 	type PackageAppOrgOwner,
 } from '#app/package-app-owner.ts'
 import { resolveSavedPackageForPackageAppSlug } from '#worker/package-invocations/module-artifacts.ts'
-import type { PackageAppSlugLookup } from '#worker/package-invocations/invoke-contract-cache.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 
 /**
@@ -26,11 +25,6 @@ export async function resolvePackageAppOauthClient(input: {
 	env: Env
 	username: string
 	kodyId: string
-	loadSlug?: (input: {
-		username: string
-		org: PackageAppOrgOwner
-		slug: string
-	}) => Promise<PackageAppSlugLookup | null>
 }): Promise<ResolvedPackageAppOauthClient | null> {
 	const parsed = parsePackageAppOauthClientId(
 		formatPackageAppOauthClientId({
@@ -46,15 +40,10 @@ export async function resolvePackageAppOauthClient(input: {
 	})
 	if (!org) return null
 
-	const loadSlug = input.loadSlug
 	const lookup = await resolveSavedPackageForPackageAppSlug({
 		db: input.env.APP_DB,
 		userId: org.userId,
 		slug: parsed.kodyId,
-		...(loadSlug && {
-			load: () =>
-				loadSlug({ username: parsed.username, org, slug: parsed.kodyId }),
-		}),
 	})
 	// Require the live leaf: retired slug redirects must not rewrite OAuth
 	// client_id to a different leaf (custom host / grant identity stays bound
