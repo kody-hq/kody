@@ -14,6 +14,11 @@ import { fileBlobKey } from '#worker/files/object-keys.ts'
 import { fileRoomRpc } from '#worker/files/room.ts'
 import { resolvePublicFileScope } from '#worker/files/public-links.ts'
 import {
+	writePublishedCredentialNeeds,
+	writePublishedSourceSnapshot,
+} from '#worker/package-runtime/published-runtime-artifacts.ts'
+import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
+import {
 	runOrgTransferApply,
 	runPackageTransferDryRunJob,
 } from '#worker/package-transfer/apply-workflow.ts'
@@ -218,28 +223,12 @@ test('cuts over 135 live items, two trash items, and 491 revisions with exact ma
 		credentialIds: [],
 	}
 	const dryRunId = crypto.randomUUID()
-	const separateCheckpoints = (
-		cache: Map<string, unknown>,
-		beforeApply?: () => Promise<void>,
-	) => ({
-		do: (async (
-			name: string,
-			_config: unknown,
-			work: () => Promise<unknown>,
-		) => {
-			if (cache.has(name)) return cache.get(name)
-			if (name === 'apply') await beforeApply?.()
-			const result = await work()
-			cache.set(name, result)
-			return result
-		}) as WorkflowStep['do'],
-	})
 	const reviewed = await runPackageTransferDryRunJob({
 		env: bindings,
 		instanceId: dryRunId,
 		startedAt: Date.now(),
 		payload: { ...payload, files: 'all', dryRun: true },
-		step: separateCheckpoints(new Map()),
+		step: workflowSteps(new Map()),
 	})
 	if (
 		reviewed.outcome !== 'complete' ||
@@ -269,12 +258,19 @@ test('cuts over 135 live items, two trash items, and 491 revisions with exact ma
 			expectedFingerprint: reviewed.plan.fingerprint,
 			reviewedFiles: reviewed.reviewedFiles,
 		},
-		step: separateCheckpoints(f.steps, async () => {
-			expect(await f.toStore.list(f.to, true)).toEqual([])
-			expect(
-				await f.toStore.publicLinkMatches(f.to, linked, await sha256Hex(token)),
-			).toBe(false)
-			expect(await f.fromStore.list(f.from)).toHaveLength(135)
+		step: workflowSteps(f.steps, {
+			before: async (name) => {
+				if (name !== 'apply') return
+				expect(await f.toStore.list(f.to, true)).toEqual([])
+				expect(
+					await f.toStore.publicLinkMatches(
+						f.to,
+						linked,
+						await sha256Hex(token),
+					),
+				).toBe(false)
+				expect(await f.fromStore.list(f.from)).toHaveLength(135)
+			},
 		}),
 	}
 	const result = await runOrgTransferApply(request)
@@ -440,3 +436,243 @@ test('copies room and comment records privately and rolls back when a new share 
 		await fileRoomRpc(env, f.to, fileId).exportMetadata(f.to, fileId),
 	).toBeNull()
 })
+
+async function workflowFixture(withPackage = false) {
+	const f = await fixture()
+	const bindings = {
+		...env,
+		REPO_SESSION: undefined,
+		JOBS: {
+			listJobsForUser: async () => [],
+			syncAlarm: async ({ userId }: { userId: string }) => ({
+				userId,
+				nextRunAt: null,
+			}),
+		},
+		OPERATOR_BACKUPS: env.FILE_BLOBS,
+		WRANGLER_IS_LOCAL_DEV: 'true',
+	} as unknown as Env
+	const fileId = crypto.randomUUID()
+	const revisionId = crypto.randomUUID()
+	const packageId = crypto.randomUUID()
+	const sourceId = crypto.randomUUID()
+	if (withPackage) {
+		const repoId = crypto.randomUUID()
+		const publishedCommit = 'example-commit'
+		await f.db.batch([
+			f.db
+				.prepare('INSERT INTO user_repos (id, user_id, name) VALUES (?, ?, ?)')
+				.bind(repoId, f.from, 'example'),
+			f.db
+				.prepare(`INSERT INTO entity_sources
+				(id, user_id, entity_kind, entity_id, repo_id, published_commit, manifest_path, created_at, updated_at)
+				VALUES (?, ?, 'package', ?, ?, ?, 'package.json', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`)
+				.bind(sourceId, f.from, packageId, repoId, publishedCommit),
+			f.db
+				.prepare(`INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id)
+				VALUES (?, ?, ?, 'example', 'Example package', ?)`)
+				.bind(packageId, f.from, `@${f.from}/example`, sourceId),
+		])
+		const source = await getEntitySourceById(f.db, sourceId)
+		if (!source) throw new Error('Missing synthetic package source.')
+		await writePublishedSourceSnapshot({
+			env: bindings,
+			source,
+			files: {
+				'package.json': JSON.stringify({
+					name: `@${f.from}/example`,
+					kody: { description: 'Example package' },
+				}),
+			},
+		})
+		await writePublishedCredentialNeeds({
+			env: bindings,
+			sourceId,
+			publishedCommit,
+			needs: [],
+		})
+	}
+	await f.fromStore.write({
+		ownerId: f.from,
+		fileId,
+		writeId: revisionId,
+		baseRevisionId: null,
+		content: 'Example',
+		actorId: f.user,
+		profileId: null,
+		author: 'Writer',
+		maxBytes: 100_000,
+		create: { name: 'Example.txt', mediaType: 'text/plain' },
+	})
+	const payload = {
+		fromOrgId: f.from,
+		toOrgId: f.to,
+		actor: { userId: f.user, username: f.user },
+		baseUrl: 'https://example.test',
+		packageIds: withPackage ? [packageId] : [],
+		credentialIds: [],
+	}
+	const dryRunJobId = crypto.randomUUID()
+	const reviewed = await runPackageTransferDryRunJob({
+		env: bindings,
+		instanceId: dryRunJobId,
+		startedAt: Date.now(),
+		payload: { ...payload, files: { rootIds: [fileId] }, dryRun: true },
+		step: workflowSteps(new Map()),
+	})
+	if (
+		reviewed.outcome !== 'complete' ||
+		!reviewed.plan ||
+		!reviewed.reviewedFiles
+	)
+		throw new Error(`Dry run did not complete: ${JSON.stringify(reviewed)}`)
+	const { plan, reviewedFiles } = reviewed
+	return {
+		...f,
+		fileId,
+		revisionId,
+		packageId,
+		sourceId,
+		plan,
+		apply: (step: Pick<WorkflowStep, 'do'>) =>
+			runOrgTransferApply({
+				env: bindings,
+				instanceId: f.transferId,
+				payload: {
+					...payload,
+					dryRunJobId,
+					expectedFingerprint: plan.fingerprint,
+					reviewedFiles,
+				},
+				step,
+			}),
+	}
+}
+
+function workflowSteps(
+	cache: Map<string, unknown>,
+	hooks?: {
+		before?: (name: string) => Promise<void>
+		after?: (name: string) => void
+	},
+): Pick<WorkflowStep, 'do'> {
+	return {
+		do: (async (
+			name: string,
+			_config: unknown,
+			work: () => Promise<unknown>,
+		) => {
+			if (cache.has(name)) return cache.get(name)
+			await hooks?.before?.(name)
+			const result = await work()
+			hooks?.after?.(name)
+			cache.set(name, result)
+			return result
+		}) as WorkflowStep['do'],
+	}
+}
+
+test('moves a selected package and Files in the same workflow cutover', async () => {
+	const f = await workflowFixture(true)
+	const readPackage = () =>
+		f.db
+			.prepare(
+				'SELECT user_id, name FROM saved_packages WHERE id=? AND deleted_at IS NULL',
+			)
+			.bind(f.packageId)
+			.first()
+	expect(f.plan.files).toMatchObject({ items: 1, revisions: 1 })
+	expect(f.plan.summary.packages).toContainEqual(
+		expect.objectContaining({ id: f.packageId }),
+	)
+	const result = await f.apply(
+		workflowSteps(f.steps, {
+			before: async (name) => {
+				if (name !== 'apply') return
+				expect(await readPackage()).toMatchObject({ user_id: f.from })
+				expect(await f.toStore.metadata(f.to, f.fileId)).toBeNull()
+			},
+		}),
+	)
+	expect(result).toMatchObject({
+		applied: true,
+		fingerprint: f.plan.fingerprint,
+	})
+	expect(await readPackage()).toEqual({
+		user_id: f.to,
+		name: `@${f.to}/example`,
+	})
+	expect(
+		await f.db
+			.prepare(
+				'SELECT user_id FROM entity_sources WHERE id=? AND deleted_at IS NULL',
+			)
+			.bind(f.sourceId)
+			.first('user_id'),
+	).toBe(f.to)
+	expect((await f.toStore.read(f.to, f.fileId)).content).toBe('Example')
+	expect(await f.fromStore.metadata(f.from, f.fileId)).toBeNull()
+})
+
+test.each(['staging', 'cleanup'] as const)(
+	'resumes after the workflow is interrupted during %s',
+	async (phase) => {
+		const f = await workflowFixture()
+		const interruptedStep =
+			phase === 'staging'
+				? `Copy Files content ${f.fileId} ${f.revisionId}`
+				: `Discard Files item staging ${f.fileId}`
+		const stopped = new Error('Workflow terminated')
+		let terminated = false
+		await expect(
+			f.apply(
+				workflowSteps(f.steps, {
+					// A terminated run cannot start catch-path cleanup checkpoints.
+					before: async () => {
+						if (terminated) throw stopped
+					},
+					after: (name) => {
+						if (name !== interruptedStep) return
+						terminated = true
+						throw stopped
+					},
+				}),
+			),
+		).rejects.toThrow(stopped.message)
+		expect(terminated).toBe(true)
+		expect(f.steps.has(interruptedStep)).toBe(false)
+		const state = () =>
+			f.db
+				.prepare('SELECT state FROM file_transfer_attempts WHERE id=?')
+				.bind(f.transferId)
+				.first('state')
+		expect(await state()).toBe(phase === 'staging' ? 'staging' : 'committed')
+		expect(f.steps.has('apply')).toBe(phase === 'cleanup')
+		const targetKey = fileBlobKey(f.to, f.fileId, f.revisionId)
+		expect(await (await env.FILE_BLOBS.get(targetKey))?.text()).toBe('Example')
+		if (phase === 'staging') {
+			expect(await f.toStore.metadata(f.to, f.fileId)).toBeNull()
+			expect((await f.fromStore.read(f.from, f.fileId)).content).toBe('Example')
+		}
+		const resumedSteps = workflowSteps(f.steps, {
+			before: async (name) => {
+				if (phase === 'cleanup') expect(name).not.toBe('apply')
+			},
+		})
+		const result = await f.apply(resumedSteps)
+		expect(result).toMatchObject({
+			applied: true,
+			fingerprint: f.plan.fingerprint,
+		})
+		expect(f.steps.has(interruptedStep)).toBe(true)
+		expect(await state()).toBe('committed')
+		expect((await f.toStore.read(f.to, f.fileId)).content).toBe('Example')
+		expect(await f.fromStore.metadata(f.from, f.fileId)).toBeNull()
+		expect(
+			await (
+				await env.FILE_BLOBS.get(fileBlobKey(f.from, f.fileId, f.revisionId))
+			)?.text(),
+		).toBe('Example')
+		expect(await f.apply(resumedSteps)).toEqual(result)
+	},
+)
