@@ -1,7 +1,9 @@
 ----------------------------- MODULE FilesTransfer -----------------------------
-(* Proposed cutover protocol for files/store.ts, files/room.ts and
-   org-transfer/apply.ts. The D1 commit receipt is the visibility switch.
-   An expired attempt must durably abort before any writer is released. *)
+(* Begin and Stage map to org-transfer/files-apply.ts filesTransferApply
+   review and stage. Fence and Release map to transferAcquireFence and
+   transferReleaseFence in files/store.ts and files/room.ts. Commit maps to
+   filesTransferApply.cutover in the D1 batch. Abort maps to clean and
+   recoverExpiredTransfer. An expired attempt aborts before releasing writers. *)
 EXTENDS Naturals
 
 CONSTANTS Writers, LastVersion, LastAttempt, DrainWriters, CheckAttempt, AbortFirst
