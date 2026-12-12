@@ -506,6 +506,8 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 		],
 		flags: [
 			['--target <mock|prod>', 'Select the preview target (default: mock)'],
+			['--method <method>', 'HTTP method for preview fetch (default: GET)'],
+			['--body <file>', 'Read the preview fetch request body from a file'],
 			[
 				'--reset-storage',
 				'Replace preview storage with an empty generation on update',
