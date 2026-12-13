@@ -175,8 +175,9 @@ class OutputBuffer {
 	}
 
 	/** Bytes from absolute `offset` (clamped to what is still kept). */
-	read(offset: number, maxBytes: number) {
-		const all = Buffer.concat(this.#chunks)
+	read(offset: number, maxBytes: number, complete: boolean) {
+		const bytes = Buffer.concat(this.#chunks)
+		const all = complete ? bytes : bytes.subarray(0, utf8CompleteEnd(bytes))
 		let start = Math.max(offset, this.dropped)
 		// Never split a UTF-8 character across pages.
 		while (
@@ -265,6 +266,30 @@ function clampInt(value: unknown, fallback: number, max: number, min = 1) {
 
 function isUtf8Continuation(byte: number) {
 	return (byte & 0xc0) === 0x80
+}
+
+/** Leave only a suffix that could become valid UTF-8 with more bytes. */
+function utf8CompleteEnd(bytes: Buffer) {
+	let start = bytes.length - 1
+	while (
+		start >= Math.max(0, bytes.length - 3) &&
+		isUtf8Continuation(bytes[start]!)
+	)
+		start--
+	const lead = bytes[start]
+	if (lead === undefined || lead < 0xc2 || lead > 0xf4) return bytes.length
+	const width = lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4
+	if (bytes.length - start >= width) return bytes.length
+	const second = bytes[start + 1]
+	if (
+		second !== undefined &&
+		((lead === 0xe0 && second < 0xa0) ||
+			(lead === 0xed && second > 0x9f) ||
+			(lead === 0xf0 && second < 0x90) ||
+			(lead === 0xf4 && second > 0x8f))
+	)
+		return bytes.length
+	return start
 }
 
 function shellFor(env: NodeJS.ProcessEnv) {
@@ -1044,13 +1069,16 @@ export class HostCommands {
 			hostCommandLimits.defaultOutputBytes,
 			hostCommandLimits.maxOutputReadBytes,
 		)
+		const complete = job.endedAt !== null
 		const stdout = job.stdout.read(
 			clampInt(input.stdoutOffset, 0, Number.MAX_SAFE_INTEGER, 0),
 			maxBytes,
+			complete,
 		)
 		const stderr = job.stderr.read(
 			clampInt(input.stderrOffset, 0, Number.MAX_SAFE_INTEGER, 0),
 			maxBytes,
+			complete,
 		)
 		return {
 			commandId: job.id,
@@ -1063,7 +1091,7 @@ export class HostCommands {
 			stdoutSkipped: stdout.skipped,
 			stderrSkipped: stderr.skipped,
 			done:
-				job.state !== 'running' &&
+				complete &&
 				stdout.next >= job.stdout.total &&
 				stderr.next >= job.stderr.total,
 		}

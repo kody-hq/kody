@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -295,6 +295,122 @@ test('output pages never split a UTF-8 character', posixOnly, async () => {
 		offset = page.stdoutOffset
 	}
 	assert.equal(text, 'aé€😀b')
+})
+
+for (const character of ['é', '€', '😀']) {
+	const bytes = Buffer.from(character)
+	for (let split = 1; split < bytes.length; split++) {
+		test(`live output keeps ${character} split after byte ${split}`, async (t) => {
+			const { commands } = enabledCommands()
+			const { run } = runContext()
+			const dir = mkdtempSync(join(tmpdir(), 'kody-cmd-output-'))
+			const marker = join(dir, 'resume')
+			t.after(async () => {
+				commands.killAll('shutdown')
+				await commands.idle()
+				rmSync(dir, { recursive: true, force: true })
+			})
+			const { commandId } = await commands.start(
+				{
+					file: process.execPath,
+					args: [
+						'-e',
+						`
+							const { existsSync } = require('node:fs')
+							for (const stream of [process.stdout, process.stderr]) {
+								stream.write(Buffer.from(process.argv[1], 'hex'))
+							}
+							let resumed = false
+							setInterval(() => {
+								if (resumed || !existsSync(process.argv[3])) return
+								resumed = true
+								for (const stream of [process.stdout, process.stderr]) {
+									stream.write(Buffer.from(process.argv[2], 'hex'))
+								}
+							}, 10)
+						`,
+						'61' + bytes.subarray(0, split).toString('hex'),
+						bytes.subarray(split).toString('hex'),
+						marker,
+					],
+				},
+				run,
+			)
+			const waitForBytes = (count: number) =>
+				waitFor(() => {
+					const status = commands.status(commandId, run)
+					return status.stdoutBytes === count && status.stderrBytes === count
+				})
+			await waitForBytes(1 + split)
+			const first = commands.output({ commandId }, run)
+			assert.deepEqual([first.stdout, first.stderr], ['a', 'a'])
+			assert.deepEqual([first.stdoutOffset, first.stderrOffset], [1, 1])
+			const cursor = {
+				commandId,
+				stdoutOffset: first.stdoutOffset,
+				stderrOffset: first.stderrOffset,
+				maxBytes: 1,
+			}
+			const waiting = commands.output(cursor, run)
+			assert.deepEqual([waiting.stdout, waiting.stderr], ['', ''])
+			assert.deepEqual([waiting.stdoutOffset, waiting.stderrOffset], [1, 1])
+			assert.equal(waiting.done, false)
+
+			writeFileSync(marker, '')
+			await waitForBytes(1 + bytes.length)
+			const next = commands.output(cursor, run)
+			assert.deepEqual(
+				[first.stdout + next.stdout, first.stderr + next.stderr],
+				['a' + character, 'a' + character],
+			)
+			assert.deepEqual(
+				[next.stdoutOffset, next.stderrOffset],
+				[1 + bytes.length, 1 + bytes.length],
+			)
+			assert.deepEqual([next.stdoutSkipped, next.stderrSkipped], [0, 0])
+			assert.equal(next.done, false)
+		})
+	}
+}
+
+test('output reports evicted bytes and flushes terminal partial UTF-8', async () => {
+	const { commands } = enabledCommands()
+	const { run } = runContext()
+	const { commandId } = await commands.start(
+		{
+			file: process.execPath,
+			args: [
+				'-e',
+				`
+					const bytes = Buffer.alloc(4 * 1024 * 1024 + 2, 'a')
+					bytes.write('😀', 0)
+					bytes.set([0xf0, 0x9f, 0x98], bytes.length - 3)
+					process.stdout.write(bytes)
+					process.stderr.write(bytes)
+				`,
+			],
+		},
+		run,
+	)
+	await commands.idle()
+	const first = commands.output({ commandId, maxBytes: 1 }, run)
+	assert.deepEqual([first.stdout, first.stderr], ['a', 'a'])
+	assert.deepEqual([first.stdoutSkipped, first.stderrSkipped], [4, 4])
+	assert.deepEqual([first.stdoutOffset, first.stderrOffset], [5, 5])
+	assert.equal(first.done, false)
+
+	const offset = 4 * 1024 * 1024 - 1
+	const last = commands.output(
+		{ commandId, stdoutOffset: offset, stderrOffset: offset, maxBytes: 1 },
+		run,
+	)
+	assert.deepEqual([last.stdout, last.stderr], ['�', '�'])
+	assert.deepEqual(
+		[last.stdoutOffset, last.stderrOffset],
+		[offset + 3, offset + 3],
+	)
+	assert.deepEqual([last.stdoutSkipped, last.stderrSkipped], [0, 0])
+	assert.equal(last.done, true)
 })
 
 test(
