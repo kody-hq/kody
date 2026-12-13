@@ -96,85 +96,85 @@ test('credential updates send field names, never free-form values', () => {
 	).toMatchObject({ changedFields: ['shared_with_orgs'] })
 })
 
-test('fixed-option fields carry before and after values', () => {
-	expect(
-		projectResourceChange(
-			row('package.updated', {
-				visibility: { before: 'private', after: 'org' },
-				internetVisible: { before: false, after: true },
-			}),
-		),
-	).toMatchObject({
-		topic: 'package.updated',
-		changedFields: ['visibility', 'internet_visible'],
-		changes: { visibility: { before: 'private', after: 'org' } },
-	})
-	expect(
-		projectResourceChange(
-			row('credential.enabled_changed', {
-				enabled: { before: true, after: false },
-			}),
-		),
-	).toMatchObject({
-		changedFields: ['enabled'],
-		changes: { enabled: { before: true, after: false } },
-	})
-})
-
-test('first publish creates a package, later publishes publish it', () => {
-	expect(
-		projectResourceChange(row('package.published', { firstPublish: true })),
-	).toMatchObject({ topic: 'package.created' })
-	expect(projectResourceChange(row('package.published', {}))).toMatchObject({
-		topic: 'package.published',
-	})
-})
-
-test('job toggles carry enabled and the disabled reason', () => {
-	expect(
-		projectResourceChange(
-			row('job.toggled', {
-				from: 'on',
-				to: 'off',
-				disabledReason: { before: null, after: 'credential_missing' },
-			}),
-		),
-	).toMatchObject({
-		topic: 'job.updated',
-		changedFields: ['enabled', 'disabled_reason'],
-		changes: {
-			enabled: { before: true, after: false },
-			disabled_reason: { before: null, after: 'credential_missing' },
+test.each([
+	[
+		'fixed-option fields carry before and after values',
+		row('package.updated', {
+			visibility: { before: 'private', after: 'org' },
+			internetVisible: { before: false, after: true },
+		}),
+		{
+			topic: 'package.updated',
+			changedFields: ['visibility', 'internet_visible'],
+			changes: { visibility: { before: 'private', after: 'org' } },
 		},
-	})
-	expect(
-		projectResourceChange(row('enablement.toggled', { from: 'off', to: 'on' })),
-	).toMatchObject({
-		topic: 'trigger.updated',
-		changedFields: ['enabled'],
-		changes: { enabled: { before: false, after: true } },
-	})
-})
-
-test('membership events carry the role', () => {
-	expect(
-		projectResourceChange(
-			row(
-				'member.role_changed',
-				{ previousRole: 'member', role: 'admin' },
-				{ targetUserId: 'user-2' },
-			),
+	],
+	[
+		'fixed-option fields carry before and after values',
+		row('credential.enabled_changed', {
+			enabled: { before: true, after: false },
+		}),
+		{
+			changedFields: ['enabled'],
+			changes: { enabled: { before: true, after: false } },
+		},
+	],
+	[
+		'first publish creates a package, later publishes publish it',
+		row('package.published', { firstPublish: true }),
+		{ topic: 'package.created' },
+	],
+	[
+		'first publish creates a package, later publishes publish it',
+		row('package.published', {}),
+		{ topic: 'package.published' },
+	],
+	[
+		'job toggles carry enabled and the disabled reason',
+		row('job.toggled', {
+			from: 'on',
+			to: 'off',
+			disabledReason: { before: null, after: 'credential_missing' },
+		}),
+		{
+			topic: 'job.updated',
+			changedFields: ['enabled', 'disabled_reason'],
+			changes: {
+				enabled: { before: true, after: false },
+				disabled_reason: { before: null, after: 'credential_missing' },
+			},
+		},
+	],
+	[
+		'job toggles carry enabled and the disabled reason',
+		row('enablement.toggled', { from: 'off', to: 'on' }),
+		{
+			topic: 'trigger.updated',
+			changedFields: ['enabled'],
+			changes: { enabled: { before: false, after: true } },
+		},
+	],
+	[
+		'membership events carry the role',
+		row(
+			'member.role_changed',
+			{ previousRole: 'member', role: 'admin' },
+			{ targetUserId: 'user-2' },
 		),
-	).toMatchObject({
-		topic: 'membership.updated',
-		targetUserId: 'user-2',
-		changedFields: ['role'],
-		changes: { role: { before: 'member', after: 'admin' } },
-	})
-	expect(projectResourceChange(row('member.removed'))).toMatchObject({
-		topic: 'membership.deleted',
-		changedFields: [],
-	})
+		{
+			topic: 'membership.updated',
+			targetUserId: 'user-2',
+			changedFields: ['role'],
+			changes: { role: { before: 'member', after: 'admin' } },
+		},
+	],
+	[
+		'membership events carry the role',
+		row('member.removed'),
+		{ topic: 'membership.deleted', changedFields: [] },
+	],
+] as const)('%s (#%#)', (_scenario, change, expected) => {
+	expect(projectResourceChange(change)).toMatchObject(expected)
 })
 
 test('grants update the granted resource kind only', () => {
