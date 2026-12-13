@@ -13,10 +13,33 @@ import {
 import { expect, test } from 'vitest'
 
 let projectGraph: ReturnType<typeof createProjectGraphAsync> | undefined
-async function getProjectNode(project: string) {
-	projectGraph ??= createProjectGraphAsync()
-	return (await projectGraph).nodes[project] as ProjectGraphProjectNode
+function getProjectGraph() {
+	return (projectGraph ??= createProjectGraphAsync())
 }
+
+async function getProjectNode(project: string) {
+	return (await getProjectGraph()).nodes[project] as ProjectGraphProjectNode
+}
+
+test.each(['platform', 'runtime'])(
+	'%s build tracks and restores its dry-run bundle',
+	async (script) => {
+		const name = `${script}-worker`
+		const node = await getProjectNode(name)
+		const dependencies = (await getProjectGraph()).dependencies[name]?.map(
+			({ target }) => target,
+		)
+		expect(dependencies).toEqual(
+			expect.arrayContaining(['worker', '@kody-internal/shared']),
+		)
+		const build = node.data.targets?.build
+		expect(build?.inputs).toContain('^default')
+		expect(build?.inputs).toContainEqual({ env: 'CLOUDFLARE_ENV' })
+		expect(build?.outputs).toEqual([
+			`{workspaceRoot}/.wrangler/${script}-dry-run`,
+		])
+	},
+)
 
 async function getTargetPatterns(
 	project: string,

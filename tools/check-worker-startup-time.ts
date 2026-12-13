@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { mkdtemp, mkdir, readFile, rm } from 'node:fs/promises'
 import { availableParallelism, loadavg, tmpdir } from 'node:os'
 import path from 'node:path'
-import { promisify } from 'node:util'
+import { parseArgs, promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { ensureGuideCatalogModules } from './build-guide-catalog-modules.ts'
 import { ensureWorkerBundlerModules } from './build-worker-bundler-modules.ts'
@@ -276,16 +276,20 @@ export async function resampleStartupBudgetViolations(input: {
  * that made production uploads flaky. See
  * `docs/contributing/architecture/startup-budget.md`.
  */
-export async function checkWorkerStartupTime() {
+export async function checkWorkerStartupTime(originBuildDir?: string) {
 	await Promise.all([ensureWorkerBundlerModules(), ensureGuideCatalogModules()])
 	const budget = await readStartupBudget()
 	const outputRoot = await mkdtemp(path.join(tmpdir(), 'kody-startup-time-'))
 	const wranglerBinary = resolveLocalBinary('wrangler')
 	let results: Array<StartupTimeResult> = []
 	try {
-		const originBuild = await buildOriginProductionViteBundle(
-			path.join(outputRoot, 'origin-vite'),
-		)
+		const originConfig = originBuildDir
+			? path.resolve(originBuildDir, 'server', 'wrangler.json')
+			: (
+					await buildOriginProductionViteBundle(
+						path.join(outputRoot, 'origin-vite'),
+					)
+				).wranglerConfigPath
 		const resolvedTargets = new Map<
 			StartupTimeTarget['name'],
 			Awaited<ReturnType<typeof resolveRuntimeDryRunTarget>>
@@ -315,7 +319,7 @@ export async function checkWorkerStartupTime() {
 			resolvedTargets.set(
 				target.name,
 				await resolveRuntimeDryRunTarget(
-					resolveStartupTimeTarget(target, originBuild.wranglerConfigPath),
+					resolveStartupTimeTarget(target, originConfig),
 					outputRoot,
 				),
 			)
@@ -351,5 +355,8 @@ export async function checkWorkerStartupTime() {
 }
 
 if (isExecutedDirectly(import.meta.url)) {
-	await checkWorkerStartupTime()
+	const { values } = parseArgs({
+		options: { 'origin-build-dir': { type: 'string' } },
+	})
+	await checkWorkerStartupTime(values['origin-build-dir'])
 }

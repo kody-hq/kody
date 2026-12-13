@@ -7,6 +7,35 @@ const repoRoot = path.resolve(import.meta.dirname, '../..')
 // Cloudflare turns enhanced_error_serialization on by default from this date.
 const defaultOnDate = '2026-04-21'
 
+test('scripts compiled from the shared Worker source use one compatibility date', async () => {
+	const entries = await Promise.all(
+		(await readdir(path.join(repoRoot, 'packages'))).map(async (name) => {
+			const dir = path.join(repoRoot, 'packages', name)
+			const files = (await readdir(dir)).filter((file) =>
+				/(?:^|\.)wrangler\.jsonc$/.test(file),
+			)
+			return Promise.all(
+				files.map(async (file) => {
+					const config = parseJsonc<{
+						main?: string
+						compatibility_date?: string
+					}>(await readFile(path.join(dir, file), 'utf8'))
+					return config.main &&
+						path
+							.resolve(dir, config.main)
+							.startsWith(path.join(repoRoot, 'packages/worker/src/'))
+						? [{ name: `${name}/${file}`, date: config.compatibility_date }]
+						: []
+				}),
+			)
+		}),
+	)
+	const workers = entries.flat(2)
+	const origin = workers.find(({ name }) => name === 'worker/wrangler.jsonc')
+	expect(origin?.date).toBeTruthy()
+	expect(workers.filter(({ date }) => date !== origin?.date)).toEqual([])
+})
+
 test('every Worker keeps error names across RPC so caller failures stay typed', async () => {
 	const packages = await readdir(path.join(repoRoot, 'packages'))
 	const missing: Array<string> = []

@@ -1,5 +1,28 @@
 import { expect, test } from 'vitest'
-import { hookScripts, planGitHookChecks } from './git-hook-checks.ts'
+import {
+	hookScripts,
+	nativeHookTestScripts,
+	planGitHookChecks,
+} from './git-hook-checks.ts'
+
+test('pre-push paths select native CLI and desktop test suites once each', () => {
+	expect(
+		nativeHookTestScripts([
+			'packages/cli/package.json',
+			'packages/cli/test/cli.test.ts',
+			'packages/desktop/main.cjs',
+			'packages/worker/src/index.ts',
+		]),
+	).toEqual([
+		'test --workspace packages/cli',
+		'test --workspace packages/desktop',
+	])
+	expect(nativeHookTestScripts(['packages/cli/README.md'])).toEqual([])
+	expect(nativeHookTestScripts(null)).toEqual([
+		'test --workspace packages/cli',
+		'test --workspace packages/desktop',
+	])
+})
 
 test('pre-commit scans open pull request migration prefixes only for migration changes', () => {
 	const cases = [

@@ -523,6 +523,26 @@ export function relatedHookTestPaths(paths: ReadonlyArray<string>) {
 	return paths.filter((path) => /\.[cm]?[jt]sx?$/.test(path))
 }
 
+function nativeTestWorkspace(filePath: string) {
+	const path = normalizeHookPath(filePath)
+	if (path.startsWith('packages/cli/')) return 'packages/cli'
+	if (path.startsWith('packages/desktop/')) return 'packages/desktop'
+	return null
+}
+
+export function nativeHookTestScripts(paths: ReadonlyArray<string> | null) {
+	const workspaces = paths
+		? new Set(
+				paths
+					.filter((path) => !skipsPrePushUnitTests(path))
+					.map(nativeTestWorkspace),
+			)
+		: new Set(['packages/cli', 'packages/desktop'])
+	return [...workspaces].flatMap((workspace) =>
+		workspace ? [`test --workspace ${workspace}`] : [],
+	)
+}
+
 export async function runGitHookChecks(input: {
 	hook: GitHookName
 	stdin?: string | null
@@ -559,6 +579,12 @@ export async function runGitHookChecks(input: {
 	let scripts = hookScripts(plan)
 	let relatedPaths: ReadonlyArray<string> | null = null
 	if (input.hook === 'pre-push') {
+		const testPaths =
+			plan.runUnitTests && paths !== null
+				? withoutMainlinePaths({ git, stdin: input.stdin ?? null, paths, log })
+				: paths
+		if (plan.runUnitTests) scripts.push(...nativeHookTestScripts(testPaths))
+		const vitestPaths = testPaths?.filter((path) => !nativeTestWorkspace(path))
 		if (scripts.includes('knip')) {
 			const skipKnip = shouldSkipProvenanceCheck({
 				git,
@@ -583,13 +609,9 @@ export async function runGitHookChecks(input: {
 				scripts = scripts.filter((script) => script !== 'test:push')
 			}
 		}
-		const testPaths =
-			scripts.includes('test:push') && paths !== null
-				? withoutMainlinePaths({ git, stdin: input.stdin ?? null, paths, log })
-				: paths
 		const globalTestPaths =
-			scripts.includes('test:push') && testPaths !== null
-				? testPaths.filter(isGlobalHookTestPath)
+			scripts.includes('test:push') && vitestPaths
+				? vitestPaths.filter(isGlobalHookTestPath)
 				: []
 		if (globalTestPaths.length > 0) {
 			log(
@@ -598,14 +620,14 @@ export async function runGitHookChecks(input: {
 		}
 		if (
 			scripts.includes('test:push') &&
-			testPaths !== null &&
+			vitestPaths &&
 			globalTestPaths.length === 0
 		) {
 			const listed = listPushedPaths(git, input.stdin ?? null, true)
 			const nonDeleted =
 				listed.paths === null
 					? null
-					: listed.paths.filter((path) => testPaths.includes(path))
+					: listed.paths.filter((path) => vitestPaths.includes(path))
 			if (nonDeleted !== null) {
 				relatedPaths = relatedHookTestPaths(nonDeleted)
 				if (
@@ -1269,12 +1291,12 @@ function defaultRunNpmScript(
 					env: gitHookScriptEnv(),
 					cwd,
 				})
-			: spawn(resolveNpmCommand(), ['run', script], {
+			: spawn(resolveNpmCommand(), ['run', ...script.split(' ')], {
 					stdio: 'inherit',
 					env: gitHookScriptEnv(),
 					cwd,
 					// Node refuses to spawn `npm.cmd` without a shell on Windows; the
-					// only arg is a fixed script name.
+					// args are fixed script names and workspace paths.
 					shell: process.platform === 'win32',
 				})
 		child.once('error', (error) => {
