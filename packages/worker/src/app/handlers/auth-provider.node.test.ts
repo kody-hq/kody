@@ -904,6 +904,29 @@ test('callback rejects a state mismatch', async () => {
 	)
 })
 
+test('signed-out Google OAuth starts without a token when Turnstile is configured', async () => {
+	const { db } = createMigratedDb()
+	const env = createAppEnv(db, {
+		TURNSTILE_SITE_KEY: 'test-site-key',
+		TURNSTILE_SECRET_KEY: 'test-secret-key',
+	})
+	const request = new Request('https://example.com/login', { method: 'POST' })
+	const result = await startWebsiteOAuth({
+		env,
+		request,
+		url: new URL(request.url),
+		provider: 'google',
+		body: {},
+	})
+
+	expect(result.status).toBe(200)
+	expect(result.data).toMatchObject({
+		ok: true,
+		authorizeUrl: expect.stringContaining('https://accounts.google.com/'),
+	})
+	expect(result.headers.get('Set-Cookie')).toContain('kody_oauth_login=')
+})
+
 test('native OAuth start returns authorization URLs for signed-out and signed-in users', async () => {
 	const { sqlite, db } = createMigratedDb()
 	const env = createAppEnv(db)
