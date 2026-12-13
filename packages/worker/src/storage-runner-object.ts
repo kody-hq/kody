@@ -888,12 +888,12 @@ class StorageRunnerBase extends DurableObject<Env> {
 	async importSqlSchema(input: {
 		objects: Array<StorageSqlSchemaObject>
 		phase: 'tables' | 'finish'
-	}): Promise<{ ok: true }> {
+	}): Promise<{ ok: true; sequencesWritten: number }> {
 		return this.#withAdmission(async () => {
-			this.ctx.storage.transactionSync(() =>
+			const { sequencesWritten } = this.ctx.storage.transactionSync(() =>
 				writeStorageSqlSchema(this.#sqlExec, input),
 			)
-			return { ok: true }
+			return { ok: true, sequencesWritten }
 		})
 	}
 
@@ -902,13 +902,12 @@ class StorageRunnerBase extends DurableObject<Env> {
 		columns: Array<string>
 		rows: Array<Array<DumpSqlValue>>
 		rowids?: Array<number> | null
-	}): Promise<{ written: number }> {
+	}): Promise<{ written: number; rowidsWritten: number }> {
 		return this.#withAdmission(async () => {
-			return {
-				written: this.ctx.storage.transactionSync(() =>
-					writeStorageSqlRows(this.#sqlExec, input),
-				),
-			}
+			const written = this.ctx.storage.transactionSync(() =>
+				writeStorageSqlRows(this.#sqlExec, input),
+			)
+			return { written, rowidsWritten: input.rowids ? written : 0 }
 		})
 	}
 

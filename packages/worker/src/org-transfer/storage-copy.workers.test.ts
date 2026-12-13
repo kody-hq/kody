@@ -6,9 +6,11 @@ import { ensureUserStorageBucketsTestSchema } from '#worker/storage-buckets/test
 import {
 	storageRunnerRpc,
 	storageRunnerTransferStub,
+	type StorageRunnerTransferStub,
 } from '#worker/storage-runner.ts'
 import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
 import { ensureUsageRollupsTestSchema } from '#worker/usage/test-schema.ts'
+import { storageRunnerDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
 import {
 	clearOwnerStorage,
 	copyOwnerStorage,
@@ -206,4 +208,53 @@ test('copyOwnerStorage keeps user columns, row identity, sequences, and generate
 	await expect(
 		target.sqlQuery({ query: 'select id, doubled from events where base = 5' }),
 	).resolves.toMatchObject({ rows: [{ id: 4, doubled: 10 }] })
+})
+
+test('copyOwnerStorage fails when the target drops copied rowids', async () => {
+	const { fromUserId, toUserId, storageId } = await seedSource()
+	const targetId = env.STORAGE_RUNNER.idFromName(
+		storageRunnerDurableObjectName(toUserId, storageId),
+	)
+	const olderTarget = {
+		idFromName: (name: string) => env.STORAGE_RUNNER.idFromName(name),
+		get: (id: DurableObjectId) => {
+			const stub = env.STORAGE_RUNNER.get(id)
+			if (!id.equals(targetId)) return stub
+			const transfer = stub as unknown as StorageRunnerTransferStub
+			return new Proxy(stub, {
+				get(stubTarget, property) {
+					if (property === 'importSqlRows') {
+						return async (
+							payload: Parameters<typeof transfer.importSqlRows>[0],
+						) => {
+							const { written } = await transfer.importSqlRows({
+								...payload,
+								rowids: null,
+							})
+							return { written }
+						}
+					}
+					if (typeof property !== 'string' || property === 'then') {
+						return undefined
+					}
+					return (...args: Array<unknown>) =>
+						(
+							stubTarget as unknown as Record<
+								string,
+								(...args: Array<unknown>) => unknown
+							>
+						)[property]!(...args)
+				},
+			})
+		},
+	} as unknown as typeof env.STORAGE_RUNNER
+
+	await expect(
+		copyOwnerStorage({
+			env: { STORAGE_RUNNER: olderTarget },
+			fromUserId,
+			toUserId,
+			storageId,
+		}),
+	).rejects.toThrow(/dropped rowids for notes/)
 })

@@ -305,10 +305,12 @@ export function writeStorageSqlSchema(
 	if (input.phase === 'tables' && readStorageSqlSchema(exec).length > 0) {
 		throw new Error('Target storage already has SQL tables.')
 	}
+	let sequencesWritten = 0
 	if (input.phase === 'finish') {
 		for (const object of input.objects) {
 			if (object.type === 'table' && object.sequence !== undefined) {
 				applySqlSequence(exec, object.name, object.sequence)
+				sequencesWritten += 1
 			}
 		}
 	}
@@ -328,6 +330,7 @@ export function writeStorageSqlSchema(
 		}
 		exec(object.sql)
 	}
+	return { sequencesWritten }
 }
 
 export function writeStorageSqlRows(

@@ -145,7 +145,7 @@ export async function copyOwnerStorage(input: {
 						}),
 				)
 				if (page.rows.length > 0) {
-					await withDeadline(
+					const imported = await withDeadline(
 						{
 							label: 'target.import_sql_rows',
 							timeoutMs: outboundTimeoutMs.durableObjectLongWork,
@@ -158,17 +158,30 @@ export async function copyOwnerStorage(input: {
 								rowids: page.rowids,
 							}),
 					)
+					if (imported.rowidsWritten !== (page.rowids?.length ?? 0)) {
+						throw new Error(
+							`Storage ${input.storageId} target dropped rowids for ${object.name}.`,
+						)
+					}
 				}
 				cursor = page.nextCursor
 			} while (cursor !== null)
 		}
-		await withDeadline(
+		const finished = await withDeadline(
 			{
 				label: 'target.import_sql_schema',
 				timeoutMs: outboundTimeoutMs.durableObjectLongWork,
 			},
 			() => target.importSqlSchema({ objects: schema, phase: 'finish' }),
 		)
+		const sequences = schema.filter(
+			(object) => object.sequence !== undefined,
+		).length
+		if (finished.sequencesWritten !== sequences) {
+			throw new Error(
+				`Storage ${input.storageId} target dropped AUTOINCREMENT sequences.`,
+			)
+		}
 	}
 
 	const [sourceRows, targetRows, targetKv] = await Promise.all([
