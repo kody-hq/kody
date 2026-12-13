@@ -110,6 +110,33 @@ transfer is required. To update the private limiter Worker, dispatch
 `bootstrap-app-state` again from reviewed `main`; the existing migration tag
 will not be reapplied.
 
+## StorageRunner maintenance admission
+
+The production StorageRunner gate starts open. It applies inside the object, so
+package traffic, user-owned surfaces, queued work, PITR, backup and restore, and
+org transfer all use the same rules. A StorageRunner instance caches a 30-second
+admission permit. A warm permit uses no remote call; a new or expired permit
+requires a registration on the primary APP_DB. A missing permit or unavailable
+authority rejects the call.
+
+The authenticated maintenance endpoint is
+`POST /__maintenance/storage-runner-admission` on the production origin, with
+the existing DR restore bearer secret. Its operations are:
+
+| JSON operation             | Behavior                                                                                                                                                           |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `status`                   | Inspect the current generation, phase, pending count, drained count, and readiness.                                                                                |
+| `close` with `generation`  | Stop granting permits. Existing permits can run until fenced or expired.                                                                                           |
+| `drain` with `generation`  | Fence a batch of registered objects, wait for admitted RPCs, and acknowledge only after storage is synchronized. Repeat until `phase: "closed"` and `ready: true`. |
+| `reopen` with `generation` | Reopen only after a complete drain. This increments the generation and invalidates its proof.                                                                      |
+
+Expiry alone is not proof of drain. A missing acknowledgement leaves the gate in
+`closing`, including when an object is waiting for a scheduled PITR reset. An
+operator must verify that gated code is active for the entire namespace before
+using this evidence, and must not deploy or roll back to ungated code while the
+gate is closed. The endpoint does not transfer ownership, switch bindings,
+verify Cloudflare's namespace ID, or grant an export/write bypass.
+
 ## Future StorageRunner transfer (not part of the limiter cutover)
 
 Do not create a fresh StorageRunner: it would lose package data. Implement and
