@@ -740,10 +740,10 @@ that reads a shared database or sends email for every visitor had no way to.
   approval; turning it off does not.
 - **Approval.** Each opted-in need's candidates are their own capability-set
   entries, carrying `needKey` and the flag, and they enter the fingerprint
-  (entries without the flag hash as before, so existing pins do not move). The
-  approval page says on each such credential that visitors may use it through
-  the app, signed out or signed in as someone else. Who may approve is
-  unchanged: a person with `package:publish`, never an agent.
+  (entries without the flag hash the same way without it, so existing pins do
+  not move). The approval page says on each such credential that visitors may
+  use it through the app, signed out or signed in as someone else. Who may
+  approve is unchanged: a person with `package:publish`, never an agent.
 - **Authority.** In a package-app run only, `credential(key)` /
   `credentials(key)` for an opted-in need resolve as the person who approved the
   app's latest capability set, with the role they hold in the owning org now
@@ -753,7 +753,7 @@ that reads a shared database or sends email for every visitor had no way to.
   viewer's `credentials` call map never picks for it. A republish that
   `resolveInternetVisibleApprovedCommit` accepts keeps the same approver. If the
   app is private or the commit is not the approved one, the need opens as the
-  viewer. If the approver can no longer use the org's credentials, or the need
+  viewer. If the approver has lost Use of the org's credentials, or the need
   resolves to an unlisted credential, it fails with `credential_denied` until an
   owner approves again.
 - **Viewer stays separate.** The run's viewer is unchanged for everything else:
