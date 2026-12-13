@@ -29,8 +29,8 @@ import {
 } from './global-object-fetch-read-analysis.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
-export const listedPackageFetchBindingScanLimitDefault = 20
-export const listedPackageFetchBindingScanLimitMax = 50
+const listedPackageFetchBindingScanLimitDefault = 20
+const listedPackageFetchBindingScanLimitMax = 50
 /**
  * Stored bundles read in one call. A package keeps a bundle for every
  * publish, so one package alone can hold more than a request can parse.

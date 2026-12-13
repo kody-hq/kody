@@ -112,7 +112,7 @@ export function packageAppReleaseConfigs(
 		routes: _routes,
 		route: _route,
 		migrations: _migrations,
-		workflows: _workflows,
+		workflows,
 		triggers: _triggers,
 		queues,
 		durable_objects,
@@ -163,6 +163,14 @@ export function packageAppReleaseConfigs(
 			})),
 		},
 		queues: { producers },
+		workflows: ((workflows ?? []) as Array<Record<string, unknown>>).map(
+			({ binding, name, class_name, script_name }) => ({
+				binding,
+				name,
+				class_name,
+				script_name: script_name ?? runtimeName,
+			}),
+		),
 	}
 	return { compute, front }
 }

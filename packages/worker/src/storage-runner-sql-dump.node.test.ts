@@ -1,13 +1,14 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import {
-	countStorageSqlRows,
 	exportStorageSqlSchema,
+	countStorageSqlRows,
+	finishStorageSqlImport,
 	readStorageSqlRowsPage,
 	readStorageSqlSchema,
-	writeStorageSqlRows,
-	writeStorageSqlSchema,
+	stageStorageSqlRows,
 	type StorageSqlExec,
+	type StorageSqlStagedTable,
 	type StorageSqlValue,
 } from './storage-runner-sql-dump.ts'
 
@@ -27,11 +28,18 @@ function createExec(db: DatabaseSync): StorageSqlExec {
 	}
 }
 
-function copyAll(source: StorageSqlExec, target: StorageSqlExec, pageSize = 2) {
+function copyAll(
+	source: StorageSqlExec,
+	targetDb: DatabaseSync,
+	pageSize = 2,
+	target = createExec(targetDb),
+) {
 	const schema = exportStorageSqlSchema(source)
-	writeStorageSqlSchema(target, { objects: schema, phase: 'tables' })
+	const tables: Array<StorageSqlStagedTable> = []
 	for (const object of schema) {
 		if (object.type !== 'table') continue
+		const stagingTable = `kody_staged_${tables.length}`
+		let staged: StorageSqlStagedTable | undefined
 		let cursor: number | null = null
 		do {
 			const page = readStorageSqlRowsPage(source, {
@@ -39,16 +47,33 @@ function copyAll(source: StorageSqlExec, target: StorageSqlExec, pageSize = 2) {
 				cursor,
 				pageSize,
 			})
-			writeStorageSqlRows(target, {
-				table: object.name,
-				columns: page.columns,
-				rows: page.rows,
-				rowids: page.rowids,
-			})
+			if (page.rows.length > 0) {
+				if (!staged) {
+					staged = {
+						table: object.name,
+						stagingTable,
+						columns: page.columns,
+						hasRowids: page.rowids !== null,
+					}
+					tables.push(staged)
+				}
+				stageStorageSqlRows(target, {
+					...staged,
+					rows: page.rows,
+					rowids: page.rowids,
+				})
+			}
 			cursor = page.nextCursor
 		} while (cursor !== null)
 	}
-	writeStorageSqlSchema(target, { objects: schema, phase: 'finish' })
+	targetDb.exec('BEGIN')
+	try {
+		finishStorageSqlImport(target, { objects: schema, tables })
+		targetDb.exec('COMMIT')
+	} catch (error) {
+		targetDb.exec('ROLLBACK')
+		throw error
+	}
 }
 
 test('copies tables, indexes, triggers, and rows with stable rowids', () => {
@@ -72,7 +97,7 @@ test('copies tables, indexes, triggers, and rows with stable rowids', () => {
 	}
 	sourceDb.prepare(`INSERT INTO tags VALUES ('a', 1), ('b', 2), ('c', 3)`).run()
 
-	copyAll(source, target)
+	copyAll(source, targetDb)
 
 	expect(countStorageSqlRows(target)).toEqual(countStorageSqlRows(source))
 	expect(countStorageSqlRows(target)).toEqual({ audit: 5, notes: 5, tags: 3 })
@@ -100,11 +125,33 @@ test('refuses to replay a schema into storage that already has tables', () => {
 	sourceDb.exec('CREATE TABLE a (x)')
 	targetDb.exec('CREATE TABLE b (y)')
 	expect(() =>
-		writeStorageSqlSchema(createExec(targetDb), {
+		finishStorageSqlImport(createExec(targetDb), {
 			objects: readStorageSqlSchema(createExec(sourceDb)),
-			phase: 'tables',
+			tables: [],
 		}),
 	).toThrow('Target storage already has SQL tables.')
+})
+
+test('promotes a large staged table under a page cap that cannot fit two copies', () => {
+	const sourceDb = new DatabaseSync(':memory:')
+	const targetDb = new DatabaseSync(':memory:')
+	targetDb.exec('PRAGMA page_size = 1024; PRAGMA max_page_count = 80')
+	sourceDb.exec(`
+		CREATE TABLE notes (body TEXT);
+		WITH RECURSIVE n(i) AS (VALUES (1) UNION ALL SELECT i + 1 FROM n WHERE i < 120)
+		INSERT INTO notes SELECT printf('%0450d', i) FROM n;
+	`)
+
+	copyAll(createExec(sourceDb), targetDb, 8)
+
+	expect(
+		targetDb.prepare('SELECT rowid, body FROM notes ORDER BY rowid').all(),
+	).toEqual(
+		sourceDb.prepare('SELECT rowid, body FROM notes ORDER BY rowid').all(),
+	)
+	expect(
+		readStorageSqlSchema(createExec(targetDb)).map(({ name }) => name),
+	).toEqual(['notes'])
 })
 
 function dumpTable(db: DatabaseSync, table: string) {
@@ -130,7 +177,7 @@ test('preserves user columns that collide with rowid names and the rowid alias',
 	sourceDb.exec(`INSERT INTO both_names VALUES ('r', 'k', 'x')`)
 	sourceDb.exec(`DELETE FROM legacy WHERE body = 'b'`)
 
-	copyAll(createExec(sourceDb), createExec(targetDb), 8)
+	copyAll(createExec(sourceDb), targetDb, 8)
 
 	for (const table of ['legacy', 'dup', 'keyed', 'both_names']) {
 		expect(dumpTable(targetDb, table)).toEqual(dumpTable(sourceDb, table))
@@ -165,7 +212,7 @@ test('keeps AUTOINCREMENT high-water marks after deleted rows', () => {
 		DELETE FROM plain WHERE id = 2;
 	`)
 
-	copyAll(createExec(sourceDb), createExec(targetDb))
+	copyAll(createExec(sourceDb), targetDb)
 
 	const sequences = (db: DatabaseSync) =>
 		db.prepare('SELECT name, seq FROM sqlite_sequence ORDER BY name').all()
@@ -217,7 +264,7 @@ test('omits generated columns and lets the target recompute them', () => {
 			.run(name, 1)
 	}
 
-	copyAll(createExec(sourceDb), createExec(targetDb), 2)
+	copyAll(createExec(sourceDb), targetDb, 2)
 
 	expect(dumpTable(targetDb, 'measures')).toEqual(
 		dumpTable(sourceDb, 'measures'),
@@ -240,7 +287,7 @@ test('copies virtual tables through their rowid', () => {
 		CREATE VIRTUAL TABLE docs USING fts5(title, body);
 		INSERT INTO docs (rowid, title, body) VALUES (4, 'a', 'alpha'), (9, 'b', 'beta');
 	`)
-	copyAll(createExec(sourceDb), createExec(targetDb))
+	copyAll(createExec(sourceDb), targetDb)
 	expect(
 		targetDb
 			.prepare(`SELECT rowid, title FROM docs WHERE docs MATCH 'beta'`)
@@ -270,7 +317,7 @@ test('reuses table layouts across pages instead of rescanning the schema', () =>
 	const source = countingExec(sourceDb)
 	const target = countingExec(targetDb)
 
-	copyAll(source.exec, target.exec, 8)
+	copyAll(source.exec, targetDb, 8, target.exec)
 
 	expect(dumpTable(targetDb, 'notes')).toEqual(dumpTable(sourceDb, 'notes'))
 	const all = [...source.queries, ...target.queries]
@@ -283,7 +330,8 @@ test('reuses table layouts across pages instead of rescanning the schema', () =>
 	)
 	expect(pageReads).toHaveLength(100)
 	expect(source.queries.length).toBeLessThanOrEqual(pageReads.length * 2 + 10)
-	expect(target.queries.length).toBeLessThanOrEqual(800 + 100 + 10)
+	// Staged inserts, one staging CREATE per page, three statements per promotion batch.
+	expect(target.queries.length).toBeLessThanOrEqual(800 + 100 + 300 + 20)
 })
 
 test('a schema change between pages refreshes the cached table layout', () => {

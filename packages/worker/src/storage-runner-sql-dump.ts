@@ -38,6 +38,14 @@ export type StorageSqlRowsPage = {
 	nextCursor: number | null
 }
 
+export type StorageSqlStagedTable = {
+	table: string
+	stagingTable: string
+	columns: Array<string>
+	/** Staged rows carry their source rowids. */
+	hasRowids?: boolean
+}
+
 const schemaObjectOrder: Record<StorageSqlSchemaObject['type'], number> = {
 	table: 0,
 	index: 1,
@@ -46,6 +54,7 @@ const schemaObjectOrder: Record<StorageSqlSchemaObject['type'], number> = {
 }
 
 const maxRowsPageSize = 500
+const promotionBatchSize = 8
 
 function quoteIdentifier(name: string) {
 	return `"${name.replaceAll('"', '""')}"`
@@ -281,6 +290,44 @@ export function readStorageSqlRowsPage(
 	}
 }
 
+function stagedColumns(columns: Array<string>) {
+	return columns.map((_, index) => `c${index}`).join(', ')
+}
+
+/**
+ * Stage one page of a table's rows on the target. A staged rowid table keeps
+ * each source rowid as the staging row's own rowid (the `cN` staging columns
+ * never shadow it), so promotion can restore row identity.
+ */
+export function stageStorageSqlRows(
+	exec: StorageSqlExec,
+	input: StorageSqlStagedTable & {
+		rows: Array<Array<StorageSqlValue>>
+		rowids?: Array<number> | null
+	},
+) {
+	const rowids = input.rowids ?? null
+	if (rowids && rowids.length !== input.rows.length) {
+		throw new Error(`Rowids do not match rows for ${input.table}.`)
+	}
+	const stagingTable = quoteIdentifier(input.stagingTable)
+	const columns = stagedColumns(input.columns)
+	exec(`CREATE TABLE IF NOT EXISTS ${stagingTable} (${columns})`)
+	const targets = rowids ? `rowid, ${columns}` : columns
+	const placeholders = [
+		...(rowids ? ['?'] : []),
+		...input.columns.map(() => '?'),
+	]
+	const statement = `INSERT INTO ${stagingTable} (${targets}) VALUES (${placeholders.join(', ')})`
+	for (const [index, row] of input.rows.entries()) {
+		if (row.length !== input.columns.length) {
+			throw new Error(`Row width does not match columns for ${input.table}.`)
+		}
+		exec(statement, ...(rowids ? [rowids[index]!, ...row] : row))
+	}
+	return { rowidsStaged: rowids?.length ?? 0 }
+}
+
 function applySqlSequence(exec: StorageSqlExec, table: string, seq: number) {
 	const [current] = exec(
 		`SELECT seq FROM sqlite_sequence WHERE name = ?`,
@@ -293,88 +340,89 @@ function applySqlSequence(exec: StorageSqlExec, table: string, seq: number) {
 	}
 }
 
-/**
- * Replay schema objects. The `tables` phase runs first against an empty
- * storage (refusing a non-empty one); the `finish` phase adds indexes, views,
- * and triggers after the rows are copied, so triggers do not fire on the copy.
- */
-export function writeStorageSqlSchema(
+/** Promote staged rows and validate them inside one target SQL transaction. */
+export function finishStorageSqlImport(
 	exec: StorageSqlExec,
-	input: { objects: Array<StorageSqlSchemaObject>; phase: 'tables' | 'finish' },
+	input: {
+		objects: Array<StorageSqlSchemaObject>
+		tables: Array<StorageSqlStagedTable>
+	},
 ) {
-	if (input.phase === 'tables' && readStorageSqlSchema(exec).length > 0) {
+	const stagingTables = new Set(
+		input.tables.map(({ stagingTable }) => stagingTable),
+	)
+	if (readStorageSqlSchema(exec).some(({ name }) => !stagingTables.has(name))) {
 		throw new Error('Target storage already has SQL tables.')
 	}
-	let sequencesWritten = 0
-	if (input.phase === 'finish') {
-		for (const object of input.objects) {
-			if (object.type === 'table' && object.sequence !== undefined) {
-				applySqlSequence(exec, object.name, object.sequence)
-				sequencesWritten += 1
-			}
-		}
-	}
-	const ordered = input.objects
-		.filter((object) =>
-			input.phase === 'tables'
-				? object.type === 'table'
-				: object.type !== 'table',
-		)
-		.sort(
-			(left, right) =>
-				schemaObjectOrder[left.type] - schemaObjectOrder[right.type],
-		)
-	for (const object of ordered) {
+	for (const object of input.objects) {
 		if (!isUserSchemaObjectName(object.name)) {
 			throw new Error(`Refusing reserved SQL object name ${object.name}.`)
 		}
-		exec(object.sql)
+	}
+
+	exec('PRAGMA defer_foreign_keys = ON')
+	for (const type of ['table', 'index'] as const) {
+		for (const object of input.objects) {
+			if (object.type === type) exec(object.sql)
+		}
+	}
+	for (const { table, stagingTable, columns, hasRowids } of input.tables) {
+		const plan = requireTablePlan(exec, table)
+		const writable = new Set(plan.columns)
+		for (const column of columns) {
+			if (!writable.has(column)) {
+				throw new Error(
+					`Storage SQL column ${column} of ${plan.name} is not writable.`,
+				)
+			}
+		}
+		if (hasRowids && plan.rowidName === null) {
+			throw new Error(`Storage SQL table ${plan.name} has no rowid.`)
+		}
+		const staged = quoteIdentifier(stagingTable)
+		const targets = [
+			...(hasRowids && plan.rowidName ? [plan.rowidName] : []),
+			...columns.map(quoteIdentifier),
+		].join(', ')
+		const sources = `${hasRowids ? 'rowid, ' : ''}${stagedColumns(columns)}`
+		const insert = `INSERT INTO ${quoteIdentifier(plan.name)} (${targets})
+			 SELECT ${sources} FROM ${staged}`
+		// Reuse freed pages instead of holding two complete copies of a large table.
+		for (;;) {
+			const [batch] = exec(
+				`SELECT rowid FROM ${staged} ORDER BY rowid LIMIT 1 OFFSET ?`,
+				promotionBatchSize - 1,
+			).toArray()
+			if (!batch) {
+				exec(`${insert} ORDER BY rowid`)
+				break
+			}
+			const through = batch.rowid ?? null
+			exec(`${insert} WHERE rowid <= ? ORDER BY rowid`, through)
+			exec(`DELETE FROM ${staged} WHERE rowid <= ?`, through)
+		}
+		exec(`DROP TABLE ${staged}`)
+	}
+	let sequencesWritten = 0
+	for (const object of input.objects) {
+		if (object.type === 'table' && object.sequence !== undefined) {
+			applySqlSequence(exec, object.name, object.sequence)
+			sequencesWritten += 1
+		}
+	}
+	const [violation] = exec('PRAGMA foreign_key_check').toArray()
+	if (violation) {
+		throw new Error(
+			`Storage SQL foreign key check failed: ${violation.table} references ${violation.parent}.`,
+		)
+	}
+	// Triggers must not run while historical rows are restored.
+	for (const type of ['view', 'trigger'] as const) {
+		for (const object of input.objects) {
+			if (object.type === type) exec(object.sql)
+		}
 	}
 	return { sequencesWritten }
-}
-
-export function writeStorageSqlRows(
-	exec: StorageSqlExec,
-	input: {
-		table: string
-		columns: Array<string>
-		rows: Array<Array<StorageSqlValue>>
-		rowids?: Array<number> | null
-	},
-) {
-	const plan = requireTablePlan(exec, input.table)
-	if (input.rows.length === 0) return 0
-	const rowids = input.rowids ?? null
-	if (rowids && rowids.length !== input.rows.length) {
-		throw new Error(`Rowids do not match rows for ${plan.name}.`)
-	}
-	if (rowids && plan.rowidName === null) {
-		throw new Error(`Storage SQL table ${plan.name} has no rowid.`)
-	}
-	const writable = new Set(plan.columns)
-	for (const column of input.columns) {
-		if (!writable.has(column)) {
-			throw new Error(
-				`Storage SQL column ${column} of ${plan.name} is not writable.`,
-			)
-		}
-	}
-	const targets = [
-		...(rowids && plan.rowidName ? [plan.rowidName] : []),
-		...input.columns.map(quoteIdentifier),
-	]
-	if (targets.length === 0) return 0
-	const placeholders = targets.map(() => '?').join(', ')
-	const statement = `INSERT INTO ${quoteIdentifier(plan.name)} (${targets.join(', ')}) VALUES (${placeholders})`
-	let written = 0
-	for (const [index, row] of input.rows.entries()) {
-		if (row.length !== input.columns.length) {
-			throw new Error(`Row width does not match columns for ${plan.name}.`)
-		}
-		exec(statement, ...(rowids ? [rowids[index]!, ...row] : row))
-		written += 1
-	}
-	return written
 }
 
 /** Row count per user table, for verifying a copy. */

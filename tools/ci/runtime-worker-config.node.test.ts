@@ -171,6 +171,7 @@ async function generateRuntime(input: {
 	mainWorkerName: string
 	mainVars?: Record<string, unknown>
 	useAppStateLimiter?: boolean
+	wildcardRouteOwner?: 'kody-package-app-front'
 	armStorageRunnerAdmission?: boolean
 	/** Optional base runtime config path; defaults to the committed wrangler. */
 	baseConfigPath?: string
@@ -210,6 +211,7 @@ async function generateRuntime(input: {
 			baseConfigPath,
 			outConfigPath,
 			useAppStateLimiter: input.useAppStateLimiter,
+			wildcardRouteOwner: input.wildcardRouteOwner,
 			armStorageRunnerAdmission: input.armStorageRunnerAdmission,
 		})
 		const read = async (filePath: string) =>
@@ -336,6 +338,19 @@ const packageAppRoutes = [
 	...packageAppApexAndWildcardRoutes,
 	packageAppCatchAllRoute,
 ]
+
+test('keeps the apex and SaaS routes when the serving front owns the wildcard', async () => {
+	const { runtime } = await generateRuntime({
+		envName: 'production',
+		workerPrefix: 'kody',
+		mainWorkerName: 'kody',
+		wildcardRouteOwner: 'kody-package-app-front',
+	})
+	expect(runtime.env?.production?.routes).toEqual([
+		packageAppApexAndWildcardRoutes[0],
+		packageAppCatchAllRoute,
+	])
+})
 
 test('generate publishes the package-app custom domain for production', async () => {
 	const { runtime } = await generateRuntime({
