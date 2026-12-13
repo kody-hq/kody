@@ -219,6 +219,7 @@ export function LoginPage({
 		event.preventDefault()
 		if (requiresRestart) return
 		if (getFlow().status === 'submitting') return
+		setProviderError(null)
 		setFormErrorDismissed(true)
 		if (!(event.currentTarget instanceof HTMLFormElement)) return
 		const form = event.currentTarget
@@ -400,6 +401,7 @@ export function LoginPage({
 	async function handlePasskeySignIn() {
 		if (requiresRestart) return
 		if (!sendFormEvent({ type: 'SUBMIT', data: {} })) return
+		setProviderError(null)
 
 		try {
 			const optionsPayload = await webauthnAuthenticationOptions({ data: {} })
@@ -576,6 +578,7 @@ export function LoginPage({
 				onSubmit={handleSubmit}
 				onPasskeySignIn={handlePasskeySignIn}
 				onFieldEdit={() => {
+					setProviderError(null)
 					if (requiresRestart) return
 					setFormErrorDismissed(true)
 					if (mode === 'signup' && getHandleFormatError(signupUsername)) return

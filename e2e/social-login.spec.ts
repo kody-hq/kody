@@ -44,6 +44,19 @@ test('a Google OAuth start failure does not mark password fields invalid', async
 	await expect(
 		page.locator('form[data-public-auth-form] [aria-invalid="true"]'),
 	).toHaveCount(0)
+
+	const providerError = page.getByText('Network error. Please try again.')
+	await page.getByRole('textbox', { name: 'Email' }).fill('user@example.com')
+	await expect(providerError).toHaveCount(0)
+
+	await page.getByRole('button', { name: 'Continue with Google' }).click()
+	await expect(providerError).toBeVisible()
+	await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+	await expect(providerError).toHaveCount(0)
+	await expect(page.getByLabel('Password', { exact: true })).toHaveAttribute(
+		'aria-invalid',
+		'true',
+	)
 })
 
 // The test wrangler env ships MOCK_ social-login client ids, so the full
