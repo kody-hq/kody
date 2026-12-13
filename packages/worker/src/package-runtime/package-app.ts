@@ -162,6 +162,7 @@ import {
 } from '#worker/entitlements/service.ts'
 import {
 	pushServerTiming,
+	recordServerTimingPhase,
 	type ServerTimingEntry,
 } from '#worker/server-timing.ts'
 import { createDynamicWorkerCompatibilityOptions } from '#worker/dynamic-worker-compatibility.ts'
@@ -1785,7 +1786,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 		const cold = !__kodyIsolateServedFetch;
 		__kodyIsolateServedFetch = true;
 		__kodyMarkCpuSample(request, cold);
-		const timing = { userModule: null, handler: null };
+		const timing = { userModule: null, handler: null, wrapperToUserFetch: null };
 		const diagnostics = {};
 		const response = await __kodyTraceAppPhase('kody.app.request', (span) => {
 			if (span?.isTraced) {
@@ -1793,7 +1794,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 				const requestId = request.headers.get(${JSON.stringify(packageAppRequestIdHeader)});
 				if (requestId) span.setAttribute('kody.request_id', requestId);
 			}
-			return __kodyDispatchDiagnostics.run(diagnostics, () => this.#serveAppRequest(request, timing));
+			return __kodyDispatchDiagnostics.run(diagnostics, () => this.#serveAppRequest(request, timing, startedAt));
 		});
 		if (!response || response.webSocket || response.status === 101) return response;
 		try {
@@ -1806,7 +1807,8 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 					? startedAt - __kodyModuleEvalStartedAt : '') + ',' +
 				(diagnostics.storageRpc ?? '') + ',' + (diagnostics.storage?.bridgeToDoMs ?? '') + ',' +
 				(diagnostics.storage?.doReadMs ?? '') + ',' + (diagnostics.limiterRpc ?? '') +
-				',' + (diagnostics.limiterLease ?? ''),
+				',' + (diagnostics.limiterLease ?? '') + ';' +
+				(timing.wrapperToUserFetch ?? ''),
 			);
 			return tagged;
 		} catch {
@@ -1814,7 +1816,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 		}
 	}
 
-	async #serveAppRequest(request, timing) {
+	async #serveAppRequest(request, timing, startedAt) {
 		const runtimeBridge = __kodySettledBridge(this.env.${packageAppRuntimeBindingName});
 		const requestUrl = new URL(request.url);
 		// Read before any package code runs. Ticket and visitor stay in ALS
@@ -1890,7 +1892,10 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 				if (!fetchHandler) {
 					throw new Error('Package apps must default export a fetch handler or an object with fetch().');
 				}
-				return await __kodyTimeAppPhase('kody.app.handler', timing, 'handler', () => fetchHandler(request, runtimeEnv, visitWork.ctx));
+				return await __kodyTimeAppPhase('kody.app.handler', timing, 'handler', () => {
+					timing.wrapperToUserFetch = Math.max(0, __kodyTimingNow() - startedAt);
+					return fetchHandler(request, runtimeEnv, visitWork.ctx);
+				});
 			}, identityOnlyVisitor)))${input.preview ? ')' : ''};
 			// Authors (or proxied upstreams) must not set the internal throw
 			// marker; only the catch path below may attach it.
@@ -5983,7 +5988,11 @@ export async function buildPackageAppWorker(input: {
 			})
 		})
 	return await pushServerTiming(input.serverTiming, 'appLoader', async () => {
-		const publicContext = await buildPackageAppPublicContext(input)
+		const publicContext = await pushServerTiming(
+			input.serverTiming,
+			'appLoaderContext',
+			() => buildPackageAppPublicContext(input),
+		)
 		const { orgSlug, visitor } = packageAppVisitorOf(
 			input.runtime.callerContext,
 			input.runtime.servingUsername,
@@ -6013,42 +6022,48 @@ export async function buildPackageAppWorker(input: {
 				}),
 			)
 		}
-		const visitPending = createPackageAppRequestVisit({
-			env: input.env,
-			visitor: input.preview && !input.preview.target ? null : visitor,
-			owner: {
-				userId: input.userId,
-				orgSlug:
-					input.preview?.target === 'prod'
-						? identityOnlyOrgSlugOf(input)
-						: orgSlug,
-				email: input.runtime.callerContext.user?.email ?? '',
-				displayName:
-					input.runtime.callerContext.user?.displayName ??
-					`package:${input.savedPackage.id}`,
-			},
-			audience: {
-				host: visitHostOf(publicContext.hostedUrl, input.baseUrl),
-				packageId: packageAppVisitRuntimeId(input),
-				kodyId: input.savedPackage.kodyId,
-				sourceId: input.savedPackage.sourceId,
-				publishedCommit: input.savedPackage.publishedCommit,
-			},
-			request:
-				input.preview && !input.preview.target
-					? null
-					: (input.runtime.callerContext.request ?? null),
-			grantId: visitorGrant?.id ?? input.runtime.executorVisit?.grantId ?? null,
-			scopes: visitorGrant?.scopes ??
-				input.runtime.executorVisit?.scopes ?? ['profile'],
-			executorVisitor: input.preview
-				? null
-				: (input.runtime.executorVisit?.visitor ?? null),
-			requireAnonymousTicket:
-				Boolean(input.preview) ||
-				input.runtime.needsAnonymousCredentialVisit === true ||
-				(input.runtime.openedCredentialClientCount ?? 0) > 0,
-		})
+		const visitPending = pushServerTiming(
+			input.serverTiming,
+			'appLoaderVisit',
+			() =>
+				createPackageAppRequestVisit({
+					env: input.env,
+					visitor: input.preview && !input.preview.target ? null : visitor,
+					owner: {
+						userId: input.userId,
+						orgSlug:
+							input.preview?.target === 'prod'
+								? identityOnlyOrgSlugOf(input)
+								: orgSlug,
+						email: input.runtime.callerContext.user?.email ?? '',
+						displayName:
+							input.runtime.callerContext.user?.displayName ??
+							`package:${input.savedPackage.id}`,
+					},
+					audience: {
+						host: visitHostOf(publicContext.hostedUrl, input.baseUrl),
+						packageId: packageAppVisitRuntimeId(input),
+						kodyId: input.savedPackage.kodyId,
+						sourceId: input.savedPackage.sourceId,
+						publishedCommit: input.savedPackage.publishedCommit,
+					},
+					request:
+						input.preview && !input.preview.target
+							? null
+							: (input.runtime.callerContext.request ?? null),
+					grantId:
+						visitorGrant?.id ?? input.runtime.executorVisit?.grantId ?? null,
+					scopes: visitorGrant?.scopes ??
+						input.runtime.executorVisit?.scopes ?? ['profile'],
+					executorVisitor: input.preview
+						? null
+						: (input.runtime.executorVisit?.visitor ?? null),
+					requireAnonymousTicket:
+						Boolean(input.preview) ||
+						input.runtime.needsAnonymousCredentialVisit === true ||
+						(input.runtime.openedCredentialClientCount ?? 0) > 0,
+				}),
+		)
 		const buildWithVisit = async <Build>(build: Promise<Build>) => {
 			try {
 				return await Promise.all([build, visitPending])
@@ -6091,29 +6106,30 @@ export async function buildPackageAppWorker(input: {
 		}
 		let builtHere = false
 		const [build, requestVisit] = await buildWithVisit(
-			packageAppWorkerOptionsCache.getOrCreate({
-				cacheKey,
-				create: async () => {
-					builtHere = true
-					const template = await buildPackageAppWorkerOptionsUncached(
-						input,
-						cacheKey,
-					)
-					const workerId = await createPackageAppWorkerId({
-						cacheKey,
-						workerOptions: template.options,
-						packageBindingToken: template.bridgeProps.packageBindingToken,
-					})
-					return {
-						workerId,
-						template,
-					}
-				},
-			}),
+			pushServerTiming(input.serverTiming, 'appLoaderTemplate', () =>
+				packageAppWorkerOptionsCache.getOrCreate({
+					cacheKey,
+					create: async () => {
+						builtHere = true
+						const template = await buildPackageAppWorkerOptionsUncached(
+							input,
+							cacheKey,
+						)
+						const workerId = await createPackageAppWorkerId({
+							cacheKey,
+							workerOptions: template.options,
+							packageBindingToken: template.bridgeProps.packageBindingToken,
+						})
+						return {
+							workerId,
+							template,
+						}
+					},
+				}),
+			),
 		)
-		await assertWorkerModulesWasmAllowed(
-			input.env,
-			build.template.options.modules,
+		await pushServerTiming(input.serverTiming, 'appLoaderWasmPolicy', () =>
+			assertWorkerModulesWasmAllowed(input.env, build.template.options.modules),
 		)
 		// Acquire the request-bound stub before claiming the day. A failed
 		// `APP_LOADER.get()` must not persist a (day, workerId) that a retry
@@ -6153,13 +6169,40 @@ export async function buildPackageAppWorker(input: {
 					packageId: input.savedPackage.id,
 				},
 			})
+		const loaderCallback: { start?: number; end?: number } = {}
 		const stub = loaderId
 			? input.env.APP_LOADER.get(loaderId, () => {
-					return materializePackageAppWorkerOptions(
-						build.template,
-						requestVisit,
-						usageTailProps ? [createPackageAppUsageTail(usageTailProps)] : null,
-					)
+					const timings = input.serverTiming
+					if (timings) loaderCallback.start = Date.now()
+					try {
+						const tails = usageTailProps
+							? [createPackageAppUsageTail(usageTailProps)]
+							: null
+						const startedAt = timings ? Date.now() : 0
+						try {
+							return materializePackageAppWorkerOptions(
+								build.template,
+								requestVisit,
+								tails,
+							)
+						} finally {
+							if (timings)
+								recordServerTimingPhase(timings, {
+									name: 'appLoaderBindingFactory',
+									startedAt,
+									endedAt: Date.now(),
+								})
+						}
+					} finally {
+						if (timings && loaderCallback.start !== undefined) {
+							loaderCallback.end = Date.now()
+							recordServerTimingPhase(timings, {
+								name: 'appLoaderCallback',
+								startedAt: loaderCallback.start,
+								endedAt: loaderCallback.end,
+							})
+						}
+					}
 				})
 			: loadPackageAppWithoutWorkerId({
 					env: input.env,
@@ -6191,6 +6234,7 @@ export async function buildPackageAppWorker(input: {
 			stub,
 			entrypointName: packageAppEntrypointName,
 			visit: requestVisit,
+			loaderCallback,
 		}
 	})
 }
