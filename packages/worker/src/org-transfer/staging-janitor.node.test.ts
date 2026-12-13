@@ -128,7 +128,7 @@ test('janitor rotates past a full failed cleanup page and retries its resources'
 	const env = {
 		APP_DB: db,
 		BUNDLE_ARTIFACTS_KV: { ...kv, delete: remove },
-	} as Env
+	} as unknown as Env
 	await startOrgTransferStaging(db, {
 		transferId,
 		from: 'source',
