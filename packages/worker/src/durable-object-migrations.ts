@@ -20,7 +20,7 @@ export type DoMigration = {
 	up: (sql: DoMigrationSql) => void
 }
 
-export const doMigrationsTable = '_migrations'
+const doMigrationsTable = '_migrations'
 
 function assertUniqueMigrationIds(migrations: ReadonlyArray<DoMigration>) {
 	const seen = new Set<string>()
