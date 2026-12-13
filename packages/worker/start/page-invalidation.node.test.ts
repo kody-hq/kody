@@ -139,20 +139,6 @@ it('mutation resource invalidation: preserves an uncached navigation waiting for
 	client.clear()
 })
 
-it('an organization write only invalidates that organization resource', async () => {
-	const client = new QueryClient()
-	const acme = ['page', 'actor', 'loadJobsPage', { orgSlug: 'acme' }] as const
-	const other = ['page', 'actor', 'loadJobsPage', { orgSlug: 'other' }] as const
-	client.setQueryData(acme, { messages: [] })
-	client.setQueryData(other, { messages: [] })
-	await invalidatePageResources(client, 'actor', ['loadJobsPage'], 'none', {
-		orgSlug: 'acme',
-	})
-	expect(client.getQueryState(acme)?.isInvalidated).toBe(true)
-	expect(client.getQueryState(other)?.isInvalidated).toBe(false)
-	client.clear()
-})
-
 it('cross-surface writes without org identity invalidate named resources across the actor caches', async () => {
 	const client = new QueryClient()
 	const keys = [

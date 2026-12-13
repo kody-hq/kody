@@ -89,6 +89,9 @@ test('reloadOnDeploySkew reloads a navigation destination once per server build'
 	installSessionStorage(store)
 	const location = installWindow(reload)
 	installBuildMeta(oldSha)
+	expect(reloadOnDeploySkew(newSha)).toBe(false)
+	expect(reload).not.toHaveBeenCalled()
+	expect(store.has(deploySkewReloadFlag)).toBe(false)
 	setNavigationLoadArmed(true)
 
 	expect(reloadOnDeploySkew(newSha)).toBe(true)
@@ -103,20 +106,11 @@ test('reloadOnDeploySkew reloads a navigation destination once per server build'
 	location.href = 'https://kody.test/docs'
 	expect(reloadOnDeploySkew(newSha)).toBe(true)
 	expect(reload).toHaveBeenCalledTimes(2)
-})
-
-test('reloadOnDeploySkew never reloads outside a navigation load', () => {
-	const store = new Map<string, string>()
-	const reload = vi.fn()
-	installSessionStorage(store)
-	installWindow(reload)
-	installBuildMeta(oldSha)
-
-	expect(reloadOnDeploySkew(newSha)).toBe(false)
-	expect(reload).not.toHaveBeenCalled()
+	clearDeploySkewReloadFlag()
 	expect(store.has(deploySkewReloadFlag)).toBe(false)
+	expect(reloadOnDeploySkew(newSha)).toBe(true)
+	expect(reload).toHaveBeenCalledTimes(3)
 })
-
 test('reloadOnDeploySkew ignores same-release and missing builds', () => {
 	const store = new Map<string, string>()
 	const reload = vi.fn()
@@ -137,22 +131,9 @@ test('reloadOnDeploySkew ignores same-release and missing builds', () => {
 	expect(store.has(deploySkewReloadFlag)).toBe(false)
 })
 
-test('clearDeploySkewReloadFlag allows a later deploy to recover again', () => {
-	const store = new Map<string, string>()
-	const reload = vi.fn()
-	installSessionStorage(store)
-	installWindow(reload)
-	installBuildMeta(oldSha)
-	setNavigationLoadArmed(true)
-
-	expect(reloadOnDeploySkew(newSha)).toBe(true)
-	clearDeploySkewReloadFlag()
-	expect(store.has(deploySkewReloadFlag)).toBe(false)
-	expect(reloadOnDeploySkew(newSha)).toBe(true)
-	expect(reload).toHaveBeenCalledTimes(2)
-})
-
 test('readClientBuildId caches a resolved meta so SPA head updates cannot hide skew', () => {
+	installBuildMeta(null)
+	expect(readClientBuildId()).toBeNull()
 	installBuildMeta(oldSha)
 	expect(readClientBuildId()).toBe(oldSha)
 	installBuildMeta(newSha)
@@ -161,21 +142,11 @@ test('readClientBuildId caches a resolved meta so SPA head updates cannot hide s
 	expect(readClientBuildId()).toBe(newSha)
 })
 
-test('readClientBuildId does not permanently cache a missing meta', () => {
-	installBuildMeta(null)
-	expect(readClientBuildId()).toBeNull()
-	installBuildMeta(sameSha)
-	expect(readClientBuildId()).toBe(sameSha)
-})
-
 test('readClientBuildId prefers the baked build ID over meta', () => {
 	vi.stubGlobal('__KODY_APP_COMMIT_SHA__', oldSha)
 	installBuildMeta(newSha)
 	expect(readClientBuildId()).toBe(oldSha)
-})
-
-test('readClientBuildId uses the baked build ID when meta is missing', () => {
-	vi.stubGlobal('__KODY_APP_COMMIT_SHA__', oldSha)
+	resetIsolateState()
 	installBuildMeta(null)
 	expect(readClientBuildId()).toBe(oldSha)
 })
@@ -200,15 +171,6 @@ test('reloadOnDeploySkew does not throw or reload when sessionStorage is unavail
 
 	expect(() => reloadOnDeploySkew(newSha)).not.toThrow()
 	expect(reload).not.toHaveBeenCalled()
-})
-
-test('clearDeploySkewReloadFlag does not throw when sessionStorage is unavailable', () => {
-	Object.defineProperty(globalThis, 'sessionStorage', {
-		configurable: true,
-		get() {
-			throw new DOMException('The operation is insecure.', 'SecurityError')
-		},
-	})
 	expect(() => clearDeploySkewReloadFlag()).not.toThrow()
 })
 
