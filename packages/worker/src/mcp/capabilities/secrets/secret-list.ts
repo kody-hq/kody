@@ -1,5 +1,4 @@
 import { listScopeIncludes } from '#worker/authorization/authorize.ts'
-import { type ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'

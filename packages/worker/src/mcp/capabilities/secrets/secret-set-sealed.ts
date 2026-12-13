@@ -19,7 +19,6 @@ import {
 	orgAuditWriterFromCaller,
 	orgAuditWriterFromRequest,
 } from '#worker/orgs/org-audit.ts'
-import { type ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
