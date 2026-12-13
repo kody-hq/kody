@@ -5,11 +5,28 @@ const encoder = new TextEncoder()
 
 export function hashOrgTransferStoragePage(value: unknown) {
 	const hash = sha256.create()
-	const seen = new Map<object, number>()
-	const frame = (tag: string, bytes: Uint8Array) => {
-		hash.update(encoder.encode(`${tag}:${bytes.byteLength}:`))
+	frameStorageValue(value, (header, bytes) => {
+		hash.update(header)
 		hash.update(bytes)
-	}
+	})
+	return toHex(hash.digest())
+}
+
+export function measureOrgTransferStorageValue(value: unknown) {
+	let size = 0
+	frameStorageValue(value, (header, bytes) => {
+		size += header.byteLength + bytes.byteLength
+	})
+	return size
+}
+
+function frameStorageValue(
+	value: unknown,
+	consume: (header: Uint8Array, bytes: Uint8Array) => void,
+) {
+	const seen = new Map<object, number>()
+	const frame = (tag: string, bytes: Uint8Array) =>
+		consume(encoder.encode(`${tag}:${bytes.byteLength}:`), bytes)
 	const write = (tag: string, content = '') =>
 		frame(tag, encoder.encode(content))
 	const visit = (entry: unknown): void => {
@@ -40,6 +57,12 @@ export function hashOrgTransferStoragePage(value: unknown) {
 		}
 		if (entry instanceof Date) return write('date', String(entry.getTime()))
 		if (entry instanceof RegExp) return write('regexp', entry.toString())
+		if (entry instanceof Error) {
+			write('error', entry.name)
+			visit(entry.message)
+			visit(entry.cause)
+			return
+		}
 		if (entry instanceof Map) {
 			write('map', String(entry.size))
 			for (const [key, item] of entry) {
@@ -64,5 +87,4 @@ export function hashOrgTransferStoragePage(value: unknown) {
 		}
 	}
 	visit(value)
-	return toHex(hash.digest())
 }

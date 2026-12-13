@@ -27,7 +27,7 @@ export async function saveOrgTransferArtifactPlans(input: {
 }): Promise<Array<ArtifactPlanIndex>> {
 	const plans = artifactPlans(input.review)
 	if (!plans.length) return []
-	await input.db.batch(
+	const results = await input.db.batch(
 		plans.map((plan) =>
 			input.db
 				.prepare(
@@ -42,6 +42,8 @@ export async function saveOrgTransferArtifactPlans(input: {
 				.bind(plan.stage.sourceId, JSON.stringify(plan), input.transferId),
 		),
 	)
+	if (results.some((result) => result.meta.changes !== 1))
+		throw new Error('Staged artifact plan is no longer active.')
 	return plans.map(({ stage }) => ({
 		sourceId: stage.sourceId,
 		bundleCount: stage.bundles.length,

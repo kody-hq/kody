@@ -28,17 +28,23 @@ import {
 } from '#worker/org-transfer/files-plan.ts'
 import type { EnablementTransferMode } from '#worker/org-transfer/plan.ts'
 import {
+	StagedStorageTargetNotEmptyError,
 	stageOrgTransferStorage,
 	verifyStagedOrgTransferStorage,
 	type OrgTransferStorageApply,
 	type OrgTransferStorageManifest,
 } from '#worker/org-transfer/stage-storage.ts'
 import {
+	abortOrgTransferStaging,
 	commitOrgTransferStagingStatements,
 	markOrgTransferStagingVerified,
+	recordOrgTransferJobUndo,
 	startOrgTransferStaging,
 } from '#worker/org-transfer/staging-journal.ts'
-import { cleanupOrgTransferStaging } from '#worker/org-transfer/staging-cleanup.ts'
+import {
+	cleanupOrgTransferStaging,
+	orgTransferCleanupPageSize,
+} from '#worker/org-transfer/staging-cleanup.ts'
 import { stageOrgTransferArtifacts } from './release-cutover.ts'
 import { verifyOrgTransferArtifactPayloads } from './staged-artifact-payload.ts'
 import {
@@ -48,6 +54,7 @@ import {
 import { isActiveSiteAdmin } from '#worker/identity/permissions-db.ts'
 import { buildSentryOptions } from '#worker/sentry-options.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { runD1WithRetry } from '#worker/d1-retry.ts'
 import type { OrgTransferMcpConnection } from '#worker/org-transfer/post-commit-result.ts'
 import {
 	applyCredentialDigestPageSize,
@@ -1433,20 +1440,39 @@ export async function runOrgTransferApply(input: {
 	}
 	let stagedStorage: StagedStorage | null = null
 	const storageInputs = { env, transferId: input.instanceId }
-	const finishStorage = async () => {
+	const finishStorage = async (applied = false) => {
 		if (input.transfer) return
-		await step
-			.do('finish staged storage', scanStepConfig, async () => {
-				await cleanupOrgTransferStaging({
-					...storageInputs,
-					abort: true,
-					now: Date.now(),
-				})
-				return true
-			})
-			.catch((error: unknown) =>
-				reportHandledError('org-transfer-finish-staged-storage', error),
+		const storageIds = applied ? (stagedStorage?.storageIds ?? []) : []
+		const groupCount = Math.max(
+			1,
+			Math.ceil(storageIds.length / orgTransferCleanupPageSize),
+		)
+		for (let group = 0; group < groupCount; group++) {
+			const cleanup = step.do(
+				group === 0
+					? 'finish staged storage'
+					: `finish staged storage ${group + 1}`,
+				scanStepConfig,
+				async () => {
+					const first = group * orgTransferCleanupPageSize
+					await cleanupOrgTransferStaging({
+						...storageInputs,
+						abort: true,
+						now: Date.now(),
+						storageIds:
+							groupCount > 1
+								? storageIds.slice(first, first + orgTransferCleanupPageSize)
+								: undefined,
+					})
+					return true
+				},
 			)
+			if (applied) await cleanup
+			else
+				await cleanup.catch((error: unknown) =>
+					reportHandledError('org-transfer-finish-staged-storage', error),
+				)
+		}
 	}
 	if (!input.transfer) {
 		try {
@@ -1478,11 +1504,22 @@ export async function runOrgTransferApply(input: {
 			)
 			stagedStorage = prepared.manifest
 			if (!stagedStorage) return finishApply(prepared.result)
+			const reservedSteps =
+				1 +
+				Math.max(
+					1,
+					Math.ceil(
+						stagedStorage.storageIds.length / orgTransferCleanupPageSize,
+					),
+				)
+			if (remainingScanSteps < reservedSteps)
+				throw new ApplyScanStepLimitReached()
 			await stageOrgTransferStorage({
 				...stagedStorage,
 				...storageInputs,
 				checkpoint: (name, work) => {
-					if (remainingScanSteps <= 2) throw new ApplyScanStepLimitReached()
+					if (remainingScanSteps <= reservedSteps)
+						throw new ApplyScanStepLimitReached()
 					remainingScanSteps--
 					return step.do(name, scanStepConfig, work)
 				},
@@ -1491,7 +1528,8 @@ export async function runOrgTransferApply(input: {
 				...storageInputs,
 				plans: stagedStorage.artifactPlans,
 				checkpoint: (name, work) => {
-					if (remainingScanSteps <= 2) throw new ApplyScanStepLimitReached()
+					if (remainingScanSteps <= reservedSteps)
+						throw new ApplyScanStepLimitReached()
 					remainingScanSteps--
 					return step.do(name, scanStepConfig, work)
 				},
@@ -1502,11 +1540,18 @@ export async function runOrgTransferApply(input: {
 			return finishApply(
 				refused(
 					[
-						{
-							code: 'plan_drifted',
-							message:
-								'Transfer staging did not complete. Nothing moved. Run a fresh dry run.',
-						},
+						error instanceof StagedStorageTargetNotEmptyError
+							? {
+									code: 'target_storage_not_empty',
+									message: error.message,
+									table: 'user_storage_buckets',
+									subject: error.storageId,
+								}
+							: {
+									code: 'plan_drifted',
+									message:
+										'Transfer staging did not complete. Nothing moved. Run a fresh dry run.',
+								},
 					],
 					applyFingerprint,
 					scan,
@@ -1542,8 +1587,18 @@ export async function runOrgTransferApply(input: {
 						transferId: input.instanceId,
 						fingerprint: manifest.fingerprint,
 					}),
-				committed: async () =>
-					(await committedResult(applyFingerprint)) !== null,
+				recordJobUndo: (jobs) =>
+					recordOrgTransferJobUndo(env.APP_DB, input.instanceId, jobs),
+				committed: async () => {
+					const aborted = await runD1WithRetry(() =>
+						abortOrgTransferStaging(env.APP_DB, input.instanceId),
+					)
+					if (aborted) return false
+					return (
+						(await runD1WithRetry(() => committedResult(applyFingerprint))) !==
+						null
+					)
+				},
 			}
 		: undefined
 	const applied = step.do(
@@ -1552,18 +1607,15 @@ export async function runOrgTransferApply(input: {
 		observeOrgTransferStep('apply', () => applyTransfer(storageApply)),
 	)
 	const result = await applied.catch(async (error: unknown) => {
-		const committed = await committedResult(applyFingerprint).catch(
-			(receiptError: unknown) => {
-				reportHandledError('transfer-read-commit-receipt', receiptError)
-				return null
-			},
+		const committed = await runD1WithRetry(() =>
+			committedResult(applyFingerprint),
 		)
 		if (committed) return committed
 		await finishStorage()
 		await cleanFiles()
 		throw error
 	})
-	await finishStorage()
+	await finishStorage(result.applied)
 	return finishApply(result)
 }
 

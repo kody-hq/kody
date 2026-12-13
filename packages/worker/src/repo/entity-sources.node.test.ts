@@ -169,13 +169,22 @@ test('deleting a source clears failed snapshot writes before losing its ownershi
 		VALUES ('source-a', 'user-a', 'package', 'package-a', 'repo-a',
 			'package.json', '/', '2026-06-24', '2026-06-24');
 		CREATE TABLE published_bundle_artifacts (source_id TEXT, kv_key TEXT);
+		CREATE TABLE committed_org_transfer_artifact_publications
+			(source_id TEXT, published_commit TEXT, transfer_id TEXT);
+		INSERT INTO committed_org_transfer_artifact_publications
+			VALUES ('source-a', 'attempt', 'committed-transfer');
 	`)
 	const orphan = 'source-snapshot:v1:source-a:attempt:chunk:key:generation:0'
 	const manifest = 'source-manifest-snapshot:v1:source-a:attempt'
+	const transferredManifest =
+		'org-transfer-artifacts:committed-transfer:' + manifest
+	const transferredChunk = `${await publishedPayloadChunkPrefix(transferredManifest)}generation:0`
 	const neighbor = 'source-snapshot:v1:source-ab:attempt:chunk:key:generation:0'
 	const { kv, store } = createMemoryKvNamespace({
 		[orphan]: 'chunk without a pointer',
 		[manifest]: 'manifest',
+		[transferredManifest]: 'transferred manifest',
+		[transferredChunk]: 'transferred manifest chunk',
 		[neighbor]: 'other source',
 	})
 	const source = { id: 'source-a', userId: ownerIdFromStored('user-a') }
@@ -210,6 +219,8 @@ test('deleting a source removes failed reuse payloads but preserves referenced b
 		VALUES ('source-a', 'user-a', 'package', 'package-a', 'repo-a',
 			'package.json', '/', '2026-06-24', '2026-06-24');
 		CREATE TABLE published_bundle_artifacts (source_id TEXT, kv_key TEXT);
+		CREATE TABLE committed_org_transfer_artifact_publications
+			(source_id TEXT, published_commit TEXT, transfer_id TEXT);
 	`)
 	const retained = 'bundle-artifact:v1:source-a:old:module:.:main.ts'
 	const orphan = 'bundle-artifact:v1:source-a:new:module:.:main.ts'

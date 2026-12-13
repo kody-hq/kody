@@ -19,12 +19,17 @@ import {
 	type WasmModuleRecords,
 } from './package-wasm-modules.ts'
 import {
+	deleteLinkedArtifactGroups,
+	linkedArtifactCommitKvPrefix,
 	restoreLinkedArtifactGroups,
 	storeLinkedArtifactGroups,
 } from './linked-artifact-store.ts'
 import { repairInlinedFacadeBindingsInArtifact } from './inlined-facade-binding-repair.ts'
 import { transferArtifactKey } from './transfer-artifact-keys.ts'
-import { readTransferArtifactPublication } from './transfer-artifact-publications.ts'
+import {
+	readTransferArtifactPublication,
+	readTransferArtifactPublicationWithClock,
+} from './transfer-artifact-publications.ts'
 import {
 	deletePublishedPayload,
 	publishedPayloadChunkPrefix,
@@ -897,6 +902,7 @@ export async function writePublishedSourceSnapshot(input: {
 	source: EntitySourceRow
 	files: Record<string, string>
 	transfer?: { id: string; createdAt: string; write?: TransferPayloadWriter }
+	resolvePublication?: true
 	invalidateExistingArtifacts?: boolean
 	/** Mark this write as a heal/backfill, not a publish finalize. */
 	recoveredFromArtifacts?: boolean
@@ -909,6 +915,15 @@ export async function writePublishedSourceSnapshot(input: {
 		files: input.files,
 	})
 	const createdAt = input.transfer?.createdAt ?? new Date().toISOString()
+	const identity = {
+		sourceId: input.source.id,
+		publishedCommit: input.source.published_commit,
+	}
+	const transferId =
+		input.transfer?.id ??
+		(input.resolvePublication || input.recoveredFromArtifacts
+			? await readTransferArtifactPublication(input.env.APP_DB, identity)
+			: undefined)
 	const snapshot: PublishedSourceSnapshot = {
 		version: sourceSnapshotVersion,
 		sourceId: input.source.id,
@@ -930,7 +945,7 @@ export async function writePublishedSourceSnapshot(input: {
 			sourceId: input.source.id,
 			publishedCommit: input.source.published_commit,
 		}),
-		input.transfer?.id,
+		transferId,
 	)
 	const manifestContent = files[input.source.manifest_path]
 	if (typeof manifestContent !== 'string') {
@@ -943,7 +958,7 @@ export async function writePublishedSourceSnapshot(input: {
 			sourceId: input.source.id,
 			publishedCommit: input.source.published_commit,
 		}),
-		input.transfer?.id,
+		transferId,
 	)
 	const manifestSnapshot: PublishedSourceManifestSnapshot = {
 		version: sourceManifestSnapshotVersion,
@@ -952,10 +967,6 @@ export async function writePublishedSourceSnapshot(input: {
 		manifestPath: input.source.manifest_path,
 		manifestContent,
 		createdAt: snapshot.createdAt,
-	}
-	const identity = {
-		sourceId: input.source.id,
-		publishedCommit: input.source.published_commit,
 	}
 	const kv = getBundleArtifactsKv(input.env)
 	const write =
@@ -968,16 +979,18 @@ export async function writePublishedSourceSnapshot(input: {
 		// the identity-row path until the rebuild writes a fresh one.
 		...(input.invalidateExistingArtifacts
 			? [
-					getBundleArtifactsKv(input.env).delete(
+					deletePublishedPayload(
+						kv,
 						transferArtifactKey(
 							buildPackageAppWorkerTemplateKvKey(identity),
-							input.transfer?.id,
+							transferId,
 						),
 					),
-					getBundleArtifactsKv(input.env).delete(
+					deletePublishedPayload(
+						kv,
 						transferArtifactKey(
 							buildPackageAppClientPointerKvKey(identity),
-							input.transfer?.id,
+							transferId,
 						),
 					),
 				]
@@ -995,11 +1008,16 @@ export async function readPublishedSourceSnapshot(input: {
 }) {
 	if (!input.publishedCommit) return null
 	const identity = { ...input, publishedCommit: input.publishedCommit }
+	const publication =
+		input.transferId !== null
+			? await readTransferArtifactPublicationWithClock(
+					input.env.APP_DB,
+					identity,
+				)
+			: null
 	const key = transferArtifactKey(
 		buildPublishedSourceSnapshotKvKey(identity),
-		input.transferId === undefined
-			? await readTransferArtifactPublication(input.env.APP_DB, identity)
-			: input.transferId,
+		input.transferId ?? publication?.transfer_id,
 	)
 	const stored = await readPublishedPayloadJson(
 		getBundleArtifactsKv(input.env),
@@ -1015,7 +1033,13 @@ export async function readPublishedSourceSnapshot(input: {
 	) {
 		return null
 	}
-	return snapshot
+	return !snapshot.recoveredFromArtifacts &&
+		publication?.committed_at_ms != null
+		? {
+				...snapshot,
+				createdAt: new Date(publication.committed_at_ms).toISOString(),
+			}
+		: snapshot
 }
 
 export async function loadPublishedSourceSnapshot(input: {
@@ -1149,12 +1173,22 @@ export async function persistPublishedSourceManifestSnapshot(input: {
 		sourceId: input.source.id,
 		publishedCommit: input.source.published_commit,
 	})
+	const transferId = sourceArtifactTransferId(input.source)
+	const scopedKey = transferArtifactKey(
+		key,
+		transferId === undefined
+			? await readTransferArtifactPublication(
+					input.env.APP_DB,
+					manifestSnapshot,
+				)
+			: transferId,
+	)
 	await putPublishedPayload(
 		getBundleArtifactsKv(input.env),
-		key,
+		scopedKey,
 		JSON.stringify(manifestSnapshot),
 	)
-	return key
+	return scopedKey
 }
 
 export async function deletePublishedSourceSnapshot(input: {
@@ -1182,9 +1216,30 @@ export async function deletePublishedSourceSnapshot(input: {
 }
 
 export async function deletePublishedSourceSnapshotsForSource(
+	db: D1Database,
 	kv: KVNamespace,
 	sourceId: string,
 ) {
+	const { results } = await db
+		.prepare(
+			`SELECT published_commit, transfer_id
+		 FROM committed_org_transfer_artifact_publications WHERE source_id = ?`,
+		)
+		.bind(sourceId)
+		.all<{ published_commit: string; transfer_id: string }>()
+	for (const {
+		published_commit: publishedCommit,
+		transfer_id: transferId,
+	} of results) {
+		const identity = { sourceId, publishedCommit }
+		for (const key of transferSnapshotAndTemplateKeys(identity, transferId)) {
+			await deletePublishedPayload(kv, key)
+		}
+		await deleteLinkedArtifactGroups({
+			kv,
+			prefix: linkedArtifactCommitKvPrefix(identity, transferId),
+		})
+	}
 	await Promise.all(
 		[
 			buildPublishedSourceSnapshotKvKey({ sourceId, publishedCommit: '' }),

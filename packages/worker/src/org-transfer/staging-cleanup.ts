@@ -1,17 +1,22 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { deletePublishedPayload } from '#worker/package-runtime/published-payload-kv.ts'
 import { transferIdFromArtifactKey } from '#worker/package-runtime/transfer-artifact-keys.ts'
+import { jobsData } from '#worker/jobs/jobs-data.ts'
 import { finishStagedOrgTransferStorage } from './stage-storage.ts'
-import { abortOrgTransferStaging } from './staging-journal.ts'
+import {
+	abortOrgTransferStaging,
+	type OrgTransferJobUndo,
+} from './staging-journal.ts'
 
 const artifactWriterGraceMs = 3 * 60_000
-const cleanupPageSize = 32
+export const orgTransferCleanupPageSize = 32
 
 export async function cleanupOrgTransferStaging(input: {
 	env: Env
 	transferId: string
 	now: number
 	abort?: true
+	storageIds?: ReadonlyArray<string>
 }) {
 	const { env, transferId, now } = input
 	const db = env.APP_DB
@@ -26,7 +31,7 @@ export async function cleanupOrgTransferStaging(input: {
 			.run()
 	const journal = await db
 		.prepare(
-			`SELECT source_owner_id, target_owner_id, state, expires_at_ms
+			`SELECT source_owner_id, target_owner_id, state, expires_at_ms, job_undo_json
 		 FROM org_transfer_staging WHERE transfer_id = ? AND cleaned_at_ms IS NULL`,
 		)
 		.bind(transferId)
@@ -35,12 +40,14 @@ export async function cleanupOrgTransferStaging(input: {
 			target_owner_id: OwnerId
 			state: 'staging' | 'aborted' | 'committed'
 			expires_at_ms: number
+			job_undo_json: string | null
 		}>()
 	if (!journal || journal.state === 'staging') return
 	const { results: resources } = await db
 		.prepare(
 			`SELECT kind, resource_key FROM org_transfer_staged_resources
 		 WHERE transfer_id = ? AND (kind = 'storage' OR ?)
+		   AND (? IS NULL OR (kind = 'storage' AND resource_key IN (SELECT value FROM json_each(?))))
 		 ORDER BY kind DESC, resource_key LIMIT ?`,
 		)
 		.bind(
@@ -49,38 +56,95 @@ export async function cleanupOrgTransferStaging(input: {
 				now >= journal.expires_at_ms + artifactWriterGraceMs
 				? 1
 				: 0,
-			cleanupPageSize,
+			input.storageIds ? 1 : null,
+			JSON.stringify(input.storageIds ?? []),
+			orgTransferCleanupPageSize,
 		)
 		.all<{ kind: 'storage' | 'artifact'; resource_key: string }>()
+	const failures: Array<unknown> = []
 	for (const resource of resources) {
-		if (resource.kind === 'storage') {
-			await finishStagedOrgTransferStorage({
-				env,
-				transferId,
-				from: journal.source_owner_id,
-				to: journal.target_owner_id,
-				storageIds: [resource.resource_key],
-			})
-		} else if (journal.state === 'aborted') {
-			if (transferIdFromArtifactKey(resource.resource_key) !== transferId)
-				throw new Error('Refusing to delete a non-transfer artifact key.')
-			await deletePublishedPayload(
-				env.BUNDLE_ARTIFACTS_KV,
-				resource.resource_key,
-			)
-		}
-		await db
-			.prepare(
-				`DELETE FROM org_transfer_staged_resources
+		try {
+			if (resource.kind === 'storage') {
+				await finishStagedOrgTransferStorage({
+					env,
+					transferId,
+					from: journal.source_owner_id,
+					to: journal.target_owner_id,
+					storageIds: [resource.resource_key],
+				})
+			} else if (journal.state === 'aborted') {
+				if (transferIdFromArtifactKey(resource.resource_key) !== transferId)
+					throw new Error('Refusing to delete a non-transfer artifact key.')
+				await deletePublishedPayload(
+					env.BUNDLE_ARTIFACTS_KV,
+					resource.resource_key,
+				)
+			}
+			await db
+				.prepare(
+					`DELETE FROM org_transfer_staged_resources
 			 WHERE transfer_id = ? AND kind = ? AND resource_key = ?`,
-			)
-			.bind(transferId, resource.kind, resource.resource_key)
-			.run()
+				)
+				.bind(transferId, resource.kind, resource.resource_key)
+				.run()
+		} catch (error) {
+			failures.push(error)
+		}
 	}
+	if (
+		journal.state === 'aborted' &&
+		journal.job_undo_json &&
+		now >= journal.expires_at_ms + artifactWriterGraceMs
+	) {
+		const jobs = jobsData(env)
+		for (const { jobId, previousContext, targetContext } of JSON.parse(
+			journal.job_undo_json,
+		) as Array<OrgTransferJobUndo>) {
+			try {
+				const current = await jobs.getJobById({
+					userId: journal.target_owner_id,
+					jobId,
+				})
+				if (!current) {
+					if (await jobs.getJobById({ userId: journal.source_owner_id, jobId }))
+						continue
+					throw new Error(`Could not find job ${jobId} for transfer rollback.`)
+				}
+				await jobs.transferJobsOwner({
+					fromUserId: journal.target_owner_id,
+					toUserId: journal.source_owner_id,
+					jobs: [
+						{
+							jobId,
+							callerContextJson: previousContext,
+							expectedCallerContextJson: targetContext,
+						},
+					],
+					updatedAt: new Date(now).toISOString(),
+				})
+			} catch (error) {
+				failures.push(error)
+			}
+		}
+		if (!failures.length)
+			await db
+				.prepare(
+					`UPDATE org_transfer_staging SET job_undo_json = NULL WHERE transfer_id = ? AND state = 'aborted'`,
+				)
+				.bind(transferId)
+				.run()
+	}
+	if (failures.length === 1) throw failures[0]
+	if (failures.length)
+		throw new AggregateError(
+			failures,
+			'Some staged org transfer resources could not be cleaned.',
+		)
 	const finish = db
 		.prepare(
-			`UPDATE org_transfer_staging SET cleaned_at_ms = ?
+			`UPDATE org_transfer_staging SET cleaned_at_ms = ?, job_undo_json = NULL
 		 WHERE transfer_id = ? AND state != 'staging' AND cleaned_at_ms IS NULL
+		  AND (state = 'committed' OR job_undo_json IS NULL)
 		  AND NOT EXISTS (SELECT 1 FROM org_transfer_staged_resources WHERE transfer_id = ?)`,
 		)
 		.bind(now, transferId, transferId)

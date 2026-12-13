@@ -951,7 +951,11 @@ export async function transferJobRowsOwner(input: {
 	db: D1Database
 	fromUserId: string
 	toUserId: string
-	jobs: Array<{ jobId: string; callerContextJson: string }>
+	jobs: Array<{
+		jobId: string
+		callerContextJson: string
+		expectedCallerContextJson?: string
+	}>
 	updatedAt: string
 }): Promise<{ transferred: number }> {
 	if (input.jobs.length === 0) return { transferred: 0 }
@@ -971,24 +975,39 @@ export async function transferJobRowsOwner(input: {
 			claim_token: string | null
 		}>()
 	const current = new Map((results ?? []).map((row) => [row.id, row]))
-	for (const jobId of jobIds) {
+	for (const { jobId, expectedCallerContextJson } of input.jobs) {
 		const row = current.get(jobId)
 		if (!row) throw new Error(`Job ${jobId} is not a live job of the source.`)
 		if (row.claim_token) throw new Error(`Job ${jobId} is running; retry.`)
+		if (
+			expectedCallerContextJson !== undefined &&
+			row.caller_context_json !== expectedCallerContextJson
+		)
+			throw new Error(`Job ${jobId} caller context has changed; nothing moved.`)
 	}
 	const statement = (
 		jobId: string,
 		owner: { from: string; to: string },
 		callerContextJson: string,
 		updatedAt: string,
+		expectedCallerContextJson?: string,
 	) =>
 		input.db
 			.prepare(
 				`UPDATE jobs
 				 SET user_id = ?, caller_context_json = ?, updated_at = ?
-				 WHERE id = ? AND user_id = ? AND deleted_at IS NULL AND claim_token IS NULL`,
+				 WHERE id = ? AND user_id = ? AND deleted_at IS NULL AND claim_token IS NULL
+				   AND (? IS NULL OR caller_context_json = ?)`,
 			)
-			.bind(owner.to, callerContextJson, updatedAt, jobId, owner.from)
+			.bind(
+				owner.to,
+				callerContextJson,
+				updatedAt,
+				jobId,
+				owner.from,
+				expectedCallerContextJson ?? null,
+				expectedCallerContextJson ?? null,
+			)
 	const batchResults = await input.db.batch(
 		input.jobs.map((job) =>
 			statement(
@@ -996,6 +1015,7 @@ export async function transferJobRowsOwner(input: {
 				{ from: input.fromUserId, to: input.toUserId },
 				job.callerContextJson,
 				input.updatedAt,
+				job.expectedCallerContextJson,
 			),
 		),
 	)

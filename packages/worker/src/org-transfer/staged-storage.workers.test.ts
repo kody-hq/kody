@@ -13,7 +13,10 @@ import {
 	markOrgTransferStagingVerified,
 	startOrgTransferStaging,
 } from './staging-journal.ts'
-import { cleanupOrgTransferStaging } from './staging-cleanup.ts'
+import {
+	cleanupOrgTransferStaging,
+	orgTransferCleanupPageSize,
+} from './staging-cleanup.ts'
 import { transferArtifactKey } from '#worker/package-runtime/transfer-artifact-keys.ts'
 
 async function fixture() {
@@ -182,7 +185,7 @@ test('stages and verifies 26 representative storage buckets inside the freeze wi
 		commitOrgTransferStagingStatements(env.APP_DB, manifest),
 	)
 	const elapsedMs = performance.now() - startedAt
-	expect(steps).toBe(156)
+	expect(steps).toBe(52)
 	expect(maxCheckpointBytes).toBeLessThan(1024 * 1024)
 	expect(elapsedMs).toBeLessThan(5 * 60_000)
 	console.info('26-bucket transfer timing', {
@@ -232,6 +235,7 @@ test('abort cleanup resumes after a failed artifact delete and leaves canonical 
 	const { transferId } = input
 	const key = 'fixture-transfer-cleanup'
 	const stagedKey = transferArtifactKey(key, transferId)
+	const healthyKey = transferArtifactKey('healthy', transferId)
 	await source.setValue({ key: 'data', value: 5 })
 	await source.holdForOrgTransfer(hold('source'))
 	await target.holdForOrgTransfer(hold('target'))
@@ -244,22 +248,25 @@ test('abort cleanup resumes after a failed artifact delete and leaves canonical 
 	const values = new Map([
 		[key, 'canonical'],
 		[stagedKey, 'staged'],
+		[healthyKey, 'healthy'],
 	])
 	let fail = true
 	const cleanupEnv = {
 		...env,
 		BUNDLE_ARTIFACTS_KV: {
 			async delete(name: string) {
-				if (fail) throw new Error('Fixture deletion failed')
+				if (fail && name === stagedKey)
+					throw new Error('Fixture deletion failed')
 				values.delete(name)
 			},
 		} as unknown as KVNamespace,
 	}
-	await env.APP_DB.prepare(
-		"INSERT INTO org_transfer_staged_resources (transfer_id, kind, resource_key) VALUES (?, 'artifact', ?)",
-	)
-		.bind(transferId, stagedKey)
-		.run()
+	for (const artifactKey of [stagedKey, healthyKey])
+		await env.APP_DB.prepare(
+			"INSERT INTO org_transfer_staged_resources (transfer_id, kind, resource_key) VALUES (?, 'artifact', ?)",
+		)
+			.bind(transferId, artifactKey)
+			.run()
 	const cleanup = () =>
 		cleanupOrgTransferStaging({
 			env: cleanupEnv,
@@ -274,6 +281,7 @@ test('abort cleanup resumes after a failed artifact delete and leaves canonical 
 	})
 	expect(await target.listValues({})).toMatchObject({ entries: [] })
 	expect(values.has(stagedKey)).toBe(true)
+	expect(values.has(healthyKey)).toBe(false)
 	fail = false
 	await cleanup()
 	await cleanup()
@@ -302,12 +310,26 @@ test('storage page checkpoints resume through KV, multiple SQL pages, and finish
 		expiresAt: journal.expiresAt,
 	}
 	await source.setValue({ key: 'original', value: { nested: [5] } })
+	await source.setValue({
+		key: 'error',
+		value: new TypeError('stored failure'),
+	})
+	await source.setValue({
+		key: 'buffer',
+		value: new Uint8Array([1, 2, 3]).buffer,
+	})
+	for (const key of ['map-a', 'map-b'])
+		await source.setValue({
+			key,
+			value: new Map([['binary', new ArrayBuffer(1100 * 1024)]]),
+		})
 	await source.sqlQuery({
 		query: 'CREATE TABLE notes (id INTEGER PRIMARY KEY)',
 		writable: true,
 	})
 	await source.sqlQuery({
-		query: 'INSERT INTO notes VALUES (1),(2),(3),(4),(5)',
+		query:
+			'WITH RECURSIVE ids(id) AS (VALUES (1) UNION ALL SELECT id + 1 FROM ids WHERE id < 49) INSERT INTO notes SELECT id FROM ids',
 		writable: true,
 	})
 	await source.sqlQuery({
@@ -326,13 +348,12 @@ test('storage page checkpoints resume through KV, multiple SQL pages, and finish
 	})
 	expect(checkpoints).toEqual([
 		'Stage storage bucket 1 hold',
-		...Array.from(
-			{ length: 5 },
-			(_, index) => `Stage storage bucket 1 page ${index + 1}`,
-		),
+		'Stage storage bucket 1 page 1',
+		'Stage storage bucket 1 page 9',
+		'Stage storage bucket 1 page 17',
 	])
 	expect(await verifyStagedOrgTransferStorage(bucket)).toEqual([
-		{ storageId: input.storageIds[0], kvEntries: 1, sqlRows: { notes: 5 } },
+		{ storageId: input.storageIds[0], kvEntries: 5, sqlRows: { notes: 49 } },
 	])
 	await runInDurableObject(target, async (_runner, state) => {
 		await state.storage.put('original', { nested: [6] })
@@ -342,13 +363,13 @@ test('storage page checkpoints resume through KV, multiple SQL pages, and finish
 	)
 	await runInDurableObject(target, async (_runner, state) => {
 		await state.storage.put('original', { nested: [5] })
-		state.storage.sql.exec('UPDATE notes SET id = 6 WHERE id = 5')
+		state.storage.sql.exec('UPDATE notes SET id = 50 WHERE id = 49')
 	})
 	await expect(verifyStagedOrgTransferStorage(bucket)).rejects.toThrow(
 		'Staged storage did not match the source',
 	)
 	await runInDurableObject(target, (_runner, state) => {
-		state.storage.sql.exec('UPDATE notes SET id = 5 WHERE id = 6')
+		state.storage.sql.exec('UPDATE notes SET id = 49 WHERE id = 50')
 	})
 	await verifyStagedOrgTransferStorage(bucket)
 	await markOrgTransferStagingVerified(env.APP_DB, input)
@@ -361,6 +382,101 @@ test('storage page checkpoints resume through KV, multiple SQL pages, and finish
 	expect(
 		await target.sqlQuery({ query: 'SELECT id FROM note_view ORDER BY id' }),
 	).toMatchObject({
-		rows: [1, 2, 3, 4, 5].map((id) => ({ id })),
+		rows: Array.from({ length: 49 }, (_, index) => ({ id: index + 1 })),
+	})
+})
+
+test('a restored terminal hold is removed without deleting restored user data', async () => {
+	const { input, source, hold } = await fixture()
+	const { transferId } = input
+	await source.holdForOrgTransfer(hold('source'))
+	const holdKey = '\norg-transfer-hold\n'
+	const bookmarkHold = await runInDurableObject(source, (_object, state) =>
+		state.storage.get(holdKey),
+	)
+	expect(bookmarkHold).toBeDefined()
+	await markOrgTransferStagingVerified(env.APP_DB, input)
+	await env.APP_DB.batch(commitOrgTransferStagingStatements(env.APP_DB, input))
+	await cleanupOrgTransferStaging({ env, transferId, now: Date.now() })
+	await runInDurableObject(source, async (_object, state) => {
+		await state.storage.put(holdKey, bookmarkHold)
+		await state.storage.put('restored', 42)
+	})
+	await evictDurableObject(source)
+	expect(await source.getValue({ key: 'restored' })).toMatchObject({
+		value: 42,
+	})
+})
+
+test('committed storage cleanup releases a second page of destination holds', async () => {
+	const from = ownerIdFromStored('cleanup-from')
+	const to = ownerIdFromStored('cleanup-to')
+	const transferId = crypto.randomUUID()
+	const storageIds = Array.from(
+		{ length: 33 },
+		(_, index) => `package:${transferId}:${index}`,
+	)
+	const manifest = {
+		from,
+		to,
+		transferId,
+		storageIds,
+		fingerprint: 'paged-cleanup',
+	}
+	const { expiresAt } = await startOrgTransferStaging(env.APP_DB, manifest)
+	const namespace = env.STORAGE_RUNNER as DurableObjectNamespace<StorageRunner>
+	const targets = await Promise.all(
+		storageIds.map(async (storageId) => {
+			const stub = namespace.getByName(JSON.stringify([to, storageId]))
+			await stub.holdForOrgTransfer({
+				transferId,
+				storageId,
+				expiresAt,
+				role: 'target',
+				ownerId: to,
+			})
+			return stub
+		}),
+	)
+	await markOrgTransferStagingVerified(env.APP_DB, manifest)
+	await env.APP_DB.batch(
+		commitOrgTransferStagingStatements(env.APP_DB, manifest),
+	)
+	for (
+		let index = 0;
+		index < storageIds.length;
+		index += orgTransferCleanupPageSize
+	)
+		await cleanupOrgTransferStaging({
+			env,
+			transferId,
+			now: Date.now(),
+			storageIds: storageIds.slice(index, index + orgTransferCleanupPageSize),
+		})
+	for (const stub of targets)
+		expect(await stub.listValues({})).toMatchObject({ entries: [] })
+})
+
+test('staging reports the nonempty target bucket without changing it', async () => {
+	const { input, journal, target } = await fixture()
+	await target.setValue({ key: 'user-data', value: 42 })
+	await expect(
+		stageOrgTransferStorage({
+			...input,
+			env,
+			from: ownerIdFromStored(input.from),
+			to: ownerIdFromStored(input.to),
+			expiresAt: journal.expiresAt,
+			checkpoint: (_label, work) => work(),
+		}),
+	).rejects.toMatchObject({ storageId: input.storageIds[0] })
+	await cleanupOrgTransferStaging({
+		env,
+		transferId: input.transferId,
+		now: Date.now(),
+		abort: true,
+	})
+	expect(await target.getValue({ key: 'user-data' })).toMatchObject({
+		value: 42,
 	})
 })

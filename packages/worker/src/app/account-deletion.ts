@@ -9,10 +9,7 @@ import {
 	linkedArtifactCommitKvPrefix,
 	linkedArtifactSourceKvPrefix,
 } from '#worker/package-runtime/linked-artifact-store.ts'
-import {
-	transferArtifactKey,
-	transferIdFromArtifactKey,
-} from '#worker/package-runtime/transfer-artifact-keys.ts'
+import { transferIdFromArtifactKey } from '#worker/package-runtime/transfer-artifact-keys.ts'
 import { deletePublishedPayload } from '#worker/package-runtime/published-payload-kv.ts'
 import { invalidatePackageAppOwnerCache } from '#app/package-app-owner.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
@@ -489,10 +486,7 @@ async function listUserBundleKvInventory(input: {
 	return {
 		bundleKvKeys,
 		transferLinkedPrefixes: publications.map((publication) =>
-			transferArtifactKey(
-				linkedArtifactCommitKvPrefix(publication),
-				publication.transferId,
-			),
+			linkedArtifactCommitKvPrefix(publication, publication.transferId),
 		),
 		artifactSourceIds: uniqueStrings(
 			(published.results ?? []).map((row) => row.source_id),

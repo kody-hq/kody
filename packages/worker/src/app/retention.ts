@@ -575,10 +575,7 @@ export async function prunePublishedBundleArtifactsForRetention(input: {
 			if (!remaining) {
 				deletedSnapshotKvKeys += await deleteLinkedArtifactGroups({
 					kv: input.env.BUNDLE_ARTIFACTS_KV,
-					prefix: transferArtifactKey(
-						linkedArtifactCommitKvPrefix(pair),
-						transferId,
-					),
+					prefix: linkedArtifactCommitKvPrefix(pair, transferId),
 				})
 				if (transferId) {
 					for (const key of [

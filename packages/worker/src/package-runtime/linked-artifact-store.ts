@@ -46,11 +46,18 @@ export function linkedArtifactSourceKvPrefix(sourceId: string) {
 	return `${linkedArtifactStorePrefix}:v${linkedArtifactStoreVersion}:${sourceId}:`
 }
 
-export function linkedArtifactCommitKvPrefix(input: {
-	sourceId: string
-	publishedCommit: string
-}) {
-	return `${linkedArtifactSourceKvPrefix(input.sourceId)}${input.publishedCommit}:`
+export function linkedArtifactCommitKvPrefix(
+	input: {
+		sourceId: string
+		publishedCommit: string
+	},
+	transferId?: string | null,
+) {
+	return transferArtifactKey(
+		`${linkedArtifactSourceKvPrefix(input.sourceId)}${input.publishedCommit}:`,
+		transferId,
+		64,
+	)
 }
 
 /**
@@ -176,10 +183,7 @@ export async function storeLinkedArtifactGroups(input: {
 	}
 	if (groups.size === 0)
 		return { modules: own, linkedArtifacts: [], linkedCharacters: 0 }
-	const keyPrefix = transferArtifactKey(
-		linkedArtifactCommitKvPrefix(input),
-		input.transferId,
-	)
+	const keyPrefix = linkedArtifactCommitKvPrefix(input, input.transferId)
 	const storedGroups = await Promise.all(
 		[...groups].map(async ([prefix, entries]) => {
 			entries.sort(([left], [right]) =>
@@ -246,8 +250,8 @@ export async function restoreLinkedArtifactGroups(input: {
 	) {
 		return null
 	}
-	const keyPrefix = transferArtifactKey(
-		linkedArtifactCommitKvPrefix({ sourceId, publishedCommit }),
+	const keyPrefix = linkedArtifactCommitKvPrefix(
+		{ sourceId, publishedCommit },
 		input.transferId ?? transferIdFromArtifactKey(input.kvKey),
 	)
 	const groups = await Promise.all(

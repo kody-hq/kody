@@ -24,6 +24,11 @@ import {
 	rawMimeReference,
 } from '#worker/test-support/account-export.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
+import {
+	listPublishedPayloadChunkKeys,
+	putPublishedPayload,
+} from '#worker/package-runtime/published-payload-kv.ts'
+import { transferSnapshotAndTemplateKeys } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 
@@ -208,12 +213,27 @@ test('account export selects committed transfer keys without exposing staging ke
 	expect(after.kvKeys).toContain(staged)
 	expect(after.kvKeys).toContain(linked)
 	expect(after.kvKeys).not.toContain(original)
+	const template = transferSnapshotAndTemplateKeys(
+		{ sourceId: 'src-1', publishedCommit: 'commit-1' },
+		'transfer-1',
+	)[2]!
+	await putPublishedPayload(kv, template, 'x'.repeat(26 * 1024 * 1024))
+	const chunks = await listPublishedPayloadChunkKeys(kv, template)
+	expect(chunks).toHaveLength(2)
+	sqlite.exec(
+		"UPDATE entity_sources SET deleted_at = '2026-07-06' WHERE id = 'src-1'",
+	)
+	const retained = await exportFor(env)
+	expect(retained.kvKeys).toEqual(
+		expect.arrayContaining([staged, linked, ...chunks]),
+	)
+	expect(retained.kvKeys).not.toContain(original)
 	const manifest = await createAccountExportManifest({
 		env,
 		dbUserId: 1,
 		mcpUserId: ownerIdFromStored('user-aaa'),
 	})
-	expect(manifest.sections.kv_keys?.count).toBe(after.kvKeys.length)
+	expect(manifest.sections.kv_keys?.count).toBe(retained.kvKeys.length)
 })
 
 test('account export includes notification preferences and browser subscriptions', async () => {

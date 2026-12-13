@@ -61,6 +61,20 @@ export async function applyStagedArtifacts(input: {
 					transferId: args.transferId,
 					review,
 				})
+				expect(
+					await saveOrgTransferArtifactPlans({
+						db,
+						transferId: args.transferId,
+						review,
+					}),
+				).toEqual(plans)
+				await expect(
+					saveOrgTransferArtifactPlans({
+						db,
+						transferId: `${args.transferId}-inactive`,
+						review,
+					}),
+				).rejects.toThrow('Staged artifact plan is no longer active.')
 				prepared = { manifest, plans }
 			},
 		},

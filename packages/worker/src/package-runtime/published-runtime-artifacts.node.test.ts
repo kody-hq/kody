@@ -541,6 +541,7 @@ test('transfer payloads do not overwrite canonical snapshots, bundles, or templa
 	for (const file of [
 		'0417-org-transfer-staging.sql',
 		'0418-org-transfer-artifacts.sql',
+		'0420-org-transfer-reconciliation.sql',
 	]) {
 		sqlite.exec(
 			readFileSync(
@@ -621,7 +622,10 @@ test('transfer payloads do not overwrite canonical snapshots, bundles, or templa
 	`)
 	expect((await readPublishedSourceSnapshot(identity))?.files).toEqual(original)
 	sqlite.exec(
-		"UPDATE org_transfer_staging SET state = 'committed' WHERE transfer_id = 'transfer-1'",
+		"UPDATE org_transfer_staging SET state = 'committed', committed_at_ms = 2000 WHERE transfer_id = 'transfer-1'",
+	)
+	expect((await readPublishedSourceSnapshot(identity))?.createdAt).toBe(
+		'1970-01-01T00:00:02.000Z',
 	)
 	expect((await readPublishedSourceSnapshot(identity))?.files).toEqual(staged)
 	expect(
@@ -643,6 +647,42 @@ test('transfer payloads do not overwrite canonical snapshots, bundles, or templa
 			.filter((key) => !canonical.has(key))
 			.every((key) => key.startsWith('org-transfer-artifacts:transfer-1:')),
 	).toBe(true)
+	const repaired = { ...staged, 'package.json': '{"repaired":true}' }
+	await writePublishedSourceSnapshot({
+		env,
+		source,
+		files: repaired,
+		recoveredFromArtifacts: true,
+		invalidateExistingArtifacts: true,
+	})
+	expect((await readPublishedSourceSnapshot(identity))?.files).toEqual(repaired)
+	expect(
+		(await readPublishedSourceManifestSnapshot(identity))?.manifestContent,
+	).toBe(repaired['package.json'])
+	expect((await readPackageAppWorkerTemplate(template)).app).toBeNull()
+	for (const [key, value] of canonical) expect(store.get(key)).toEqual(value)
+})
+
+test('stages and reads a bundle whose canonical key fits but its prefixed key does not', async () => {
+	const { env } = fakeKvEnv()
+	const base = linkedBuildArtifact({
+		entryPoint: 'x',
+		publishedCommit: 'commit-long-key',
+	})
+	const short = await writePublishedBundleArtifact({ env, artifact: base })
+	const artifact = { ...base, entryPoint: 'x'.repeat(501 - short.length) }
+	const canonical = await writePublishedBundleArtifact({ env, artifact })
+	expect(canonical).toHaveLength(500)
+	const staged = await writePublishedBundleArtifact({
+		env,
+		artifact,
+		transferId: 'long-bundle-test',
+	})
+	expect(new TextEncoder().encode(staged).byteLength).toBeLessThanOrEqual(512)
+	expect(staged).toMatch(/^org-transfer-artifacts:long-bundle-test:sha256:/)
+	expect(
+		(await readPublishedBundleArtifact({ env, kvKey: staged }))?.entryPoint,
+	).toBe(artifact.entryPoint)
 })
 
 test('targets of one commit that link the same dependency store its modules once and read them back', async () => {

@@ -698,7 +698,7 @@ export async function deleteEntitySource(
 			.bind(input.id, input.userId)
 			.first()
 		if (!owned) return false
-		await deletePublishedSourceSnapshotsForSource(kv, input.id)
+		await deletePublishedSourceSnapshotsForSource(env.APP_DB, kv, input.id)
 		const { results } = await env.APP_DB.prepare(
 			`SELECT kv_key FROM published_bundle_artifacts WHERE source_id = ?`,
 		)

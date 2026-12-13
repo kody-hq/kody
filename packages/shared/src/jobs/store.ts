@@ -204,7 +204,11 @@ export type JobsStore = {
 	transferJobsOwner(input: {
 		fromUserId: string
 		toUserId: string
-		jobs: Array<{ jobId: string; callerContextJson: string }>
+		jobs: Array<{
+			jobId: string
+			callerContextJson: string
+			expectedCallerContextJson?: string
+		}>
 		updatedAt: string
 	}): Promise<{ transferred: number }>
 }

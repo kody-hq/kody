@@ -730,6 +730,7 @@ export function createInlinePublishHeavyWork(input: {
 				source: publishedSource,
 				files: publishedFiles,
 				invalidateExistingArtifacts: snapshotExisted,
+				resolvePublication: true,
 			})
 			return { forceArtifactRebuild: snapshotExisted }
 		},

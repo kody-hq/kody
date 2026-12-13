@@ -4,8 +4,8 @@ import {
 	linkedArtifactCommitKvPrefix,
 	linkedArtifactSourceKvPrefix,
 } from '#worker/package-runtime/linked-artifact-store.ts'
-import { transferArtifactKey } from '#worker/package-runtime/transfer-artifact-keys.ts'
-import { listTransferArtifactPublications } from '#worker/package-runtime/transfer-artifact-publications.ts'
+import { listRetainedTransferArtifactPublications } from '#worker/package-runtime/transfer-artifact-publications.ts'
+import { listPublishedPayloadChunkKeys } from '#worker/package-runtime/published-payload-kv.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import {
 	brandPersonKeyedOwner,
@@ -755,7 +755,10 @@ async function listUserBundleKvKeys(input: {
 		[input.userId],
 	)
 	const publications = (
-		await listTransferArtifactPublications(input.env.APP_DB, input.userId)
+		await listRetainedTransferArtifactPublications(
+			input.env.APP_DB,
+			input.userId,
+		)
 	).map((row) => ({
 		sourceId: row.source_id,
 		publishedCommit: row.published_commit,
@@ -771,9 +774,7 @@ async function listUserBundleKvKeys(input: {
 	const keys = new Set(
 		uniqueStrings([
 			...published.map((row) => row.kv_key),
-			...publications.flatMap((publication) =>
-				transferSnapshotAndTemplateKeys(publication, publication.transferId),
-			),
+			...(await listTransferPublicationKvKeys(input, publications)),
 			...input.sourceSnapshots
 				.flatMap((source) =>
 					source.publishedCommit
@@ -801,10 +802,7 @@ async function listUserBundleKvKeys(input: {
 	])
 	prefixes.push(
 		...publications.map((publication) =>
-			transferArtifactKey(
-				linkedArtifactCommitKvPrefix(publication),
-				publication.transferId,
-			),
+			linkedArtifactCommitKvPrefix(publication, publication.transferId),
 		),
 	)
 	for (const prefix of prefixes) {
@@ -833,6 +831,40 @@ async function listUserBundleKvKeys(input: {
 		} while (cursor)
 	}
 	return Array.from(keys).sort()
+}
+
+async function listTransferPublicationKvKeys(
+	input: { env: Env; warnings: Array<string> },
+	publications: ReadonlyArray<{
+		sourceId: string
+		publishedCommit: string
+		transferId: string
+	}>,
+) {
+	const keys: Array<string> = []
+	for (const publication of publications) {
+		const roots = transferSnapshotAndTemplateKeys(
+			publication,
+			publication.transferId,
+		)
+		keys.push(...roots)
+		if (!input.env.BUNDLE_ARTIFACTS_KV) continue
+		for (const key of roots) {
+			try {
+				keys.push(
+					...(await listPublishedPayloadChunkKeys(
+						input.env.BUNDLE_ARTIFACTS_KV,
+						key,
+					)),
+				)
+			} catch (error) {
+				input.warnings.push(
+					`KV chunk inventory failed for ${key}: ${getErrorMessage(error)}`,
+				)
+			}
+		}
+	}
+	return keys
 }
 
 async function listUserCommunityListingIds(env: Env, userId: OwnerId) {
@@ -954,7 +986,7 @@ async function countUserBundleKvKeys(input: {
 	userId: OwnerId
 	warnings: Array<string>
 }) {
-	const publications = await listTransferArtifactPublications(
+	const publications = await listRetainedTransferArtifactPublications(
 		input.env.APP_DB,
 		input.userId,
 	)
@@ -988,20 +1020,33 @@ async function countUserBundleKvKeys(input: {
 		)`,
 		[input.userId, input.userId, input.userId, input.userId],
 	)
-	const declared = deterministic + publications.length * 4
+	const declared =
+		deterministic +
+		(
+			await listTransferPublicationKvKeys(
+				input,
+				publications.map((publication) => ({
+					sourceId: publication.source_id,
+					publishedCommit: publication.published_commit,
+					transferId: publication.transfer_id,
+				})),
+			)
+		).length
 	if (!input.env.BUNDLE_ARTIFACTS_KV?.list) return declared
 	let additional = 0
 	let afterId = ''
 	for (;;) {
-		const page = await input.env.APP_DB.prepare(
+		const rows = await selectRows<{
+			id: string
+			published_commit: string | null
+		}>(
+			input.env,
 			`SELECT id, published_commit
 			FROM entity_sources
-			WHERE user_id = ? AND id > ?${andLiveDeletedAtSql()}
+			WHERE user_id = ? AND id > ?
 			ORDER BY id LIMIT 100`,
+			[input.userId, afterId],
 		)
-			.bind(input.userId, afterId)
-			.all<{ id: string; published_commit: string | null }>()
-		const rows = page.results ?? []
 		if (rows.length === 0) break
 		for (const source of rows) {
 			const transfers = (bySource.get(source.id) ?? []).map((publication) => ({
@@ -1009,7 +1054,9 @@ async function countUserBundleKvKeys(input: {
 				publishedCommit: publication.published_commit,
 				transferId: publication.transfer_id,
 			}))
-			const linkedPrefixes = transfers.map(linkedArtifactCommitKvPrefix)
+			const linkedPrefixes = transfers.map((publication) =>
+				linkedArtifactCommitKvPrefix(publication),
+			)
 			const replacedSnapshots = new Set(
 				transfers.flatMap((publication) => [
 					buildPublishedSourceSnapshotKvKey(publication),
@@ -1020,8 +1067,8 @@ async function countUserBundleKvKeys(input: {
 				`source-snapshot:v1:${source.id}:`,
 				`source-manifest-snapshot:v1:${source.id}:`,
 				linkedArtifactSourceKvPrefix(source.id),
-				...transfers.map((publication, index) =>
-					transferArtifactKey(linkedPrefixes[index]!, publication.transferId),
+				...transfers.map((publication) =>
+					linkedArtifactCommitKvPrefix(publication, publication.transferId),
 				),
 			]) {
 				const canonical = source.published_commit

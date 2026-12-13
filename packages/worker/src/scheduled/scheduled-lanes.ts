@@ -108,13 +108,24 @@ export async function runScheduledLane(input: {
 				baseUrl,
 				now: input.scheduledAt,
 			})
-		case 'repo_session_cleanup':
+		case 'repo_session_cleanup': {
 			await expireTransferReleases(input.env, input.scheduledAt)
-			await sweepOrgTransferStaging(input.env, input.scheduledAt.getTime())
-			return cleanupRepoSessionBranches({
-				env: input.env,
-				now: input.scheduledAt,
-			})
+			const [sweep, cleanup] = await Promise.allSettled([
+				sweepOrgTransferStaging(input.env, input.scheduledAt.getTime()),
+				cleanupRepoSessionBranches({
+					env: input.env,
+					now: input.scheduledAt,
+				}),
+			])
+			if (sweep.status === 'rejected' || cleanup.status === 'rejected')
+				throw new AggregateError(
+					[sweep, cleanup].flatMap((result) =>
+						result.status === 'rejected' ? [result.reason] : [],
+					),
+					'Repository session maintenance failed.',
+				)
+			return cleanup.value
+		}
 		case 'reconcile_inbound_deliveries':
 			return sweepStaleInboundDeliveries({
 				env: input.env,

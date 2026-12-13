@@ -866,6 +866,18 @@ async function applyUnderLease(input: {
 					}),
 				})),
 			)
+			if (stagedStorage?.recordJobUndo) {
+				const previous = new Map(
+					plan.jobs.map((job) => [job.id, job.callerContextJson]),
+				)
+				await stagedStorage.recordJobUndo(
+					jobs.map((job) => ({
+						jobId: job.jobId,
+						previousContext: previous.get(job.jobId)!,
+						targetContext: job.callerContextJson,
+					})),
+				)
+			}
 			await effects.transferJobs({
 				fromUserId: from.id,
 				toUserId: to.id,

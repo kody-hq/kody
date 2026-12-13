@@ -54,7 +54,10 @@ import {
 	normalizeSqlParams,
 } from '@kody-internal/shared/storage-sql-statement.ts'
 import { explainStorageLimitError } from '#worker/storage-sql-limit-error.ts'
-import { hashOrgTransferStoragePage } from '#worker/org-transfer/storage-page-hash.ts'
+import {
+	hashOrgTransferStoragePage,
+	measureOrgTransferStorageValue,
+} from '#worker/org-transfer/storage-page-hash.ts'
 import {
 	resolveOrgTransferStorageHold,
 	type OrgTransferStorageHold,
@@ -482,6 +485,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 	#transferFreezeUntilMs = 0
 	#previewPurged = false
 	#pitrResetPending = false
+	#observedOrgTransferHold?: string
 	#admission?: StorageRunnerAdmission
 
 	admissionVersion() {
@@ -583,8 +587,14 @@ class StorageRunnerBase extends DurableObject<Env> {
 
 	async #settleExpiredOrgTransferHold() {
 		const hold = this.#readOrgTransferHold()
-		if (hold && hold.expiresAt <= Date.now())
+		if (
+			hold &&
+			(hold.expiresAt <= Date.now() ||
+				this.#observedOrgTransferHold !== hold.transferId)
+		) {
 			await this.#finishOrgTransferHold({ transferId: hold.transferId })
+			this.#observedOrgTransferHold = hold.transferId
+		}
 	}
 
 	async holdForOrgTransfer(hold: OrgTransferStorageHold) {
@@ -609,11 +619,12 @@ class StorageRunnerBase extends DurableObject<Env> {
 					return current.cursor
 				}
 				if (hold.role === 'target' && !(await this.#isEmptyForTransfer()))
-					throw new Error('Target storage is not empty.')
+					return null
 				if (hold.expiresAt <= Date.now())
 					throw new Error('Storage transfer hold is no longer available.')
 				const cursor = { page: 0, next: null }
 				this.ctx.storage.kv.put(orgTransferHoldKey, { ...hold, cursor })
+				this.#observedOrgTransferHold = hold.transferId
 				return cursor
 			})
 		})
@@ -683,7 +694,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 					startAfter: request.cursor,
 					pageSize: 16,
 					maxBytes: orgTransferMaxPageBytes,
-					strictMaxBytes: true,
+					transferPage: true,
 				})
 				await this.#settleExpiredOrgTransferHold()
 				this.#requireOrgTransferHold(input.transferId, role)
@@ -772,6 +783,10 @@ class StorageRunnerBase extends DurableObject<Env> {
 			const hold = this.#readOrgTransferHold()
 			if (hold?.transferId !== input.transferId) return true
 			const state = await resolveOrgTransferStorageHold(this.env.APP_DB, hold)
+			if (state === 'cleaned') {
+				this.ctx.storage.kv.delete(orgTransferHoldKey)
+				return true
+			}
 			if (state === 'aborted' || state === 'committed') {
 				if ((state === 'aborted') === (hold.role === 'target'))
 					await this.ctx.storage.deleteAll()
@@ -1024,7 +1039,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 		pageSize?: number
 		startAfter?: string | null
 		maxBytes?: number
-		strictMaxBytes?: boolean
+		transferPage?: boolean
 	}): Promise<StorageExportResult> {
 		if (
 			typeof input.maxBytes !== 'number' ||
@@ -1052,13 +1067,12 @@ class StorageRunnerBase extends DurableObject<Env> {
 				if (key === orgTransferHoldKey) continue
 				const readable = readCloneableStorageValue(value)
 				const entryBytes =
-					utf8Bytes(key) + estimateStorageValueJsonBytes(readable)
-				if (input.strictMaxBytes && bytes + entryBytes > maxBytes) {
-					const previous = entries.at(-1)
-					if (!previous)
-						throw new Error(
-							'A storage KV entry exceeds the transfer page size.',
-						)
+					utf8Bytes(key) +
+					(input.transferPage
+						? measureOrgTransferStorageValue(readable)
+						: estimateStorageValueJsonBytes(readable))
+				const previous = entries.at(-1)
+				if (input.transferPage && previous && bytes + entryBytes > maxBytes) {
 					return {
 						entries,
 						estimatedBytes: this.ctx.storage.sql.databaseSize,

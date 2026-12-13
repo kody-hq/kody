@@ -77,9 +77,7 @@ function boundRows(
 			0,
 		)
 		if (totalBytes + bytes > maxBytes) {
-			if (index === 0)
-				throw new Error('A storage SQL row exceeds the transfer page size.')
-			return page.slice(0, index)
+			return page.slice(0, Math.max(1, index))
 		}
 		totalBytes += bytes
 	}

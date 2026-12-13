@@ -1,11 +1,39 @@
 const orgTransferFreezeMs = 5 * 60_000
 
+export function orgTransferStagingStartedAt(expiresAt: number) {
+	return new Date(expiresAt - orgTransferFreezeMs).toISOString()
+}
+
 export type OrgTransferStorageHold = {
 	transferId: string
 	role: 'source' | 'target'
 	storageId: string
 	ownerId: string
 	expiresAt: number
+}
+
+export type OrgTransferJobUndo = {
+	jobId: string
+	previousContext: string
+	targetContext: string
+}
+
+export async function recordOrgTransferJobUndo(
+	db: D1Database,
+	transferId: string,
+	jobs: ReadonlyArray<OrgTransferJobUndo>,
+) {
+	const json = JSON.stringify(jobs)
+	const result = await db
+		.prepare(
+			`UPDATE org_transfer_staging SET job_undo_json = ?
+		 WHERE transfer_id = ? AND state = 'staging' AND expires_at_ms > unixepoch('subsec') * 1000
+		   AND (job_undo_json IS NULL OR job_undo_json = ?)`,
+		)
+		.bind(json, transferId, json)
+		.run()
+	if (result.meta.changes !== 1)
+		throw new Error('Could not record job rollback for active org transfer.')
 }
 
 export async function startOrgTransferStaging(
@@ -101,13 +129,28 @@ export async function resolveOrgTransferStorageHold(
 	}
 	const row = await db
 		.prepare(
-			`SELECT s.state FROM org_transfer_staging s
-			 JOIN org_transfer_staged_resources r ON r.transfer_id = s.transfer_id
+			`SELECT CASE WHEN EXISTS (SELECT 1 FROM org_transfer_staged_resources r
+				WHERE r.transfer_id = s.transfer_id AND r.kind = 'storage' AND r.resource_key = ?)
+				THEN s.state ELSE 'cleaned' END AS state
+			 FROM org_transfer_staging s
 			 WHERE s.transfer_id = ? AND s.${owner} = ? AND s.expires_at_ms = ?
-			   AND r.kind = 'storage' AND r.resource_key = ?`,
+			   AND (
+				EXISTS (SELECT 1 FROM org_transfer_staged_resources r
+					WHERE r.transfer_id = s.transfer_id AND r.kind = 'storage' AND r.resource_key = ?)
+				OR (s.state IN ('committed', 'aborted') AND EXISTS (
+					SELECT 1 FROM json_each(s.storage_ids_json) WHERE value = ?
+				))
+			   )`,
 		)
-		.bind(hold.transferId, hold.ownerId, hold.expiresAt, hold.storageId)
-		.first<{ state: 'staging' | 'committed' | 'aborted' }>()
+		.bind(
+			hold.storageId,
+			hold.transferId,
+			hold.ownerId,
+			hold.expiresAt,
+			hold.storageId,
+			hold.storageId,
+		)
+		.first<{ state: 'staging' | 'committed' | 'aborted' | 'cleaned' }>()
 	return row?.state ?? null
 }
 
@@ -128,7 +171,9 @@ export function commitOrgTransferStagingStatements(
 			.bind(input.transferId, input.fingerprint),
 		db
 			.prepare(
-				`UPDATE org_transfer_staging SET state = 'committed' WHERE transfer_id = ?`,
+				`UPDATE org_transfer_staging
+				 SET state = 'committed', committed_at_ms = CAST(unixepoch('subsec') * 1000 AS INTEGER)
+				 WHERE transfer_id = ?`,
 			)
 			.bind(input.transferId),
 	]

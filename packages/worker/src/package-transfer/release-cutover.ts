@@ -2,6 +2,7 @@ import { Buffer } from 'node:buffer'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { OrgTransferAuditEvent } from '#worker/org-transfer/apply.ts'
 import { logOrgTransferPhase } from '#worker/org-transfer/diagnostics.ts'
+import { orgTransferStagingStartedAt } from '#worker/org-transfer/staging-journal.ts'
 import { preparePublishedBundleArtifactPersist } from '#worker/package-runtime/published-bundle-artifact-persist.ts'
 import {
 	writePublishedBundleArtifact,
@@ -119,7 +120,7 @@ async function stageTransferArtifactBatch(input: {
 			transferId,
 			sourceId,
 		})
-	const createdAt = new Date(expiresAt).toISOString()
+	const createdAt = orgTransferStagingStartedAt(expiresAt)
 	const write = transferPayloadWriter(env, transferId)
 	if (part === 'snapshot') {
 		const { published, files } = await verifyCutoverSource({

@@ -6,6 +6,7 @@ import type {
 	OrgTransferStoragePage,
 } from '#worker/storage-runner-object.ts'
 import type { StorageCopyResult } from './storage-copy.ts'
+import type { OrgTransferJobUndo } from './staging-journal.ts'
 
 export type OrgTransferStorageManifest = {
 	from: OwnerId
@@ -29,6 +30,7 @@ export type OrgTransferStorageApply =
 			verify(): Promise<Array<StorageCopyResult>>
 			statements(): Array<D1PreparedStatement>
 			committed(): Promise<boolean>
+			recordJobUndo?(jobs: ReadonlyArray<OrgTransferJobUndo>): Promise<void>
 	  }
 
 type Bucket = {
@@ -39,14 +41,25 @@ type Bucket = {
 	storageId: string
 }
 
+const storagePagesPerCheckpoint = 8
+
+export class StagedStorageTargetNotEmptyError extends Error {
+	readonly storageId: string
+
+	constructor(storageId: string) {
+		super(`Target storage ${storageId} is not empty.`)
+		this.storageId = storageId
+	}
+}
+
 export async function stageOrgTransferStorage(
 	input: Omit<Bucket, 'storageId'> & {
 		storageIds: ReadonlyArray<string>
 		expiresAt: number
 		checkpoint: (
 			name: string,
-			work: () => Promise<OrgTransferStorageCursor>,
-		) => Promise<OrgTransferStorageCursor>
+			work: () => Promise<OrgTransferStorageCursor | null>,
+		) => Promise<OrgTransferStorageCursor | null>
 	},
 ) {
 	for (const [index, storageId] of input.storageIds.entries()) {
@@ -55,12 +68,24 @@ export async function stageOrgTransferStorage(
 		let cursor = await input.checkpoint(`${label} hold`, () =>
 			reserveOrgTransferBucket(bucket),
 		)
+		if (!cursor) throw new StagedStorageTargetNotEmptyError(storageId)
 		while (cursor.page === 0 || cursor.next !== null) {
 			const page = cursor
-			cursor = await input.checkpoint(`${label} page ${page.page + 1}`, () =>
-				stageOrgTransferBucketPage(bucket, page),
+			cursor = await input.checkpoint(
+				`${label} page ${page.page + 1}`,
+				async () => {
+					let next = page
+					const endPage = page.page + storagePagesPerCheckpoint
+					do {
+						const advanced = await stageOrgTransferBucketPage(bucket, next)
+						if (advanced.page <= next.page)
+							throw new Error('Storage transfer page did not advance.')
+						next = advanced
+					} while (next.next !== null && next.page < endPage)
+					return next
+				},
 			)
-			if (cursor.page <= page.page)
+			if (!cursor || cursor.page <= page.page)
 				throw new Error('Storage transfer page did not advance.')
 		}
 	}
