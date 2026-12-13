@@ -74,20 +74,13 @@ test('public files and client bundles still probe ASSETS', () => {
 	).toEqual([])
 })
 
-test('unknown document paths do not require an asset lookup or route registry', () => {
-	expect(requestSkipsAssetProbe('/new-feature/page')).toBe(true)
-	expect(requestSkipsAssetProbe('/@kent/-/activity')).toBe(true)
-	expect(requestSkipsAssetProbe('/feature-scenes/packages.css')).toBe(false)
-})
-
-test('Office renderer scripts remain static assets instead of application routes', () => {
-	expect(requestSkipsAssetProbe('/office-viewers/docx-123456789abc.js')).toBe(
-		false,
-	)
-	expect(requestSkipsAssetProbe('/office-preview/team/docx')).toBe(true)
-	expect(
-		requestSkipsAssetProbe(
-			'/file-assets/team/00000000-0000-4000-8000-000000000001',
-		),
-	).toBe(true)
+test.each([
+	['/new-feature/page', true],
+	['/@kent/-/activity', true],
+	['/feature-scenes/packages.css', false],
+	['/office-viewers/docx-123456789abc.js', false],
+	['/office-preview/team/docx', true],
+	['/file-assets/team/00000000-0000-4000-8000-000000000001', true],
+] as const)('checks asset probing for %s', (request, expected) => {
+	expect(requestSkipsAssetProbe(request)).toBe(expected)
 })

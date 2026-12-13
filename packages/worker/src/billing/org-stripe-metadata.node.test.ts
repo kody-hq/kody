@@ -1,7 +1,6 @@
 import { expect, test } from 'vitest'
 import {
 	buildOrgBillingMetadata,
-	KODY_ORG_ID_METADATA_KEY,
 	resolveOrgIdFromStripeMetadata,
 } from './org-stripe-metadata.ts'
 
@@ -11,27 +10,18 @@ test('buildOrgBillingMetadata writes only kody_org_id', () => {
 	})
 })
 
-test('resolveOrgIdFromStripeMetadata reads kody_org_id', () => {
-	expect(
-		resolveOrgIdFromStripeMetadata({
-			[KODY_ORG_ID_METADATA_KEY]: ' org-acme ',
-		}),
-	).toBe('org-acme')
-})
-
-test('resolveOrgIdFromStripeMetadata ignores legacy kody_stable_user_id', () => {
-	expect(
-		resolveOrgIdFromStripeMetadata({ kody_stable_user_id: 'stable-1' }),
-	).toBeNull()
-})
-
-test('resolveOrgIdFromStripeMetadata returns null when missing or blank', () => {
-	expect(resolveOrgIdFromStripeMetadata(null)).toBeNull()
-	expect(resolveOrgIdFromStripeMetadata(undefined)).toBeNull()
-	expect(resolveOrgIdFromStripeMetadata({})).toBeNull()
-	expect(
-		resolveOrgIdFromStripeMetadata({
-			[KODY_ORG_ID_METADATA_KEY]: '  ',
-		}),
-	).toBeNull()
+test('reads only a nonblank kody_org_id from Stripe metadata', () => {
+	expect(resolveOrgIdFromStripeMetadata({ kody_org_id: ' org-acme ' })).toBe(
+		'org-acme',
+	)
+	const invalid: Array<Record<string, string> | null | undefined> = [
+		{ kody_stable_user_id: 'stable-1' },
+		null,
+		undefined,
+		{},
+		{ kody_org_id: '  ' },
+	]
+	for (const metadata of invalid) {
+		expect(resolveOrgIdFromStripeMetadata(metadata)).toBeNull()
+	}
 })

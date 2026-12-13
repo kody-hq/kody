@@ -24,18 +24,29 @@ function resolve(
 	})
 }
 
-test('a visitor of a package that sends visitors to its app goes to the app', () => {
-	expect(resolve(page({ viewerCanManage: false, redirectsToApp: true }))).toBe(
+test.each([
+	[page({ viewerCanManage: false, redirectsToApp: true }), appHref],
+	[
+		{ kind: 'no_access', redirectsToApp: true, packageAppHref: appHref },
 		appHref,
-	)
-	expect(
-		resolve({
-			kind: 'no_access',
-			redirectsToApp: true,
-			packageAppHref: appHref,
-		}),
-	).toBe(appHref)
-	expect(resolve({ kind: 'not_found', appRedirectHref: appHref })).toBe(appHref)
+	],
+	[{ kind: 'not_found', appRedirectHref: appHref }, appHref],
+	[page({ viewerCanManage: false, redirectsToApp: false }), null],
+	[
+		{
+			kind: 'page',
+			data: {
+				viewerCanManage: false,
+				redirectsToApp: true,
+				repoActions: { packageAppHref: null },
+			},
+		},
+		null,
+	],
+	[{ kind: 'no_access', packageAppHref: appHref }, null],
+	[{ kind: 'not_found' }, null],
+] as const)('checks package redirects for %j', (visit, expected) => {
+	expect(resolve(visit)).toBe(expected)
 })
 
 test('managers, ?stay, and agents asking for markdown see the package page', () => {
@@ -60,22 +71,4 @@ test('managers, ?stay, and agents asking for markdown see the package page', () 
 			}),
 		}),
 	).toBeNull()
-})
-
-test('no redirect when the setting is off or there is no app to open', () => {
-	expect(
-		resolve(page({ viewerCanManage: false, redirectsToApp: false })),
-	).toBeNull()
-	expect(
-		resolve({
-			kind: 'page',
-			data: {
-				viewerCanManage: false,
-				redirectsToApp: true,
-				repoActions: { packageAppHref: null },
-			},
-		}),
-	).toBeNull()
-	expect(resolve({ kind: 'no_access', packageAppHref: appHref })).toBeNull()
-	expect(resolve({ kind: 'not_found' })).toBeNull()
 })
