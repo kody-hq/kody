@@ -389,3 +389,24 @@ test('refuses to promote rowid table rows staged without their rowids', () => {
 		}),
 	).toThrow('Storage SQL rows for notes arrived without rowids.')
 })
+
+test('ignores sqlite_sequence rows for tables without AUTOINCREMENT', () => {
+	const sourceDb = new DatabaseSync(':memory:')
+	const targetDb = new DatabaseSync(':memory:')
+	sourceDb.exec(`
+		CREATE TABLE gone (id INTEGER PRIMARY KEY AUTOINCREMENT);
+		DROP TABLE gone;
+		CREATE TABLE plain (id INTEGER PRIMARY KEY, body TEXT);
+		INSERT INTO plain (body) VALUES ('a');
+		INSERT INTO sqlite_sequence (name, seq) VALUES ('plain', 50);
+	`)
+
+	copyAll(createExec(sourceDb), targetDb)
+
+	expect(dumpTable(targetDb, 'plain')).toEqual(dumpTable(sourceDb, 'plain'))
+	expect(
+		exportStorageSqlSchema(createExec(sourceDb)).find(
+			({ name }) => name === 'plain',
+		),
+	).not.toHaveProperty('sequence')
+})

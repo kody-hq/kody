@@ -231,7 +231,10 @@ export function exportStorageSqlSchema(
 		if (object.type !== 'table') return object
 		requireTablePlan(exec, object.name)
 		const sequence = sequences.get(object.name)
-		return sequence === undefined ? object : { ...object, sequence }
+		// Only AUTOINCREMENT tables consult sqlite_sequence; other rows are stray.
+		return sequence === undefined || !/\bAUTOINCREMENT\b/i.test(object.sql)
+			? object
+			: { ...object, sequence }
 	})
 }
 

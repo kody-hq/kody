@@ -3,7 +3,11 @@ import {
 	storageRunnerTransferStub,
 	type StorageRunnerTransferStub,
 } from '#worker/storage-runner.ts'
-import type { StorageSqlStagedTable } from '#worker/storage-runner-sql-dump.ts'
+import type {
+	StorageSqlRowsPage,
+	StorageSqlSchemaObject,
+	StorageSqlStagedTable,
+} from '#worker/storage-runner-sql-dump.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
@@ -138,17 +142,20 @@ export async function copyOwnerStorage(input: {
 			let staged: StorageSqlStagedTable | undefined
 			let cursor: number | null = null
 			do {
-				const page = await withDeadline(
-					{
-						label: 'source.export_sql_rows',
-						timeoutMs: outboundTimeoutMs.durableObjectLongWork,
-					},
-					() =>
-						source.exportSqlRows({
-							table: object.name,
-							cursor,
-							pageSize: sqlPageSize,
-						}),
+				const page = normalizeLegacyRowsPage(
+					object,
+					await withDeadline(
+						{
+							label: 'source.export_sql_rows',
+							timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+						},
+						() =>
+							source.exportSqlRows({
+								table: object.name,
+								cursor,
+								pageSize: sqlPageSize,
+							}),
+					),
 				)
 				if (page.rows.length > 0) {
 					const hasRowids = page.rowids !== null
@@ -252,4 +259,21 @@ export async function clearOwnerStorage(input: {
 		},
 		() => storageRunnerTransferStub(input).clearStorageForTransfer(),
 	)
+}
+
+/** Older source peers send the rowid as a leading `rowid` column instead of `rowids`. */
+function normalizeLegacyRowsPage(
+	object: StorageSqlSchemaObject,
+	page: StorageSqlRowsPage,
+): StorageSqlRowsPage {
+	if (Array.isArray(page.rowids)) return page
+	if (object.withoutRowid || page.columns[0] !== 'rowid') {
+		return { ...page, rowids: null }
+	}
+	return {
+		...page,
+		columns: page.columns.slice(1),
+		rows: page.rows.map((row) => row.slice(1)),
+		rowids: page.rows.map((row) => Number(row[0])),
+	}
 }
