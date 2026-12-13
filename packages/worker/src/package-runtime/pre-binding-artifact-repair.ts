@@ -57,12 +57,15 @@ type RepairableArtifact = {
  * gap is visible instead of silent. The repair runs on every read (it is not
  * persisted), so the warning repeats until the package is republished.
  */
-function warnUnrepairedModule(input: {
-	artifact: RepairableArtifact
-	modulePath: string
-	reason: 'parse-failed' | 'creator-name-collision'
-}) {
-	console.warn(
+function warnUnrepairedModule(
+	input: {
+		artifact: RepairableArtifact
+		modulePath: string
+		reason: 'parse-failed' | 'creator-name-collision'
+	},
+	diagnostics: Pick<Console, 'warn'>,
+) {
+	diagnostics.warn(
 		JSON.stringify({
 			event: 'pre_binding_module_unrepaired',
 			sourceId: input.artifact.sourceId ?? null,
@@ -229,7 +232,10 @@ export function publishedArtifactInlinesOtherPackages(
  */
 export async function repairPreBindingPublishedArtifact<
 	Artifact extends RepairableArtifact,
->(artifact: Artifact): Promise<Artifact> {
+>(
+	artifact: Artifact,
+	diagnostics: Pick<Console, 'warn' | 'info'> = console,
+): Promise<Artifact> {
 	if (!isRepairableArtifactKind(artifact.kind)) return artifact
 	const ownPackageId = artifact.packageContext?.packageId?.trim()
 	if (!ownPackageId) return artifact
@@ -240,11 +246,17 @@ export async function repairPreBindingPublishedArtifact<
 		if (isPlatformRuntimeModulePath(modulePath)) continue
 		const original = moduleSource(module)
 		if (original == null) continue
-		const collisions = await collectTopLevelFetchCollisionNames(original)
+		const collisions = await collectTopLevelFetchCollisionNames(
+			original,
+			diagnostics,
+		)
 		if (!collisions) {
 			// The module does not parse, so its top-level names are unknown and
 			// inserting bindings could shadow or break it.
-			warnUnrepairedModule({ artifact, modulePath, reason: 'parse-failed' })
+			warnUnrepairedModule(
+				{ artifact, modulePath, reason: 'parse-failed' },
+				diagnostics,
+			)
 			continue
 		}
 		if (
@@ -252,11 +264,14 @@ export async function repairPreBindingPublishedArtifact<
 			collisions.has(repairKodyCreatorName)
 		) {
 			// The module already declares a name the repair would insert.
-			warnUnrepairedModule({
-				artifact,
-				modulePath,
-				reason: 'creator-name-collision',
-			})
+			warnUnrepairedModule(
+				{
+					artifact,
+					modulePath,
+					reason: 'creator-name-collision',
+				},
+				diagnostics,
+			)
 			continue
 		}
 		const { source, kodyLocalNames } = stripSharedKodyImports(original)
@@ -301,6 +316,7 @@ const repairGlobalReadCreatorName = '__kodyPreBindingGlobalReadCreator'
 
 async function artifactReadsFetchThroughGlobalObject(
 	artifact: RepairableArtifact,
+	diagnostics?: Pick<Console, 'info'>,
 ) {
 	for (const [modulePath, module] of Object.entries(artifact.modules)) {
 		if (isPlatformRuntimeModulePath(modulePath)) continue
@@ -308,7 +324,8 @@ async function artifactReadsFetchThroughGlobalObject(
 		if (source == null || !sourceMayReadFetchThroughGlobalObject(source)) {
 			continue
 		}
-		if (await sourceReadsFetchThroughGlobalObject(source)) return true
+		if (await sourceReadsFetchThroughGlobalObject(source, diagnostics))
+			return true
 	}
 	return false
 }
@@ -324,7 +341,10 @@ async function artifactReadsFetchThroughGlobalObject(
  */
 export async function repairGlobalObjectFetchReadsInArtifact<
 	Artifact extends RepairableArtifact,
->(artifact: Artifact): Promise<Artifact> {
+>(
+	artifact: Artifact,
+	diagnostics: Pick<Console, 'warn' | 'info'> = console,
+): Promise<Artifact> {
 	if (!isRepairableArtifactKind(artifact.kind)) return artifact
 	if (artifact.packageBindingRewrite === packageBindingRewriteVersion) {
 		return artifact
@@ -342,19 +362,26 @@ export async function repairGlobalObjectFetchReadsInArtifact<
 		const rewritten = await rewriteGlobalObjectFetchReads(
 			original,
 			repairGlobalReadFetchName,
+			diagnostics,
 		)
 		if (rewritten === original) continue
-		const collisions = await collectTopLevelFetchCollisionNames(original)
+		const collisions = await collectTopLevelFetchCollisionNames(
+			original,
+			diagnostics,
+		)
 		if (
 			!collisions ||
 			collisions.has(repairGlobalReadFetchName) ||
 			collisions.has(repairGlobalReadCreatorName)
 		) {
-			warnUnrepairedModule({
-				artifact,
-				modulePath,
-				reason: collisions ? 'creator-name-collision' : 'parse-failed',
-			})
+			warnUnrepairedModule(
+				{
+					artifact,
+					modulePath,
+					reason: collisions ? 'creator-name-collision' : 'parse-failed',
+				},
+				diagnostics,
+			)
 			continue
 		}
 		modules ??= { ...artifact.modules }
@@ -406,6 +433,7 @@ function artifactMentionsLexicalPackageBinding(artifact: RepairableArtifact) {
  */
 export async function isUnrepairablePreBindingArtifact(
 	artifact: RepairableArtifact,
+	diagnostics?: Pick<Console, 'info'>,
 ) {
 	if (!artifact.packageContext?.packageId) return false
 	if (!isRepairableArtifactKind(artifact.kind)) return false
@@ -416,7 +444,8 @@ export async function isUnrepairablePreBindingArtifact(
 	// Built before global-object fetch reads were bound, and one of its
 	// modules still reaches fetch that way. The modules mix packages, so the
 	// read cannot be bound to one of them in place.
-	if (await artifactReadsFetchThroughGlobalObject(artifact)) return true
+	if (await artifactReadsFetchThroughGlobalObject(artifact, diagnostics))
+		return true
 	if (hasLexicalBindingMarker(artifact)) return false
 	// Post-fix, pre-marker builds already inlined lexical creators.
 	if (
