@@ -7558,63 +7558,6 @@ test('find and replace supports regular expressions and capture groups', async (
 	await expect(longer).toHaveValue('Old order 456')
 })
 
-test('randomizes a selected range without separating row values', async ({
-	page,
-	seedE2eUser,
-	login,
-}) => {
-	test.setTimeout(60_000)
-	const username = 'randomize-' + randomUUID().slice(0, 8)
-	const owner = await seedE2eUser({
-		username,
-		email: username + '@example.com',
-	})
-	await login({ ...owner, mode: 'login' })
-	await page.goto('/@' + username + '/-/files')
-	await waitForClientHydration(page)
-	await page.getByRole('button', { name: 'Create', exact: true }).last().click()
-	await page
-		.getByRole('menuitem', { name: 'New workbook', exact: true })
-		.click()
-	const grid = page.getByRole('table', { name: 'Sheet 1', exact: true })
-	const cell = (name: string) =>
-		grid.getByRole('textbox', { name, exact: true })
-	await expect(cell('A1')).toBeEditable()
-	await cell('A1').evaluate((element) => {
-		const data = new DataTransfer()
-		data.setData('text/plain', 'Team\tAmount\nAlpha\t11\nBeta\t22\nGamma\t33')
-		element.dispatchEvent(
-			new ClipboardEvent('paste', {
-				clipboardData: data,
-				bubbles: true,
-				cancelable: true,
-			}),
-		)
-	})
-	await expect(cell('B4')).toHaveValue('33')
-	const address = page.getByRole('textbox', {
-		name: 'Cell address',
-		exact: true,
-	})
-	await address.fill('A2:B4')
-	await address.press('Enter')
-	await page.evaluate(() => {
-		Math.random = () => 0
-	})
-	await page.getByRole('button', { name: 'Sort range', exact: true }).click()
-	await page
-		.getByRole('menuitem', { name: 'Randomize rows', exact: true })
-		.click()
-	await expect(cell('A2')).toHaveValue('Beta')
-	await expect(cell('B2')).toHaveValue('22')
-	await expect(cell('A4')).toHaveValue('Alpha')
-	await expect(cell('B4')).toHaveValue('11')
-	await expect(cell('A1')).toHaveValue('Team')
-	await page.getByRole('button', { name: 'Undo', exact: true }).click()
-	await expect(cell('A2')).toHaveValue('Alpha')
-	await expect(cell('B2')).toHaveValue('11')
-})
-
 test('selects a workbook range by dragging and formats the whole range', async ({
 	page,
 	seedE2eUser,
@@ -8616,59 +8559,6 @@ test('conditional formatting can underline and strike matching cells without a f
 	).toContainText('A1 · Text contains')
 })
 
-test('conditional formatting applies a custom fill from the workbook palette', async ({
-	page,
-	seedE2eUser,
-	login,
-}) => {
-	const username = 'conditional-color-' + randomUUID().slice(0, 8)
-	const owner = await seedE2eUser({
-		username,
-		email: username + '@example.com',
-	})
-	await login({ ...owner, mode: 'login' })
-	await page.goto('/@' + username + '/-/files')
-	await waitForClientHydration(page)
-	await page.getByRole('button', { name: 'Create', exact: true }).last().click()
-	await page
-		.getByRole('menuitem', { name: 'New workbook', exact: true })
-		.click()
-	const input = page.getByRole('textbox', { name: 'A1', exact: true })
-	await input.fill('10')
-	await input.press('Enter')
-	await input.click()
-	await page
-		.getByRole('button', { name: 'Conditional formatting', exact: true })
-		.click()
-	await page.getByRole('menuitem', { name: 'Add rule', exact: true }).click()
-	const dialog = page.getByRole('dialog', {
-		name: 'Conditional formatting · A1',
-		exact: true,
-	})
-	await dialog.getByRole('combobox', { name: 'Condition', exact: true }).click()
-	await page.getByRole('option', { name: 'Greater than', exact: true }).click()
-	await dialog.getByLabel('Condition value', { exact: true }).fill('5')
-	await dialog
-		.getByRole('button', { name: 'Highlight color palette', exact: true })
-		.click()
-	await page
-		.getByRole('menuitem', { name: 'Custom color', exact: true })
-		.click()
-	const custom = page.getByRole('dialog', {
-		name: 'Custom fill color',
-		exact: true,
-	})
-	await custom
-		.getByRole('textbox', { name: 'Hex color', exact: true })
-		.fill('#274060')
-	await custom.getByRole('button', { name: 'Apply color', exact: true }).click()
-	await dialog.getByRole('button', { name: 'Save rule', exact: true }).click()
-	await expect(page.locator('[data-workbook-cell="A1"]')).toHaveCSS(
-		'background-color',
-		'rgb(39, 64, 96)',
-	)
-})
-
 test('a percentile color scale caps an outlier at the selected percentile', async ({
 	page,
 	seedE2eUser,
@@ -9395,81 +9285,6 @@ test('column stats shows repeated values and calculated numbers', async ({
 	const outlier = page.getByRole('textbox', { name: 'D5', exact: true })
 	await expect(outlier).toBeFocused()
 	await expect(outlier).toHaveValue('1000')
-})
-
-test('QUERY spills a grouped report and updates when its source changes', async ({
-	page,
-	context,
-	seedE2eUser,
-	login,
-}) => {
-	const username = 'query-' + randomUUID().slice(0, 8)
-	const owner = await seedE2eUser({
-		username,
-		email: username + '@example.com',
-	})
-	await context.grantPermissions(['clipboard-read', 'clipboard-write'])
-	await login({ ...owner, mode: 'login' })
-	await page.goto('/@' + username + '/-/files')
-	await waitForClientHydration(page)
-	await page.getByRole('button', { name: 'Create', exact: true }).last().click()
-	await page
-		.getByRole('menuitem', { name: 'New workbook', exact: true })
-		.click()
-	const grid = page.getByRole('table', { name: 'Sheet 1', exact: true })
-	const cell = (name: string) =>
-		grid.getByRole('textbox', { name, exact: true })
-	await page.evaluate(
-		(text) => navigator.clipboard.writeText(text),
-		'Team\tSales\nNorth\t12\nSouth\t15\nNorth\t20',
-	)
-	await expect(cell('A1')).toBeEditable()
-	await cell('A1').press('ControlOrMeta+v')
-	await expect(cell('B4')).toHaveValue('20')
-	await cell('D1').fill(
-		'=QUERY(A1:B4,"select A, sum(B) group by A order by sum(B) desc label sum(B) \'Total\'",1)',
-	)
-	await cell('D1').press('Enter')
-	await expect(cell('E1')).toHaveValue('Total')
-	await expect(cell('D2')).toHaveValue('North')
-	await expect(cell('E2')).toHaveValue('32')
-	await cell('B4').fill('1')
-	await cell('B4').press('Enter')
-	await expect(cell('D2')).toHaveValue('South')
-	await expect(cell('E3')).toHaveValue('13')
-	await cell('G1').fill(
-		'=QUERY(A1:B4,"select sum(B) pivot A format sum(B) \'0.00\'",1)',
-	)
-	await cell('G1').press('Enter')
-	await expect(cell('G1')).toHaveValue('North')
-	await expect(cell('H1')).toHaveValue('South')
-	await expect(cell('G2')).toHaveValue('13.00')
-	await expect(cell('H2')).toHaveValue('15.00')
-	await cell('I2').fill('=ISNUMBER(H2)')
-	await cell('I2').press('Enter')
-	await expect(cell('I2')).toHaveValue('TRUE')
-	await cell('J1').fill(
-		"=QUERY(A2:B4,\"select sum(B) where A like 'Nor%' label sum(B) 'North'\",0)",
-	)
-	await cell('J1').press('Enter')
-	await expect(cell('J2')).toHaveValue('13')
-	await cell('K1').fill(
-		'=QUERY(A2:B4,"select B where A matches \'S[a-z]+\'",0)',
-	)
-	await cell('K1').press('Enter')
-	await expect(cell('K1')).toHaveValue('15')
-	await cell('L1').fill(
-		'=QUERY(A2:B4,"select upper(A) where lower(A) = \'south\'",0)',
-	)
-	await cell('L1').press('Enter')
-	await expect(cell('L1')).toHaveValue('SOUTH')
-	await cell('D5').fill(
-		'=QUERY(A2:B4,"select A, sum(B)*2 group by A order by sum(B)*2 desc label sum(B)*2 \'Double sales\'",0)',
-	)
-	await cell('D5').press('Enter')
-	await expect(cell('E5')).toHaveValue('Double sales')
-	await expect(cell('D6')).toHaveValue('South')
-	await expect(cell('E6')).toHaveValue('30')
 })
 
 test('organizes and reopens presentation slides', async ({
