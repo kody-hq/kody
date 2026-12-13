@@ -211,6 +211,53 @@ test('does not apply a stale checkout snapshot over newer main files', async () 
 	expect(mocks.git.push).not.toHaveBeenCalled()
 })
 
+test('commits working-tree edits on top of the pushed preview branch that contains main', async () => {
+	const branch = 'kody/preview/id/digest'
+	mocks.listArtifactServerRefs
+		.mockResolvedValueOnce([{ ref: 'refs/heads/ahead', oid: 'ahead' }])
+		.mockResolvedValueOnce([
+			{ ref: `refs/heads/${branch}`, oid: 'commit-codemod' },
+		])
+	mocks.git.listFiles.mockResolvedValue(['branch-only.txt', 'pkg/index.ts'])
+	mocks.git.readBlob.mockImplementation(async ({ oid }) => ({
+		blob: new TextEncoder().encode(
+			oid === 'commit-codemod' ? 'edited' : 'committed',
+		),
+	}))
+	mocks.git.readCommit.mockResolvedValue({
+		commit: { committer: { timestamp: 1 } },
+	})
+	expect(
+		await stagePackagePreviewCommit({
+			env,
+			repoId: 'repo',
+			branch,
+			sourceRoot: '/pkg',
+			baseCommit: 'base',
+			sourceCommit: 'ahead',
+			files: { 'index.ts': 'edited' },
+		}),
+	).toBe('commit-codemod')
+	expect(mocks.git.isDescendent).toHaveBeenCalledWith(
+		expect.objectContaining({ oid: 'ahead', ancestor: 'base' }),
+	)
+	expect(mocks.git.branch).toHaveBeenLastCalledWith(
+		expect.objectContaining({
+			object: 'ahead',
+			ref: 'codemod-source-checkout',
+		}),
+	)
+	expect(mocks.git.checkout).toHaveBeenCalledTimes(2)
+	expect(mocks.git.readCommit).toHaveBeenCalledWith(
+		expect.objectContaining({ oid: 'ahead' }),
+	)
+	expect(mocks.filesystem.writeFileBytes).toHaveBeenCalledExactlyOnceWith(
+		'/workspace/pkg/index.ts',
+		new TextEncoder().encode('edited'),
+	)
+	expect(mocks.git.remove).not.toHaveBeenCalled()
+})
+
 test('writes an independent root commit from the pinned revision without publishing', async () => {
 	mocks.resolveExistingArtifactSourceRepo.mockResolvedValueOnce({
 		info: vi

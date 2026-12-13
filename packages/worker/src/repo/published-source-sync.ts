@@ -37,6 +37,7 @@ const packageCodemodCommitAuthor = {
 
 const stagedTransferRefPrefix = 'refs/kody/staged/'
 const absentGitRef = '0'.repeat(40)
+const sourceCheckoutBranch = 'codemod-source-checkout'
 
 export async function stagePackagePreviewCommit(input: {
 	env: Env
@@ -88,34 +89,41 @@ export async function stagePackagePreviewCommit(input: {
 			(entry) =>
 				entry.ref.startsWith('refs/heads/') && entry.oid === input.sourceCommit,
 		)
-		if (reviewed) {
-			await withDeadline(
-				{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
-				() =>
-					git.fetch({
-						fs,
-						http,
-						dir,
-						remote: 'origin',
-						ref: reviewed.ref,
-						onAuth: auth,
-					}),
-			)
-			if (
-				(await git.isDescendent({
+		if (!reviewed) return null
+		await withDeadline(
+			{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
+			() =>
+				git.fetch({
 					fs,
+					http,
 					dir,
-					oid: input.sourceCommit,
-					ancestor: input.baseCommit,
-				})) &&
-				(await matches(input.sourceCommit))
-			)
-				commit = input.sourceCommit
-		}
+					remote: 'origin',
+					ref: reviewed.ref,
+					onAuth: auth,
+				}),
+		)
+		if (
+			!(await git.isDescendent({
+				fs,
+				dir,
+				oid: input.sourceCommit,
+				ancestor: input.baseCommit,
+			}))
+		)
+			return null
+		commit = input.sourceCommit
 	}
-	if (commit === input.baseCommit && input.sourceCommit !== input.baseCommit)
-		return null
-	if (commit === input.baseCommit && !(await matches(commit))) {
+	if (!(await matches(commit))) {
+		if (commit !== input.baseCommit) {
+			await git.branch({
+				fs,
+				dir,
+				ref: sourceCheckoutBranch,
+				object: commit,
+				force: true,
+			})
+			await git.checkout({ fs, dir, ref: sourceCheckoutBranch, force: true })
+		}
 		const existing = await git.listFiles({ fs, dir })
 		const next = Object.fromEntries(
 			Object.entries(files).map(([path, content]) => [
@@ -289,14 +297,14 @@ async function materializePublishedCommitWorkspace(input: {
 			await git.branch({
 				fs: next.fs,
 				dir: next.dir,
-				ref: 'codemod-source-checkout',
+				ref: sourceCheckoutBranch,
 				object: input.publishedCommit,
 				force: true,
 			})
 			await git.checkout({
 				fs: next.fs,
 				dir: next.dir,
-				ref: 'codemod-source-checkout',
+				ref: sourceCheckoutBranch,
 				force: true,
 			})
 		} catch (error) {

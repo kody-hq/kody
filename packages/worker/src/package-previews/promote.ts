@@ -346,7 +346,7 @@ export async function runPreviewPromotion(
 		})
 		if (!commit)
 			throw conflict(
-				'This preview snapshot is not based on the recorded Git main. Update your checkout and create a new preview to promote.',
+				'Could not verify that this preview snapshot is based on the recorded Git main. Update your checkout, push any branch commits, and create a new preview to promote.',
 			)
 	}
 	if (!commit)
