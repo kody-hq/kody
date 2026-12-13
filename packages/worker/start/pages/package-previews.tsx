@@ -87,7 +87,9 @@ function PreviewCard({
 	const [created, setCreated] = useState<{ url: string; id: string } | null>(
 		null,
 	)
-	const [confirm, setConfirm] = useState<'delete' | 'promote' | null>(null)
+	const [confirm, setConfirm] = useState<
+		'delete' | 'promote' | { shareId: string } | null
+	>(null)
 	const mutation = useMutation({
 		mutationFn: async (data: Action) => {
 			const result = await changeAppPreview({ data })
@@ -180,7 +182,7 @@ function PreviewCard({
 					Delete preview
 				</Button>
 			</div>
-			{confirm ? (
+			{typeof confirm === 'string' ? (
 				<div css={row}>
 					<span>
 						{confirm === 'delete'
@@ -220,12 +222,28 @@ function PreviewCard({
 							<Button
 								type="button"
 								disabled={mutation.isPending}
-								onClick={() =>
-									submit({ operation: 'revoke', shareId: share.id })
-								}
+								onClick={() => setConfirm({ shareId: share.id })}
 							>
 								Revoke link
 							</Button>
+							{typeof confirm === 'object' && confirm?.shareId === share.id ? (
+								<div css={row}>
+									<span>
+										Revoke this share link? Anyone using it will lose access.
+									</span>
+									<Button
+										type="button"
+										onClick={() =>
+											submit({ operation: 'revoke', shareId: share.id })
+										}
+									>
+										Confirm revoke
+									</Button>
+									<Button type="button" onClick={() => setConfirm(null)}>
+										Cancel
+									</Button>
+								</div>
+							) : null}
 						</li>
 					))}
 				</ul>

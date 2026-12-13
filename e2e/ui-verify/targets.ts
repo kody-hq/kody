@@ -74,6 +74,11 @@ export const uiVerifyTargets: Array<UiVerifyTarget> = [
 				VALUES ('${preview}', '${ownerId}', '${ownerId}', 'ui-verify-previews-package', 'ui-verify-previews-source',
 					'${'a'.repeat(40)}', 'mock', '${'b'.repeat(64)}', '${now}', '${expires}', '${'a'.repeat(40)}', '${'c'.repeat(40)}')
 				ON CONFLICT(id) DO UPDATE SET expires_at = excluded.expires_at;
+				INSERT INTO package_preview_shares
+				(id, preview_id, artifact_digest, origin, token_digest, created_at, expires_at)
+				VALUES ('${'e'.repeat(32)}', '${preview}', '${'b'.repeat(64)}',
+					'https://preview-share.example.test', '${'d'.repeat(64)}', '${now}', '${expires}')
+				ON CONFLICT(id) DO UPDATE SET expires_at = excluded.expires_at;
 			`)
 		},
 		ready: async (page) => {
@@ -90,6 +95,14 @@ export const uiVerifyTargets: Array<UiVerifyTarget> = [
 			await expect(
 				page.getByRole('button', { name: 'Delete preview' }),
 			).toBeDisabled()
+			const revoke = page.getByRole('button', { name: 'Revoke link' })
+			const confirm = page.getByRole('button', { name: 'Confirm revoke' })
+			await revoke.click()
+			await expect(confirm).toBeVisible()
+			await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+			await expect(confirm).toBeHidden()
+			await revoke.click()
+			await expect(confirm).toBeVisible()
 		},
 	},
 	{
