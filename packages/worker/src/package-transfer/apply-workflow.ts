@@ -43,6 +43,7 @@ import {
 	type CallerScopeEvidence,
 } from './credential-caller-scopes.ts'
 import {
+	canReadCredentialTransferSource,
 	callerScopesUnscannedFinding,
 	credentialScopeStallPackage,
 	createCredentialSourceUsagePass,
@@ -1211,15 +1212,49 @@ export async function runOrgTransferApply(input: {
 				const startedAt = nowMs()
 				const budget = packageTransferCredentialUseBudget
 				const remainingMs = () => budget.leadBudgetMs - (nowMs() - startedAt)
-				const expired = (): OrgTransferFinding | null =>
-					remainingMs() <= 0
-						? {
-								code: 'credential_use_unscanned',
-								message: `${changed.size} package(s) in @${planned.from.slug} changed during the scan and could not all be rechecked under the write lease; nothing moved. Apply again.`,
-								table: 'saved_packages',
-								subject: `${changed.size} package(s) changed`,
+				const unreached = new Set(changed)
+				const expired = async (): Promise<OrgTransferFinding | null> => {
+					if (remainingMs() > 0) return null
+					const names: Array<string> = []
+					if (unreached.size > 0) {
+						try {
+							if (
+								await canReadCredentialTransferSource(
+									env.APP_DB,
+									planned.from.id,
+									payload.actor.userId,
+								)
+							) {
+								const { results } = await env.APP_DB.prepare(
+									`SELECT name FROM saved_packages
+									 WHERE user_id = ? AND deleted_at IS NULL
+									   AND id IN (SELECT value FROM json_each(?))
+									 ORDER BY name, id LIMIT 10`,
+								)
+									.bind(planned.from.id, JSON.stringify([...unreached]))
+									.all<{ name: string }>()
+								names.push(...results.map(({ name }) => name))
 							}
-						: null
+						} catch (error) {
+							reportHandledError(
+								'package-transfer-unreached-package-lookup',
+								error,
+							)
+						}
+					}
+					const unnamed = unreached.size - names.length
+					const missing = names.length
+						? ` Unreached packages: ${names.join(', ')}${unnamed > 0 ? ` and ${unnamed} more` : ''}.`
+						: unnamed > 0
+							? ` ${unnamed} package(s) were not reached.`
+							: ''
+					return {
+						code: 'credential_use_unscanned',
+						message: `The credential-use recheck of @${planned.from.slug} hit its time budget under the write lease.${missing} Nothing moved. Apply again.`,
+						table: 'saved_packages',
+						subject: `${rechecked} package(s) changed`,
+					}
+				}
 				const recheckPass = createCredentialSourceUsagePass(
 					env,
 					planned.from.id,
@@ -1228,7 +1263,10 @@ export async function runOrgTransferApply(input: {
 					from: planned.from,
 					maxPages: gateCredentialUseMaxPages,
 					keepDigests: false,
-					stop: async () => expired(),
+					stop: expired,
+					onPage: ({ digests }) => {
+						for (const [id] of digests) unreached.delete(id)
+					},
 					runPage: (cursor, index) =>
 						observeGatePage(
 							'under-lease changed credential page',
@@ -1278,7 +1316,7 @@ export async function runOrgTransferApply(input: {
 						return [...recheck.refusals, ownerMetadataRefusal()]
 				}
 				if (recheck.refusals.length > 0) return recheck.refusals
-				const pastDeadline = expired()
+				const pastDeadline = await expired()
 				return pastDeadline ? [pastDeadline] : []
 			},
 		})
