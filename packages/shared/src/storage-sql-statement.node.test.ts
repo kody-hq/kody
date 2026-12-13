@@ -4,22 +4,18 @@ import {
 	normalizeSqlParams,
 } from './storage-sql-statement.ts'
 
-test('normalizeSqlParams binds each array element to one placeholder', () => {
-	expect(normalizeSqlParams([])).toEqual([])
-	expect(normalizeSqlParams(['k'])).toEqual(['k'])
-	expect(normalizeSqlParams(['k', 2, true, false, null])).toEqual([
-		'k',
-		2,
-		1,
-		0,
-		null,
-	])
-})
-
-test('normalizeSqlParams binds nothing for a missing or non-array params', () => {
-	expect(normalizeSqlParams(undefined)).toEqual([])
-	expect(normalizeSqlParams(null)).toEqual([])
-	expect(normalizeSqlParams('k')).toEqual([])
+test.each([
+	[[], []],
+	[['k'], ['k']],
+	[
+		['k', 2, true, false, null],
+		['k', 2, 1, 0, null],
+	],
+	[undefined, []],
+	[null, []],
+	['k', []],
+] as const)('normalizes SQL parameters %j', (params, expected) => {
+	expect(normalizeSqlParams(params)).toEqual(expected)
 })
 
 test('normalizeSqlParams rejects array, object, and undefined elements', () => {

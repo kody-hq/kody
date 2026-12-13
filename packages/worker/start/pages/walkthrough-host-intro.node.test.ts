@@ -5,10 +5,7 @@ import { resolve } from 'node:path'
 // Bundle the actual component and Emotion together so the production Redact
 // aliases apply inside Emotion too. The node-unit project otherwise uses React
 // for external packages and Remix's JSX default for legacy component tests.
-async function renderActualIntro(
-	renderer: 'react' | 'redact',
-	publicBase = '/',
-) {
+async function renderActualIntro(publicBase: string) {
 	const root = resolve(import.meta.dirname, '../../../..')
 	const result = await build({
 		stdin: {
@@ -40,12 +37,8 @@ export const rendered = ['sentence', 'picker'].map(variant => renderToString(
 		jsxImportSource: '@emotion/react',
 		alias: {
 			'#universal': resolve(root, 'packages/worker/universal'),
-			...(renderer === 'redact'
-				? {
-						react: '@tanstack/redact',
-						'react-dom/server': '@tanstack/redact/server',
-					}
-				: {}),
+			react: '@tanstack/redact',
+			'react-dom/server': '@tanstack/redact/server',
 		},
 	})
 	const url = `data:text/javascript;base64,${Buffer.from(result.outputFiles[0]!.text).toString('base64')}`
@@ -55,8 +48,9 @@ export const rendered = ['sentence', 'picker'].map(variant => renderToString(
 	}
 }
 
-test('production Redact SSR keeps native select children and selected marks outside the control', async () => {
-	const { rendered, selected } = await renderActualIntro('redact')
+test('production Redact SSR keeps selects native and loads marks from the release assets', async () => {
+	const base = `/__start/${'d'.repeat(40)}/`
+	const { rendered, selected } = await renderActualIntro(base)
 	for (const html of rendered) {
 		const selects = [
 			...html.matchAll(/<select\b[^>]*>[\s\S]*?<\/select>/g),
@@ -76,13 +70,6 @@ test('production Redact SSR keeps native select children and selected marks outs
 			expect(selectedOption).toMatch(/\bselected(?:=|\s|>)/)
 		}
 		expect(html).toContain('mask-image:var(--chip-icon)')
-	}
-})
-
-test('production Redact SSR uses the release asset base supplied by the build', async () => {
-	const base = `/__start/${'d'.repeat(40)}/`
-	const { rendered } = await renderActualIntro('redact', base)
-	for (const html of rendered) {
 		expect(html).toContain(`${base}images/icons/`)
 		expect(html).not.toContain('url("/images/icons/')
 	}

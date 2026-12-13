@@ -11,6 +11,8 @@ import {
 } from './kody-logo.ts'
 import {
 	kodyBrandAssets,
+	kodyMarkSvgMarkup,
+	kodyMarkOutlinedSvgMarkup,
 	kodyMarkOutlinedRingPathD,
 	kodyMarkPathD,
 } from './kody-mark-path.ts'
@@ -24,29 +26,30 @@ function readPublic(assetPath: string) {
 	return readFileSync(path.join(publicDir, assetPath))
 }
 
-test('logo markup pairs the mark with the outlined wordmark', () => {
-	const solid = kodyLogoSvgMarkup('#ffffff')
+test('published solid and outlined logos use the same artwork as their standalone marks', () => {
+	const solid = readPublic(kodyBrandAssets.logoSvgWhite).toString('utf8')
+	const outlined = readPublic(kodyBrandAssets.logoSvgOutlined).toString('utf8')
+	expect(solid).toBe(kodyLogoSvgMarkup('#ffffff'))
+	expect(outlined).toBe(kodyLogoOutlinedSvgMarkup('#000000'))
+	expect(readPublic(kodyBrandAssets.svgWhite).toString('utf8')).toBe(
+		kodyMarkSvgMarkup('#ffffff'),
+	)
+	const mark = readPublic(kodyBrandAssets.svgOutlined).toString('utf8')
+	expect(mark).toBe(kodyMarkOutlinedSvgMarkup('#000000'))
+	expect(mark.match(/<path /g)).toHaveLength(4)
+	expect(mark).toContain('fill-rule="evenodd"')
+	expect(mark).not.toMatch(/clipPath|stroke[=-]/)
 	expect(solid).toContain(`viewBox="${kodyLogoViewBox}"`)
 	expect(solid).toContain(kodyMarkPathD)
 	expect(solid).toContain(kodyWordmarkPathD)
 	expect(solid).not.toContain('<text')
 	expect(solid.match(/fill="#ffffff"/g)).toHaveLength(2)
 
-	const outlined = kodyLogoOutlinedSvgMarkup('#000000')
 	expect(outlined).not.toContain('clipPath')
 	expect(outlined).toContain(kodyMarkOutlinedRingPathD)
 	expect(outlined).toContain(kodyWordmarkPathD)
 	expect(outlined).toContain('fill-rule="evenodd"')
 	expect(outlined).not.toContain('stroke=')
-})
-
-test('published logo SVGs match the markup helpers', () => {
-	expect(readPublic(kodyBrandAssets.logoSvgWhite).toString('utf8')).toBe(
-		kodyLogoSvgMarkup('#ffffff'),
-	)
-	expect(readPublic(kodyBrandAssets.logoSvgOutlined).toString('utf8')).toBe(
-		kodyLogoOutlinedSvgMarkup('#000000'),
-	)
 })
 
 test('logo PNGs are 2048px wide at the logo aspect ratio', () => {

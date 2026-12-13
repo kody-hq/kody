@@ -38,81 +38,40 @@ const directoryMiss =
 	'repo session write edit target "src" is a directory. Pass a file path (for example src/index.ts), not a folder.'
 
 test('repoEditFiles maps structural delete and move failures to McpCallerError', async () => {
-	const applyEdits = vi.fn().mockRejectedValue(new Error(deleteMiss))
+	const applyEdits = vi.fn()
 	mocks.repoSessionRpc.mockReturnValue({ applyEdits })
-
-	const topLevelError = await repoEditFilesCapability
-		.handler(
-			{
-				session_id: 'session-1',
-				edits: [{ kind: 'delete', path: 'src/index.js' }],
-			},
+	const run = (
+		edits: Parameters<typeof repoEditFilesCapability.handler>[0]['edits'],
+	) =>
+		repoEditFilesCapability.handler(
+			{ session_id: 'session-1', edits },
 			createContext(),
 		)
-		.then(
-			() => null,
-			(thrown: unknown) => thrown,
-		)
 
-	expect(topLevelError).toBeInstanceOf(McpCallerError)
-	expect((topLevelError as Error).message).toBe(deleteMiss)
+	applyEdits.mockRejectedValueOnce(new Error(deleteMiss))
+	const deletion = run([{ kind: 'delete', path: 'src/index.js' }])
+	await expect(deletion).rejects.toBeInstanceOf(McpCallerError)
+	await expect(deletion).rejects.toThrow(deleteMiss)
 
 	const nestedMessage =
 		'repo session move edit source "index.ts" was not found.'
-	mocks.repoSessionRpc.mockReturnValue({
-		applyEdits: vi.fn().mockRejectedValue(
-			new Error('Repo session applyEdits failed', {
-				cause: new Error(nestedMessage),
-			}),
-		),
-	})
+	applyEdits.mockRejectedValueOnce(
+		new Error('Repo session applyEdits failed', {
+			cause: new Error(nestedMessage),
+		}),
+	)
+	const move = run([{ kind: 'move', path: 'index.ts', to: 'src/index.ts' }])
+	await expect(move).rejects.toBeInstanceOf(McpCallerError)
+	await expect(move).rejects.toThrow(nestedMessage)
 
-	const nestedError = await repoEditFilesCapability
-		.handler(
-			{
-				session_id: 'session-1',
-				edits: [{ kind: 'move', path: 'index.ts', to: 'src/index.ts' }],
-			},
-			createContext(),
-		)
-		.then(
-			() => null,
-			(thrown: unknown) => thrown,
-		)
-
-	expect(nestedError).toBeInstanceOf(McpCallerError)
-	expect((nestedError as Error).message).toBe(nestedMessage)
-
-	mocks.repoSessionRpc.mockReturnValue({
-		applyEdits: vi.fn().mockRejectedValue(new Error(directoryMiss)),
-	})
-	const directoryError = await repoEditFilesCapability
-		.handler(
-			{
-				session_id: 'session-1',
-				edits: [{ kind: 'write', path: 'src', content: 'export {}\n' }],
-			},
-			createContext(),
-		)
-		.then(
-			() => null,
-			(thrown: unknown) => thrown,
-		)
-	expect(directoryError).toBeInstanceOf(McpCallerError)
-	expect((directoryError as Error).message).toBe(directoryMiss)
+	applyEdits.mockRejectedValueOnce(new Error(directoryMiss))
+	const write = run([{ kind: 'write', path: 'src', content: 'export {}' }])
+	await expect(write).rejects.toBeInstanceOf(McpCallerError)
+	await expect(write).rejects.toThrow(directoryMiss)
 
 	const boom = new Error('Durable Object storage unavailable')
-	mocks.repoSessionRpc.mockReturnValue({
-		applyEdits: vi.fn().mockRejectedValue(boom),
-	})
-
-	await expect(
-		repoEditFilesCapability.handler(
-			{
-				session_id: 'session-1',
-				edits: [{ kind: 'delete', path: 'src/index.js' }],
-			},
-			createContext(),
-		),
-	).rejects.toBe(boom)
+	applyEdits.mockRejectedValueOnce(boom)
+	await expect(run([{ kind: 'delete', path: 'src/index.js' }])).rejects.toBe(
+		boom,
+	)
 })

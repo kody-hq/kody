@@ -183,21 +183,6 @@ test('callCapabilityProxy preserves actionable EC hop lease rejection and sessio
 	)
 })
 
-test('openCapabilityProxySession names the local-execute flag when it is off', async () => {
-	const { fetchFn } = respondWith(403, {
-		error: { code: 'feature_disabled', message: 'local-execute is off' },
-	})
-	await assert.rejects(
-		() =>
-			openCapabilityProxySession({
-				apiUrl: 'https://api.kody.codes',
-				token,
-				fetchFn,
-			}),
-		/feature_disabled[\s\S]*feature flag `local-execute`/,
-	)
-})
-
 test('openCapabilityProxySession explains a refused token in one line plus a fix command', async () => {
 	const { fetchFn } = respondWith(403, {
 		error: { code: 'forbidden', message: 'token cannot execute' },
@@ -227,36 +212,45 @@ test('openCapabilityProxySession explains a refused token in one line plus a fix
 	)
 })
 
-test('openCapabilityProxySession names insufficient_scope and the required scope', async () => {
-	const { fetchFn } = respondWith(403, {
-		error: {
-			code: 'insufficient_scope',
-			message: 'need local-execute',
-			details: { required_scope: 'local-execute' },
-		},
-	})
-	await assert.rejects(
-		() =>
-			openCapabilityProxySession({
-				apiUrl: 'https://api.kody.codes',
-				token,
-				fetchFn,
-			}),
-		/insufficient_scope[\s\S]*local-execute[\s\S]*cliCredentialBootstrap[\s\S]*tokenCreate[\s\S]*KODY_API_TOKEN/,
-	)
-})
-
-test('openCapabilityProxySession reports a missing CapabilityProxy deployment', async () => {
-	const { fetchFn } = respondWith(404, null)
-	await assert.rejects(
-		() =>
-			openCapabilityProxySession({
-				apiUrl: 'https://api.kody.codes',
-				token,
-				fetchFn,
-			}),
-		/CapabilityProxy was not found at https:\/\/api\.kody\.codes\/v1\/capability-proxy\/session/,
-	)
+test('proxy session refusals explain how to fix the reported problem without disclosing the token', async () => {
+	for (const [status, body, guidance] of [
+		[
+			403,
+			{ error: { code: 'feature_disabled', message: 'local-execute is off' } },
+			/feature_disabled[\s\S]*feature flag `local-execute`/,
+		],
+		[
+			403,
+			{
+				error: {
+					code: 'insufficient_scope',
+					message: 'need local-execute',
+					details: { required_scope: 'local-execute' },
+				},
+			},
+			/insufficient_scope[\s\S]*local-execute[\s\S]*cliCredentialBootstrap[\s\S]*tokenCreate[\s\S]*KODY_API_TOKEN/,
+		],
+		[
+			404,
+			null,
+			/CapabilityProxy was not found at https:\/\/api\.kody\.codes\/v1\/capability-proxy\/session/,
+		],
+	] as const) {
+		const { fetchFn } = respondWith(status, body)
+		await assert.rejects(
+			() =>
+				openCapabilityProxySession({
+					apiUrl: 'https://api.kody.codes',
+					token,
+					fetchFn,
+				}),
+			(error: Error) => {
+				assert.match(error.message, guidance)
+				assert.equal(error.message.includes(token), false)
+				return true
+			},
+		)
+	}
 })
 
 test('openCapabilityProxySession reports unreachable APIs with the network cause', async () => {

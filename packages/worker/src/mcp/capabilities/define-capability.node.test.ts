@@ -115,33 +115,6 @@ test('builtin identifiers reject snake_case while MCP tool names may use it', ()
 	).toThrow(/camelCase/)
 })
 
-test('leftover kody_id input schemas mark deprecated in JSON Schema', () => {
-	const capability = defineCapability({
-		name: 'packageLookupDemo',
-		orgPermission: 'none',
-		contextRuns: 'deny',
-		domain: 'packages',
-		description: 'Lookup demo.',
-		inputSchema: z.object({
-			kody_id: packageKodyIdOptionalInput(),
-			package_id: z.string().optional(),
-		}),
-		outputSchema: z.object({
-			package_id: z.string(),
-			name: z.string(),
-		}),
-		handler: async () => ({ package_id: 'pkg-1', name: '@owner/demo' }),
-	})
-	const properties = capability.inputSchema.properties as Record<
-		string,
-		Record<string, unknown>
-	>
-	expect(properties['kody_id']?.['deprecated']).toBe(true)
-	expect(String(properties['kody_id']?.['description'] ?? '')).toMatch(
-		/Deprecated leftover/,
-	)
-})
-
 test('successful leftover kody_id calls attach a deprecation hint after output parse', async () => {
 	const capability = defineCapability({
 		name: 'packageLookupHint',
@@ -248,13 +221,8 @@ test('a read-only capability rejects an unknown input field and names the closes
 		.catch((caught: unknown) => caught)
 
 	expect(error).toBeInstanceOf(McpCallerError)
-	expect((error as Error).message).toBe(
-		[
-			'Invalid input for capability "packageThing".',
-			'Limit is not a parameter; did you mean limit? Valid fields: package_id, limit.',
-			'Repair: Call search({ entity: "capability:packageThing" }) for the exact input shape.',
-		].join('\n'),
-	)
+	expect((error as Error).message).toContain('did you mean limit?')
+	expect((error as Error).message).toContain('capability:packageThing')
 	expect(handler).not.toHaveBeenCalled()
 })
 

@@ -12,105 +12,39 @@ const noopHandler = async (
 ) => ({})
 
 test('capability domain registration rejects mismatched and duplicate invariants', () => {
-	const misplacedCapability = defineDomainCapability(
-		capabilityDomainNames.packages,
-		{
-			name: 'orphan',
-			orgPermission: 'none',
-			contextRuns: 'deny',
-			description: 'test',
-			inputSchema: z.object({}),
-			handler: noopHandler,
-		},
-	)
-	expect(() =>
-		defineDomain({
-			name: capabilityDomainNames.coding,
-			description: 'coding bucket',
-			capabilities: [misplacedCapability],
-		}),
-	).toThrow(/registered under domain/)
-
-	const packagesCollision = defineDomainCapability(
-		capabilityDomainNames.packages,
-		{
-			name: 'collision',
-			orgPermission: 'none',
-			contextRuns: 'deny',
-			description: 'a',
-			inputSchema: z.object({}),
-			handler: noopHandler,
-		},
-	)
-	const codingCollision = defineDomainCapability(capabilityDomainNames.coding, {
+	const { packages, coding } = capabilityDomainNames
+	const spec = {
 		name: 'collision',
 		orgPermission: 'none',
 		contextRuns: 'deny',
-		description: 'b',
+		description: 'Example',
 		inputSchema: z.object({}),
 		handler: noopHandler,
-	})
+	} as const
+	const capability = defineDomainCapability(packages, spec)
+	const domain = {
+		name: packages,
+		description: 'Packages',
+		capabilities: [capability],
+	}
+	expect(() => defineDomain({ ...domain, name: coding })).toThrow(
+		/registered under domain/,
+	)
 	expect(() =>
-		buildCapabilityRegistry([
-			defineDomain({
-				name: capabilityDomainNames.packages,
-				description: 'a',
-				capabilities: [packagesCollision],
-			}),
-			defineDomain({
-				name: capabilityDomainNames.coding,
-				description: 'c',
-				capabilities: [codingCollision],
-			}),
-		]),
-	).toThrow(/Duplicate capability names/)
-
-	const packagesDomain = defineDomain({
-		name: capabilityDomainNames.packages,
-		description: 'a',
-		capabilities: [
-			defineDomainCapability(capabilityDomainNames.packages, {
-				name: 'only',
-				orgPermission: 'none',
-				contextRuns: 'deny',
-				description: 'o',
-				inputSchema: z.object({}),
-				handler: noopHandler,
-			}),
-		],
+		defineDomain({ ...domain, capabilities: [capability, capability] }),
+	).toThrow(/Duplicate capability .* in domain/)
+	const packagesDomain = defineDomain(domain)
+	const codingDomain = defineDomain({
+		name: coding,
+		description: 'Coding',
+		capabilities: [defineDomainCapability(coding, spec)],
 	})
+	expect(() => buildCapabilityRegistry([packagesDomain, codingDomain])).toThrow(
+		/Duplicate capability names/,
+	)
 	expect(() =>
 		buildCapabilityRegistry([packagesDomain, packagesDomain]),
 	).toThrow(/Duplicate domain registration/)
-	const firstCapability = defineDomainCapability(
-		capabilityDomainNames.packages,
-		{
-			name: 'dup',
-			orgPermission: 'none',
-			contextRuns: 'deny',
-			description: '1',
-			inputSchema: z.object({}),
-			handler: noopHandler,
-		},
-	)
-	const secondCapability = defineDomainCapability(
-		capabilityDomainNames.packages,
-		{
-			name: 'dup',
-			orgPermission: 'none',
-			contextRuns: 'deny',
-			description: '2',
-			inputSchema: z.object({}),
-			handler: noopHandler,
-		},
-	)
-	expect(() =>
-		defineDomain({
-			name: capabilityDomainNames.packages,
-			description: 'a',
-			capabilities: [firstCapability, secondCapability],
-		}),
-	).toThrow(/Duplicate capability .* in domain/)
 })
 
 test('capability specs expose union input fields and shared required fields', () => {

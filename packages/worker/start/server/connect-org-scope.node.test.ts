@@ -130,7 +130,13 @@ test('bulk scoped recovery preserves OAuth and other-org fallbacks for the remai
 	})
 })
 for (const path of ['/connect/oauth', '/_serverFn/connect']) {
-	test.each(['?org=', '?org=%20', '?org=../other'])(
+	test.each([
+		'?org=',
+		'?org=%20',
+		'?org=%20%20',
+		'?org=../other',
+		'?org=team%2Fother',
+	])(
 		`${path} rejects malformed scope before authentication or data reads: %s`,
 		(search) => {
 			state.request = new Request(`https://kody.test${path}${search}`)
@@ -182,7 +188,7 @@ for (const path of ['/connect/oauth', '/_serverFn/connect']) {
 		await loadConnectOauth({ data: connectOauthInput('?provider=github') })
 		expect(state.binding).not.toHaveBeenCalled()
 		await loadConnectOauth({
-			data: connectOauthInput('?org=team&provider=github'),
+			data: connectOauthInput('?org=%20team%20&org=other&provider=github'),
 		})
 		expect(state.binding).toHaveBeenCalledWith(
 			state.env.APP_DB,

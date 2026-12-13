@@ -36,143 +36,54 @@ function createContext() {
 	}
 }
 
-test('repoSearch maps invalid regex failures to McpCallerError and rethrows other errors', async () => {
-	const compileMessage =
-		'Invalid regular expression: /(?s).|^$/gi: Invalid group'
-	const topLevel = vi
-		.fn()
-		.mockRejectedValue(
-			new Error(buildRepoSearchInvalidRegexCallerMessage(compileMessage)),
-		)
-	mocks.repoSessionRpc.mockReturnValue({ search: topLevel })
+test('repoSearch trims a pattern and rejects blanks and placeholder sessions before RPC', async () => {
+	const search = vi.fn().mockResolvedValue({
+		files: [],
+		totalFiles: 0,
+		totalMatches: 0,
+		outputMode: 'content',
+		truncated: false,
+	})
+	mocks.repoSessionRpc.mockReturnValue({ search })
+	const run = (pattern: string, session_id = 'session-1') =>
+		repoSearchCapability.handler({ session_id, pattern }, createContext())
+	for (const session of ['none', 'None', 'null', 'undefined', 'n/a']) {
+		await expect(run('hello', session)).rejects.toBeInstanceOf(McpCallerError)
+	}
+	await expect(run('  ')).rejects.toThrow(/pattern/)
+	expect(mocks.repoSessionRpc).not.toHaveBeenCalled()
+	await run('  hello  ', 'de72ddd6-e277-4f69-a5db-3d6ece06ca6b')
+	expect(search).toHaveBeenCalledWith(
+		expect.objectContaining({ pattern: 'hello' }),
+	)
+})
 
-	const topLevelError = await repoSearchCapability
-		.handler(
-			{
-				session_id: 'session-1',
-				pattern: '(?s).|^$',
-				mode: 'regex',
-			},
+test('repoSearch recognizes nested regex and legacy blank-pattern failures and rethrows platform errors', async () => {
+	const search = vi.fn()
+	mocks.repoSessionRpc.mockReturnValue({ search })
+	const run = () =>
+		repoSearchCapability.handler(
+			{ session_id: 'session-1', pattern: '(?i)foo', mode: 'regex' },
 			createContext(),
 		)
-		.then(
-			() => null,
-			(thrown: unknown) => thrown,
-		)
-
-	expect(topLevelError).toBeInstanceOf(McpCallerError)
-	expect((topLevelError as Error).message).toContain('invalid regex')
-	expect((topLevelError as Error).message).toContain('JavaScript RegExp')
-
-	const nestedMessage = buildRepoSearchInvalidRegexCallerMessage(
+	const message = buildRepoSearchInvalidRegexCallerMessage(
 		'Invalid regular expression: /(?i)foo/: Invalid group',
 	)
-	const nested = vi.fn().mockRejectedValue(
-		new Error('Repo session search failed', {
-			cause: new Error(nestedMessage),
-		}),
+	search.mockRejectedValueOnce(
+		new Error('Repo session search failed', { cause: new Error(message) }),
 	)
-	mocks.repoSessionRpc.mockReturnValue({ search: nested })
-
-	const nestedError = await repoSearchCapability
-		.handler(
-			{
-				session_id: 'session-1',
-				pattern: '(?i)foo',
-				mode: 'regex',
-			},
-			createContext(),
-		)
-		.then(
-			() => null,
-			(thrown: unknown) => thrown,
-		)
-
-	expect(nestedError).toBeInstanceOf(McpCallerError)
-	expect((nestedError as Error).message).toBe(nestedMessage)
-
+	const nested = run()
+	await expect(nested).rejects.toBeInstanceOf(McpCallerError)
+	await expect(nested).rejects.toThrow(message)
+	search.mockRejectedValueOnce(
+		new Error(buildRepoSearchEmptyPatternCallerMessage()),
+	)
+	await expect(run()).rejects.toBeInstanceOf(McpCallerError)
+	search.mockRejectedValueOnce(
+		new Error('repoSearch requires a non-empty pattern.'),
+	)
+	await expect(run()).rejects.toBeInstanceOf(McpCallerError)
 	const boom = new Error('Durable Object storage unavailable')
-	const search = vi.fn().mockRejectedValue(boom)
-	mocks.repoSessionRpc.mockReturnValue({ search })
-
-	await expect(
-		repoSearchCapability.handler(
-			{
-				session_id: 'session-1',
-				pattern: 'hello',
-			},
-			createContext(),
-		),
-	).rejects.toBe(boom)
-})
-
-test('repoSearch rejects whitespace-only patterns at the schema boundary', async () => {
-	mocks.repoSessionRpc.mockReturnValue({ search: vi.fn() })
-
-	const error = await repoSearchCapability
-		.handler(
-			{
-				session_id: 'session-1',
-				pattern: ' ',
-			},
-			createContext(),
-		)
-		.then(
-			() => null,
-			(thrown: unknown) => thrown,
-		)
-
-	expect(error).toBeInstanceOf(McpCallerError)
-	expect((error as Error).message).toContain('Invalid input for capability')
-	expect((error as Error).message).toContain('pattern')
-	expect(mocks.repoSessionRpc).not.toHaveBeenCalled()
-})
-
-test('repoSearch maps blank-pattern DO failures to McpCallerError', async () => {
-	// Schema rejects whitespace at the boundary; pass a real pattern so the
-	// handler reaches RPC and exercises DO-phrase re-wrapping (Open API / CLI /
-	// in-flight DO builds that still throw). KODY-BA.
-	const emptyPatternMessage = buildRepoSearchEmptyPatternCallerMessage()
-	const search = vi.fn().mockRejectedValue(new Error(emptyPatternMessage))
-	mocks.repoSessionRpc.mockReturnValue({ search })
-
-	const error = await repoSearchCapability
-		.handler(
-			{
-				session_id: 'session-1',
-				pattern: 'hello',
-			},
-			createContext(),
-		)
-		.then(
-			() => null,
-			(thrown: unknown) => thrown,
-		)
-
-	expect(error).toBeInstanceOf(McpCallerError)
-	expect((error as Error).message).toBe(emptyPatternMessage)
-
-	// Legacy exact phrase from pre-KODY-BA DO builds.
-	const legacy = vi
-		.fn()
-		.mockRejectedValue(new Error('repoSearch requires a non-empty pattern.'))
-	mocks.repoSessionRpc.mockReturnValue({ search: legacy })
-
-	const legacyError = await repoSearchCapability
-		.handler(
-			{
-				session_id: 'session-1',
-				pattern: 'hello',
-			},
-			createContext(),
-		)
-		.then(
-			() => null,
-			(thrown: unknown) => thrown,
-		)
-
-	expect(legacyError).toBeInstanceOf(McpCallerError)
-	expect((legacyError as Error).message).toBe(
-		'repoSearch requires a non-empty pattern.',
-	)
+	search.mockRejectedValueOnce(boom)
+	await expect(run()).rejects.toBe(boom)
 })

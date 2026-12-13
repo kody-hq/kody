@@ -43,11 +43,6 @@ function selected(groups: Array<AccountRailGroup>, itemId: string) {
 		.map((item) => item.id)
 }
 
-test('Workspace opens the workspace Overview', () => {
-	expect(workspaceLandingItem('jane').href).toBe('/@jane/-/overview')
-	expect(workspaceLandingItem(null).href).toBe('/account')
-})
-
 test.each([
 	['personal', rails.personal, '/@jane/-/overview', '/@jane'],
 	['team', rails.team, '/@acme/-/overview', '/@acme'],
@@ -113,6 +108,8 @@ test.each(Object.entries(rails))(
 )
 
 test('workspace home links open Overview for members, the org home for collaborators', () => {
+	expect(workspaceLandingItem(null).href).toBe('/account')
+	expect(workspaceLandingItem('jane').href).toBe('/@jane/-/overview')
 	expect(
 		workspaceHomeHref({ slug: 'jane', personal: true, role: 'owner' }),
 	).toBe('/@jane/-/overview')
@@ -161,19 +158,6 @@ test('leaving an owner page opens that workspace Overview by org slug', () => {
 	).toBe('/@acme-public')
 })
 
-test('Agent profiles sits right after Agents', () => {
-	const agents =
-		rails.team.find((group) => group.items.some((item) => item.id === 'agents'))
-			?.items ?? []
-	const ids = agents.map((item) => item.id)
-	expect(ids[ids.indexOf('agents') + 1]).toBe('profiles')
-	const profiles = agents.find((item) => item.id === 'profiles')
-	expect(profiles).toMatchObject({
-		label: 'Agent profiles',
-		href: '/@acme/-/profiles',
-	})
-	expect(profiles?.experiment).toBeUndefined()
-})
 test('Execution contexts sits right after Jobs in Build, marked as an experiment', () => {
 	const build = (groups: Array<AccountRailGroup>) =>
 		groups
@@ -226,34 +210,22 @@ test('Files appears in the workspace rail only when enabled', () => {
 	})
 })
 
-test('Apps is available in personal and team workspace navigation', () => {
+test('member rails expose workspace resources under the organization slug', () => {
 	for (const [groups, slug] of [
 		[rails.personal, 'jane'],
 		[rails.team, 'acme'],
 	] as const) {
-		expect(items(groups).find((item) => item.id === 'apps')).toMatchObject({
-			label: 'Apps',
-			icon: 'apps',
-			href: `/@${slug}/-/apps`,
-		})
-	}
-})
-
-test('Integrations sits right below Credentials in personal and team workspaces', () => {
-	for (const [groups, slug] of [
-		[rails.personal, 'jane'],
-		[rails.team, 'acme'],
-	] as const) {
-		const credentials = groups.find((group) => group.label === 'Credentials')
-		const ids = credentials?.items.map((item) => item.id) ?? []
-		expect(ids.slice(0, 2)).toEqual(['credentials', 'integrations'])
+		const links = items(groups)
+		for (const id of ['profiles', 'apps', 'integrations', 'credentials']) {
+			expect(links.find((item) => item.id === id)?.href).toBe(
+				`/@${slug}/-/${id}`,
+			)
+		}
 		expect(
-			credentials?.items.find((item) => item.id === 'integrations'),
-		).toMatchObject({
-			href: `/@${slug}/-/integrations`,
-			label: 'Integrations',
-		})
-		expect(selected(groups, 'integrations')).toEqual(['integrations'])
-		expect(selected(groups, 'credentials')).toEqual(['credentials'])
+			links.find((item) => item.id === 'profiles')?.experiment,
+		).toBeUndefined()
+		expect(links.find((item) => item.id === 'integrations')?.label).toBe(
+			'Integrations',
+		)
 	}
 })

@@ -62,5 +62,6 @@ test('account workflows filters cover active/history views and search', () => {
 		'done-errored',
 	])
 	expect(ids('history', 'failed')).toEqual(['done-errored'])
-	expect(ids('all', 'pkg-1')).toEqual(['live-running'])
+	expect(ids('all', 'SYNC pkg-1')).toEqual(['live-running'])
+	expect(ids('all', 'digest pkg-1')).toEqual([])
 })

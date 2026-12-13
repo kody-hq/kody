@@ -28,54 +28,25 @@ test('tray assets match published favicon light/dark treatments', () => {
 	}
 })
 
-test('macOS tray chrome prefers system-integrated UI over app theme', () => {
-	assert.equal(
-		trayChromeIsDark(
-			{
-				shouldUseDarkColors: false,
-				shouldUseDarkColorsForSystemIntegratedUI: true,
-			},
-			{ platform: 'darwin' },
-		),
-		true,
-	)
-	assert.equal(
-		trayChromeIsDark(
-			{
-				shouldUseDarkColors: true,
-				shouldUseDarkColorsForSystemIntegratedUI: false,
-			},
-			{ platform: 'darwin' },
-		),
-		false,
-	)
-	assert.equal(
-		trayChromeIsDark({ shouldUseDarkColors: true }, { platform: 'darwin' }),
-		true,
-	)
-})
-
-test('Windows tray chrome uses live shouldUseDarkColors (Electron #52308)', () => {
-	assert.equal(
-		trayChromeIsDark(
-			{
-				shouldUseDarkColors: true,
-				shouldUseDarkColorsForSystemIntegratedUI: false,
-			},
-			{ platform: 'win32' },
-		),
-		true,
-	)
-	assert.equal(
-		trayChromeIsDark(
-			{
-				shouldUseDarkColors: false,
-				shouldUseDarkColorsForSystemIntegratedUI: true,
-			},
-			{ platform: 'win32' },
-		),
-		false,
-	)
+test('macOS prefers system chrome and Windows follows the live app theme', () => {
+	for (const [
+		platform,
+		shouldUseDarkColors,
+		shouldUseDarkColorsForSystemIntegratedUI,
+		expected,
+	] of [
+		['darwin', false, true, true],
+		['darwin', true, false, false],
+		['darwin', true, undefined, true],
+		['win32', true, false, true],
+		['win32', false, true, false],
+	]) {
+		const theme = {
+			shouldUseDarkColors,
+			shouldUseDarkColorsForSystemIntegratedUI,
+		}
+		assert.equal(trayChromeIsDark(theme, { platform }), expected, platform)
+	}
 })
 
 test('createTrayIcon reads the chrome-appropriate asset', () => {

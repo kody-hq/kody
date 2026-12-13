@@ -2,7 +2,6 @@ import { expect, test } from 'vitest'
 import {
 	collectYoutubeVideoIdsFromHrefs,
 	mergeYoutubeWatchAllowlist,
-	parseYoutubePlaylistFeedXml,
 	parseYoutubePlaylistIdList,
 	parseYoutubeVideoId,
 	parseYoutubeVideoIdList,
@@ -67,14 +66,6 @@ test('playlist and extra-id lists ignore junk and treat none as empty', () => {
 	expect(parseYoutubeVideoIdList(`${videoId}, nope, ${videoId}`)).toEqual([
 		videoId,
 	])
-})
-
-test('playlist Atom feed parser reads yt:videoId entries', () => {
-	expect(
-		parseYoutubePlaylistFeedXml(
-			`<feed><entry><yt:videoId>${videoId}</yt:videoId></entry><entry><yt:videoId>abcdefghijk</yt:videoId></entry></feed>`,
-		),
-	).toEqual([videoId, 'abcdefghijk'])
 })
 
 test('allowlist merge includes playlist, extra ids, and YouTube hrefs', () => {

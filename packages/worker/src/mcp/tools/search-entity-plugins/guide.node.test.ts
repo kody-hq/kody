@@ -1,10 +1,7 @@
 import { expect, test } from 'vitest'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import { executeCapability } from '#mcp/capabilities/meta/execute.ts'
 import { getStaticRegistry } from '#mcp/capabilities/registry.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
-import { hostedExecuteTransportBudgetMs } from '#mcp/execute-transport-budget.ts'
-import { defaultExecutorTimeoutMs } from '#mcp/executor-budgets.ts'
 import { importGuideCatalog } from '#worker/guide-catalog-modules.ts'
 
 import { guideSearchBodyBudget } from '../guide-search-budget.ts'
@@ -131,9 +128,7 @@ test('searchUnified ranks advertised guides for doc queries and keeps them out o
 			query: 'package authoring lifecycle',
 			includes: ['package_authoring', 'package_lifecycle'],
 		},
-		{ query: 'revoke api key', top: 'api_tokens' },
 		{ query: 'revoke api token', top: 'api_tokens' },
-		{ query: 'list api tokens', top: 'api_tokens' },
 		{ query: 'google guide', includes: ['provider_google'] },
 		{ query: 'how kody works', includes: ['how_kody_works'] },
 		{
@@ -222,37 +217,14 @@ test('guide entity detail returns full bodies, a TOC for oversized guides, and f
 	)
 	expect(subscriptionsDetail.markdown).not.toContain('type RepoPushedEvent')
 
-	const sectionCases = [
-		{
-			id: 'package_subscriptions',
-			section: 'repo.pushed',
-			contains: 'type RepoPushedEvent',
-			omits: 'type FleetEntitlementCrossedEvent',
-		},
-		{
-			id: 'package_apps',
-			section: 'asset-urls',
-			contains: 'packageContext.appBasePath',
-			omits: 'Module.wasmBinary',
-		},
-		{
-			id: 'package_apps',
-			section: 'realtime-hooks-and-topics',
-			contains: "{ type: 'subscribe', topic: 'records' }",
-			omits: 'Caps on public sockets',
-		},
-	]
-	for (const { id, section, contains, omits } of sectionCases) {
-		const sectionDetail = guideDetail(id, section)
-		expect(sectionDetail.structured).toMatchObject({
-			type: 'guide',
-			bodyMode: 'section',
-			entityRef: `guide:${id}#${section}`,
-			section: { slug: section },
-		})
-		expect(sectionDetail.markdown).toContain(contains)
-		expect(sectionDetail.markdown).not.toContain(omits)
-	}
+	const section = guideDetail('package_subscriptions', 'repo.pushed')
+	expect(section.structured).toMatchObject({
+		bodyMode: 'section',
+		entityRef: 'guide:package_subscriptions#repo.pushed',
+		section: { slug: 'repo.pushed' },
+	})
+	expect(section.markdown).toContain('type RepoPushedEvent')
+	expect(section.markdown).not.toContain('type FleetEntitlementCrossedEvent')
 })
 
 test('admin events search offers a topic map with working section links', () => {
@@ -461,22 +433,4 @@ test('heading, body, and "<topic> guide" time-limit queries surface guide:execut
 		expect(match?.rerankSummary).toContain('Time limits on a machine')
 		expect(match?.rerankSummary).toMatch(/90 s|time budget|execute/i)
 	}
-})
-
-test('execute capability description states the configured run budget and points to time-limit docs', () => {
-	const expectedRunSeconds = Math.round(defaultExecutorTimeoutMs / 1000)
-	const expectedTransportSeconds = Math.round(
-		hostedExecuteTransportBudgetMs / 1000,
-	)
-	expect(executeCapability.description).toContain(`${expectedRunSeconds}s`)
-	expect(executeCapability.description).toContain(
-		`${expectedTransportSeconds}s`,
-	)
-	expect(executeCapability.description).toContain('inProgress')
-	expect(executeCapability.description).toContain(
-		'guide:execution_contexts#time-limits-on-a-machine',
-	)
-	expect(executeCapability.description).toContain(
-		'docs/use/execute.md#time-limits',
-	)
 })

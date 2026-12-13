@@ -44,54 +44,52 @@ test('0019 ignores packages that are not apps', async () => {
 	).toEqual([])
 })
 
-test('0019 reports old absolute URLs for this app, including in docs', async () => {
-	expect(
-		await scan({
+test.each([
+	[
+		'reports old absolute URLs for this app, including in docs',
+		{
 			'README.md': 'Open https://acme.kody.run/notes/ to start.',
 			'app.ts': 'const legacy = "https://acme.kody.run/packages/notes/admin"',
 			'other.ts':
 				'const a = "https://acme.kody.run/notes-archive"; const b = "https://other.kody.run/notes"; const c = "https://notacme.kody.run/notes"; const d = "https://notes--acme.kody.run/notes"',
-		}),
-	).toEqual(['app.ts: old app url', 'README.md: old app url'])
-})
-
-test('0019 separates hardcoded mount paths from build-time bases', async () => {
-	expect(
-		await scan({
+		},
+		['app.ts: old app url', 'README.md: old app url'],
+	],
+	[
+		'separates hardcoded mount paths from build-time bases',
+		{
 			'app.ts': 'const href = `/notes/admin`; const other = "/notes-archive"',
 			'router.ts': 'createRouter({ basename: "/notes" })',
 			'vite.config.ts': 'export default { base: "/notes/" }',
 			'clean.ts':
 				'const href = `${appBasePath}/admin`; const api = "/api/notes"',
-		}),
-	).toEqual([
-		'app.ts: hardcoded mount path',
-		'router.ts: build-time base',
-		'vite.config.ts: build-time base',
-	])
-})
-
-test('0019 reports addresses outside services may hold', async () => {
-	expect(
-		await scan({
+		},
+		[
+			'app.ts: hardcoded mount path',
+			'router.ts: build-time base',
+			'vite.config.ts: build-time base',
+		],
+	],
+	[
+		'reports addresses outside services may hold',
+		{
 			'mail.ts':
 				'headers["List-Unsubscribe"] = url; headers["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"',
 			'oauth.ts':
 				'params.set("response_mode", "form_post"); params.set("redirect_uri", callback)',
 			'hooks.ts':
 				'if (url.pathname === "/hooks/stripe-webhook") verify(request.headers.get("stripe-signature"))',
-		}),
-	).toEqual([
-		'hooks.ts: webhook receiver',
-		'mail.ts: list-unsubscribe',
-		'oauth.ts: oauth form_post',
-		'oauth.ts: oauth redirect uri',
-	])
-})
-
-test('0019 reports browser storage and PWA scope', async () => {
-	expect(
-		await scan({
+		},
+		[
+			'hooks.ts: webhook receiver',
+			'mail.ts: list-unsubscribe',
+			'oauth.ts: oauth form_post',
+			'oauth.ts: oauth redirect uri',
+		],
+	],
+	[
+		'reports browser storage and PWA scope',
+		{
 			'client.ts': [
 				'localStorage.setItem("draft", text)',
 				'sessionStorage.getItem("tab")',
@@ -100,46 +98,47 @@ test('0019 reports browser storage and PWA scope', async () => {
 				'navigator.serviceWorker.register("/notes/sw.js", { scope: "/notes/" })',
 			].join('\n'),
 			'public/app.webmanifest': '{"start_url": "/notes/", "scope": "/notes/"}',
-		}),
-	).toEqual([
-		'client.ts: hardcoded mount path',
-		'client.ts: localStorage',
-		'client.ts: sessionStorage',
-		'client.ts: indexedDB',
-		'client.ts: cache storage',
-		'client.ts: service worker',
-		'client.ts: web app manifest',
-		'public/app.webmanifest: web app manifest',
-	])
-})
-
-test('0019 reports cookie scope and origin checks', async () => {
-	expect(
-		await scan({
+		},
+		[
+			'client.ts: hardcoded mount path',
+			'client.ts: localStorage',
+			'client.ts: sessionStorage',
+			'client.ts: indexedDB',
+			'client.ts: cache storage',
+			'client.ts: service worker',
+			'client.ts: web app manifest',
+			'public/app.webmanifest: web app manifest',
+		],
+	],
+	[
+		'reports cookie scope and origin checks',
+		{
 			'cookies.ts':
 				'headers.append("Set-Cookie", `${name}=1; Path=/notes; Domain=acme.kody.run`)',
 			'options.ts': 'setCookie(name, value, { path: "/", domain: host })',
 			'cors.ts':
 				'if (request.headers.get("Origin") !== "https://acme.kody.run") return deny()',
 			'plain.ts': 'if (location.origin === expected) go()',
-		}),
-	).toEqual([
-		'cookies.ts: cookie path',
-		'cookies.ts: cookie domain',
-		'cors.ts: origin check',
-		'options.ts: cookie domain',
-	])
-})
-
-test('0019 skips tests, node_modules, and lockfiles', async () => {
-	expect(
-		await scan({
+		},
+		[
+			'cookies.ts: cookie path',
+			'cookies.ts: cookie domain',
+			'cors.ts: origin check',
+			'options.ts: cookie domain',
+		],
+	],
+	[
+		'skips tests, node_modules, and lockfiles',
+		{
 			'app.test.ts': 'localStorage.clear()',
 			'tests/helper.ts': 'const href = "/notes/admin"',
 			'node_modules/x/index.js': 'indexedDB.open("x")',
 			'package-lock.json': '{"resolved": "https://acme.kody.run/notes"}',
-		}),
-	).toEqual([])
+		},
+		[],
+	],
+] as const)('%s (#%#)', async (_scenario, files, expected) => {
+	expect(await scan(files)).toEqual(expected)
 })
 
 test('0019 scans only the files of a nested package', async () => {
