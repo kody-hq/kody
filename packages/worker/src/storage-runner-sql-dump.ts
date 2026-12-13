@@ -379,6 +379,12 @@ export function finishStorageSqlImport(
 		if (hasRowids && plan.rowidName === null) {
 			throw new Error(`Storage SQL table ${plan.name} has no rowid.`)
 		}
+		// Rows staged without their rowids would be renumbered on promotion.
+		if (!hasRowids && plan.rowidName !== null) {
+			throw new Error(
+				`Storage SQL rows for ${plan.name} arrived without rowids.`,
+			)
+		}
 		const staged = quoteIdentifier(stagingTable)
 		const targets = [
 			...(hasRowids && plan.rowidName ? [plan.rowidName] : []),

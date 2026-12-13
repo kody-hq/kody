@@ -364,3 +364,28 @@ test('a schema change between pages refreshes the cached table layout', () => {
 		readStorageSqlRowsPage(exec, { table: 'notes', cursor: null }),
 	).toThrow('Storage SQL table notes does not exist.')
 })
+
+test('refuses to promote rowid table rows staged without their rowids', () => {
+	const sourceDb = new DatabaseSync(':memory:')
+	const targetDb = new DatabaseSync(':memory:')
+	sourceDb.exec(`
+		CREATE TABLE notes (body TEXT);
+		INSERT INTO notes VALUES ('a'), ('b');
+		DELETE FROM notes WHERE body = 'a';
+	`)
+	const source = createExec(sourceDb)
+	const target = createExec(targetDb)
+	const page = readStorageSqlRowsPage(source, { table: 'notes', cursor: null })
+	const staged = {
+		table: 'notes',
+		stagingTable: 'kody_staged_0',
+		columns: page.columns,
+	}
+	stageStorageSqlRows(target, { ...staged, rows: page.rows })
+	expect(() =>
+		finishStorageSqlImport(target, {
+			objects: exportStorageSqlSchema(source),
+			tables: [staged],
+		}),
+	).toThrow('Storage SQL rows for notes arrived without rowids.')
+})
