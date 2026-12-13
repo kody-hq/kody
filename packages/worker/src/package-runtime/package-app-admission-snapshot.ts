@@ -18,6 +18,11 @@ export function packageAppAdmissionSnapshotKey(input: {
 
 type Snapshot<Value> = { readStartedAt: number; value: Value }
 
+export function isPackageAppAdmissionSnapshotFresh(readStartedAt: number) {
+	const age = Date.now() - readStartedAt
+	return age >= 0 && age < packageAppAdmissionSnapshotMaxAgeMs
+}
+
 export async function readPackageAppAdmissionSnapshot<Value>(input: {
 	kv: KVNamespace
 	key: string
@@ -31,11 +36,9 @@ export async function readPackageAppAdmissionSnapshot<Value>(input: {
 			type: 'json',
 			cacheTtl: 30,
 		})
-		const now = Date.now()
 		if (
 			typeof entry?.readStartedAt === 'number' &&
-			entry.readStartedAt <= now &&
-			now - entry.readStartedAt < packageAppAdmissionSnapshotMaxAgeMs
+			isPackageAppAdmissionSnapshotFresh(entry.readStartedAt)
 		) {
 			const value = input.decode(entry.value)
 			if (value !== null && input.isCacheable(value))

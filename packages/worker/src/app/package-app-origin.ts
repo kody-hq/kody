@@ -1,6 +1,7 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { recordRecapEvent } from '#worker/usage/record-recap-event.ts'
 import { hasProfilePackageApp } from '#worker/package-app-profile-host.ts'
+import { isPackageAppAdmissionSnapshotFresh } from '#worker/package-runtime/package-app-admission-snapshot.ts'
 import { buildPackageAppPathMountCutoverLocation } from '#worker/package-runtime/package-app-path-mount-cutover.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RuntimePackageAppIdentity } from '@kody-internal/shared/runtime-worker.ts'
@@ -603,6 +604,13 @@ function createPackageAppAdmissionRead(input: {
 					}
 				}
 				const result = await pending.result
+				if (
+					result?.snapshotStartedAt !== undefined &&
+					!isPackageAppAdmissionSnapshotFresh(result.snapshotStartedAt)
+				) {
+					pending = undefined
+					continue
+				}
 				if (revision === approvedCommitRevision()) return result
 			}
 		},
