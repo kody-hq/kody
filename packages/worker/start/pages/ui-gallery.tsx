@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { useState, type ReactNode } from 'react'
+import { AllowedPackagesPicker } from '../components/allowed-packages-picker.tsx'
 import { Alert } from '../components/alert.tsx'
 import {
 	AccountPickerPreview,
@@ -113,6 +114,31 @@ const variants: Array<ButtonVariant> = [
 ]
 const sizes: Array<ButtonSize> = ['xs', 'sm', 'md', 'lg']
 
+function GalleryPackageAccess({
+	mode,
+}: {
+	mode: 'any' | 'empty' | 'selected'
+}) {
+	const [selected, setSelected] = useState(
+		mode === 'selected' ? ['stripe'] : [],
+	)
+	return (
+		<AllowedPackagesPicker
+			id={`gallery-access-${mode}`}
+			options={[
+				{ id: 'stripe', label: 'stripe' },
+				{ id: 'alerts', label: 'stripe-alerts' },
+			]}
+			selected={selected}
+			showScopeRadios={mode !== 'empty'}
+			onChange={setSelected}
+			unknownLabel="Unknown package"
+			allSelectedText="All packages selected"
+			emptyText="No packages selected yet."
+		/>
+	)
+}
+
 /**
  * One section per shared component. `npm run ui:verify` screenshots, scans,
  * and keyboard-tests each `[data-ui-gallery-section]`, so a new component only
@@ -123,6 +149,23 @@ const uiGallerySections: ReadonlyArray<{
 	title: string
 	render: () => ReactNode
 }> = [
+	{
+		id: 'allowed-packages',
+		title: 'Package access',
+		render: () => (
+			<Stack gap="md">
+				<GalleryRow label="Any package">
+					<GalleryPackageAccess mode="any" />
+				</GalleryRow>
+				<GalleryRow label="Restricted, empty">
+					<GalleryPackageAccess mode="empty" />
+				</GalleryRow>
+				<GalleryRow label="Selected packages">
+					<GalleryPackageAccess mode="selected" />
+				</GalleryRow>
+			</Stack>
+		),
+	},
 	{
 		id: 'native-auth',
 		title: 'Desktop sign-in',

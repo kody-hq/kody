@@ -2569,6 +2569,7 @@ export async function setSecretsAllowedPackages(input: {
 				db: input.env.APP_DB,
 				bucketId: bucket.id,
 				credentialId: input.expectedCredentialId,
+				previousPackages: entry.existingEntry.allowed_packages,
 				name: entry.name,
 				allowedPackages: stringifyAllowedPackages(entry.allowedPackages),
 				updatedAt: now,

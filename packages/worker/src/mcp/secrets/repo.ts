@@ -216,6 +216,7 @@ async function loadSecretEntry(input: {
 }
 
 export async function updateSecretAccessById(input: {
+	previousPackages: string
 	db: D1Database
 	bucketId: string
 	credentialId: string
@@ -226,7 +227,7 @@ export async function updateSecretAccessById(input: {
 	const result = await input.db
 		.prepare(
 			`UPDATE secret_entries SET allowed_packages = ?, updated_at = ?
-			WHERE bucket_id = ? AND id = ? AND name = ?${andLiveDeletedAtSql()}`,
+			WHERE bucket_id = ? AND id = ? AND name = ? AND allowed_packages = ?${andLiveDeletedAtSql()}`,
 		)
 		.bind(
 			input.allowedPackages,
@@ -234,6 +235,7 @@ export async function updateSecretAccessById(input: {
 			input.bucketId,
 			input.credentialId,
 			input.name,
+			input.previousPackages,
 		)
 		.run()
 	return result.meta.changes === 1
