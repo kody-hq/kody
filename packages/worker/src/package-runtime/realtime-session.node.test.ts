@@ -12,6 +12,7 @@ const mockModule = vi.hoisted(() => ({
 	getSavedPackageById: vi.fn(),
 	getEntitySourceById: vi.fn(),
 	loadPackageSourceBySourceId: vi.fn(),
+	loadPublishedCredentialNeeds: vi.fn(async () => []),
 	loadPackageAppRunsAs: vi.fn(),
 	isPersonalOrg: vi.fn(),
 }))
@@ -19,6 +20,16 @@ const mockModule = vi.hoisted(() => ({
 vi.mock('#worker/orgs/is-personal-org.ts', () => ({
 	isPersonalOrg: (...args: Array<unknown>) => mockModule.isPersonalOrg(...args),
 }))
+
+vi.mock(
+	'#worker/credentials/credential-needs-closure.ts',
+	async (importOriginal) => ({
+		...(await importOriginal<
+			typeof import('#worker/credentials/credential-needs-closure.ts')
+		>()),
+		loadPublishedCredentialNeeds: mockModule.loadPublishedCredentialNeeds,
+	}),
+)
 
 vi.mock('./package-app-authority.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof PackageAppAuthorityModule>()),

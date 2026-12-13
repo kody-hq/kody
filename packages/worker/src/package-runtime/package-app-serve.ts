@@ -1796,23 +1796,32 @@ async function servePackageAppRequestWithId(input: {
 		)
 		appDescription = packageManifest.manifest.kody.description
 		const suppliersEnabled = await suppliersEnabledPending
-		const visitorNeeds = suppliersEnabled
-			? savedCredentialNeeds(
-					await pushServerTiming(serverTiming, 'credentialNeeds', () =>
-						loadPublishedCredentialNeeds({
-							env,
-							userId: owner.userId,
-							sourceId: savedPackage.sourceId,
-							// Every visitor gets the needs of the commit they run.
-							source: packageManifest.source,
-							manifest: packageManifest.manifest,
-							supplierSemanticsEnabled: true,
-							packageAppCache: true,
-							request: callerContext.request,
-						}),
-					),
-				)
-			: []
+		const credentialNeeds =
+			suppliersEnabled || !visitor
+				? await pushServerTiming(serverTiming, 'credentialNeeds', async () =>
+						savedCredentialNeeds(
+							await loadPublishedCredentialNeeds({
+								env,
+								userId: owner.userId,
+								sourceId: savedPackage.sourceId,
+								// Every visitor gets the needs of the commit they run.
+								source: packageManifest.source,
+								manifest: packageManifest.manifest,
+								supplierSemanticsEnabled: suppliersEnabled,
+								packageAppCache: true,
+								request: callerContext.request,
+							}),
+						),
+					).catch((error: unknown) => {
+						if (
+							!suppliersEnabled &&
+							error instanceof PublishedCredentialNeedsMissingError
+						)
+							return null
+						throw error
+					})
+				: []
+		const visitorNeeds = credentialNeeds ?? []
 		const executorNeeds = visitorNeeds.filter(
 			(need) => need.supplier === 'executor',
 		)
@@ -2055,7 +2064,8 @@ async function servePackageAppRequestWithId(input: {
 					mount: packagePath.mount,
 					executorVisit,
 					openedCredentialClientCount,
-					hasDeclaredCredentialNeeds: visitorNeeds.length > 0,
+					needsAnonymousCredentialVisit:
+						credentialNeeds === null || credentialNeeds.length > 0,
 				},
 			}),
 		)

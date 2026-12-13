@@ -5684,7 +5684,7 @@ export async function buildPackageAppWorker(input: {
 			scopes: ReadonlyArray<string>
 		} | null
 		openedCredentialClientCount?: number
-		hasDeclaredCredentialNeeds?: boolean
+		needsAnonymousCredentialVisit?: boolean
 	}
 	/** LOADER mint surface. HTTP serve is `app_fetch`; realtime passes `app_realtime`. */
 	surface?: 'app_fetch' | 'app_realtime'
@@ -5793,8 +5793,7 @@ export async function buildPackageAppWorker(input: {
 				: (input.runtime.executorVisit?.visitor ?? null),
 			requireAnonymousTicket:
 				Boolean(input.preview) ||
-				input.runtime.hasDeclaredCredentialNeeds === true ||
-				Object.keys(input.manifest?.kody.credentials ?? {}).length > 0 ||
+				input.runtime.needsAnonymousCredentialVisit === true ||
 				(input.runtime.openedCredentialClientCount ?? 0) > 0,
 		})
 		const buildWithVisit = async <Build>(build: Promise<Build>) => {
