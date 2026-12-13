@@ -45,6 +45,8 @@ import {
 	writePublishedSourceSnapshot,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { createCountingD1 } from '#worker/test-support/counting-d1.ts'
+import { handlePackageAppOriginRequest } from './package-app-origin.ts'
+import { packageAppAdmissionSnapshotKey } from '#worker/package-runtime/package-app-admission-snapshot.ts'
 import { invalidateInvokeContractFreshness } from '#worker/package-invocations/invoke-contract-cache.ts'
 import { resolveSavedPackageForPackageAppSlug } from '#worker/package-invocations/module-artifacts.ts'
 import { resolveInternetVisibleApprovedCommit } from '#app/package-app-internet-visible.ts'
@@ -1284,6 +1286,18 @@ async function ensureSupplierFlagTables() {
 	])
 }
 
+async function applyAdmissionMigration() {
+	const { TEST_MIGRATIONS } = env as Env & {
+		TEST_MIGRATIONS: Array<D1Migration>
+	}
+	await applyD1Migrations(
+		env.APP_DB,
+		TEST_MIGRATIONS.filter(({ name }) =>
+			name.endsWith('-package-app-admission-cache-invalidation.sql'),
+		),
+	)
+}
+
 test('a package-app request reads its handle once, whether or not the handle exists', async () => {
 	configureOrigins({
 		packageAppBaseUrl: packageAppOrigin,
@@ -1552,6 +1566,58 @@ test('a package-app request looks its package slug up once, hit or miss', async 
 		expect(admissionReads).toBeLessThanOrEqual(4)
 	} finally {
 		mutableEnv.APP_DB = realDb
+	}
+})
+
+test('anonymous package-app routing reuses a registered admission snapshot', async () => {
+	configureOrigins({
+		packageAppBaseUrl: packageAppOrigin,
+		runtime: 'production',
+	})
+	await seedPackageAppAccessFixture()
+	await ensureSupplierFlagTables()
+	await applyAdmissionMigration()
+	const fixture = await seedAdmissionRefreshFixture()
+	const { orgSlug, publicApp, wildcard, asset } = fixture
+	const commit = await publishAdmissionRefreshFixture(fixture)
+	const key = packageAppAdmissionSnapshotKey({
+		handle: orgSlug,
+		slug: publicApp.slug,
+		includeSupplierFlag: false,
+	})
+	const fetchWithSnapshot = async (bindings: Env) => {
+		const work: Array<Promise<unknown>> = []
+		const response = await handlePackageAppOriginRequest(
+			new Request(wildcard + asset),
+			bindings,
+			{ waitUntil: (promise) => work.push(promise) },
+			{ useEdgeAdmission: true },
+		)
+		await Promise.all(work)
+		expect(response?.status).toBe(200)
+		await expect(response?.json()).resolves.toMatchObject({
+			publishedCommit: commit,
+		})
+	}
+	await fetchWithSnapshot(env)
+	expect(await env.BUNDLE_ARTIFACTS_KV.get(key)).not.toBeNull()
+	const registry = await env.APP_DB.prepare(
+		'SELECT package_id FROM package_app_admission_cache_keys WHERE cache_key = ?',
+	)
+		.bind(key)
+		.first()
+	expect(registry).toEqual({ package_id: publicApp.id })
+
+	const counted = createCountingD1(env.APP_DB)
+	try {
+		fixture.invalidate()
+		await fetchWithSnapshot({ ...env, APP_DB: counted.db })
+		expect(
+			counted.statements.filter((query) => query.includes('WITH owner AS')),
+		).toEqual([])
+	} finally {
+		await env.BUNDLE_ARTIFACTS_KV.delete(key)
+		fixture.invalidate()
 	}
 })
 

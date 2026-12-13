@@ -120,6 +120,7 @@ import {
 	persistPublishedBundleArtifact,
 } from './published-bundle-artifacts.ts'
 import { createPublishedPackagePromiseCache } from '#worker/package-registry/published-package-cache.ts'
+import { withPackageAppAdmissionWrites } from './package-app-admission-writes.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
 import {
@@ -2294,7 +2295,7 @@ export class PackageAppRuntimeBridge {
 
 	constructor(ctx: ExecutionContext, env: Env) {
 		this.ctx = ctx as ExecutionContext<PackageAppRuntimeBridgeProps>
-		this.env = env
+		this.env = withPackageAppAdmissionWrites(env, (work) => ctx.waitUntil(work))
 	}
 
 	private readonly credentialClientTools = new Map<

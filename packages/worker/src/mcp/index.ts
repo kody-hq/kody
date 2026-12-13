@@ -4,6 +4,7 @@ import { invariant } from '@epic-web/invariant'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/cfworker-provider.js'
 import { McpAgent } from 'agents/mcp'
+import { withPackageAppAdmissionWrites } from '#worker/package-runtime/package-app-admission-writes.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { buildSentryOptions } from '../sentry-options.ts'
 import { parseMcpCallerContext, type McpServerProps } from './context.ts'
@@ -40,6 +41,13 @@ export type State = {
 export type Props = McpServerProps
 
 class MCPBase extends McpAgent<Env, State, Props> {
+	constructor(ctx: DurableObjectState, env: Env) {
+		super(
+			ctx,
+			withPackageAppAdmissionWrites(env, (work) => ctx.waitUntil(work)),
+		)
+	}
+
 	initialState: State = {
 		searchConversationIdsWithPreamble: [],
 		onboardingNoticeConversationIds: [],

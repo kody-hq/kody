@@ -29,6 +29,11 @@ import {
 	andLiveDeletedAtSql,
 } from '#worker/soft-delete/live-sql.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { registerPackageAppAdmissionSnapshot } from '#worker/package-runtime/package-app-admission-invalidation.ts'
+import {
+	packageAppAdmissionSnapshotKey,
+	readPackageAppAdmissionSnapshot,
+} from '#worker/package-runtime/package-app-admission-snapshot.ts'
 
 type PackageAppAdmission = {
 	org: PackageAppOrgOwner
@@ -36,6 +41,7 @@ type PackageAppAdmission = {
 	approvedCommit: string | null
 	source: EntitySourceRow | null
 	supplierFlag: string | null
+	snapshotStartedAt?: number
 }
 
 const sourceJsonFields = Object.keys(entitySourceRowSchema.shape)
@@ -53,11 +59,12 @@ export async function readPackageAppAdmission(input: {
 	slug: string
 	boundPackageId?: string
 	includeSupplierFlag?: boolean
+	snapshotKv?: KVNamespace
 }): Promise<PackageAppAdmission | null> {
 	const handle = normalizeUsername(input.handle.trim())
 	if (!handle || getUsernameFormatValidationError(handle)) return null
 	const slug = input.slug.trim().toLowerCase()
-	const read = (includeSupplierFlag: boolean) =>
+	const read = (includeSupplierFlag: boolean, includeRevision: boolean) =>
 		runOnD1Primary(() =>
 			input.db
 				.prepare(
@@ -105,6 +112,7 @@ export async function readPackageAppAdmission(input: {
 							: 'NULL'
 					} AS supplier_flag,
 					CASE WHEN source.id IS NOT NULL THEN json_object(${sourceJsonFields}) END AS source_json
+					${includeRevision ? ', (SELECT revision FROM package_app_admission_cache_revision WHERE id = 1) AS cache_revision' : ''}
 				FROM target LEFT JOIN package ON package.id = target.package_id
 				LEFT JOIN entity_sources source ON source.id = package.source_id
 					AND source.user_id = package.user_id${andLiveDeletedAtSql('source')}`,
@@ -118,11 +126,73 @@ export async function readPackageAppAdmission(input: {
 				.first<Record<string, unknown>>(),
 		)
 	const includeSupplierFlag = input.includeSupplierFlag === true
-	const row = await read(includeSupplierFlag).catch((error: unknown) => {
-		if (includeSupplierFlag && isMissingFeatureFlagsTable(error))
-			return read(false)
-		throw error
+	const load = (includeRevision: boolean): ReturnType<typeof read> =>
+		read(includeSupplierFlag, includeRevision).catch((error: unknown) => {
+			if (includeSupplierFlag && isMissingFeatureFlagsTable(error))
+				return read(false, false)
+			if (
+				includeRevision &&
+				String(error).includes(
+					'no such table: package_app_admission_cache_revision',
+				)
+			)
+				return load(false)
+			throw error
+		})
+	if (!input.snapshotKv || input.boundPackageId || slug !== input.slug)
+		return mapAdmission(await load(false), input.slug)
+	const key = packageAppAdmissionSnapshotKey({
+		handle,
+		slug,
+		includeSupplierFlag,
 	})
+	const snapshot = await readPackageAppAdmissionSnapshot({
+		kv: input.snapshotKv,
+		key,
+		load: () => load(true),
+		decode: (value) =>
+			value && typeof value === 'object' && !Array.isArray(value)
+				? (value as Record<string, unknown>)
+				: null,
+		isCacheable: (row) =>
+			typeof row['cache_revision'] === 'number' &&
+			typeof row['approved_commit'] === 'string' &&
+			typeof row['owner_id'] === 'string' &&
+			typeof row['id'] === 'string' &&
+			typeof row['user_id'] === 'string' &&
+			typeof row['source_id'] === 'string' &&
+			typeof row['source_json'] === 'string',
+		beforeStore: ({ value, readStartedAt }) =>
+			registerPackageAppAdmissionSnapshot({
+				db: input.db,
+				key,
+				handle,
+				slug,
+				hostOrgId: String(value['owner_id']),
+				packageOrgId: String(value['user_id']),
+				packageId: String(value['id']),
+				sourceId: String(value['source_id']),
+				includeSupplierFlag,
+				readStartedAt,
+				revision: Number(value['cache_revision']),
+			}),
+	})
+	try {
+		const admission = mapAdmission(snapshot.value, input.slug)
+		if (admission && snapshot.cached)
+			admission.snapshotStartedAt = snapshot.readStartedAt
+		return admission
+	} catch (error) {
+		if (!snapshot.cached) throw error
+		console.warn('package-app-admission-snapshot-decode-failed', error)
+		return mapAdmission(await load(false), input.slug)
+	}
+}
+
+function mapAdmission(
+	row: Record<string, unknown> | null,
+	slug: string,
+): PackageAppAdmission | null {
 	if (!row) return null
 	const savedPackage = row['id'] == null ? null : mapSavedPackageRow(row)
 	return {
@@ -136,7 +206,7 @@ export async function readPackageAppAdmission(input: {
 		lookup: savedPackage
 			? {
 					savedPackage,
-					retired: getPackageNameLeaf(savedPackage.name) !== input.slug,
+					retired: getPackageNameLeaf(savedPackage.name) !== slug,
 				}
 			: null,
 		approvedCommit:

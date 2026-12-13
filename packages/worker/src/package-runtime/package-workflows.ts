@@ -23,6 +23,7 @@ import {
 } from 'cloudflare:workers'
 import { NonRetryableError } from 'cloudflare:workflows'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
+import { withPackageAppAdmissionWrites } from './package-app-admission-writes.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import {
 	backgroundExecutorTimeoutMs,
@@ -2378,6 +2379,13 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 	Env,
 	DynamicCallableWorkflowPayload | McpTaskWorkflowPayload
 > {
+	constructor(ctx: ExecutionContext, env: Env) {
+		super(
+			ctx,
+			withPackageAppAdmissionWrites(env, (work) => ctx.waitUntil(work)),
+		)
+	}
+
 	async run(
 		event: Readonly<
 			WorkflowEvent<DynamicCallableWorkflowPayload | McpTaskWorkflowPayload>

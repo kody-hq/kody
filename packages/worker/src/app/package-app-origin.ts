@@ -547,6 +547,7 @@ function createPackageAppAdmissionRead(input: {
 	env: Env
 	packagePath: PackageAppPath
 	boundPackageId?: string
+	useEdgeAdmission?: boolean
 }) {
 	let pending:
 		| {
@@ -584,6 +585,10 @@ function createPackageAppAdmissionRead(input: {
 							() =>
 								readPackageAppAdmission({
 									db: input.env.APP_DB,
+									...(input.useEdgeAdmission &&
+										attempts === 1 && {
+											snapshotKv: input.env.BUNDLE_ARTIFACTS_KV,
+										}),
 									handle: input.packagePath.username,
 									slug: input.packagePath.kodyId,
 									includeSupplierFlag:
@@ -608,6 +613,7 @@ function routingAdmission(input: {
 	env: Env
 	url: URL
 	packagePath: PackageAppPath
+	useEdgeAdmission?: boolean
 }) {
 	if (
 		input.url.searchParams.has(packageAppHandoffQueryParam) ||
@@ -649,7 +655,13 @@ function resolveHostAdmissionOrg(
 		env,
 		handle,
 		...(admission && {
-			load: async () => (await admission.read())?.org ?? null,
+			load: async () => {
+				const result = await admission.read()
+				return {
+					org: result?.org ?? null,
+					retain: result?.snapshotStartedAt === undefined,
+				}
+			},
 		}),
 	})
 }
@@ -660,6 +672,7 @@ function resolveHostAdmissionSlug(
 	slug: string,
 	admission?: PackageAppAdmissionRead,
 ) {
+	let retain = true
 	return resolveSavedPackageForPackageAppSlug({
 		db: env.APP_DB,
 		userId,
@@ -670,8 +683,10 @@ function resolveHostAdmissionSlug(
 		...(admission && {
 			load: async () => {
 				const result = await admission.read()
+				retain = result?.snapshotStartedAt === undefined
 				return result?.org.userId === userId ? result.lookup : null
 			},
+			retainLoaded: () => retain,
 		}),
 	})
 }
@@ -1330,13 +1345,19 @@ async function serveInternetVisiblePackageApp(input: {
 					continue
 				}
 				if (!sameCommit) {
-					approvedCommitCache.set(
-						savedPackage.id,
-						Promise.resolve(commit),
-						read.startedAt,
-					)
+					if (current.snapshotStartedAt === undefined) {
+						approvedCommitCache.set(
+							savedPackage.id,
+							Promise.resolve(commit),
+							read.startedAt,
+						)
+					}
 				}
-				if (commit && current.source) {
+				if (
+					commit &&
+					current.source &&
+					current.snapshotStartedAt === undefined
+				) {
 					cacheSourceRow(current.source, read.sourceVersion, read.startedAt)
 				}
 				return {
@@ -1345,7 +1366,7 @@ async function serveInternetVisiblePackageApp(input: {
 					admissionSupplierFlag: current.supplierFlag
 						? {
 								orgId: savedPackage.userId,
-								startedAt: read.startedAt,
+								startedAt: current.snapshotStartedAt ?? read.startedAt,
 								cacheVersion: read.supplierFlagVersion,
 								value: current.supplierFlag,
 							}
@@ -1389,7 +1410,9 @@ async function serveInternetVisiblePackageApp(input: {
 		identity,
 		consentPrincipal: identity ? null : (input.consentPrincipal ?? null),
 		approvedPublishedCommit,
-		...(admission?.boundPackageId ? { resolvedSlug: lookup } : {}),
+		...(admission?.boundPackageId || resolvedManifestSource
+			? { resolvedSlug: lookup }
+			: {}),
 		...(resolvedManifestSource && { resolvedManifestSource }),
 		...(admissionSupplierFlag && { admissionSupplierFlag }),
 		anonymousAssetRequest: input.anonymousAssetRequest,
@@ -1944,6 +1967,7 @@ async function handleUserSubdomainRequest(input: {
 	 * the cutover retires, and its apps have no host of their own under it.
 	 */
 	pathMountCutoverApplies?: boolean
+	useEdgeAdmission?: boolean
 }) {
 	const { request, env, url, username } = input
 	const health = handlePackageAppHostHealth({ request, env, url })
@@ -1976,6 +2000,7 @@ async function handleUserSubdomainRequest(input: {
 		env,
 		url,
 		packagePath,
+		useEdgeAdmission: input.useEdgeAdmission,
 	})
 	const retiredRedirect = await pushServerTiming(
 		packageAppServerTiming(),
@@ -2169,6 +2194,7 @@ async function handleAppSubdomainRequest(input: {
 	username: string
 	kodyId: string
 	packageAppOrigin: string
+	useEdgeAdmission?: boolean
 }) {
 	const { request, env, url, username, kodyId, packageAppOrigin } = input
 	const health = handlePackageAppHostHealth({ request, env, url })
@@ -2188,6 +2214,7 @@ async function handleAppSubdomainRequest(input: {
 		env,
 		url,
 		packagePath,
+		useEdgeAdmission: input.useEdgeAdmission,
 	})
 
 	// A renamed leaf moves to another host, so the redirect is one absolute hop.
@@ -2250,6 +2277,7 @@ export async function handlePackageAppOriginRequest(
 		/** When the Worker received the request, so its pre-handler checks show as `pre`. */
 		receivedAt?: number
 		resolveCustomHostname?: ResolveVerifiedCustomHostname
+		useEdgeAdmission?: boolean
 	},
 ) {
 	// One request context per package-app request so per-request memos (org
@@ -2258,6 +2286,11 @@ export async function handlePackageAppOriginRequest(
 	const startedAt = Date.now()
 	const receivedAt = Math.min(options?.receivedAt ?? startedAt, startedAt)
 	const url = new URL(request.url)
+	const useEdgeAdmission =
+		options?.useEdgeAdmission === true &&
+		(request.method === 'GET' || request.method === 'HEAD') &&
+		!request.headers.has('Cookie') &&
+		!request.headers.has('Authorization')
 	return await runWithDeferredWork(
 		ctx ? (promise) => ctx.waitUntil(promise) : undefined,
 		() =>
@@ -2286,6 +2319,7 @@ export async function handlePackageAppOriginRequest(
 							request,
 							env,
 							options?.resolveCustomHostname,
+							useEdgeAdmission,
 						),
 					// Serve, cache headers, and ticket cookies registered their
 					// parts; this boundary adds its own and the response is
@@ -2353,6 +2387,7 @@ async function dispatchPackageAppOriginRequest(
 	env: Env,
 	resolveCustomHostname: ResolveVerifiedCustomHostname = () =>
 		resolveVerifiedCustomHostnameIfEnabled(request, env),
+	useEdgeAdmission?: boolean,
 ) {
 	const preview = await handlePackagePreviewOrigin(request, env)
 	if (preview) return preview
@@ -2421,6 +2456,7 @@ async function dispatchPackageAppOriginRequest(
 						username: requestHost.username,
 						kodyId: requestHost.username,
 						packageAppOrigin,
+						useEdgeAdmission,
 					})
 				}
 				return await handleUserSubdomainRequest({
@@ -2429,6 +2465,7 @@ async function dispatchPackageAppOriginRequest(
 					url,
 					username: requestHost.username,
 					pathMountCutoverApplies: true,
+					useEdgeAdmission,
 				})
 			}
 			case 'app-subdomain': {
@@ -2458,6 +2495,7 @@ async function dispatchPackageAppOriginRequest(
 					username: requestHost.username,
 					kodyId: requestHost.kodyId,
 					packageAppOrigin,
+					useEdgeAdmission,
 				})
 			}
 			case 'unrecognized-subdomain':

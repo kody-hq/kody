@@ -3,6 +3,7 @@ import {
 	storePublishedCredentialNeeds,
 } from '#worker/credentials/credential-needs-closure.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
+import { withPackageAppAdmissionWrites } from '#worker/package-runtime/package-app-admission-writes.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { SharedNpmModuleCache } from '#worker/package-runtime/shared-npm-modules.ts'
 import type {
@@ -518,6 +519,13 @@ function buildGitCloneAuth(input: { remote: string; token: string }) {
 }
 
 class RepoSessionBase extends DurableObject<Env> {
+	constructor(ctx: DurableObjectState, env: Env) {
+		super(
+			ctx,
+			withPackageAppAdmissionWrites(env, (work) => ctx.waitUntil(work)),
+		)
+	}
+
 	private packageServingUpdateQueue?: PackageServingUpdateQueue
 	private packageMergeLock: Promise<void> = Promise.resolve()
 

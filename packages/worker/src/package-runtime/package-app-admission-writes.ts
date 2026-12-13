@@ -1,0 +1,110 @@
+import { deferWork, runWithDeferredWork } from '#worker/deferred-work.ts'
+import { flushPackageAppAdmissionInvalidations } from './package-app-admission-invalidation.ts'
+
+const admissionTables =
+	'handles|orgs|saved_packages|entity_sources|package_slug_redirects|package_kody_id_redirects|package_owner_redirects|package_capability_approvals|org_memberships|users|feature_flags|feature_flag_user_overrides|feature_flag_org_overrides'
+const admissionWrite = new RegExp(
+	String.raw`\b(?:update(?:\s+or\s+\w+)?|(?:insert(?:\s+or\s+\w+)?|replace)\s+into|delete\s+from)\s+(?:main\s*\.\s*)?["\x60\[]?(?:${admissionTables})\b`,
+	'i',
+)
+const wrappers = new WeakMap<D1Database, WeakMap<KVNamespace, D1Database>>()
+
+export function withPackageAppAdmissionWrites(
+	env: Env,
+	waitUntil?: (promise: Promise<unknown>) => void,
+): Env {
+	const { APP_DB: db, BUNDLE_ARTIFACTS_KV: kv } = env
+	if (!db || !kv) return env
+	let byKv = wrappers.get(db)
+	if (!waitUntil) {
+		const wrapped = byKv?.get(kv)
+		if (wrapped) return { ...env, APP_DB: wrapped }
+	}
+	const originals = new WeakMap<
+		D1PreparedStatement,
+		{ statement: D1PreparedStatement; purge: boolean }
+	>()
+
+	function afterCommit() {
+		runWithDeferredWork(waitUntil, () =>
+			deferWork('package-app-admission-flush-failed', () =>
+				flushPackageAppAdmissionInvalidations({ db, kv }),
+			),
+		)
+	}
+
+	function wrapStatement(
+		statement: D1PreparedStatement,
+		purge: boolean,
+	): D1PreparedStatement {
+		if (!purge) return statement
+		const execute =
+			(method: 'all' | 'first' | 'raw' | 'run') =>
+			async (...args: Array<unknown>) => {
+				const result = await (
+					statement[method] as (...args: Array<unknown>) => Promise<unknown>
+				)(...args)
+				afterCommit()
+				return result
+			}
+		const wrapped = {
+			bind: (...args: Array<unknown>) =>
+				wrapStatement(statement.bind(...args), purge),
+			all: execute('all'),
+			first: execute('first'),
+			raw: execute('raw'),
+			run: execute('run'),
+		} as D1PreparedStatement
+		originals.set(wrapped, { statement, purge })
+		return wrapped
+	}
+
+	function queries(database: D1Database | D1DatabaseSession) {
+		return {
+			prepare: (sql: string) =>
+				wrapStatement(database.prepare(sql), admissionWrite.test(sql)),
+			async batch<T>(statements: Array<D1PreparedStatement>) {
+				const prepared = statements.map((statement) => originals.get(statement))
+				const result = await database.batch<T>(
+					statements.map(
+						(statement, index) => prepared[index]?.statement ?? statement,
+					),
+				)
+				if (prepared.some((entry) => entry?.purge)) afterCommit()
+				return result
+			},
+		}
+	}
+
+	const wrapped: D1Database = {
+		...queries(db),
+		dump: () => db.dump(),
+		async exec(sql: string) {
+			const result = await db.exec(sql)
+			if (admissionWrite.test(sql)) afterCommit()
+			return result
+		},
+		withSession(constraintOrBookmark) {
+			const session = db.withSession(constraintOrBookmark)
+			return {
+				...queries(session),
+				getBookmark: () => session.getBookmark(),
+			}
+		},
+	}
+	if (!waitUntil) {
+		if (!byKv) wrappers.set(db, (byKv = new WeakMap()))
+		byKv.set(kv, wrapped)
+	}
+	return { ...env, APP_DB: wrapped }
+}
+
+const installed = new WeakSet<Env>()
+
+export function installPackageAppAdmissionWrites(env: Env | undefined) {
+	if (!env || installed.has(env)) return
+	const wrapped = withPackageAppAdmissionWrites(env)
+	if (wrapped === env) return
+	env.APP_DB = wrapped.APP_DB
+	installed.add(env)
+}

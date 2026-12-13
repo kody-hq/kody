@@ -117,7 +117,7 @@ export async function resolveCurrentPackageAppOwner(input: {
 export async function resolvePackageAppOrgOwnerByHandle(input: {
 	env: Env
 	handle: string
-	load?: () => Promise<PackageAppOrgOwner | null>
+	load?: () => Promise<{ org: PackageAppOrgOwner | null; retain: boolean }>
 }): Promise<PackageAppOrgOwner | null> {
 	const cacheKey = input.handle.trim().toLowerCase()
 	// One package-app request resolves its handle from several steps (profile
@@ -129,8 +129,10 @@ export async function resolvePackageAppOrgOwnerByHandle(input: {
 			packageAppOrgOwnerCache.getOrCreate({
 				cacheKey,
 				create: async () => {
-					const org = await (input.load?.() ?? loadPackageAppOrgOwner(input))
-					if (!org) packageAppOrgOwnerCache.delete(cacheKey)
+					const { org, retain } = input.load
+						? await input.load()
+						: { org: await loadPackageAppOrgOwner(input), retain: true }
+					if (!org || !retain) packageAppOrgOwnerCache.delete(cacheKey)
 					return org
 				},
 			}),

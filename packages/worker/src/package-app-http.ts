@@ -4,6 +4,7 @@ import {
 	runtimeWorkerHealthPath,
 } from '@kody-internal/shared/runtime-worker.ts'
 import { runWithDeferredWork } from '#worker/deferred-work.ts'
+import { withPackageAppAdmissionWrites } from '#worker/package-runtime/package-app-admission-writes.ts'
 import { getWorkerSentryOptions } from './sentry-options.ts'
 import {
 	handlePackageAppRequest,
@@ -30,9 +31,10 @@ const runtimeWorkerHandler = {
 
 export function fetchRuntimeWorkerRequest(
 	request: Request,
-	env: Env,
+	bindings: Env,
 	ctx: Pick<ExecutionContext, 'waitUntil'>,
 ) {
+	const env = withPackageAppAdmissionWrites(bindings)
 	const receivedAt = Date.now()
 	const resolveCustomHostname = createVerifiedCustomHostnameResolver(
 		request,
@@ -44,8 +46,12 @@ export function fetchRuntimeWorkerRequest(
 		isVerifiedCustomHostname: async () =>
 			Boolean(await resolveCustomHostname()),
 		run: (serve) =>
-			respondToRuntimeStorageUnavailable(() =>
-				runWithDynamicWorkerEvaluationBudget(serve),
+			runWithDeferredWork(
+				(promise) => ctx.waitUntil(promise),
+				() =>
+					respondToRuntimeStorageUnavailable(() =>
+						runWithDynamicWorkerEvaluationBudget(serve),
+					),
 			),
 		serve: () =>
 			dispatchRuntimeWorkerRequest(
@@ -119,7 +125,7 @@ async function dispatchRuntimeWorkerRequest(
 		request,
 		env,
 		ctx,
-		{ receivedAt, resolveCustomHostname },
+		{ receivedAt, resolveCustomHostname, useEdgeAdmission: true },
 	)
 	if (packageAppOriginResponse) return packageAppOriginResponse
 
