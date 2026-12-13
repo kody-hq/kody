@@ -20,6 +20,7 @@ import {
 } from '#worker/package-previews/runtime-identity.ts'
 import {
 	countStorageSqlRows,
+	exportStorageSqlSchema,
 	readStorageSqlRowsPage,
 	readStorageSqlSchema,
 	writeStorageSqlRows,
@@ -845,7 +846,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 
 	async exportSqlSchema(): Promise<Array<StorageSqlSchemaObject>> {
 		return this.#withAdmission(async () => {
-			return readStorageSqlSchema(this.#sqlExec)
+			return exportStorageSqlSchema(this.#sqlExec)
 		})
 	}
 
@@ -900,6 +901,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 		table: string
 		columns: Array<string>
 		rows: Array<Array<DumpSqlValue>>
+		rowids?: Array<number> | null
 	}): Promise<{ written: number }> {
 		return this.#withAdmission(async () => {
 			return {

@@ -24,11 +24,16 @@ export type StorageSqlSchemaObject = {
 	tableName: string
 	sql: string
 	withoutRowid: boolean
+	/** AUTOINCREMENT high-water mark from `sqlite_sequence`, when the table has one. */
+	sequence?: number
 }
 
 export type StorageSqlRowsPage = {
+	/** Writable declared columns; generated columns are left for the target to compute. */
 	columns: Array<string>
 	rows: Array<Array<StorageSqlValue>>
+	/** Each row's intrinsic rowid for rowid tables; null for WITHOUT ROWID tables. */
+	rowids: Array<number> | null
 	/** Pass back as `cursor` for the next page; null when the table is done. */
 	nextCursor: number | null
 }
@@ -105,74 +110,186 @@ export function readStorageSqlSchema(
 	)
 }
 
-function requireUserTable(exec: StorageSqlExec, table: string) {
-	const object = readStorageSqlSchema(exec).find(
-		(entry) => entry.type === 'table' && entry.name === table,
-	)
-	if (!object) {
+/** Spellings SQLite accepts for a rowid table's intrinsic key. */
+const rowidNames = ['rowid', '_rowid_', 'oid']
+
+type StorageSqlTablePlan = {
+	name: string
+	sql: string
+	withoutRowid: boolean
+	columns: Array<string>
+	/** An intrinsic rowid spelling no declared column shadows; null for WITHOUT ROWID. */
+	rowidName: string | null
+	/** Result alias for the rowid that no declared column uses. */
+	rowidAlias: string
+}
+
+/**
+ * Validated table layouts per `exec`, reused across transfer pages while the
+ * table's `CREATE` statement is unchanged.
+ */
+const tablePlans = new WeakMap<
+	StorageSqlExec,
+	Map<string, StorageSqlTablePlan>
+>()
+
+function buildTablePlan(
+	exec: StorageSqlExec,
+	table: string,
+	sql: string,
+): StorageSqlTablePlan {
+	const listed = exec(
+		`SELECT type, wr FROM pragma_table_list(?) WHERE schema = 'main'`,
+		table,
+	).toArray()[0]
+	if (!listed || (listed.type !== 'table' && listed.type !== 'virtual')) {
 		throw new Error(`Storage SQL table ${table} does not exist.`)
 	}
-	return object
+	const withoutRowid = listed.type === 'table' && Number(listed.wr) === 1
+	const declared = exec(
+		`SELECT name, hidden FROM pragma_table_xinfo(?)`,
+		table,
+	).toArray()
+	const taken = new Set(declared.map((row) => String(row.name).toLowerCase()))
+	const rowidName = withoutRowid
+		? null
+		: (rowidNames.find((name) => !taken.has(name)) ?? null)
+	if (!withoutRowid && rowidName === null) {
+		throw new Error(
+			`Storage SQL table ${table} declares columns named rowid, _rowid_, and oid, so its rows cannot be copied with their identity.`,
+		)
+	}
+	let rowidAlias = '__kody_rowid'
+	for (let suffix = 1; taken.has(rowidAlias.toLowerCase()); suffix += 1) {
+		rowidAlias = `__kody_rowid_${suffix}`
+	}
+	return {
+		name: table,
+		sql,
+		withoutRowid,
+		columns: declared
+			.filter((row) => Number(row.hidden) === 0)
+			.map((row) => String(row.name)),
+		rowidName,
+		rowidAlias,
+	}
+}
+
+function requireTablePlan(exec: StorageSqlExec, table: string) {
+	const [master] = exec(
+		`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?`,
+		table,
+	).toArray()
+	if (!master || master.sql === null || !isUserSchemaObjectName(table)) {
+		throw new Error(`Storage SQL table ${table} does not exist.`)
+	}
+	const sql = String(master.sql)
+	let plans = tablePlans.get(exec)
+	if (!plans) {
+		plans = new Map()
+		tablePlans.set(exec, plans)
+	}
+	const cached = plans.get(table)
+	if (cached?.sql === sql) return cached
+	const plan = buildTablePlan(exec, table, sql)
+	plans.set(table, plan)
+	return plan
+}
+
+function readSqlSequences(exec: StorageSqlExec) {
+	const sequences = new Map<string, number>()
+	const [table] = exec(
+		`SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_sequence'`,
+	).toArray()
+	if (!table) return sequences
+	for (const row of exec(`SELECT name, seq FROM sqlite_sequence`).toArray()) {
+		sequences.set(String(row.name), Number(row.seq))
+	}
+	return sequences
+}
+
+/**
+ * The schema to replay on a transfer target, with AUTOINCREMENT high-water
+ * marks. Validates every table's layout first, so an uncopyable table stops the
+ * transfer before anything is written.
+ */
+export function exportStorageSqlSchema(
+	exec: StorageSqlExec,
+): Array<StorageSqlSchemaObject> {
+	const objects = readStorageSqlSchema(exec)
+	const sequences = readSqlSequences(exec)
+	return objects.map((object) => {
+		if (object.type !== 'table') return object
+		requireTablePlan(exec, object.name)
+		const sequence = sequences.get(object.name)
+		return sequence === undefined ? object : { ...object, sequence }
+	})
 }
 
 /**
  * One page of a table's rows. Rowid tables page by rowid and keep it, so a
- * restore preserves INTEGER PRIMARY KEY values; WITHOUT ROWID tables page by
- * offset in primary-key order.
+ * restore preserves row identity and INTEGER PRIMARY KEY values; WITHOUT ROWID
+ * tables page by offset in primary-key order.
  */
 export function readStorageSqlRowsPage(
 	exec: StorageSqlExec,
 	input: { table: string; cursor: number | null; pageSize?: number },
 ): StorageSqlRowsPage {
-	const table = requireUserTable(exec, input.table)
+	const plan = requireTablePlan(exec, input.table)
 	const pageSize = Math.min(
 		Math.max(1, Math.trunc(input.pageSize ?? maxRowsPageSize)),
 		maxRowsPageSize,
 	)
-	const quoted = quoteIdentifier(table.name)
-	if (table.withoutRowid) {
+	const quoted = quoteIdentifier(plan.name)
+	const columns = plan.columns
+	const columnList = columns.map(quoteIdentifier).join(', ')
+	if (plan.rowidName === null) {
 		const offset = input.cursor ?? 0
-		const cursor = exec(
-			`SELECT * FROM ${quoted} LIMIT ? OFFSET ?`,
+		const records = exec(
+			`SELECT ${columnList} FROM ${quoted} LIMIT ? OFFSET ?`,
 			pageSize + 1,
 			offset,
-		)
-		const records = cursor.toArray()
-		const columns = [...cursor.columnNames]
+		).toArray()
 		const page = records.slice(0, pageSize)
 		return {
 			columns,
 			rows: page.map((record) =>
 				columns.map((column) => record[column] ?? null),
 			),
+			rowids: null,
 			nextCursor: records.length > pageSize ? offset + pageSize : null,
 		}
 	}
-	const cursor =
+	const rowid = plan.rowidName
+	const select = `SELECT ${rowid} AS ${quoteIdentifier(plan.rowidAlias)}${columns.length > 0 ? `, ${columnList}` : ''} FROM ${quoted}`
+	const records =
 		input.cursor === null
-			? exec(
-					`SELECT rowid AS "__kody_rowid", * FROM ${quoted} ORDER BY rowid LIMIT ?`,
-					pageSize + 1,
-				)
+			? exec(`${select} ORDER BY ${rowid} LIMIT ?`, pageSize + 1).toArray()
 			: exec(
-					`SELECT rowid AS "__kody_rowid", * FROM ${quoted} WHERE rowid > ? ORDER BY rowid LIMIT ?`,
+					`${select} WHERE ${rowid} > ? ORDER BY ${rowid} LIMIT ?`,
 					input.cursor,
 					pageSize + 1,
-				)
-	const records = cursor.toArray()
-	const columns = cursor.columnNames.filter(
-		(column) => column !== '__kody_rowid',
-	)
+				).toArray()
 	const page = records.slice(0, pageSize)
-	const last = page.at(-1)
+	const rowids = page.map((record) => Number(record[plan.rowidAlias]))
+	const last = rowids.at(-1)
 	return {
-		columns: ['rowid', ...columns],
-		rows: page.map((record) => [
-			record.__kody_rowid ?? null,
-			...columns.map((column) => record[column] ?? null),
-		]),
-		nextCursor:
-			records.length > pageSize && last ? Number(last.__kody_rowid) : null,
+		columns,
+		rows: page.map((record) => columns.map((column) => record[column] ?? null)),
+		rowids,
+		nextCursor: records.length > pageSize && last !== undefined ? last : null,
+	}
+}
+
+function applySqlSequence(exec: StorageSqlExec, table: string, seq: number) {
+	const [current] = exec(
+		`SELECT seq FROM sqlite_sequence WHERE name = ?`,
+		table,
+	).toArray()
+	if (!current) {
+		exec(`INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)`, table, seq)
+	} else if (Number(current.seq) < seq) {
+		exec(`UPDATE sqlite_sequence SET seq = ? WHERE name = ?`, seq, table)
 	}
 }
 
@@ -187,6 +304,13 @@ export function writeStorageSqlSchema(
 ) {
 	if (input.phase === 'tables' && readStorageSqlSchema(exec).length > 0) {
 		throw new Error('Target storage already has SQL tables.')
+	}
+	if (input.phase === 'finish') {
+		for (const object of input.objects) {
+			if (object.type === 'table' && object.sequence !== undefined) {
+				applySqlSequence(exec, object.name, object.sequence)
+			}
+		}
 	}
 	const ordered = input.objects
 		.filter((object) =>
@@ -212,19 +336,39 @@ export function writeStorageSqlRows(
 		table: string
 		columns: Array<string>
 		rows: Array<Array<StorageSqlValue>>
+		rowids?: Array<number> | null
 	},
 ) {
-	const table = requireUserTable(exec, input.table)
-	if (input.columns.length === 0) return 0
-	const columnList = input.columns.map(quoteIdentifier).join(', ')
-	const placeholders = input.columns.map(() => '?').join(', ')
-	const statement = `INSERT INTO ${quoteIdentifier(table.name)} (${columnList}) VALUES (${placeholders})`
-	let written = 0
-	for (const row of input.rows) {
-		if (row.length !== input.columns.length) {
-			throw new Error(`Row width does not match columns for ${table.name}.`)
+	const plan = requireTablePlan(exec, input.table)
+	if (input.rows.length === 0) return 0
+	const rowids = input.rowids ?? null
+	if (rowids && rowids.length !== input.rows.length) {
+		throw new Error(`Rowids do not match rows for ${plan.name}.`)
+	}
+	if (rowids && plan.rowidName === null) {
+		throw new Error(`Storage SQL table ${plan.name} has no rowid.`)
+	}
+	const writable = new Set(plan.columns)
+	for (const column of input.columns) {
+		if (!writable.has(column)) {
+			throw new Error(
+				`Storage SQL column ${column} of ${plan.name} is not writable.`,
+			)
 		}
-		exec(statement, ...row)
+	}
+	const targets = [
+		...(rowids && plan.rowidName ? [plan.rowidName] : []),
+		...input.columns.map(quoteIdentifier),
+	]
+	if (targets.length === 0) return 0
+	const placeholders = targets.map(() => '?').join(', ')
+	const statement = `INSERT INTO ${quoteIdentifier(plan.name)} (${targets.join(', ')}) VALUES (${placeholders})`
+	let written = 0
+	for (const [index, row] of input.rows.entries()) {
+		if (row.length !== input.columns.length) {
+			throw new Error(`Row width does not match columns for ${plan.name}.`)
+		}
+		exec(statement, ...(rowids ? [rowids[index]!, ...row] : row))
 		written += 1
 	}
 	return written

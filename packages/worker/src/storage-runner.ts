@@ -240,6 +240,7 @@ export type StorageRunnerTransferStub = {
 		table: string
 		columns: Array<string>
 		rows: Array<Array<DumpSqlValue>>
+		rowids?: Array<number> | null
 	}) => Promise<{ written: number }>
 	countSqlRows: () => Promise<Record<string, number>>
 	freezeForTransfer: (payload: { ttlMs: number }) => Promise<{ ok: true }>

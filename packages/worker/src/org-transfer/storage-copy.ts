@@ -78,6 +78,15 @@ export async function copyOwnerStorage(input: {
 		)
 	}
 
+	// Read (and validate) the SQL schema before writing anything to the target.
+	const schema = await withDeadline(
+		{
+			label: 'source.export_sql_schema',
+			timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+		},
+		() => source.exportSqlSchema(),
+	)
+
 	// KV first: the first replace page clears the whole object, SQL included.
 	let kvEntries = 0
 	let startAfter: string | null = null
@@ -111,13 +120,6 @@ export async function copyOwnerStorage(input: {
 		startAfter = page.nextStartAfter
 	} while (startAfter)
 
-	const schema = await withDeadline(
-		{
-			label: 'source.export_sql_schema',
-			timeoutMs: outboundTimeoutMs.durableObjectLongWork,
-		},
-		() => source.exportSqlSchema(),
-	)
 	if (schema.length > 0) {
 		await withDeadline(
 			{
@@ -153,6 +155,7 @@ export async function copyOwnerStorage(input: {
 								table: object.name,
 								columns: page.columns,
 								rows: page.rows,
+								rowids: page.rowids,
 							}),
 					)
 				}

@@ -2,6 +2,7 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import {
 	countStorageSqlRows,
+	exportStorageSqlSchema,
 	readStorageSqlRowsPage,
 	readStorageSqlSchema,
 	writeStorageSqlRows,
@@ -27,7 +28,7 @@ function createExec(db: DatabaseSync): StorageSqlExec {
 }
 
 function copyAll(source: StorageSqlExec, target: StorageSqlExec, pageSize = 2) {
-	const schema = readStorageSqlSchema(source)
+	const schema = exportStorageSqlSchema(source)
 	writeStorageSqlSchema(target, { objects: schema, phase: 'tables' })
 	for (const object of schema) {
 		if (object.type !== 'table') continue
@@ -42,6 +43,7 @@ function copyAll(source: StorageSqlExec, target: StorageSqlExec, pageSize = 2) {
 				table: object.name,
 				columns: page.columns,
 				rows: page.rows,
+				rowids: page.rowids,
 			})
 			cursor = page.nextCursor
 		} while (cursor !== null)
@@ -103,4 +105,214 @@ test('refuses to replay a schema into storage that already has tables', () => {
 			phase: 'tables',
 		}),
 	).toThrow('Target storage already has SQL tables.')
+})
+
+function dumpTable(db: DatabaseSync, table: string) {
+	return db.prepare(`SELECT _rowid_ AS rid, * FROM "${table}" ORDER BY 1`).all()
+}
+
+test('preserves user columns that collide with rowid names and the rowid alias', () => {
+	const sourceDb = new DatabaseSync(':memory:')
+	const targetDb = new DatabaseSync(':memory:')
+	sourceDb.exec(`
+		CREATE TABLE legacy (__kody_rowid INTEGER, body TEXT);
+		CREATE TABLE dup (ROWID INTEGER, body TEXT);
+		CREATE TABLE keyed (id INTEGER PRIMARY KEY, body TEXT);
+		CREATE TABLE both_names (rowid TEXT, __kody_rowid TEXT, body TEXT);
+	`)
+	sourceDb.exec(`INSERT INTO legacy VALUES (42, 'a'), (NULL, 'b'), (7, 'c')`)
+	for (let index = 0; index < 9; index += 1) {
+		sourceDb.prepare('INSERT INTO dup VALUES (1, ?)').run(`row ${index}`)
+	}
+	for (const id of [5, 9, 300]) {
+		sourceDb.prepare('INSERT INTO keyed VALUES (?, ?)').run(id, `key ${id}`)
+	}
+	sourceDb.exec(`INSERT INTO both_names VALUES ('r', 'k', 'x')`)
+	sourceDb.exec(`DELETE FROM legacy WHERE body = 'b'`)
+
+	copyAll(createExec(sourceDb), createExec(targetDb), 8)
+
+	for (const table of ['legacy', 'dup', 'keyed', 'both_names']) {
+		expect(dumpTable(targetDb, table)).toEqual(dumpTable(sourceDb, table))
+	}
+	expect(dumpTable(targetDb, 'dup')).toHaveLength(9)
+	expect(dumpTable(targetDb, 'legacy')).toEqual([
+		{ rid: 1, __kody_rowid: 42, body: 'a' },
+		{ rid: 3, __kody_rowid: 7, body: 'c' },
+	])
+})
+
+test('refuses before writing when every rowid spelling is a declared column', () => {
+	const sourceDb = new DatabaseSync(':memory:')
+	sourceDb.exec('CREATE TABLE shadowed (rowid, _ROWID_, oid)')
+	expect(() => exportStorageSqlSchema(createExec(sourceDb))).toThrow(
+		'declares columns named rowid, _rowid_, and oid',
+	)
+})
+
+test('keeps AUTOINCREMENT high-water marks after deleted rows', () => {
+	const sourceDb = new DatabaseSync(':memory:')
+	const targetDb = new DatabaseSync(':memory:')
+	sourceDb.exec(`
+		CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT);
+		CREATE TABLE emptied (id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT);
+		CREATE TABLE plain (id INTEGER PRIMARY KEY, body TEXT);
+		INSERT INTO events (body) VALUES ('a'), ('b'), ('c');
+		DELETE FROM events WHERE id = 3;
+		INSERT INTO emptied (body) VALUES ('a'), ('b');
+		DELETE FROM emptied;
+		INSERT INTO plain (body) VALUES ('a'), ('b');
+		DELETE FROM plain WHERE id = 2;
+	`)
+
+	copyAll(createExec(sourceDb), createExec(targetDb))
+
+	const sequences = (db: DatabaseSync) =>
+		db.prepare('SELECT name, seq FROM sqlite_sequence ORDER BY name').all()
+	expect(sequences(targetDb)).toEqual(sequences(sourceDb))
+	for (const db of [sourceDb, targetDb]) {
+		db.exec(`
+			INSERT INTO events (body) VALUES ('next');
+			INSERT INTO emptied (body) VALUES ('next');
+			INSERT INTO plain (body) VALUES ('next');
+		`)
+	}
+	for (const table of ['events', 'emptied', 'plain']) {
+		expect(dumpTable(targetDb, table)).toEqual(dumpTable(sourceDb, table))
+	}
+	expect(
+		targetDb.prepare(`SELECT id FROM events WHERE body = 'next'`).get(),
+	).toEqual({ id: 4 })
+	expect(
+		targetDb.prepare(`SELECT id FROM emptied WHERE body = 'next'`).get(),
+	).toEqual({ id: 3 })
+	expect(
+		targetDb.prepare(`SELECT id FROM plain WHERE body = 'next'`).get(),
+	).toEqual({ id: 2 })
+})
+
+test('omits generated columns and lets the target recompute them', () => {
+	const sourceDb = new DatabaseSync(':memory:')
+	const targetDb = new DatabaseSync(':memory:')
+	sourceDb.exec(`
+		CREATE TABLE measures (
+			id INTEGER PRIMARY KEY,
+			base INTEGER,
+			doubled INTEGER GENERATED ALWAYS AS (base * 2) STORED,
+			label TEXT GENERATED ALWAYS AS ('#' || id) VIRTUAL
+		);
+		CREATE INDEX measures_doubled ON measures (doubled);
+		CREATE TABLE keyed (
+			name TEXT PRIMARY KEY,
+			base INTEGER,
+			upper_name TEXT GENERATED ALWAYS AS (upper(name)) STORED
+		) WITHOUT ROWID;
+	`)
+	for (const base of [1, null, 3, 4, null]) {
+		sourceDb.prepare('INSERT INTO measures (base) VALUES (?)').run(base)
+	}
+	for (const name of ['a', 'b', 'c']) {
+		sourceDb
+			.prepare('INSERT INTO keyed (name, base) VALUES (?, ?)')
+			.run(name, 1)
+	}
+
+	copyAll(createExec(sourceDb), createExec(targetDb), 2)
+
+	expect(dumpTable(targetDb, 'measures')).toEqual(
+		dumpTable(sourceDb, 'measures'),
+	)
+	expect(targetDb.prepare('SELECT * FROM keyed ORDER BY name').all()).toEqual(
+		sourceDb.prepare('SELECT * FROM keyed ORDER BY name').all(),
+	)
+	expect(
+		readStorageSqlRowsPage(createExec(sourceDb), {
+			table: 'measures',
+			cursor: null,
+		}).columns,
+	).toEqual(['id', 'base'])
+})
+
+test('copies virtual tables through their rowid', () => {
+	const sourceDb = new DatabaseSync(':memory:')
+	const targetDb = new DatabaseSync(':memory:')
+	sourceDb.exec(`
+		CREATE VIRTUAL TABLE docs USING fts5(title, body);
+		INSERT INTO docs (rowid, title, body) VALUES (4, 'a', 'alpha'), (9, 'b', 'beta');
+	`)
+	copyAll(createExec(sourceDb), createExec(targetDb))
+	expect(
+		targetDb
+			.prepare(`SELECT rowid, title FROM docs WHERE docs MATCH 'beta'`)
+			.all(),
+	).toEqual([{ rowid: 9, title: 'b' }])
+})
+
+function countingExec(db: DatabaseSync) {
+	const queries: Array<string> = []
+	const inner = createExec(db)
+	const exec: StorageSqlExec = (query, ...params) => {
+		queries.push(query)
+		return inner(query, ...params)
+	}
+	return { exec, queries }
+}
+
+const isFullSchemaScan = (query: string) =>
+	/PRAGMA table_list\s*$/.test(query) || query.includes('WHERE sql IS NOT NULL')
+
+test('reuses table layouts across pages instead of rescanning the schema', () => {
+	const sourceDb = new DatabaseSync(':memory:')
+	const targetDb = new DatabaseSync(':memory:')
+	sourceDb.exec('CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)')
+	const insert = sourceDb.prepare('INSERT INTO notes (body) VALUES (?)')
+	for (let index = 0; index < 800; index += 1) insert.run(`note ${index}`)
+	const source = countingExec(sourceDb)
+	const target = countingExec(targetDb)
+
+	copyAll(source.exec, target.exec, 8)
+
+	expect(dumpTable(targetDb, 'notes')).toEqual(dumpTable(sourceDb, 'notes'))
+	const all = [...source.queries, ...target.queries]
+	expect(all.filter(isFullSchemaScan).length).toBeLessThanOrEqual(6)
+	expect(
+		all.filter((query) => query.includes('pragma_table_xinfo')),
+	).toHaveLength(2)
+	const pageReads = source.queries.filter((query) =>
+		query.startsWith('SELECT rowid AS'),
+	)
+	expect(pageReads).toHaveLength(100)
+	expect(source.queries.length).toBeLessThanOrEqual(pageReads.length * 2 + 10)
+	expect(target.queries.length).toBeLessThanOrEqual(800 + 100 + 10)
+})
+
+test('a schema change between pages refreshes the cached table layout', () => {
+	const db = new DatabaseSync(':memory:')
+	const exec = createExec(db)
+	db.exec(`
+		CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT);
+		INSERT INTO notes (body) VALUES ('a'), ('b'), ('c');
+	`)
+	const first = readStorageSqlRowsPage(exec, {
+		table: 'notes',
+		cursor: null,
+		pageSize: 2,
+	})
+	expect(first.columns).toEqual(['id', 'body'])
+	db.exec(`ALTER TABLE notes ADD COLUMN extra TEXT DEFAULT 'x'`)
+	const second = readStorageSqlRowsPage(exec, {
+		table: 'notes',
+		cursor: first.nextCursor,
+		pageSize: 2,
+	})
+	expect(second).toEqual({
+		columns: ['id', 'body', 'extra'],
+		rows: [[3, 'c', 'x']],
+		rowids: [3],
+		nextCursor: null,
+	})
+	db.exec('DROP TABLE notes')
+	expect(() =>
+		readStorageSqlRowsPage(exec, { table: 'notes', cursor: null }),
+	).toThrow('Storage SQL table notes does not exist.')
 })

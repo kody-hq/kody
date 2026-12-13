@@ -161,3 +161,49 @@ test('the transfer emptiness probe detects a SQL-only store with no rows', async
 	})
 	await expect(isOwnerStorageEmpty(input)).resolves.toBe(false)
 })
+
+test('copyOwnerStorage keeps user columns, row identity, sequences, and generated values', async () => {
+	const { fromUserId, toUserId, storageId } = await seedSource()
+	const source = storageRunnerRpc({ env, userId: fromUserId, storageId })
+	const write = (query: string) => source.sqlQuery({ query, writable: true })
+	await write('create table legacy (__kody_rowid integer, body text)')
+	await write(`insert into legacy values (42, 'a'), (7, 'b')`)
+	await write('create table dup (ROWID integer, body text)')
+	for (let index = 0; index < 9; index += 1) {
+		await write(`insert into dup values (1, 'row ${index}')`)
+	}
+	await write(
+		'create table events (id integer primary key autoincrement, base integer, doubled integer generated always as (base * 2) stored, label text generated always as (base || "!") virtual)',
+	)
+	await write('insert into events (base) values (1), (2), (null)')
+	await write('delete from events where id = 3')
+
+	await expect(
+		copyOwnerStorage({ env, fromUserId, toUserId, storageId }),
+	).resolves.toMatchObject({ sqlRows: { dup: 9, events: 2, legacy: 2 } })
+
+	const target = storageRunnerRpc({ env, userId: toUserId, storageId })
+	const dump = async (
+		runner: typeof source,
+		table: string,
+	): Promise<Array<unknown>> =>
+		(
+			await runner.sqlQuery({
+				query: `select _rowid_ as rid, * from ${table} order by 1`,
+			})
+		).rows
+	for (const table of ['legacy', 'dup', 'events']) {
+		expect(await dump(target, table)).toEqual(await dump(source, table))
+	}
+	expect(await dump(target, 'legacy')).toEqual([
+		{ rid: 1, __kody_rowid: 42, body: 'a' },
+		{ rid: 2, __kody_rowid: 7, body: 'b' },
+	])
+	await target.sqlQuery({
+		query: 'insert into events (base) values (5)',
+		writable: true,
+	})
+	await expect(
+		target.sqlQuery({ query: 'select id, doubled from events where base = 5' }),
+	).resolves.toMatchObject({ rows: [{ id: 4, doubled: 10 }] })
+})
