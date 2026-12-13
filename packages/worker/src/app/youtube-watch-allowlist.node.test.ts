@@ -28,7 +28,7 @@ test('loadPlaylistVideoIds parses the Atom feed and caches the xml', async () =>
 		http.get(youtubePlaylistFeedPath, () => {
 			fetches += 1
 			return new HttpResponse(
-				`<feed><entry><yt:videoId>${videoId}</yt:videoId></entry></feed>`,
+				`<feed><entry><yt:videoId>${videoId}</yt:videoId></entry><entry><yt:videoId>abcdefghijk</yt:videoId></entry></feed>`,
 			)
 		}),
 	])
@@ -41,8 +41,8 @@ test('loadPlaylistVideoIds parses the Atom feed and caches the xml', async () =>
 		playlistIds: [playlistId],
 		cache,
 	})
-	expect(first).toEqual([videoId])
-	expect(second).toEqual([videoId])
+	expect(first).toEqual([videoId, 'abcdefghijk'])
+	expect(second).toEqual([videoId, 'abcdefghijk'])
 	expect(fetches).toBe(1)
 })
 
