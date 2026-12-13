@@ -206,3 +206,44 @@ export function createHealthComponentsHandler(appEnv: HealthComponentsEnv) {
 		})
 	}
 }
+
+const healthCollectors = new WeakMap<
+	object,
+	{
+		bindings: HealthComponentsEnv
+		handle: ReturnType<typeof createHealthComponentsHandler>
+	}
+>()
+
+export function handleHealthComponentsRequest(env: HealthComponentsEnv) {
+	const bindings = {
+		APP_DB: env.APP_DB,
+		AUDIT_DB: env.AUDIT_DB,
+		OAUTH_KV: env.OAUTH_KV,
+		BUNDLE_ARTIFACTS_KV: env.BUNDLE_ARTIFACTS_KV,
+		COMMUNITY_ASSETS: env.COMMUNITY_ASSETS,
+		APP_COMMIT_SHA: env.APP_COMMIT_SHA,
+	}
+	// Request instrumentation can replace the env object without changing its bindings.
+	const key =
+		bindings.APP_DB ??
+		bindings.AUDIT_DB ??
+		bindings.OAUTH_KV ??
+		bindings.BUNDLE_ARTIFACTS_KV ??
+		bindings.COMMUNITY_ASSETS
+	const cached = key && healthCollectors.get(key)
+	if (
+		cached &&
+		cached.bindings.AUDIT_DB === bindings.AUDIT_DB &&
+		cached.bindings.APP_DB === bindings.APP_DB &&
+		cached.bindings.OAUTH_KV === bindings.OAUTH_KV &&
+		cached.bindings.BUNDLE_ARTIFACTS_KV === bindings.BUNDLE_ARTIFACTS_KV &&
+		cached.bindings.COMMUNITY_ASSETS === bindings.COMMUNITY_ASSETS &&
+		cached.bindings.APP_COMMIT_SHA === bindings.APP_COMMIT_SHA
+	) {
+		return cached.handle()
+	}
+	const handle = createHealthComponentsHandler(bindings)
+	if (key) healthCollectors.set(key, { bindings, handle })
+	return handle()
+}
