@@ -3,9 +3,9 @@ import { expect, test } from 'vitest'
 import { bundleModules } from './worker-skew.ts'
 
 const root = process.env.KODY_TEST_APP_RELEASE_BUNDLE
-test.skipIf(!root)(
-	'the built front reaches private compute over RPC and only serves health in canary mode',
-	async () => {
+test.skipIf(!root).each([true, false])(
+	'the built front dispatches to the expected handlers (canary: %s)',
+	async (canary) => {
 		const common = {
 			compatibilityDate: '2026-10-01',
 			compatibilityFlags: ['nodejs_compat'],
@@ -22,9 +22,12 @@ test.skipIf(!root)(
 						),
 						modulesRoot: root + '/front',
 						bindings: {
-							PACKAGE_APP_COMPUTE_CANARY: 'true',
-							SENTRY_ENVIRONMENT: 'preview',
+							PACKAGE_APP_COMPUTE_CANARY: String(canary),
+							SENTRY_ENVIRONMENT: 'production',
 							APP_COMMIT_SHA: 'tested',
+							APP_BASE_URL: 'https://fixture.test',
+							PACKAGE_APP_BASE_URL: 'https://fixture-apps.test',
+							...(!canary ? { COOKIE_SECRET: 'fixture-cookie' } : {}),
 						},
 						serviceBindings: {
 							APP_COMPUTE: { name: 'compute', entrypoint: 'AppCompute' },
@@ -52,10 +55,19 @@ test.skipIf(!root)(
 			expect(await response.json()).toMatchObject({
 				status: 'ok',
 				commitSha: 'tested',
+				cookieSecretConfigured: !canary,
 			})
-			expect(
-				(await mf.dispatchFetch('https://fixture.test/packages/test')).status,
-			).toBe(404)
+			if (canary) {
+				expect(
+					(await mf.dispatchFetch('https://fixture.test/packages/test')).status,
+				).toBe(404)
+			}
+			const hostHealth = await mf.dispatchFetch(
+				'https://fixture-user.fixture-apps.test/-/health?format=json',
+			)
+			expect(hostHealth.status).toBe(canary ? 404 : 200)
+			if (!canary)
+				expect(hostHealth.headers.get('X-App-Commit-Sha')).toBe('tested')
 		} finally {
 			await mf.dispose()
 		}

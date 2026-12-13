@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { runtimeWorkerHealthPath } from '../../packages/shared/src/runtime-worker.ts'
 import { buildAppWorker, prepareAppBuild } from '../build-app-front.ts'
 import { isExecutedDirectly, resolveLocalBinary } from '../node-runtime.ts'
+import { cloudflareApiRequest } from './resource-utils.ts'
 import {
 	packageAppReleaseWorkers,
 	readReleaseBundles,
@@ -14,6 +15,33 @@ import {
 
 type Config = Record<string, unknown>
 type Binding = { binding: string }
+type PackageAppWorker = (typeof packageAppReleaseWorkers)[number]
+type CloudflareAccount = { accountId: string; apiToken: string }
+
+const productionFrontName = 'kody-package-app-front'
+const productionComputeName = 'kody-app-compute'
+const productionCanaryName = 'kody-package-app-front-canary'
+const servingSecretNames = {
+	COOKIE_SECRET: 'COOKIE_SECRET',
+	CLOUDFLARE_API_TOKEN: 'CLOUDFLARE_RUNTIME_API_TOKEN',
+	SECRET_STORE_KEY: 'SECRET_STORE_KEY',
+	AI_GATEWAY_ID: 'AI_GATEWAY_ID',
+	PACKAGE_APP_TICKET_KEYS: 'PACKAGE_APP_TICKET_KEYS',
+	SENTRY_DSN: 'SENTRY_DSN',
+} as const
+
+export function packageAppServingSecrets(env: NodeJS.ProcessEnv) {
+	if (!env.COOKIE_SECRET?.trim() || !env.CLOUDFLARE_RUNTIME_API_TOKEN?.trim())
+		throw new Error(
+			'Serving front requires the runtime cookie and API secrets.',
+		)
+	return Object.fromEntries(
+		Object.entries(servingSecretNames).flatMap(([name, source]) => {
+			const value = env[source]
+			return value?.trim() ? [[name, value]] : []
+		}),
+	)
+}
 
 export async function waitForPackageAppFront(
 	origin: string,
@@ -21,7 +49,12 @@ export async function waitForPackageAppFront(
 	{
 		fetchImpl = fetch,
 		pause = wait,
-	}: { fetchImpl?: typeof fetch; pause?: (ms: number) => Promise<void> } = {},
+		checkHealthOnly = false,
+	}: {
+		fetchImpl?: typeof fetch
+		pause?: (ms: number) => Promise<void>
+		checkHealthOnly?: boolean
+	} = {},
 ) {
 	const url = new URL(runtimeWorkerHealthPath, origin)
 	let failure: unknown
@@ -42,6 +75,18 @@ export async function waitForPackageAppFront(
 			} | null
 			if (health?.status !== 'ok' || health.commitSha !== commit)
 				throw new Error('Expected healthy JSON for the deployed commit.')
+			if (checkHealthOnly) {
+				const outsideHealth = await fetchImpl(
+					new URL('/packages/test', origin),
+					{
+						redirect: 'error',
+						signal: AbortSignal.timeout(15_000),
+					},
+				)
+				await outsideHealth.body?.cancel()
+				if (outsideHealth.status !== 404)
+					throw new Error('Expected a health-only package-app canary.')
+			}
 			return
 		} catch (error) {
 			failure = error
@@ -121,18 +166,32 @@ export function packageAppReleaseConfigs(
 	return { compute, front }
 }
 
-export async function deployPackageAppRelease(input: {
-	root: string
-	tree: string
-	commit: string
-	runtimePath: string
-	envName: 'preview' | 'production'
-	runtimeName: string
-	frontName: string
-	computeName: string
-	canary?: boolean
-	assertBindings?: (config: Config) => void
-}) {
+export async function deployPackageAppRelease(
+	input: {
+		root: string
+		tree: string
+		commit: string
+		runtimePath: string
+		envName: 'preview' | 'production'
+		runtimeName: string
+		frontName: string
+		computeName: string
+		canary?: boolean
+		assertBindings?: (config: Config) => void
+		production?: {
+			canaryOrigin: string
+			servingSecrets: Record<string, string>
+			verifyServing: () => Promise<void>
+		}
+	},
+	{
+		deploy = deployPackageAppWorker,
+		probe = waitForPackageAppFront,
+	}: {
+		deploy?: typeof deployPackageAppWorker
+		probe?: typeof waitForPackageAppFront
+	} = {},
+) {
 	const {
 		root,
 		tree,
@@ -143,6 +202,7 @@ export async function deployPackageAppRelease(input: {
 		frontName,
 		computeName,
 		canary = false,
+		production,
 	} = input
 	await readReleaseBundles(root, tree, packageAppReleaseWorkers)
 	const { env, compatibility_date, compatibility_flags } = JSON.parse(
@@ -158,47 +218,158 @@ export async function deployPackageAppRelease(input: {
 		computeName,
 		canary,
 	)
-	const names = { compute: computeName, front: frontName }
-	for (const worker of packageAppReleaseWorkers) {
-		input.assertBindings?.(configs[worker])
+	for (const config of Object.values(configs)) input.assertBindings?.(config)
+	const staged = async (worker: PackageAppWorker, workerConfig: Config) => {
 		const generatedPath = path.join(root, worker, 'package-app.wrangler.json')
 		await writeFile(
 			generatedPath,
 			JSON.stringify({
 				compatibility_date,
 				compatibility_flags,
-				env: { [envName]: configs[worker] },
+				env: { [envName]: workerConfig },
 			}),
 		)
-		const config = await stageReleaseConfig({
+		return stageReleaseConfig({
 			root,
 			worker,
 			generatedPath,
 			buildTree: tree,
 			envName,
 		})
-		execFileSync(
-			resolveLocalBinary('wrangler'),
-			[
-				'deploy',
-				'--config',
-				config,
-				'--name',
-				names[worker],
-				'--var',
-				`APP_COMMIT_SHA:${commit}`,
-				...(process.env.SENTRY_DSN?.trim()
-					? [
-							'--secrets-file',
-							fileURLToPath(
-								new URL('./package-app-release.env', import.meta.url),
-							),
-						]
-					: []),
-			],
-			{ stdio: 'inherit' },
+	}
+	await deploy({
+		name: computeName,
+		config: await staged('compute', configs.compute),
+		commit,
+	})
+	if (production) {
+		const { front } = packageAppReleaseConfigs(
+			env[envName]!,
+			runtimeName,
+			computeName,
+			true,
+		)
+		await deploy({
+			name: productionCanaryName,
+			config: await staged('front', front),
+			commit,
+		})
+		await probe(production.canaryOrigin, commit, { checkHealthOnly: true })
+		console.log(
+			`Package-app front and private compute RPC passed the canary at ${commit}.`,
 		)
 	}
+	await deploy({
+		name: frontName,
+		config: await staged('front', configs.front),
+		commit,
+		servingSecrets: production?.servingSecrets,
+	})
+	await production?.verifyServing()
+}
+
+function deployPackageAppWorker({
+	name,
+	config,
+	commit,
+	servingSecrets,
+}: {
+	name: string
+	config: string
+	commit: string
+	servingSecrets?: Record<string, string>
+}) {
+	const wrangler = resolveLocalBinary('wrangler')
+	const target = ['--config', config, '--name', name]
+	execFileSync(
+		wrangler,
+		[
+			'deploy',
+			...target,
+			'--var',
+			`APP_COMMIT_SHA:${commit}`,
+			...(!servingSecrets && process.env.SENTRY_DSN?.trim()
+				? [
+						'--secrets-file',
+						fileURLToPath(
+							new URL('./package-app-release.env', import.meta.url),
+						),
+					]
+				: []),
+		],
+		{ stdio: 'inherit' },
+	)
+	if (servingSecrets) {
+		execFileSync(wrangler, ['secret', 'bulk', ...target], {
+			input: JSON.stringify(servingSecrets),
+			stdio: ['pipe', 'inherit', 'inherit'],
+		})
+	}
+}
+
+export async function verifyPackageAppServingFront(
+	account: CloudflareAccount,
+	commit: string,
+	expectedSecrets: ReadonlyArray<string>,
+	request = cloudflareApiRequest,
+) {
+	const pathname = `/workers/scripts/${productionFrontName}`
+	const [history, subdomain] = await Promise.all([
+		request<{
+			deployments: Array<{
+				versions: Array<{ version_id: string; percentage: number }>
+			}>
+		}>({ ...account, pathname: pathname + '/deployments' }),
+		request<{ enabled: boolean; previews_enabled: boolean }>({
+			...account,
+			pathname: pathname + '/subdomain',
+		}),
+	])
+	const live = history.result?.deployments[0]?.versions
+	const versionId =
+		live?.length === 1 && live[0]?.percentage === 100 && live[0].version_id
+	if (
+		!versionId ||
+		subdomain.result?.enabled !== false ||
+		subdomain.result.previews_enabled !== false
+	)
+		throw new Error(
+			'Expected one serving-front version with public preview and workers.dev disabled.',
+		)
+	const version = await request<{
+		id: string
+		resources: {
+			bindings: Array<{
+				name: string
+				type: string
+				text?: string
+				service?: string
+				entrypoint?: string
+			}>
+		}
+	}>({
+		...account,
+		pathname: pathname + '/versions/' + encodeURIComponent(versionId),
+	})
+	const bindings = version.result?.resources.bindings ?? []
+	const named = (name: string) =>
+		bindings.find((binding) => binding.name === name)
+	const compute = named('APP_COMPUTE')
+	if (
+		version.result?.id !== versionId ||
+		named('APP_COMMIT_SHA')?.text !== commit ||
+		named('PACKAGE_APP_COMPUTE_CANARY')?.text !== 'false' ||
+		compute?.type !== 'service' ||
+		compute.service !== productionComputeName ||
+		compute.entrypoint !== 'AppCompute' ||
+		expectedSecrets.some((name) => named(name)?.type !== 'secret_text')
+	)
+		throw new Error(
+			'The live serving front does not have the tested commit and expected bindings.',
+		)
+	console.log(
+		`Verified private package-app serving front ${versionId} at ${commit}.`,
+	)
 }
 
 if (isExecutedDirectly(import.meta.url)) {
@@ -227,11 +398,21 @@ if (isExecutedDirectly(import.meta.url)) {
 			RELEASE_TREE: tree,
 			DEPLOY_COMMIT_SHA: commit,
 			RUNTIME_CONFIG: runtimePath,
+			CLOUDFLARE_ACCOUNT_ID: accountId,
+			CLOUDFLARE_API_TOKEN: apiToken,
 		} = process.env
-		if (!tree || !commit || !runtimePath)
+		if (!tree || !commit || !runtimePath || !accountId || !apiToken)
 			throw new Error(
 				'Missing tested package-app release tree, commit or runtime config.',
 			)
+		const account = { accountId, apiToken }
+		const servingSecrets = packageAppServingSecrets(process.env)
+		const { result } = await cloudflareApiRequest<{ subdomain: string }>({
+			...account,
+			pathname: '/workers/subdomain',
+		})
+		if (!result?.subdomain || !/^[a-z\d-]+$/.test(result.subdomain))
+			throw new Error('Production account has no workers.dev subdomain.')
 		await deployPackageAppRelease({
 			root,
 			tree,
@@ -239,8 +420,18 @@ if (isExecutedDirectly(import.meta.url)) {
 			runtimePath,
 			envName: 'production',
 			runtimeName: 'kody-runtime',
-			frontName: 'kody-package-app-front',
-			computeName: 'kody-app-compute',
+			frontName: productionFrontName,
+			computeName: productionComputeName,
+			production: {
+				canaryOrigin: `https://${productionCanaryName}.${result.subdomain}.workers.dev`,
+				servingSecrets,
+				verifyServing: () =>
+					verifyPackageAppServingFront(
+						account,
+						commit,
+						Object.keys(servingSecrets),
+					),
+			},
 		})
 	} else throw new Error('Expected build or deploy.')
 }
