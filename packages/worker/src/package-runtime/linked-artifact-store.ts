@@ -205,7 +205,7 @@ function parseReferences(value: unknown) {
 export async function restoreLinkedArtifactGroups(input: {
 	kv: KVNamespace
 	stored: unknown
-	reportLinkedArtifactWarning?: (emit: () => void) => void
+	diagnostics?: Pick<Console, 'warn' | 'info'>
 }): Promise<unknown> {
 	const { stored } = input
 	if (!stored || typeof stored !== 'object') return stored
@@ -232,16 +232,13 @@ export async function restoreLinkedArtifactGroups(input: {
 	for (const [index, group] of groups.entries()) {
 		const reference = references[index]!
 		if (!group || typeof group !== 'object' || Array.isArray(group)) {
-			const emit = () =>
-				console.warn('published-bundle-linked-artifact-missing', {
-					sourceId,
-					publishedCommit,
-					prefix: reference.prefix,
-					sha256: reference.sha256,
-				})
-			if (input.reportLinkedArtifactWarning)
-				input.reportLinkedArtifactWarning(emit)
-			else emit()
+			const diagnostics = input.diagnostics ?? console
+			diagnostics.warn('published-bundle-linked-artifact-missing', {
+				sourceId,
+				publishedCommit,
+				prefix: reference.prefix,
+				sha256: reference.sha256,
+			})
 			return null
 		}
 		for (const [relativePath, module] of Object.entries(group)) {

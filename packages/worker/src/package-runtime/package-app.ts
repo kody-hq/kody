@@ -5509,8 +5509,12 @@ export function prefetchPackageAppBuild(input: {
 		publishedCommit: input.publishedCommit,
 	})
 	rawApp.catch(() => {}) // Observed by the indexed template reader.
-	const warnings: Array<() => void> = []
+	const diagnostics: Array<() => void> = []
 	let consumed = false
+	function report(emit: () => void) {
+		if (consumed) emit()
+		else diagnostics.push(emit)
+	}
 	const publishedTemplate = input.manifest.then(({ manifest, source }) => {
 		if (
 			source.user_id !== input.userId ||
@@ -5527,9 +5531,9 @@ export function prefetchPackageAppBuild(input: {
 				publishedCommit: source.published_commit,
 			},
 			rawApp,
-			reportLinkedArtifactWarning(emit) {
-				if (consumed) emit()
-				else warnings.push(emit)
+			diagnostics: {
+				warn: (...args: Array<unknown>) => report(() => console.warn(...args)),
+				info: (...args: Array<unknown>) => report(() => console.info(...args)),
 			},
 		})
 	})
@@ -5540,7 +5544,7 @@ export function prefetchPackageAppBuild(input: {
 		consumePublishedTemplate: () =>
 			publishedTemplate.finally(() => {
 				consumed = true
-				for (const emit of warnings.splice(0)) emit()
+				for (const emit of diagnostics.splice(0)) emit()
 			}),
 	}
 }
@@ -5944,7 +5948,7 @@ async function readPublishedPackageAppWorkerTemplate(input: {
 	manifest: AuthoredPackageJson
 	savedPackage: { sourceId: string; publishedCommit: string | null }
 	rawApp?: Promise<unknown>
-	reportLinkedArtifactWarning?: (emit: () => void) => void
+	diagnostics?: Pick<Console, 'warn' | 'info'>
 }): Promise<{
 	bundled: ReturnType<typeof servePublishedAppArtifact> | null
 	client: { mainModule: string } | null | undefined
@@ -5961,10 +5965,11 @@ async function readPublishedPackageAppWorkerTemplate(input: {
 		appEntry,
 		clientEntry: getPackageAppClientEntryPath(input.manifest),
 		...(input.rawApp && { rawApp: input.rawApp }),
-		reportLinkedArtifactWarning: input.reportLinkedArtifactWarning,
+		diagnostics: input.diagnostics,
 	})
 	const app =
-		parts.app && !(await isUnrepairablePreBindingArtifact(parts.app))
+		parts.app &&
+		!(await isUnrepairablePreBindingArtifact(parts.app, input.diagnostics))
 			? servePublishedAppArtifact(parts.app)
 			: null
 	return { bundled: app, client: parts.client }
