@@ -440,8 +440,7 @@ function reclaimAbandonedStoreLock(lockPath: string): boolean {
 		createStoreLockFile(reaper, String(process.pid))
 	} catch (error) {
 		if (!storeLockContended(error)) throw error
-		if (Date.now() - statSync(reaper).mtimeMs > storeLockNoPidStaleMs)
-			unlinkSync(reaper)
+		if (storeLockAbandoned(reaper)) unlinkSync(reaper)
 		return false
 	}
 	try {
