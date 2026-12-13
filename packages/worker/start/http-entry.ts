@@ -53,7 +53,8 @@ export function createHttpRequestHandler(renderDocument: RenderDocument) {
 		try {
 			const bindings = getEnv(env)
 			// Document code reads `env` from `cloudflare:workers`, a separate object.
-			if (moduleEnv !== bindings) installPackageAppAdmissionWrites(moduleEnv)
+			if (moduleEnv && moduleEnv !== bindings)
+				installPackageAppAdmissionWrites(moduleEnv)
 			installD1ReplicaReads(bindings)
 			installD1ReplicaReads(moduleEnv)
 			const probe = perfProbe ? await perfProbe : undefined
