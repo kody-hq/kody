@@ -59,7 +59,10 @@ async function checkRule(
 			['-c', configPath, '--format', 'json', ...paths],
 			{ cwd: repoRoot, encoding: 'utf8' },
 		)
-		expect(result.status, result.stderr).toBe(1)
+		if (result.error) throw result.error
+		expect({ status: result.status, stderr: result.stderr }).toMatchObject({
+			status: 1,
+		})
 		const { diagnostics, number_of_files } = JSON.parse(result.stdout) as {
 			number_of_files: number
 			diagnostics: Array<{
@@ -75,14 +78,19 @@ async function checkRule(
 					d.code === `kody-custom(${rule})` &&
 					path.resolve(repoRoot, d.filename) === paths[index],
 			)
-			expect(matches, fixture.name).toHaveLength(fixture.expected)
-			for (const line of fixture.lines ?? [])
-				expect(
-					matches.flatMap((d) => d.labels.map((label) => label.span.line)),
-					fixture.name,
-				).toContain(line)
+			const lines = matches.flatMap((d) =>
+				d.labels.map((label) => label.span.line),
+			)
+			expect({ [fixture.name]: { count: matches.length, lines } }).toEqual({
+				[fixture.name]: {
+					count: fixture.expected,
+					lines: expect.arrayContaining(fixture.lines ?? []),
+				},
+			})
 			if (fixture.hint)
-				expect(JSON.stringify(matches), fixture.name).toContain(fixture.hint)
+				expect({ [fixture.name]: JSON.stringify(matches) }).toEqual({
+					[fixture.name]: expect.stringContaining(fixture.hint),
+				})
 		}
 	} finally {
 		await rm(dir, { recursive: true, force: true })
@@ -90,6 +98,7 @@ async function checkRule(
 }
 
 test('require-outbound-deadline', async () => {
+	expect.hasAssertions()
 	await checkRule('require-outbound-deadline', [
 		{
 			name: 'flags R2, fetch, RPC, stub and artifacts repo calls outside withDeadline',
@@ -299,6 +308,7 @@ test('require-outbound-deadline', async () => {
 })
 
 test('no-floating-promise', async () => {
+	expect.hasAssertions()
 	await checkRule('no-floating-promise', [
 		{
 			name: 'flags void, bare async calls, dangling chains and Promise statics',
@@ -424,6 +434,7 @@ test('no-floating-promise', async () => {
 })
 
 test('no-swallowed-error', async () => {
+	expect.hasAssertions()
 	await checkRule('no-swallowed-error', [
 		{
 			name: 'flags catch blocks and .catch handlers that drop the error',
@@ -787,6 +798,7 @@ test('no-swallowed-error', async () => {
 })
 
 test('no-direct-queue-settlement', async () => {
+	expect.hasAssertions()
 	await checkRule('no-direct-queue-settlement', [
 		{
 			name: 'flags ack and retry calls on queue messages and batches',
