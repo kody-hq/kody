@@ -7,6 +7,7 @@ import { McpCallerError } from '#mcp/caller-error.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import type { McpRegistrationAgent } from '#mcp/mcp-registration-agent.ts'
 import type * as IntegrationsService from '#worker/integrations/service.ts'
+import { formatEntityDetailMarkdown } from './search-format-detail.ts'
 import type { JoinedIntegration } from '#worker/integrations/types.ts'
 
 const mockModule = vi.hoisted(() => ({
@@ -193,46 +194,50 @@ test('resolveEntityDetail reports unresolvable entity refs as caller errors', as
 })
 
 test('resolveEntityDetail lists MCP server tools from the synthesized registry', async () => {
-	const detail = await resolve('mcp-server:home', {
-		searchRows: {
-			...emptySearchRows(),
-			registry: {
-				capabilityDomains: [
-					{
-						name: 'mcp:home',
-						description: 'Use set_pin after unlocking the island router.',
+	const searchRows = {
+		...emptySearchRows(),
+		registry: {
+			capabilityDomains: [
+				{
+					name: 'mcp:home',
+					description: 'Use set_pin after unlocking the island router.',
+				},
+			],
+			capabilitySpecs: {
+				'mcp:home:set_pin': {
+					name: 'mcp:home:set_pin',
+					description: 'Set the island router PIN.',
+					domain: 'mcp:home',
+					keywords: ['pin'],
+					inputFields: ['pin'],
+					requiredInputFields: ['pin'],
+					outputFields: [],
+					readOnly: false,
+					idempotent: true,
+					destructive: false,
+					source: 'mcp-server',
+					mcpServer: {
+						serverId: 'server-home',
+						serverName: 'home',
+						kodyName: 'home',
+						mcpToolName: 'set_pin',
+						toolName: 'set_pin',
 					},
-				],
-				capabilitySpecs: {
-					'mcp:home:set_pin': {
-						name: 'mcp:home:set_pin',
-						description: 'Set the island router PIN.',
-						domain: 'mcp:home',
-						keywords: ['pin'],
-						inputFields: ['pin'],
-						requiredInputFields: ['pin'],
-						outputFields: [],
-						readOnly: false,
-						idempotent: true,
-						destructive: false,
-						source: 'mcp-server',
-						mcpServer: {
-							serverId: 'server-home',
-							serverName: 'home',
-							kodyName: 'home',
-							mcpToolName: 'set_pin',
-							toolName: 'set_pin',
-						},
-						inputSchema: { type: 'object', properties: {} },
-						inputTypeDefinition: 'type SetPinInput = { pin: string }',
-					},
+					inputSchema: { type: 'object', properties: {} },
+					inputTypeDefinition: 'type SetPinInput = { pin: string }',
 				},
 			},
-		} as never,
+		},
+	}
+	const pkg = (kodyId: string) => ({
+		record: { kodyId, name: '@user/' + kodyId, tags: ['mcp'] },
 	})
-
+	const detail = await resolve('mcp-server:home', {
+		searchRows: { ...searchRows, packageRows: [pkg('notes')] } as never,
+	})
 	expect(detail).toMatchObject({
 		type: 'mcp-server',
+		wrappingPackage: null,
 		id: 'home',
 		instructions: 'Use set_pin after unlocking the island router.',
 		tools: [
@@ -242,6 +247,23 @@ test('resolveEntityDetail lists MCP server tools from the synthesized registry',
 				toolName: 'set_pin',
 			}),
 		],
+	})
+	const formatted = formatEntityDetailMarkdown(detail)
+	expect(formatted.markdown).toContain('kody.mcp["home"].set_pin(args)')
+	expect(formatted.structured).toMatchObject({
+		entityRef: 'mcp-server:home',
+		capabilityCount: 1,
+	})
+	expect(
+		await resolve('mcp-server:mcp:home', {
+			searchRows: {
+				...searchRows,
+				packageRows: [pkg('notes'), pkg('home')],
+			} as never,
+		}),
+	).toMatchObject({
+		id: 'home',
+		wrappingPackage: { kodyId: 'home' },
 	})
 })
 

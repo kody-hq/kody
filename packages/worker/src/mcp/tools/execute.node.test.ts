@@ -33,6 +33,7 @@ import {
 } from '#mcp/execute-admission.ts'
 import { userMeterRpc } from '#worker/entitlements/user-meter-client.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
+import { expectMcpToolStructuredContent } from '#worker/test-support/mcp-tool-output-validation.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { runWithInboundRequestSignal } from '#mcp/inbound-request-signal.ts'
@@ -245,7 +246,8 @@ vi.mock('#worker/run-records/service.ts', async () => {
 	}
 })
 
-const { registerExecuteTool, runExecuteToolCall } = await import('./execute.ts')
+const { registerExecuteTool, runExecuteToolCall, executeToolOutputSchema } =
+	await import('./execute.ts')
 
 const userMeter = createInMemoryUserMeterEnv()
 
@@ -395,7 +397,14 @@ async function getExecuteHandler(
 	...args: Parameters<typeof getExecuteRegistration>
 ) {
 	const [, , handler] = await getExecuteRegistration(...args)
-	return handler
+	return async (...input: Parameters<ExecuteHandler>) => {
+		const response = await handler(...input)
+		expectMcpToolStructuredContent(
+			executeToolOutputSchema,
+			response.structuredContent,
+		)
+		return response
+	}
 }
 
 function moduleReturns(result: unknown, extra: Record<string, unknown> = {}) {
