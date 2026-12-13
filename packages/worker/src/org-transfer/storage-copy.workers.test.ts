@@ -315,3 +315,30 @@ test('copyOwnerStorage replays DDL that ran on the source during the KV copy', a
 	})
 	expect(indexes.rows).toEqual([{ name: 'notes_updated' }])
 })
+
+test('copyOwnerStorage accepts an older target when nothing needed acknowledging', async () => {
+	const { fromUserId, toUserId, storageId } = await seedSource()
+	const targetId = env.STORAGE_RUNNER.idFromName(
+		storageRunnerDurableObjectName(toUserId, storageId),
+	)
+	const olderTarget = overrideStorageRunnerMethod(
+		targetId,
+		'importSqlSchema',
+		async (
+			stub,
+			payload: Parameters<StorageRunnerTransferStub['importSqlSchema']>[0],
+		) => {
+			await stub.importSqlSchema(payload)
+			return { ok: true }
+		},
+	)
+
+	await expect(
+		copyOwnerStorage({
+			env: { STORAGE_RUNNER: olderTarget },
+			fromUserId,
+			toUserId,
+			storageId,
+		}),
+	).resolves.toMatchObject({ kvEntries: 205 })
+})

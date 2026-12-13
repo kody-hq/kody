@@ -167,7 +167,8 @@ export async function copyOwnerStorage(input: {
 								rowids: page.rowids,
 							}),
 					)
-					if (imported.rowidsWritten !== (page.rowids?.length ?? 0)) {
+					// Older peers send no rowids and acknowledge none.
+					if ((imported.rowidsWritten ?? 0) !== (page.rowids?.length ?? 0)) {
 						throw new Error(
 							`Storage ${input.storageId} target dropped rowids for ${object.name}.`,
 						)
@@ -186,7 +187,7 @@ export async function copyOwnerStorage(input: {
 		const sequences = schema.filter(
 			(object) => object.sequence !== undefined,
 		).length
-		if (finished.sequencesWritten !== sequences) {
+		if ((finished.sequencesWritten ?? 0) !== sequences) {
 			throw new Error(
 				`Storage ${input.storageId} target dropped AUTOINCREMENT sequences.`,
 			)
