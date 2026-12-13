@@ -727,6 +727,38 @@ test('package-app admission does not share a pending or settled edge snapshot', 
 	expect(secondLoad).toHaveBeenCalledTimes(2)
 })
 
+test.each([undefined, 'pkg-slug-invalidation'])(
+	'invalidation prevents a pending settled-only admission load from restoring a stale slug (bound id: %s)',
+	async (boundPackageId) => {
+		const userId = ownerIdFromStored('user-slug-invalidation')
+		const savedPackage = {
+			id: 'pkg-slug-invalidation',
+			userId,
+		} as SavedPackageRecord
+		const stale = { savedPackage, retired: false }
+		const pending = Promise.withResolvers<typeof stale>()
+		const read = (load: () => Promise<typeof stale | null>) =>
+			resolvePackageAppSlugWithFreshnessCache({
+				userId,
+				slug: 'app',
+				boundPackageId,
+				load,
+				retainLoaded: () => true,
+			})
+		const first = read(() => pending.promise)
+		invalidateInvokeContractFreshness({
+			userId,
+			packageIdOrKodyIds: [savedPackage.id],
+			packageAppSlugs: ['app'],
+		})
+		pending.resolve(stale)
+		await expect(first).resolves.toBe(stale)
+		const fresh = vi.fn(async () => null)
+		await expect(read(fresh)).resolves.toBeNull()
+		expect(fresh).toHaveBeenCalledOnce()
+	},
+)
+
 test('package-app slug cache evicts by name leaf from kody:@ refs and packageAppSlugs', async () => {
 	const userId = ownerIdFromStored('user-slug-evict')
 	const savedPackage = {

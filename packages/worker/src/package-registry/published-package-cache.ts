@@ -166,6 +166,7 @@ export const packageArtifactCacheBudget = new RetainedByteBudget(
 export class PromiseLruCache<T> {
 	private readonly cache = new Map<string, PromiseLruCacheEntry<T>>()
 	private writeVersion = 0
+	private invalidationVersion = 0
 
 	constructor(input?: {
 		ttlMs?: number
@@ -223,7 +224,7 @@ export class PromiseLruCache<T> {
 			return null
 		}
 		if (cached.expiresAt <= Date.now()) {
-			this.delete(key)
+			this.dropEntry(key)
 			return null
 		}
 		this.cache.delete(key)
@@ -259,13 +260,13 @@ export class PromiseLruCache<T> {
 			bytes: 0,
 			lastUsed: 0,
 		}
-		this.delete(key)
+		this.dropEntry(key)
 		this.cache.set(key, entry)
 		this.touch(entry)
 		void pending.then(
 			(value) => {
 				if (!this.retainSettled) {
-					if (this.cache.get(key) === entry) this.delete(key)
+					if (this.cache.get(key) === entry) this.dropEntry(key)
 					return
 				}
 				entry.settled = { value }
@@ -297,14 +298,24 @@ export class PromiseLruCache<T> {
 		if (hit) return hit
 		const startedAt = Date.now()
 		const version = this.snapshotVersion()
+		const invalidation = this.invalidationVersion
 		const { value, retain } = await input.load()
-		if (retain && !this.wasWrittenAfter(input.cacheKey, version)) {
+		if (
+			retain &&
+			invalidation === this.invalidationVersion &&
+			!this.wasWrittenAfter(input.cacheKey, version)
+		) {
 			this.set(input.cacheKey, Promise.resolve(value), startedAt)
 		}
 		return value
 	}
 
 	delete(key: string) {
+		this.invalidationVersion++
+		this.dropEntry(key)
+	}
+
+	private dropEntry(key: string) {
 		const entry = this.cache.get(key)
 		if (!entry) {
 			return
@@ -318,8 +329,9 @@ export class PromiseLruCache<T> {
 
 	/** Drop every entry whose key matches, e.g. one owner's prefix. */
 	deleteWhere(matches: (key: string) => boolean) {
+		this.invalidationVersion++
 		for (const key of [...this.cache.keys()]) {
-			if (matches(key)) this.delete(key)
+			if (matches(key)) this.dropEntry(key)
 		}
 	}
 
@@ -334,7 +346,7 @@ export class PromiseLruCache<T> {
 		}
 		const bytes = Math.max(1, this.sizeOf(value))
 		if (bytes > budget.maxBytes) {
-			this.delete(key)
+			this.dropEntry(key)
 			return
 		}
 		entry.bytes = bytes
@@ -346,7 +358,7 @@ export class PromiseLruCache<T> {
 		let pending: Promise<T>
 		pending = input.create().catch((error) => {
 			if (this.cache.get(input.cacheKey)?.pending === pending) {
-				this.delete(input.cacheKey)
+				this.dropEntry(input.cacheKey)
 			}
 			throw error
 		})
@@ -372,7 +384,7 @@ export class PromiseLruCache<T> {
 			let done = false
 			const takeOver = () => {
 				if (this.cache.get(input.cacheKey) === entry) {
-					this.delete(input.cacheKey)
+					this.dropEntry(input.cacheKey)
 				}
 				// Another waiter may already have started a rebuild: share it
 				// instead of replacing it with a second create().
@@ -415,7 +427,7 @@ export class PromiseLruCache<T> {
 			if (oldestKey === undefined) {
 				break
 			}
-			this.delete(oldestKey)
+			this.dropEntry(oldestKey)
 		}
 	}
 }
