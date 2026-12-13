@@ -16,7 +16,7 @@ declare function __kodyCreateCredentialRuntime(
 	call: (name: string, args?: unknown) => unknown,
 ): CredentialRuntime
 
-export type CredentialRuntime = {
+type CredentialRuntime = {
 	credential: unknown
 	credentials: unknown
 }

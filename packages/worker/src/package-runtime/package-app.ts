@@ -298,7 +298,7 @@ const packageAppWorkerOptionsCache =
  * from the cached template. A warm isolate may skip this factory; ticketless
  * bridge and gateway paths stay anonymous and do not inherit frozen props.
  */
-export function materializePackageAppWorkerOptions(
+function materializePackageAppWorkerOptions(
 	template: PackageAppWorkerTemplate,
 	requestVisit?: PackageAppRequestVisit | null,
 	tails?: Array<Fetcher> | null,

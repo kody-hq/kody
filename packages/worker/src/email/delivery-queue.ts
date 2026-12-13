@@ -11,8 +11,6 @@ import type { EmailReportingEnv } from './reporting-events.ts'
 import { notifyAdminsOfVerificationDeliveryFailure } from './verification-delivery-notify.ts'
 import { transactionalEmailVerificationKind } from './verification-delivery.ts'
 
-export { emailDeliveryQueueName } from './delivery-queue-names.ts'
-
 const unmatchedRetryDelaySeconds = 30
 // Matches `max_retries` on the kody-email-delivery consumer (wrangler.jsonc).
 export const emailDeliveryMaxRetries = 3

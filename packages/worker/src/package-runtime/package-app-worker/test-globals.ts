@@ -12,7 +12,7 @@ import {
 	type PackageAppWorkerConfig,
 } from './contract.ts'
 
-export const testPackageAppWorkerConfig: PackageAppWorkerConfig = {
+const testPackageAppWorkerConfig: PackageAppWorkerConfig = {
 	mainModule: 'dist/app.js',
 	preview: false,
 	prodPreview: false,

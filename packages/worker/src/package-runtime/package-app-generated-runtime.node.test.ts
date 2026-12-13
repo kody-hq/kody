@@ -176,7 +176,12 @@ test('package app run-record finish waits for begin inside waitUntil, not on the
 	finishRuntimeRun(
 		runtimeBridge,
 		{ waitUntil: (promise) => void waitUntilTasks.push(promise) },
-		{ run: runtimeRun, status: 'success', metadata: { httpStatus: 200 } },
+		{
+			run: runtimeRun,
+			status: 'success',
+			metadata: { httpStatus: 200 },
+			logs: [],
+		},
 	)
 
 	expect(startCalls).toEqual([{ surface: 'app_fetch', name: '/' }])
@@ -186,7 +191,12 @@ test('package app run-record finish waits for begin inside waitUntil, not on the
 	resolveStart?.({ id: 'run-1' })
 	await Promise.all(waitUntilTasks)
 	expect(finishCalls).toEqual([
-		{ run: { id: 'run-1' }, status: 'success', metadata: { httpStatus: 200 } },
+		{
+			run: { id: 'run-1' },
+			status: 'success',
+			metadata: { httpStatus: 200 },
+			logs: [],
+		},
 	])
 })
 
@@ -198,7 +208,7 @@ function serveDisconnectingRequestForTest() {
 	let respond: ((value: string) => void) | undefined
 	const served = serveThroughCallerDisconnect(
 		{ waitUntil: (promise) => void waitUntilTasks.push(promise) },
-		{ signal: caller.signal },
+		new Request('https://app.example/', { signal: caller.signal }),
 		{
 			graceMs: packageAppCallerDisconnectGraceMs,
 			handle: () =>

@@ -13,7 +13,7 @@ import { webhookDispatchQueueName } from '#worker/webhooks/dispatch-queue-names.
  * consumer that resolves to none of them (or to a dead-letter queue).
  * Import-free of handlers so the build-time check can load it in Node.
  */
-export const workerQueueRoutes = {
+const workerQueueRoutes = {
 	'email-delivery': emailDeliveryQueueName,
 	'artifacts-repo-events': artifactsRepoEventsQueueName,
 	'platform-feedback': platformFeedbackDispatchQueueName,
