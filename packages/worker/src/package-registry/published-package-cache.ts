@@ -289,6 +289,21 @@ export class PromiseLruCache<T> {
 		return this.createEntry(input)
 	}
 
+	async getOrLoadSettled(input: {
+		cacheKey: string
+		load: () => Promise<{ value: T; retain: boolean }>
+	}) {
+		const hit = this.get(input.cacheKey)
+		if (hit) return hit
+		const startedAt = Date.now()
+		const version = this.snapshotVersion()
+		const { value, retain } = await input.load()
+		if (retain && !this.wasWrittenAfter(input.cacheKey, version)) {
+			this.set(input.cacheKey, Promise.resolve(value), startedAt)
+		}
+		return value
+	}
+
 	delete(key: string) {
 		const entry = this.cache.get(key)
 		if (!entry) {

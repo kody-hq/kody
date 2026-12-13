@@ -702,6 +702,31 @@ test('an artifact from a different commit is served but never retained', async (
 	expect(load).toHaveBeenCalledTimes(2)
 })
 
+test('package-app admission does not share a pending or settled edge snapshot', async () => {
+	const userId = ownerIdFromStored('user-slug-admission')
+	const snapshot = {
+		savedPackage: { id: 'pkg-slug-admission', userId } as SavedPackageRecord,
+		retired: false,
+	}
+	const firstLoad = Promise.withResolvers<typeof snapshot>()
+	const read = (load: () => Promise<typeof snapshot | null>) =>
+		resolvePackageAppSlugWithFreshnessCache({
+			userId,
+			slug: 'app',
+			load,
+			retainLoaded: () => false,
+		})
+	const first = read(() => firstLoad.promise)
+	const secondLoad = vi.fn(async () => null)
+	const second = read(secondLoad)
+	expect(secondLoad).toHaveBeenCalledOnce()
+	await expect(second).resolves.toBeNull()
+	firstLoad.resolve(snapshot)
+	await expect(first).resolves.toEqual(snapshot)
+	await expect(read(secondLoad)).resolves.toBeNull()
+	expect(secondLoad).toHaveBeenCalledTimes(2)
+})
+
 test('package-app slug cache evicts by name leaf from kody:@ refs and packageAppSlugs', async () => {
 	const userId = ownerIdFromStored('user-slug-evict')
 	const savedPackage = {

@@ -161,11 +161,23 @@ export async function resolvePackageAppSlugWithFreshnessCache(input: {
 	retainLoaded?: () => boolean
 }): Promise<PackageAppSlugLookup | null> {
 	const cacheKey = packageAppSlugCacheKey(input)
+	if (input.retainLoaded) {
+		return packageAppSlugCache.getOrLoadSettled({
+			cacheKey,
+			load: async () => {
+				const lookup = await input.load()
+				return {
+					value: lookup ? deepFreeze(lookup) : null,
+					retain: lookup !== null && input.retainLoaded?.() === true,
+				}
+			},
+		})
+	}
 	return await packageAppSlugCache.getOrCreate({
 		cacheKey,
 		create: async () => {
 			const lookup = await input.load()
-			if (!lookup || input.retainLoaded?.() === false) {
+			if (!lookup) {
 				packageAppSlugCache.delete(cacheKey)
 			}
 			return lookup ? deepFreeze(lookup) : null
