@@ -24,6 +24,7 @@
 		},
 		"build": {
 			"executor": "nx:run-commands",
+			"cache": false,
 			"options": {
 				"command": "npm run build"
 			}
@@ -104,12 +105,7 @@
 		},
 		"prepare-e2e-env": {
 			"executor": "nx:run-commands",
-			"inputs": [
-				"{workspaceRoot}/tools/prepare-e2e-env.ts",
-				"{workspaceRoot}/packages/worker/.env.example",
-				"{workspaceRoot}/packages/worker/.env"
-			],
-			"outputs": ["{workspaceRoot}/packages/worker/.env"],
+			"cache": false,
 			"options": {
 				"command": "node tools/prepare-e2e-env.ts"
 			}
