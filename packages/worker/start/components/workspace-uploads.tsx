@@ -9,6 +9,7 @@ import {
 	type ReactNode,
 } from 'react'
 import { useResourceLifetime } from '../lib/primitives.ts'
+import { useRouter } from '@tanstack/react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { filesPageResources } from '../files-query.ts'
 import { invalidatePageResources } from '../page-invalidation-cache.ts'
@@ -65,6 +66,7 @@ const activeStatus = (status: Status) =>
 	['queued', 'preparing', 'uploading', 'saving'].includes(status)
 export function WorkspaceUploads({ children }: { children: ReactNode }) {
 	const [open, setOpen] = useState(true)
+	const router = useRouter()
 	const query = useQueryClient()
 	const [queue] = useState(() =>
 		createUploadQueue(({ actorKey, org }) => {
