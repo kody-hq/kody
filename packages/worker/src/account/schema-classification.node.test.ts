@@ -88,17 +88,19 @@ test('every migrated APP_DB table has an explicit data lifecycle classification'
 		...Object.keys(orgTransferTables),
 		...softDeleteAppTables,
 	])
-	const separate = new Set(appTablesWithSeparateLifecycles)
-	const classified = registered.union(separate)
+	const classified = new Set([
+		...registered,
+		...appTablesWithSeparateLifecycles,
+	])
 	expect(
 		{
-			unclassifiedTables: [...tables.difference(classified)],
-			classifiedTablesMissingFromSchema: [
-				...classified.difference(tables),
-			].sort(),
-			separateLifecycleTablesAlsoInARegistry: [
-				...separate.intersection(registered),
-			].sort(),
+			unclassifiedTables: [...tables].filter((table) => !classified.has(table)),
+			classifiedTablesMissingFromSchema: [...classified]
+				.filter((table) => !tables.has(table))
+				.sort(),
+			separateLifecycleTablesAlsoInARegistry: appTablesWithSeparateLifecycles
+				.filter((table) => registered.has(table))
+				.sort(),
 		},
 		'Classify each APP_DB table in account/data-targets.ts, org-transfer/tables.ts, soft-delete/tables.ts, or document its separate lifecycle here',
 	).toEqual({
