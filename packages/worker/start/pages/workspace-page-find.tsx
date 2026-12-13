@@ -275,11 +275,11 @@ export function WorkspacePageFind({
 							iconOnly
 							type="button"
 							aria-label="Clear search"
+							style={{ outlineOffset: '-3px' }}
 							css={{
 								alignSelf: 'center',
 								marginInlineEnd: spacing.xs,
 								color: colors.textMuted,
-								'&:focus-visible': { outlineOffset: '-3px' },
 							}}
 							onClick={() => {
 								changeSearch({ query: '', index: 0 })
