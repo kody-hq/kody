@@ -5,10 +5,14 @@ import {
 	getNodeName,
 	listScannableModulePaths,
 	parseModule,
+	unwrapExpression,
 	walkAst,
 } from '#worker/credentials/module-placeholder-scan.ts'
 import { packageSourceFiles } from '#worker/credentials/credential-needs-closure.ts'
-import { PublishedPayloadLimitError } from '#worker/package-runtime/published-payload-kv.ts'
+import {
+	PublishedPayloadIncompleteError,
+	PublishedPayloadLimitError,
+} from '#worker/package-runtime/published-payload-kv.ts'
 import {
 	readPublishedCredentialNeeds,
 	readPublishedSourceManifestSnapshot,
@@ -80,6 +84,7 @@ async function readAvailable<T>(read: () => Promise<T>) {
 		return await read()
 	} catch (error) {
 		if (
+			error instanceof PublishedPayloadIncompleteError ||
 			error instanceof PublishedPayloadLimitError ||
 			error instanceof SyntaxError
 		) {
@@ -102,15 +107,24 @@ async function scanDirectVisitorNeedCalls(files: Record<string, string>) {
 		let found = false
 		walkAst(ast, (node) => {
 			if (
-				(node.type === 'CallExpression' ||
-					node.type === 'OptionalCallExpression') &&
-				(node.callee?.type === 'MemberExpression' ||
-					node.callee?.type === 'OptionalMemberExpression') &&
-				node.callee.object?.type === 'Identifier' &&
-				getNodeName(node.callee.object) === 'kody' &&
-				getNodeName(node.callee.property) === 'visitorNeed' &&
-				(node.callee.computed !== true ||
-					node.callee.property?.type !== 'Identifier')
+				node.type !== 'CallExpression' &&
+				node.type !== 'OptionalCallExpression'
+			) {
+				return
+			}
+			const callee = unwrapExpression(node.callee)
+			if (
+				callee?.type !== 'MemberExpression' &&
+				callee?.type !== 'OptionalMemberExpression'
+			) {
+				return
+			}
+			const object = unwrapExpression(callee.object)
+			if (
+				object?.type === 'Identifier' &&
+				getNodeName(object) === 'kody' &&
+				getNodeName(callee.property) === 'visitorNeed' &&
+				(callee.computed !== true || callee.property?.type !== 'Identifier')
 			) {
 				found = true
 			}

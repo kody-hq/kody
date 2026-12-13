@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { kvValueMaxBytes } from '#worker/chunked-kv.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
@@ -11,6 +12,12 @@ import {
 	buildPublishedSourceSnapshotKvKey,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { adminPackageCredentialSupplierInventoryCapability } from './admin-package-credential-supplier-inventory.ts'
+
+const missingChunks = JSON.stringify({
+	publishedPayloadChunks: 1,
+	hash: 'a'.repeat(64),
+	byteLength: kvValueMaxBytes + 1,
+})
 
 function inventoryFixture() {
 	const db = new DatabaseSync(':memory:')
@@ -230,6 +237,54 @@ test('counts unavailable visitor scans, missing supplier closures, and corrupt c
 		visitorCapabilityCallScanUnchecked: 1,
 	})
 })
+
+test.each([
+	{
+		source:
+			'((kody as typeof kody).visitorNeed as CallableFunction)({ need: "data" })',
+		calls: 1,
+	},
+	{ source: 'kody[visitorNeed]({ need: "data" })', calls: 0 },
+])(
+	'falls back from incomplete artifacts and scans visitor calls: $source',
+	async ({ source, calls }) => {
+		const { env, store, callerContext, put, del } = inventoryFixture()
+		const live = { sourceId: 'source-a', publishedCommit: 'live' }
+		store.set(buildPublishedCredentialNeedsKvKey(live), missingChunks)
+		store.set(buildPublishedSourceManifestSnapshotKvKey(live), missingChunks)
+		store.set(
+			buildPublishedSourceSnapshotKvKey(live),
+			JSON.stringify({
+				...live,
+				version: 1,
+				manifestPath: 'package.json',
+				sourceRoot: '',
+				files: {
+					'package.json': JSON.stringify({
+						kody: {
+							app: { visitorNeeds: { data: { capability: 'example' } } },
+						},
+					}),
+					'index.ts': source,
+				},
+			}),
+		)
+		const result =
+			await adminPackageCredentialSupplierInventoryCapability.handler(
+				{ limit: 1 },
+				{ env, callerContext },
+			)
+		expect(result.counts.serving).toMatchObject({
+			manifestUnavailable: 0,
+			closureInvalid: 1,
+			closureMissing: 0,
+			versionsWithDirectVisitorNeedCalls: calls,
+			visitorCapabilityCallScanUnchecked: 0,
+		})
+		expect(put).not.toHaveBeenCalled()
+		expect(del).not.toHaveBeenCalled()
+	},
+)
 
 test('refuses deferred site access before reading or auditing a background run-now', async () => {
 	const { env, callerContext, caller, queries, get, put } = inventoryFixture()
