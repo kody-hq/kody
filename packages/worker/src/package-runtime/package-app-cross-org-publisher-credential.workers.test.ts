@@ -53,9 +53,17 @@ const stubHost = 'publisher-stub.example.test'
 const publisherSecret = 'synthetic-publisher-token-value'
 const visitorSecret = 'synthetic-visitor-token-value'
 
-const appSource = `import { credential } from 'kody:runtime'
+const appSource = `import { credential, packageStorage } from 'kody:runtime'
 export default {
-	async fetch() {
+	async fetch(request, env, ctx) {
+		switch (new URL(request.url).searchParams.get('mode')) {
+			case 'unused':
+				await packageStorage().get('missing')
+				return new Response('unused')
+			case 'wait':
+				ctx.waitUntil(new Promise((resolve) => setTimeout(resolve, 1500)))
+				return new Response(null, { status: 204 })
+		}
 		const msg = (e) => String(e?.body?.code ?? e?.code ?? '') + ' ' + String(e?.message ?? e).slice(0, 300)
 		const out = {}
 		try {
@@ -210,7 +218,10 @@ async function setup(input: {
 			.run()
 	}
 	const seen: Array<string | null> = []
-	const open = async () => {
+	const open = async (options?: {
+		anonymous?: boolean
+		mode?: 'unused' | 'wait'
+	}) => {
 		using _server = createMswWorkerServer(
 			[
 				http.get(`https://${stubHost}/check`, ({ request }) => {
@@ -231,10 +242,13 @@ async function setup(input: {
 		)
 		const response = await exports.default.fetch(
 			new Request(
-				`https://${t.appSlug}.packages.isolated.test/packages/${t.savedPackage.kodyId}`,
+				`https://${t.appSlug}.packages.isolated.test/packages/${t.savedPackage.kodyId}${options?.mode ? `?mode=${options.mode}` : ''}`,
 				{
 					redirect: 'manual',
-					headers: { Cookie: cookie, Accept: 'application/json' },
+					headers: {
+						...(!options?.anonymous && { Cookie: cookie }),
+						Accept: 'application/json',
+					},
 				},
 			),
 		)
@@ -259,6 +273,74 @@ const executorNeed = (required: boolean) => ({
 		supplier: 'executor',
 		required,
 	},
+})
+
+test('anonymous native fetch does not activate an unused credential visit and activates a used one', async () => {
+	const s = await setup({ credentials: publisherNeed })
+	await env.APP_DB.batch([
+		env.APP_DB.prepare(
+			'CREATE TABLE visit_inserts (nonce TEXT, response_done INTEGER, pending_at_response_end INTEGER)',
+		),
+		env.APP_DB
+			.prepare(`CREATE TRIGGER record_visit_inserts AFTER INSERT ON package_app_visits
+			BEGIN INSERT INTO visit_inserts VALUES (NEW.nonce, NEW.response_done, NULL); END`),
+		env.APP_DB
+			.prepare(`CREATE TRIGGER record_visit_end AFTER UPDATE OF response_done ON package_app_visits
+			WHEN OLD.response_done = 0 AND NEW.response_done = 1
+			BEGIN UPDATE visit_inserts SET pending_at_response_end = NEW.work_pending WHERE nonce = NEW.nonce; END`),
+	])
+	const inserts = async () =>
+		(
+			await env.APP_DB.prepare(
+				'SELECT response_done FROM visit_inserts ORDER BY rowid',
+			).all()
+		).results
+	const completedVisits = () =>
+		env.APP_DB.prepare(`
+		SELECT COUNT(*) AS count FROM package_app_visits
+		WHERE nonce IN (SELECT nonce FROM visit_inserts) AND response_done = 1 AND work_pending = 0
+	`).first<number>('count')
+	try {
+		const unused = await s.open({ anonymous: true, mode: 'unused' })
+		expect(unused.response.status).toBe(200)
+		expect(unused.text).toBe('unused')
+		await expect.poll(inserts).toEqual([{ response_done: 1 }])
+		const used = await s.open({ anonymous: true })
+		expect(used.response.status).toBe(200)
+		expect(JSON.parse(used.text)).toMatchObject({
+			status: 200,
+			upstream: { authenticated: true },
+		})
+		expect(s.seen).toEqual(['publisher'])
+		expect(await inserts()).toEqual([
+			{ response_done: 1 },
+			{ response_done: 0 },
+		])
+		await expect.poll(completedVisits).toBe(2)
+		const wait = await s.open({ anonymous: true, mode: 'wait' })
+		expect(wait.response.status).toBe(204)
+		expect(await inserts()).toEqual([
+			{ response_done: 1 },
+			{ response_done: 0 },
+			{ response_done: 0 },
+		])
+		const trackedVisit = () =>
+			env.APP_DB.prepare(`
+				SELECT i.pending_at_response_end, v.work_pending
+				FROM package_app_visits v JOIN visit_inserts i USING (nonce)
+				ORDER BY i.rowid DESC LIMIT 1
+			`).first()
+		await expect
+			.poll(trackedVisit, { timeout: 5000 })
+			.toEqual({ pending_at_response_end: 1, work_pending: 0 })
+		expect(await completedVisits()).toBe(3)
+	} finally {
+		await env.APP_DB.batch([
+			env.APP_DB.prepare('DROP TRIGGER record_visit_end'),
+			env.APP_DB.prepare('DROP TRIGGER record_visit_inserts'),
+			env.APP_DB.prepare('DROP TABLE visit_inserts'),
+		])
+	}
 })
 
 function expectNoSecretIn(text: string) {

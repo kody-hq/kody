@@ -6,10 +6,10 @@
  * it on the request (inbound `X-Kody-*` already stripped), and the wrapper
  * attaches it to every bridge and gateway call. The ticket is HMAC-signed with a
  * host-held key package code never sees, bound to one request nonce, and
- * stamped with a 60-second expiry. Verification requires a valid HMAC,
- * matching audience, and a live nonce on the D1 primary. The nonce can
- * outlive the signed expiry while the response or tracked work is pending,
- * subject to the fixed visit lifetime cap.
+ * stamped with an expiry. Verification requires a valid HMAC and matching
+ * audience. Eager visits check a live nonce on the D1 primary. Lazy anonymous
+ * visits activate there on first use and keep a tombstone through their signed
+ * expiry, which is also the fixed visit lifetime cap.
  *
  * A ticket records the live grant and scopes observed at serve time. Visitor
  * credential access checks the grant again before each use.
@@ -61,9 +61,11 @@ export const packageAppVisitTicketTtlMs = 60_000
 const packageAppVisitLiveHoldMs = 5 * 60_000
 export const packageAppVisitTicketPrefix = 'kvt1.'
 export const packageAppAnonymousVisitTicketPrefix = 'kva1.'
+const lazyAnonymousVisitTicketPrefix = 'kva1.l.'
 
 const ticketPurpose = 'kody-package-app-visit@v1'
 const anonymousTicketPurpose = 'kody-package-app-anonymous-visit@v1'
+const lazyAnonymousTicketPurpose = 'kody-package-app-lazy-anonymous-visit@v1'
 const signingInfo = new TextEncoder().encode('kody-package-app-visit-ticket-v1')
 
 export type PackageAppVisitAudience = {
@@ -122,6 +124,7 @@ type PackageAppAnonymousVisitClaims = {
 	nonce: string
 	credentialClientBinding: string
 	exp: number
+	lazy?: true
 }
 
 export type PackageAppVerifiedVisit =
@@ -137,6 +140,8 @@ export type PackageAppRequestVisit = {
 	email: string
 	displayName: string
 	claims: PackageAppVisitClaims | null
+	lazy?: true
+	exp?: number
 }
 
 type StoredVisitTicket = {
@@ -181,6 +186,7 @@ type StoredAnonymousVisitTicket = {
 	src: string
 	commit: string | null
 	binding: string
+	l?: true
 }
 
 const signingKeys = isolateMemoByKey(async (secret) => {
@@ -255,7 +261,8 @@ function isStoredAnonymousVisitTicket(
 		isText(record.kid) &&
 		isText(record.src) &&
 		(record.commit === null || isText(record.commit)) &&
-		isNonEmptyText(record.binding)
+		isNonEmptyText(record.binding) &&
+		(record.l === undefined || record.l === true)
 	)
 }
 
@@ -373,6 +380,7 @@ function anonymousClaimsFromStored(
 		nonce: stored.nonce,
 		credentialClientBinding: stored.binding,
 		exp: stored.exp,
+		...(stored.l && { lazy: true }),
 	}
 }
 
@@ -425,25 +433,47 @@ async function beginPackageAppVisit(
 			await insert.run()
 			return
 		}
-		await db.batch([
-			db
-				.prepare('DELETE FROM package_app_visits WHERE live_until <= ?')
-				.bind(now),
-			insert,
-		])
+		await db.batch([deleteExpiredPackageAppVisits(db), insert])
 	})
 }
 
+const visitDatabaseNow = "unixepoch('subsec') * 1000"
+
+function deleteExpiredPackageAppVisits(db: D1Database) {
+	return db.prepare(
+		`DELETE FROM package_app_visits WHERE live_until <= ${visitDatabaseNow}`,
+	)
+}
+
 /**
- * Mark the response complete on the D1 primary. Delete the nonce immediately
- * if no tracked work is pending; otherwise work settlement clears it.
+ * Mark the response complete on the D1 primary. Lazy tickets must leave a
+ * tombstone even if no work ever activated their nonce.
  */
 export async function endPackageAppVisit(
 	db: D1Database,
 	nonce: string | null | undefined,
+	options?: { lazy?: boolean; exp?: number },
 ) {
 	if (!nonce) return
 	try {
+		if (options?.lazy) {
+			await runOnD1Primary(async () => {
+				const deadline = options.exp ?? Date.now() + packageAppVisitLiveHoldMs
+				const tombstone = db
+					.prepare(
+						`INSERT INTO package_app_visits (nonce, live_until, response_done)
+					 SELECT ?, ?, 1 WHERE ? > ${visitDatabaseNow}
+					 ON CONFLICT(nonce) DO UPDATE SET response_done = 1`,
+					)
+					.bind(nonce, deadline, deadline)
+				if (Math.random() < 0.01) {
+					await db.batch([deleteExpiredPackageAppVisits(db), tombstone])
+				} else {
+					await tombstone.run()
+				}
+			})
+			return
+		}
 		await runOnD1Primary(() =>
 			db.batch([
 				db
@@ -463,7 +493,22 @@ export async function endPackageAppVisit(
 	}
 }
 
-export async function settlePackageAppVisitWork(db: D1Database, nonce: string) {
+export async function settlePackageAppVisitWork(
+	db: D1Database,
+	nonce: string,
+	options?: { lazy?: boolean; exp?: number },
+) {
+	if (options?.lazy) {
+		await runOnD1Primary(() =>
+			db
+				.prepare(
+					'UPDATE package_app_visits SET work_pending = 0 WHERE nonce = ?',
+				)
+				.bind(nonce)
+				.run(),
+		)
+		return
+	}
 	await runOnD1Primary(() =>
 		db.batch([
 			db
@@ -628,15 +673,24 @@ export async function mintPackageAppAnonymousVisitTicket(input: {
 	credentialClientBinding: string
 	nonce?: string
 	now?: number
+	deferPersistence?: boolean
 }): Promise<{ ticket: string; nonce: string; exp: number }> {
 	assertTicketBinding(input.credentialClientBinding)
 	const now = input.now ?? Date.now()
 	const nonce = input.nonce ?? crypto.randomUUID()
-	const exp = now + packageAppVisitTicketTtlMs
+	const exp =
+		now +
+		(input.deferPersistence
+			? packageAppVisitLiveHoldMs
+			: packageAppVisitTicketTtlMs)
 	const ticket = await signTicket({
 		env: input.env,
-		purpose: anonymousTicketPurpose,
-		prefix: packageAppAnonymousVisitTicketPrefix,
+		purpose: input.deferPersistence
+			? lazyAnonymousTicketPurpose
+			: anonymousTicketPurpose,
+		prefix: input.deferPersistence
+			? lazyAnonymousVisitTicketPrefix
+			: packageAppAnonymousVisitTicketPrefix,
 		stored: {
 			v: 1,
 			anon: true,
@@ -648,10 +702,68 @@ export async function mintPackageAppAnonymousVisitTicket(input: {
 			src: input.audience.sourceId,
 			commit: input.audience.publishedCommit,
 			binding: input.credentialClientBinding,
+			...(input.deferPersistence && { l: true }),
 		},
 	})
-	await beginPackageAppVisit(input.env.APP_DB, nonce, now)
+	if (!input.deferPersistence)
+		await beginPackageAppVisit(input.env.APP_DB, nonce, now)
 	return { ticket, nonce, exp }
+}
+
+async function verifyLazyPackageAppVisit(
+	db: D1Database,
+	stored: StoredAnonymousVisitTicket,
+	input: { now?: number; startWork?: boolean; activate?: boolean },
+) {
+	const deadline = stored.exp
+	const now = input.now ?? null
+	const sqlNow = `COALESCE(?, ${visitDatabaseNow})`
+	return await runOnD1Primary(async () => {
+		if (input.startWork) {
+			const result = await db
+				.prepare(
+					`INSERT INTO package_app_visits (nonce, live_until, work_pending)
+				 SELECT ?, ?, 1 WHERE ? > ${sqlNow}
+				 ON CONFLICT(nonce) DO UPDATE SET work_pending = 1
+				 WHERE package_app_visits.live_until > ${sqlNow}
+				   AND package_app_visits.response_done = 0
+				 RETURNING nonce`,
+				)
+				.bind(stored.nonce, deadline, deadline, now, now)
+				.first()
+			return result !== null
+		}
+		const liveRow = db
+			.prepare(
+				`SELECT 1 FROM package_app_visits WHERE nonce = ? AND live_until > ${sqlNow}
+			   AND (response_done = 0 OR work_pending = 1)`,
+			)
+			.bind(stored.nonce, now)
+		if (input.activate) {
+			const insert = db
+				.prepare(
+					`INSERT INTO package_app_visits (nonce, live_until)
+				 SELECT ?, ? WHERE ? > ${sqlNow}
+				 ON CONFLICT(nonce) DO NOTHING`,
+				)
+				.bind(stored.nonce, deadline, deadline, now)
+			const [, live] = await db.batch([insert, liveRow])
+			return live?.results.length === 1
+		}
+		// Identity and ordinary app calls check liveness without opening a
+		// credential client or registering tracked work.
+		const row = await db
+			.prepare(
+				`SELECT COALESCE(
+				(SELECT live_until > ${sqlNow} AND (response_done = 0 OR work_pending = 1)
+				 FROM package_app_visits WHERE nonce = ?),
+				? > ${sqlNow}
+			) AS live`,
+			)
+			.bind(now, stored.nonce, deadline, now)
+			.first<{ live: number }>()
+		return row?.live === 1
+	})
 }
 
 export async function verifyPackageAppVisitTicket(input: {
@@ -660,18 +772,26 @@ export async function verifyPackageAppVisitTicket(input: {
 	audience: PackageAppVisitAudience
 	now?: number
 	startWork?: boolean
+	activate?: boolean
 	authorize?: (claims: PackageAppVerifiedVisit) => Promise<void>
 }): Promise<PackageAppVerifiedVisit> {
 	const fail = () => new PackageAppVisitTicketError()
 	const ticket = input.ticket.trim()
 	const anonymous = ticket.startsWith(packageAppAnonymousVisitTicketPrefix)
+	const lazy = ticket.startsWith(lazyAnonymousVisitTicketPrefix)
 	if (!anonymous && !ticket.startsWith(packageAppVisitTicketPrefix)) {
 		throw fail()
 	}
-	const prefix = anonymous
-		? packageAppAnonymousVisitTicketPrefix
-		: packageAppVisitTicketPrefix
-	const purpose = anonymous ? anonymousTicketPurpose : ticketPurpose
+	const prefix = lazy
+		? lazyAnonymousVisitTicketPrefix
+		: anonymous
+			? packageAppAnonymousVisitTicketPrefix
+			: packageAppVisitTicketPrefix
+	const purpose = lazy
+		? lazyAnonymousTicketPurpose
+		: anonymous
+			? anonymousTicketPurpose
+			: ticketPurpose
 	const [payload, signature, extra] = ticket.slice(prefix.length).split('.')
 	if (!payload || !signature || extra !== undefined) throw fail()
 	let valid = false
@@ -700,9 +820,11 @@ export async function verifyPackageAppVisitTicket(input: {
 		throw fail()
 	}
 	const stored = parsed as StoredVisitTicket | StoredAnonymousVisitTicket
+	if (lazy !== ('l' in stored && stored.l === true)) throw fail()
 	const now = input.now ?? Date.now()
 	if (
-		stored.exp > now + packageAppVisitTicketTtlMs ||
+		stored.exp >
+			now + (lazy ? packageAppVisitLiveHoldMs : packageAppVisitTicketTtlMs) ||
 		!audienceMatches(input.audience, {
 			host: stored.host,
 			packageId: stored.pkg,
@@ -717,27 +839,31 @@ export async function verifyPackageAppVisitTicket(input: {
 		'anon' in stored
 			? anonymousClaimsFromStored(stored)
 			: claimsFromStored(stored)
-	if (input.startWork && input.authorize) await input.authorize(claims)
+	const authorizesBeforeWrite = input.startWork || (lazy && input.activate)
+	if (authorizesBeforeWrite && input.authorize) await input.authorize(claims)
 	const db = input.env.APP_DB
-	const live = await runOnD1Primary(async () => {
-		if (input.startWork) {
-			const result = await db
-				.prepare(
-					'UPDATE package_app_visits SET work_pending = 1 WHERE nonce = ? AND live_until > ? AND response_done = 0',
-				)
-				.bind(stored.nonce, input.now ?? Date.now())
-				.run()
-			return result.meta.changes === 1
-		}
-		return await db
-			.prepare(
-				'SELECT 1 FROM package_app_visits WHERE nonce = ? AND live_until > ?',
-			)
-			.bind(stored.nonce, now)
-			.first()
-	})
+	const live =
+		lazy && 'anon' in stored
+			? await verifyLazyPackageAppVisit(db, stored, input)
+			: await runOnD1Primary(async () => {
+					if (input.startWork) {
+						const result = await db
+							.prepare(
+								'UPDATE package_app_visits SET work_pending = 1 WHERE nonce = ? AND live_until > ? AND response_done = 0',
+							)
+							.bind(stored.nonce, input.now ?? Date.now())
+							.run()
+						return result.meta.changes === 1
+					}
+					return await db
+						.prepare(
+							'SELECT 1 FROM package_app_visits WHERE nonce = ? AND live_until > ?',
+						)
+						.bind(stored.nonce, now)
+						.first()
+				})
 	if (!live) throw fail()
-	if (!input.startWork && input.authorize) await input.authorize(claims)
+	if (!authorizesBeforeWrite && input.authorize) await input.authorize(claims)
 	return claims
 }
 
@@ -820,6 +946,7 @@ export async function createPackageAppRequestVisit(input: {
 	 */
 	executorVisitor?: RuntimePackageAppVisitor | null
 	requireAnonymousTicket?: boolean
+	deferAnonymousTicket?: boolean
 	now?: number
 }): Promise<PackageAppRequestVisit> {
 	if (
@@ -874,11 +1001,13 @@ export async function createPackageAppRequestVisit(input: {
 		}
 	}
 	if (!input.visitor || !input.request?.actor) {
+		const deferPersistence = !input.visitor && input.deferAnonymousTicket
 		const minted = await mintPackageAppAnonymousVisitTicket({
 			env: input.env,
 			audience: input.audience,
 			credentialClientBinding,
 			now: input.now,
+			deferPersistence,
 		})
 		return {
 			ticket: minted.ticket,
@@ -889,6 +1018,7 @@ export async function createPackageAppRequestVisit(input: {
 			email: input.owner.email,
 			displayName: input.owner.displayName,
 			claims: null,
+			...(deferPersistence && { lazy: true, exp: minted.exp }),
 		}
 	}
 	const billing = input.request.billing ?? null
