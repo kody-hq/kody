@@ -15,7 +15,7 @@
 				"{workspaceRoot}/wrangler-env.ts",
 				{ "env": "CLOUDFLARE_ENV" }
 			],
-			"outputs": ["{workspaceRoot}/.wrangler/runtime-dry-run"],
+			"outputs": ["{projectRoot}/.wrangler/runtime-dry-run"],
 			"options": {
 				"command": "npm run runtime:build"
 			}

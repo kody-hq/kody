@@ -36,7 +36,7 @@ test.each(['platform', 'runtime'])(
 		expect(build?.inputs).toContain('^default')
 		expect(build?.inputs).toContainEqual({ env: 'CLOUDFLARE_ENV' })
 		expect(build?.outputs).toEqual([
-			`{workspaceRoot}/.wrangler/${script}-dry-run`,
+			`{projectRoot}/.wrangler/${script}-dry-run`,
 		])
 	},
 )
