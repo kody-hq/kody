@@ -468,7 +468,13 @@ export function FilesPage({
 		item: PageData['files'][number]
 		action: 'rename' | 'move' | 'trash' | 'details'
 	} | null>(null)
-	const [newName, setNewName] = useState(selected?.file.name ?? '')
+	const selectedName = selected?.file.name ?? ''
+	const [previousName, setPreviousName] = useState(selectedName)
+	const [newName, setNewName] = useState(selectedName)
+	if (selectedName !== previousName) {
+		setPreviousName(selectedName)
+		setNewName(selectedName)
+	}
 	const [pendingTitle, setPendingTitle] = useState<string | null>(null)
 	const pendingManage = useRef<{ key: string; id: string } | null>(null)
 	const [olderHistory, setOlderHistory] = useState<

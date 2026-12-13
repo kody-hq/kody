@@ -1,6 +1,49 @@
 import { randomUUID } from 'node:crypto'
 import { test, expect, waitForClientHydration } from './playwright-utils.ts'
 
+test('focusing and leaving an inline page title does not undo a rename', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	test.setTimeout(process.env.CI ? 120_000 : 60_000)
+	const username = `preview-title-${randomUUID().slice(0, 8)}`
+	const owner = await seedE2eUser({
+		username,
+		email: `${username}@example.com`,
+	})
+	await login({ ...owner, mode: 'login' })
+	const root = `/@${username}/-/files`
+	await page.goto(`${root}?new=true&page=true`)
+	await waitForClientHydration(page)
+	await page.getByRole('textbox', { name: 'Page title' }).fill('Original title')
+	await expect(page).toHaveURL(/\?file=/)
+
+	await page.goto(root)
+	await waitForClientHydration(page)
+	await page
+		.getByRole('group', { name: 'View mode' })
+		.getByRole('button', { name: 'Columns', exact: true })
+		.click()
+	const columns = page.getByLabel('Browse workspace columns')
+	await columns
+		.getByRole('link', { name: 'Original title', exact: true })
+		.click()
+	const title = page.getByRole('textbox', { name: 'Page title' })
+	await expect(title).toHaveValue('Original title')
+	await page.getByRole('button', { name: 'More actions', exact: true }).click()
+	await page.getByRole('button', { name: 'Rename', exact: true }).click()
+	const dialog = page.getByRole('dialog', { name: 'Rename Original title' })
+	await dialog.getByRole('textbox', { name: 'New name' }).fill('Renamed title')
+	await dialog.getByRole('button', { name: 'Rename', exact: true }).click()
+	await expect(
+		columns.getByRole('link', { name: 'Renamed title', exact: true }),
+	).toBeVisible()
+	await title.focus()
+	await title.blur()
+	await expect(title).toHaveValue('Renamed title')
+})
+
 test('switching workspace files keeps the previous file readable while the next one loads', async ({
 	page,
 	seedE2eUser,
