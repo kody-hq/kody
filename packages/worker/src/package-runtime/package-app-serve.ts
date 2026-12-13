@@ -1111,17 +1111,18 @@ type ServePackageAppRequestInput = Parameters<
 type PreviewDispatch = {
 	sealed: NonNullable<Awaited<ReturnType<typeof loadPackagePreviewArtifact>>>
 	savedPackage: Parameters<typeof buildPackageAppWorker>[0]['savedPackage']
+	anonymousShare?: boolean
 }
 
 async function servePreviewPackageApp(
 	input: ServePackageAppRequestInput,
-	{ sealed, savedPackage }: PreviewDispatch,
+	{ sealed, savedPackage, anonymousShare }: PreviewDispatch,
 ) {
 	const { env, request, packagePath, owner, visitor } = input
 	const { row, preview, sourceFiles } = sealed
 	const active = await getActivePackagePreview({ db: env.APP_DB, id: row.id })
 	if (
-		!visitor ||
+		(!visitor && !anonymousShare) ||
 		!active ||
 		active.org_id !== owner.userId ||
 		!(await isPackagePreviewRunnable(env, active)) ||
@@ -1154,7 +1155,7 @@ async function servePreviewPackageApp(
 		})
 	} else if (isWebSocketUpgradeRequest(request)) {
 		const realtime = parsePackageRealtimePath(packagePath.restPath)
-		if (!realtime || !input.visitSession)
+		if (anonymousShare || !realtime || !input.visitSession)
 			return new Response('Preview unavailable.', { status: 404 })
 		return withDeadline(
 			{
@@ -1198,9 +1199,10 @@ async function servePreviewPackageApp(
 			userId: owner.userId,
 			savedPackage,
 			preview,
+			anonymousPreviewShare: anonymousShare,
 			runtime: {
 				callerContext:
-					preview.target === 'prod'
+					!anonymousShare && preview.target === 'prod'
 						? await createPackageAppCallerContext({
 								baseUrl,
 								owner,
@@ -1217,26 +1219,26 @@ async function servePreviewPackageApp(
 			},
 		})
 		const nonce = worker.visit.nonce
+		const codeRequest = createPackageCodeRequest(request, url, {
+			cookiePrefix: anonymousShare ? null : prefix,
+		})
 		try {
 			response = await withDeadline(
 				{ label: 'package_preview.fetch', timeoutMs: outboundTimeoutMs.http },
 				() =>
 					worker.stub.getEntrypoint(worker.entrypointName).fetch(
 						withPackageAppVisitTicket(
-							withPackageAppVisitorHeader(
-								createPackageCodeRequest(request, url, {
-									cookiePrefix: prefix,
-								}),
-								{
-									visitor: {
-										userId: visitor.userId,
-										username: visitor.username,
-										role: visitor.role,
-									},
-									scopes: [],
-								},
-							),
-							worker.visit.ticket,
+							!anonymousShare && visitor
+								? withPackageAppVisitorHeader(codeRequest, {
+										visitor: {
+											userId: visitor.userId,
+											username: visitor.username,
+											role: visitor.role,
+										},
+										scopes: [],
+									})
+								: codeRequest,
+							anonymousShare ? null : worker.visit.ticket,
 						),
 					),
 			)
@@ -1252,6 +1254,7 @@ async function servePreviewPackageApp(
 	}
 	const filtered = filterPackageAppSetCookies(response, prefix).response
 	const result = new Response(filtered.body, filtered)
+	if (anonymousShare) result.headers.delete('Set-Cookie')
 	result.headers.set('Cache-Control', 'private, no-store')
 	result.headers.set('X-Robots-Tag', 'noindex')
 	return result

@@ -289,6 +289,52 @@ test('preview deletion revokes under the caller account write lease', async () =
 	api.sqlite
 		.prepare('UPDATE package_previews SET artifact_digest = ? WHERE id = ?')
 		.run('a'.repeat(64), id)
+	api.env.PACKAGE_APP_BASE_URL = 'https://kody.run'
+	const sharesPath = `/v1/package-previews/${id}/shares`
+	const readOnlyShareToken = await api.mint(['package:read'])
+	expect(
+		(await api.call('GET', sharesPath, { token: readOnlyShareToken })).status,
+	).toBe(403)
+	expect(
+		(
+			await api.call('POST', sharesPath, {
+				token,
+				body: { artifactDigest: 'b'.repeat(64) },
+			})
+		).status,
+	).toBe(404)
+	const issued = await api.call('POST', sharesPath, {
+		token,
+		body: { artifactDigest: 'a'.repeat(64) },
+	})
+	expect(issued.status).toBe(201)
+	expect(issued.body.url).toMatch(
+		/^https:\/\/preview-share-[a-f0-9]{32}\.kody\.run\//,
+	)
+	expect((await api.call('GET', sharesPath, { token })).body).toEqual({
+		shares: [
+			{
+				id: issued.body.id,
+				created_at: issued.body.created_at,
+				expires_at: issued.body.expires_at,
+			},
+		],
+	})
+	expect(
+		await api.call('DELETE', `${sharesPath}/${issued.body.id}`, { token }),
+	).toMatchObject({
+		status: 200,
+		body: { revoked: true },
+	})
+	expect((await api.call('GET', sharesPath, { token })).body).toEqual({
+		shares: [],
+	})
+	expect(
+		await api.call('POST', '/v1/package-previews/share', {
+			token,
+			body: { id, operation: 'list' },
+		}),
+	).toMatchObject({ status: 200, body: { shares: [] } })
 	const storage = `/v1/package-previews/${id}/storage`
 	const inventory = await api.call('GET', storage, { token })
 	expect(inventory.status).toBe(200)

@@ -1,4 +1,5 @@
 import { McpCallerError } from '#mcp/caller-error.ts'
+import { ApiError } from '#worker/open-api/errors.ts'
 import { assertProfileCanPublishImports } from '#worker/profiles/publish-imports.ts'
 import { PackageAppProfileGrantsMissingError } from '#worker/package-runtime/package-app-profile.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
@@ -459,6 +460,7 @@ export async function publishFromExternalRef(input: {
 	restoringLiveTree?: boolean
 	/** The owner approved this commit's credential needs (or a platform rewrite). */
 	credentialNeedsApproved?: boolean
+	refuseCredentialNeedsApproval?: boolean
 	requirePackageDocs?: boolean
 	enforceCredentialStamp?: boolean
 	enforceAppCapabilities?: boolean
@@ -735,8 +737,19 @@ export async function publishFromExternalRef(input: {
 			...publishNotices,
 		}
 	}
+	if (
+		input.refuseCredentialNeedsApproval &&
+		(await work.checkApproval({ source, pendingCommit: input.newCommit }))
+	)
+		throw new ApiError({
+			status: 409,
+			code: 'conflict',
+			message:
+				'This preview needs credential approval. Use the normal publish workflow to review and approve its credential needs.',
+		})
 	const approval =
-		input.credentialNeedsApproved === true
+		input.credentialNeedsApproved === true ||
+		input.refuseCredentialNeedsApproval
 			? null
 			: await work.requireApproval({
 					source,

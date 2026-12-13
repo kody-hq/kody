@@ -74,6 +74,11 @@ export async function runPreview(input: {
 		(action === 'list' && !id) ||
 		(action === 'fetch' && id && rest.length === 1) ||
 		(action === 'logs' && id && rest.length === 0) ||
+		(action === 'promote' && id && rest.length === 1) ||
+		(action === 'share' &&
+			id &&
+			((rest[0] === 'list' && rest.length === 1) ||
+				(['create', 'revoke'].includes(rest[0] ?? '') && rest.length === 2))) ||
 		(review && id && rest.length === 2) ||
 		(dispatch && id && rest.length === 1) ||
 		(action === 'storage' && id && rest[0] === 'inspect' && rest.length <= 3) ||
@@ -82,7 +87,7 @@ export async function runPreview(input: {
 			rest.length === 0)
 	if (!valid)
 		throw new Error(
-			'Use kody preview create, list, status, approve, reject, storage, fetch, logs, invoke, seed, job, webhook, emit, update, or delete.',
+			'Use kody preview create, list, status, approve, reject, storage, fetch, logs, invoke, seed, job, webhook, emit, share, promote, update, or delete.',
 		)
 	if (input.follow && action !== 'logs')
 		throw new Error('--follow is only used with kody preview logs.')
@@ -132,6 +137,24 @@ export async function runPreview(input: {
 		throw new Error('Invalid preview ID.')
 	const item = `${collection}/${id}`
 	if (action === 'status') return request('GET', item)
+	if (action === 'promote') {
+		const [artifactDigest] = rest
+		if (!artifactDigest || !/^[a-f0-9]{64}$/.test(artifactDigest))
+			throw new Error('Provide the exact preview artifact digest to promote.')
+		return request('POST', `${item}/promote`, { artifactDigest })
+	}
+	if (action === 'share') {
+		const [operation, value] = rest
+		const shares = `${item}/shares`
+		if (operation === 'list') return request('GET', shares)
+		if (operation === 'create' && value && /^[a-f0-9]{64}$/.test(value))
+			return request('POST', shares, { artifactDigest: value })
+		if (operation === 'revoke' && value && /^[a-f0-9]{32}$/.test(value))
+			return request('DELETE', `${shares}/${value}`)
+		throw new Error(
+			'Provide the artifact digest for share create, or the share ID for share revoke.',
+		)
+	}
 	if (review) {
 		const [sourceCommit, artifactDigest] = rest
 		if (
@@ -241,7 +264,7 @@ export async function runPreview(input: {
 	const [{ stdout }, { files, binaryContents }, mockModule] = await Promise.all(
 		[
 			execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: root }),
-			collectPackageCheckFiles(root),
+			collectPackageCheckFiles(root, { preserveByteOrderMark: true }),
 			target === 'mock' ? bundleMocks(root) : undefined,
 		],
 	)
@@ -249,6 +272,7 @@ export async function runPreview(input: {
 		sourceCommit: stdout.trim(),
 		sourceFiles: files,
 		binaryContents,
+		preservesSourceBytes: true,
 		mockModule,
 	}
 	return action === 'update'

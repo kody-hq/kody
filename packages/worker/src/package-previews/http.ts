@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { base64ToBytes } from '@kody-internal/shared/base64.ts'
+import { base64ToBytes, bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import { bytesToSnapshotString } from '#universal/package-file-media.ts'
 import { withAccountWriteLease } from '#worker/account/deletion-state.ts'
 import {
@@ -22,6 +22,8 @@ import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import { buildKodyAppBundle } from '#worker/package-runtime/module-graph-bundle-builders.ts'
 import { buildKodyAppClientBundle } from '#worker/package-runtime/module-graph-client-bundle.ts'
 import { hydrateKodyRuntimeModules } from '#worker/package-runtime/module-graph-hydration.ts'
+import { resolveArtifactSourceBranchTip } from '#worker/repo/artifacts.ts'
+import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import {
 	persistPackagePreviewArtifact,
 	replacePackagePreviewArtifact,
@@ -29,7 +31,7 @@ import {
 import { packagePreviewOpenUrl } from './origin.ts'
 import { fetchPackagePreview, previewFetchSchema } from './fetch.ts'
 import {
-	previewDispatchEntry,
+	previewServerSource,
 	previewDispatchInputSchema,
 } from './dispatch-plan.ts'
 import { dispatchPackagePreview } from './dispatch.ts'
@@ -40,6 +42,7 @@ import {
 	readProdPreviewGrantReview,
 } from './prod-review.ts'
 import { computeProdPreviewGrantNeeds } from './prod-grant-needs.ts'
+import { promotePackagePreview, previewPromoteSchema } from './promote.ts'
 import {
 	getActivePackagePreview,
 	getLatestPreviewRun,
@@ -47,6 +50,10 @@ import {
 	reservePackagePreview,
 	revokePackagePreview,
 } from './repo.ts'
+import {
+	managePackagePreviewShare,
+	previewShareCreateSchema,
+} from './shares.ts'
 import {
 	inspectPreviewStorage,
 	previewStorageInspectSchema,
@@ -71,6 +78,11 @@ function previewResult(
 		...metadata,
 		url: packagePreviewOpenUrl(env, row.id),
 		build_status: previewBuildStatus(row),
+		promotion_status: row.promotion_completed_at
+			? 'published'
+			: row.promotion_commit
+				? 'finish_publishing'
+				: null,
 		...(row.target === 'prod' && {
 			grant_review: readProdPreviewGrantReview(grant_review_json),
 		}),
@@ -78,7 +90,7 @@ function previewResult(
 }
 
 const item =
-	/^\/v1\/package-previews\/([a-f0-9]{32})(?:\/(storage|fetch|logs|dispatch|approval))?$/
+	/^\/v1\/package-previews\/([a-f0-9]{32})(?:\/(storage|fetch|logs|dispatch|approval|shares|promote)(?:\/([a-f0-9]{32}))?)?$/
 const createSchema = z
 	.object({
 		packageId: z.string().min(1),
@@ -92,6 +104,7 @@ const createSchema = z
 			.optional(),
 		sourceFiles: z.record(z.string(), z.string()),
 		binaryContents: z.record(z.string(), z.string()).default({}),
+		preservesSourceBytes: z.literal(true).optional(),
 		mockModule: z.string().min(1).optional(),
 	})
 	.strict()
@@ -107,8 +120,9 @@ export async function handlePackagePreviewApi(
 	input: Parameters<typeof authenticateApiRequest>[0] & { url: URL },
 ) {
 	const { env, request, url, appOrigin } = input
-	const [, id, action] = item.exec(url.pathname) ?? []
+	const [, id, action, shareId] = item.exec(url.pathname) ?? []
 	if (url.pathname !== collection && !id) return null
+	if (shareId && action !== 'shares') return null
 	const ctx = await authenticateApiRequest(input)
 	const caller = ctx.callerContext.request
 	const orgId = caller?.org.id
@@ -129,6 +143,58 @@ export async function handlePackagePreviewApi(
 			status,
 			headers: { 'Cache-Control': 'private, no-store' },
 		})
+	if (id && action === 'promote' && request.method === 'POST') {
+		const body = await readJsonBody(request)
+		const parsed =
+			body.kind === 'ok' &&
+			previewPromoteSchema.omit({ id: true }).safeParse(body.body)
+		if (!parsed || !parsed.success)
+			throw invalidRequest('Invalid preview promotion request.')
+		return write('packagePreviewPromote', async () =>
+			json(
+				await promotePackagePreview(
+					{ env, request: caller },
+					{ ...parsed.data, id },
+				),
+			),
+		)
+	}
+	if (id && action === 'shares') {
+		const ctx = { env, request: caller }
+		if (!shareId && request.method === 'GET') {
+			return json(
+				await managePackagePreviewShare(ctx, { id, operation: 'list' }),
+			)
+		}
+		if (!shareId && request.method === 'POST') {
+			const body = await readJsonBody(request)
+			const parsed =
+				body.kind === 'ok' && previewShareCreateSchema.safeParse(body.body)
+			if (!parsed || !parsed.success)
+				throw invalidRequest('Invalid preview share request.')
+			return write('packagePreviewShareCreate', async () => {
+				return json(
+					await managePackagePreviewShare(ctx, {
+						id,
+						operation: 'create',
+						...parsed.data,
+					}),
+					201,
+				)
+			})
+		}
+		if (shareId && request.method === 'DELETE') {
+			return write('packagePreviewShareRevoke', async () => {
+				return json(
+					await managePackagePreviewShare(ctx, {
+						id,
+						operation: 'revoke',
+						shareId,
+					}),
+				)
+			})
+		}
+	}
 	if (id && action === 'approval' && request.method === 'POST') {
 		const body = await readJsonBody(request)
 		const parsed =
@@ -218,7 +284,13 @@ export async function handlePackagePreviewApi(
 			code: 'method_not_allowed',
 			message: 'Method not allowed.',
 		})
-	const existing = id ? await getActivePackagePreview({ db, id }) : null
+	const existing = id
+		? await getActivePackagePreview({
+				db,
+				id,
+				includeFinishing: request.method === 'GET',
+			})
+		: null
 	if (id && existing?.org_id !== orgId) throw notFound('Preview not found.')
 	if (existing && request.method === 'GET') {
 		await authorizePackageRead(
@@ -249,7 +321,11 @@ export async function handlePackagePreviewApi(
 	}
 	if (!id && request.method === 'GET') {
 		const previews = []
-		for (const row of await listActivePackagePreviews({ db, orgId })) {
+		for (const row of await listActivePackagePreviews({
+			db,
+			orgId,
+			includeFinishing: true,
+		})) {
 			try {
 				await authorizePackageRead(
 					{ env, request: caller },
@@ -323,6 +399,13 @@ export async function handlePackagePreviewApi(
 			throw invalidRequest('Invalid binary source file.')
 		}
 	}
+	const exactSourceBytes = { ...binaryContents }
+	const encoder = new TextEncoder()
+	for (const [path, content] of Object.entries(sourceFiles)) {
+		if (!content.startsWith('\uFEFF')) continue
+		exactSourceBytes[path] = bytesToBase64(encoder.encode(content))
+		files[path] = content.slice(1)
+	}
 	const manifest = parseAuthoredPackageJson({
 		content: files['package.json'] ?? '',
 	})
@@ -335,6 +418,12 @@ export async function handlePackagePreviewApi(
 		update ? 'packagePreviewUpdate' : 'packagePreviewCreate',
 		async () => {
 			const previewId = existing?.id ?? crypto.randomUUID().replaceAll('-', '')
+			const source = existing
+				? null
+				: await getEntitySourceById(db, pkg.sourceId)
+			const promotionBaseCommit = source
+				? await resolveArtifactSourceBranchTip(env, source.repo_id, 'main')
+				: null
 			const reservation =
 				existing ??
 				(await reservePackagePreview({
@@ -345,6 +434,7 @@ export async function handlePackagePreviewApi(
 					sourcePackageId: pkg.id,
 					sourceId: pkg.sourceId,
 					sourceCommit,
+					promotionBaseCommit,
 					target,
 					ttlSeconds: create?.ttlSeconds,
 				}))
@@ -356,11 +446,7 @@ export async function handlePackagePreviewApi(
 				})
 			try {
 				const clientEntry = getPackageAppClientEntryPath(manifest)
-				const dispatchEntry = previewDispatchEntry(manifest, files, entryPoint)
-				const serverFiles = dispatchEntry
-					? { ...files, [dispatchEntry.entry]: dispatchEntry.source }
-					: files
-				const serverEntry = dispatchEntry?.entry ?? entryPoint
+				const serverSource = previewServerSource(manifest, files, entryPoint)
 				const [bundle, client, mockIntegrationApiBaseUrls] = await Promise.all([
 					buildKodyAppBundle({
 						env,
@@ -368,8 +454,7 @@ export async function handlePackagePreviewApi(
 						userId: orgId,
 						rootPackageId: pkg.id,
 						rootManifest: manifest,
-						sourceFiles: serverFiles,
-						entryPoint: serverEntry,
+						...serverSource,
 					}),
 					clientEntry
 						? buildKodyAppClientBundle({
@@ -398,9 +483,8 @@ export async function handlePackagePreviewApi(
 								sourceCommit,
 								publisherId: creatorUserId,
 								baseUrl: appOrigin,
-								entryPoint: serverEntry,
 								manifest,
-								sourceFiles: serverFiles,
+								...serverSource,
 								dependencies: bundle.dependencies,
 							})
 						: null
@@ -417,8 +501,9 @@ export async function handlePackagePreviewApi(
 						client,
 						mockIntegrationApiBaseUrls,
 						sourceFiles: files,
+						...(parsed.data.preservesSourceBytes && { exactSourceBytes }),
 						...(prod && { credentialNeeds: prod.credentialNeeds }),
-						...(dispatchEntry && { dispatch: true }),
+						...(serverSource.entryPoint !== entryPoint && { dispatch: true }),
 						...(target === 'mock' &&
 							mockModule && {
 								mocks: {
