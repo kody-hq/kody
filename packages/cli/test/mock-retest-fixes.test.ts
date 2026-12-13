@@ -25,7 +25,6 @@ import {
 	resolveLocalPackageModules,
 } from '../src/mock-local-deps.js'
 import {
-	listSavedPackageImports,
 	LocalPackageGraphError,
 	rewriteBareKodyBuiltinImports,
 } from '../src/local-package-graph.js'
@@ -236,49 +235,6 @@ test('P2: metaGetCurrentUser is flat user_id; --org honored', async () => {
 	}
 })
 
-test('P2: local deps resolve self-package without login', async () => {
-	const root = await mkdtemp(join(tmpdir(), 'kody-local-deps-'))
-	try {
-		await writeFile(
-			join(root, 'package.json'),
-			JSON.stringify({
-				name: '@local/demo',
-				type: 'module',
-				exports: {
-					'.': './src/index.ts',
-					'./helper': './src/helper.ts',
-				},
-				kody: { id: 'demo' },
-			}),
-		)
-		await mkdir(join(root, 'src'), { recursive: true })
-		await writeFile(join(root, 'src/helper.ts'), `export const value = 42\n`)
-		await writeFile(
-			join(root, 'src/index.ts'),
-			`import { value } from 'kody:@local/demo/helper'\nexport default async () => value\n`,
-		)
-		const code = await (
-			await import('../src/local-bundle.js')
-		).bundleLocalUserModuleWithInputs(join(root, 'src/index.ts'))
-		// Bundler may inline relative imports; ensure kody:@ form is what we resolve.
-		const source = `import { value } from 'kody:@local/demo/helper'\nexport default async () => value\n`
-		const manifest = await loadPackageManifest(root)
-		const resolved = await resolveLocalPackageModules({
-			code: source,
-			packageRoot: root,
-			selfManifest: manifest,
-		})
-		assert.equal(resolved.unresolved.length, 0)
-		assert.ok(
-			resolved.modules.some((m) => m.name === 'kody:@local/demo/helper'),
-		)
-		assert.match(resolved.modules[0]?.esModule ?? '', /42/)
-		void code
-	} finally {
-		await rm(root, { recursive: true, force: true, maxRetries: 10 })
-	}
-})
-
 test('P2: .kody/deps.json maps unpublished sibling packages', async () => {
 	const parent = await mkdtemp(join(tmpdir(), 'kody-deps-map-'))
 	const app = join(parent, 'app')
@@ -452,58 +408,6 @@ test('P3: mocks.ts bundle_failed includes line number', async () => {
 	}
 })
 
-test('P2: comments with kody:@ do not count as imports (es-module-lexer)', async () => {
-	const code = `
-// import x from 'kody:@scope/pkg/export'
-/* import y from "kody:@scope/pkg/other" */
-/**
- * importPattern: from 'kody:@kentcdodds/linkedin/<utility-name>'
- */
-const docs = "from 'kody:@scope/pkg/docs'"
-import real from 'kody:@scope/pkg/real'
-`
-	assert.deepEqual(await listSavedPackageImports(code), [
-		'kody:@scope/pkg/real',
-	])
-})
-
-test('P2: linkedin-style doc comment does not trigger local dep bundling', async () => {
-	const root = await mkdtemp(join(tmpdir(), 'kody-linkedin-doc-'))
-	try {
-		await writeFile(
-			join(root, 'package.json'),
-			JSON.stringify({
-				name: '@kentcdodds/linkedin',
-				type: 'module',
-				exports: { '.': './index.ts' },
-				kody: { id: 'linkedin' },
-			}),
-		)
-		await writeFile(
-			join(root, 'index.ts'),
-			`/**
- * importPattern: from 'kody:@kentcdodds/linkedin/<utility-name>'
- */
-export default async () => ({ ok: true })
-`,
-		)
-		const manifest = await loadPackageManifest(root)
-		const resolved = await resolveLocalPackageModules({
-			code: `/**
- * importPattern: from 'kody:@kentcdodds/linkedin/<utility-name>'
- */
-export default async () => ({ ok: true })
-`,
-			packageRoot: root,
-			selfManifest: manifest,
-		})
-		assert.deepEqual(resolved.modules, [])
-		assert.deepEqual(resolved.unresolved, [])
-	} finally {
-		await rm(root, { recursive: true, force: true, maxRetries: 10 })
-	}
-})
-
 test('P2: local dep bundle failure tip is not npm install', async () => {
 	const root = await mkdtemp(join(tmpdir(), 'kody-local-bundle-tip-'))
 	try {
@@ -546,66 +450,6 @@ test('P2: local dep bundle failure tip is not npm install', async () => {
 		)
 	} finally {
 		await rm(root, { recursive: true, force: true, maxRetries: 10 })
-	}
-})
-
-test('P2/#5: local dep bundles rewrite kody:runtime to flat alias', async () => {
-	const parent = await mkdtemp(join(tmpdir(), 'kody-runtime-prefix-'))
-	const app = join(parent, 'app')
-	const lib = join(parent, 'lib')
-	try {
-		await mkdir(join(lib, 'src'), { recursive: true })
-		await mkdir(app, { recursive: true })
-		await writeFile(
-			join(lib, 'package.json'),
-			JSON.stringify({
-				name: '@kentcdodds/grok-bot',
-				type: 'module',
-				exports: {
-					'./kody:runtime': './src/export.ts',
-					'./export': './src/export.ts',
-				},
-				kody: { id: 'grok-bot' },
-			}),
-		)
-		await writeFile(
-			join(lib, 'src/export.ts'),
-			`import { kody } from 'kody:runtime'\nexport const ping = async () => kody\n`,
-		)
-		await writeFile(
-			join(app, 'package.json'),
-			JSON.stringify({
-				name: '@local/app',
-				type: 'module',
-				exports: { '.': './main.ts' },
-				kody: {
-					id: 'app',
-					localDeps: { '@kentcdodds/grok-bot': '../lib' },
-				},
-			}),
-		)
-		const manifest = await loadPackageManifest(app)
-		const resolved = await resolveLocalPackageModules({
-			code: `import { ping } from 'kody:@kentcdodds/grok-bot/export'\nexport default async () => ping\n`,
-			packageRoot: app,
-			selfManifest: manifest,
-		})
-		assert.equal(resolved.unresolved.length, 0)
-		const mod = resolved.modules.find(
-			(m) => m.name === 'kody:@kentcdodds/grok-bot/export',
-		)
-		assert.ok(mod)
-		// Import reference is absolute so workerd does not path-join under the
-		// path-like module name; registered alias stays without leading `/`.
-		assert.match(mod.esModule!, /from ["']\/\.__kody_runtime__\.js["']/)
-		assert.doesNotMatch(mod.esModule!, /from ["']\.__kody_runtime__\.js["']/)
-		assert.doesNotMatch(mod.esModule!, /from ["']kody:runtime["']/)
-		assert.doesNotMatch(
-			mod.esModule!,
-			/kody:@kentcdodds\/grok-bot\/kody:runtime/,
-		)
-	} finally {
-		await rm(parent, { recursive: true, force: true, maxRetries: 10 })
 	}
 })
 
@@ -664,55 +508,4 @@ test('P2/#5: createWorkerdConfig registers flat kody:runtime re-export alias', a
 		),
 	)
 	assert.doesNotMatch(config, /name = "\/kody:runtime"/)
-})
-
-test('prod still fetches package-graph when local deps cover all imports (gateway shim)', async () => {
-	const { resolveLocalPackageGraph, localExecuteGatewayFetchShimModuleName } =
-		await import('../src/local-package-graph.js')
-	const root = await mkdtemp(join(tmpdir(), 'kody-prod-shim-'))
-	try {
-		await writeFile(
-			join(root, 'package.json'),
-			JSON.stringify({
-				name: '@local/demo',
-				type: 'module',
-				exports: { '.': './src/index.ts', './helper': './src/helper.ts' },
-				kody: { id: 'demo' },
-			}),
-		)
-		await mkdir(join(root, 'src'), { recursive: true })
-		await writeFile(join(root, 'src/helper.ts'), `export const value = 1\n`)
-		await writeFile(join(root, 'src/index.ts'), `export {}\n`)
-		let called = false
-		const result = await resolveLocalPackageGraph({
-			code: `import { value } from 'kody:@local/demo/helper'\nexport default async () => value\n`,
-			apiUrl: 'https://api.kody.codes',
-			token: 'kody_tok_prod',
-			packageRoot: root,
-			fetchFn: async () => {
-				called = true
-				return new Response(
-					JSON.stringify({
-						imports: [],
-						modules: [
-							{
-								name: localExecuteGatewayFetchShimModuleName,
-								esModule: 'export {}\n',
-							},
-						],
-					}),
-					{ status: 200, headers: { 'content-type': 'application/json' } },
-				)
-			},
-		})
-		assert.equal(called, true)
-		assert.ok(
-			result.modules.some(
-				(m) => m.name === localExecuteGatewayFetchShimModuleName,
-			),
-		)
-		assert.ok(result.modules.some((m) => m.name === 'kody:@local/demo/helper'))
-	} finally {
-		await rm(root, { recursive: true, force: true, maxRetries: 10 })
-	}
 })

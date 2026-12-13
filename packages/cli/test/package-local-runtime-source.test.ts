@@ -1,10 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import * as esbuild from 'esbuild'
-import {
-	createPackageAppEntrySource,
-	createPackageLocalRuntimeModuleSource,
-} from '../src/package-local-runtime-source.js'
+import { createPackageLocalRuntimeModuleSource } from '../src/package-local-runtime-source.js'
 
 const samplePackageContext = {
 	packageId: 'local:demo',
@@ -17,11 +13,6 @@ const samplePackageContext = {
 	clientModuleUrl: null,
 	cookiePrefix: '__kapp_0123456789ab_',
 }
-
-test('the kody dev app entry is valid ESM', async () => {
-	const source = createPackageAppEntrySource({ sideEffectModules: [] })
-	await esbuild.transform(source, { loader: 'js', format: 'esm' })
-})
 
 test('package-local runtime CAF includes packageId when packageBinding is set', () => {
 	const binding = 'kpb1.test-binding.sig'

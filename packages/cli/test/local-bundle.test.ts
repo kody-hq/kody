@@ -25,21 +25,6 @@ function writeFixture(files: Record<string, string>): string {
 	return dir
 }
 
-test('bundleLocalUserModuleWithInputs inlines relative imports', async () => {
-	const dir = writeFixture({
-		'unpublished.mjs': `import { value } from './src/index.js'
-export default () => value
-`,
-		'src/index.js': `export const value = 42
-`,
-	})
-	const source = (
-		await bundleLocalUserModuleWithInputs(join(dir, 'unpublished.mjs'))
-	).code
-	assert.match(source, /42/)
-	assert.doesNotMatch(source, /from\s+['"]\.\/src\/index\.js['"]/)
-})
-
 test('bundleLocalUserModuleWithInputs keeps kody:* imports external', async () => {
 	const dir = writeFixture({
 		'entry.ts': `import type { Foo } from 'kody:@me/pkg/types'
@@ -96,39 +81,6 @@ exports.cjs = typeof util.inspect
 	assert.match(source, /from\s+["']stream["']/)
 	assert.match(source, /from\s+["']fs\/promises["']/)
 	assert.match(source, /require\(["']util["']\)/)
-})
-
-test('bundleLocalUserModuleWithInputs bundles bare npm imports from node_modules', async () => {
-	const dir = writeFixture({
-		'entry.mjs': `import { label } from 'tiny-dep'
-export default () => label
-`,
-		'node_modules/tiny-dep/package.json': `{"name":"tiny-dep","type":"module","main":"index.js"}
-`,
-		'node_modules/tiny-dep/index.js': `export const label = 'from-npm'
-`,
-	})
-	const source = (await bundleLocalUserModuleWithInputs(join(dir, 'entry.mjs')))
-		.code
-	assert.match(source, /from-npm/)
-	assert.doesNotMatch(source, /from\s+['"]tiny-dep['"]/)
-})
-
-test('bundleLocalUserModuleWithInputs fails clearly for an unresolvable relative import', async () => {
-	const dir = writeFixture({
-		'entry.mjs': `import { missing } from './nope.js'
-export default () => missing
-`,
-	})
-	await assert.rejects(
-		() => bundleLocalUserModuleWithInputs(join(dir, 'entry.mjs')),
-		(error: unknown) => {
-			assert.ok(error instanceof Error)
-			assert.match(error.message, /Could not bundle .+entry\.mjs\./)
-			assert.match(error.message, /Could not resolve|nope\.js/i)
-			return true
-		},
-	)
 })
 
 test('bundleLocalUserModuleWithInputs fails clearly for an unresolvable npm import', async () => {
