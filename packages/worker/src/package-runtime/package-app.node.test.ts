@@ -14,6 +14,7 @@ import {
 	createPackageStorageOwnerOnlyMessage,
 } from '#worker/storage-runner.ts'
 import type * as CloudflareWorkers from 'cloudflare:workers'
+import { tracing } from 'cloudflare:workers'
 import type * as ModuleGraph from './module-graph.ts'
 import type * as PackageAppAuthority from './package-app-authority.ts'
 import type * as PublishedBundleArtifacts from './published-bundle-artifacts.ts'
@@ -1492,7 +1493,9 @@ test('package app runtime bridge enforces packageStorage grants and raw storage 
 	expect(getStorageRunner).toHaveBeenCalledTimes(2)
 })
 
-test('buildPackageAppWorker mints request-bound loopback bindings on every loader callback, never from the cached build', async () => {
+test('buildPackageAppWorker mints request-bound loopback bindings on every loader callback, never from the cached build', async ({
+	onTestFinished,
+}) => {
 	// Loopback fetchers are bound to the request that creates them; a cached
 	// build's fetcher fails "Cannot perform I/O on behalf of a different request".
 	const { env, loader } = createPackageAppTestEnv()
@@ -1501,10 +1504,21 @@ test('buildPackageAppWorker mints request-bound loopback bindings on every loade
 	)
 	packageAppRuntimeMock.packageAppRuntimeBridge.mockClear()
 	const buildInput = makeBuildInput(env, 'per-request-bindings')
+	const requestId = '0d605d8e-e8d3-45fb-a74e-d11dfbdbdb07'
+	const spans: Array<{ name: string; setAttribute: ReturnType<typeof vi.fn> }> =
+		[]
+	const enterSpan = vi
+		.spyOn(tracing, 'enterSpan')
+		.mockImplementation((name, run, ...args) => {
+			const setAttribute = vi.fn()
+			spans.push({ name, setAttribute })
+			return run({ isTraced: true, setAttribute } as unknown as Span, ...args)
+		})
+	onTestFinished(() => enterSpan.mockRestore())
 	const serverTiming: Array<{ name: string; durationMs: number }> = []
 
 	await buildPackageAppWorker(buildInput)
-	await buildPackageAppWorker({ ...buildInput, serverTiming })
+	await buildPackageAppWorker({ ...buildInput, serverTiming, requestId })
 	const timed = () => serverTiming.map(({ name }) => name)
 	expect(timed()).toEqual(
 		expect.arrayContaining([
@@ -1515,6 +1529,13 @@ test('buildPackageAppWorker mints request-bound loopback bindings on every loade
 		]),
 	)
 	expect(timed()).not.toContain('appLoaderCallback')
+	expect(
+		spans.filter(({ name }) => name === 'kody.app.loader.callback'),
+	).toEqual([])
+	expect(
+		spans.filter(({ name }) => name === 'kody.app.loader.get')[1]?.setAttribute
+			.mock.calls,
+	).toEqual([['kody.request_id', requestId]])
 
 	// Building (and reusing) the cached options mints nothing by itself.
 	expect(packageAppRuntimeMock.packageAppRuntimeBridge).not.toHaveBeenCalled()
@@ -1543,6 +1564,18 @@ test('buildPackageAppWorker mints request-bound loopback bindings on every loade
 	expect(secondId).toBe(firstId)
 	const first = firstFactory()
 	const second = secondFactory()
+	const callbackSpans = spans.filter(
+		({ name }) => name === 'kody.app.loader.callback',
+	)
+	expect(callbackSpans).toHaveLength(2)
+	expect(callbackSpans[1]?.setAttribute.mock.calls).toEqual([
+		['kody.request_id', requestId],
+		['kody.app.loader.bridge', true],
+		['kody.app.loader.global_outbound', expect.any(Boolean)],
+		['kody.app.loader.tail', expect.any(Boolean)],
+		['kody.app.loader.module_count', Object.keys(second.modules).length],
+		['kody.app.loader.compatibility_flags', expect.any(Array)],
+	])
 	expect(timed()).toEqual(
 		expect.arrayContaining(['appLoaderCallback', 'appLoaderBindingFactory']),
 	)

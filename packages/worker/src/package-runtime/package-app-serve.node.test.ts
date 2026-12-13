@@ -1363,6 +1363,27 @@ test.each([
 		],
 	},
 	{
+		marker: '0,1000,,;,,,,,;20;5,40,0',
+		entries: [
+			{ name: 'appIsolate', durationMs: 0, desc: 'warm' },
+			{ name: 'appWrapperToUserFetch', durationMs: 20 },
+			{ name: 'appRuntimeImport', durationMs: 5 },
+			{ name: 'appVisitStartRpc', durationMs: 40 },
+			{ name: 'appVisitStartResponseWait', durationMs: 0 },
+		],
+	},
+	{
+		marker: '0,1000,,;;;5,,',
+		entries: [
+			{ name: 'appIsolate', durationMs: 0, desc: 'warm' },
+			{ name: 'appRuntimeImport', durationMs: 5 },
+		],
+	},
+	{
+		marker: '0,1000,,;;;5,invalid,9',
+		entries: [{ name: 'appIsolate', durationMs: 0, desc: 'warm' }],
+	},
+	{
 		marker: '1,1012,30,40;8,35,20,2,12',
 		entries: [
 			{ name: 'appIsolate', durationMs: 12, desc: 'cold' },
@@ -1410,7 +1431,7 @@ test.each([
 			expect(timings).toContainEqual({ name: 'entrypoint', durationMs: 100 })
 			expect(
 				timings.filter(({ name }) =>
-					/^app(Isolate|PreEntry|WrapperToUserFetch|UserModule|Handler|ModuleToFetch|StorageRpc|StorageBridgeToDo|StorageDoRead|LimiterRpc)$/.test(
+					/^app(Isolate|PreEntry|WrapperToUserFetch|RuntimeImport|VisitStartRpc|VisitStartResponseWait|UserModule|Handler|ModuleToFetch|StorageRpc|StorageBridgeToDo|StorageDoRead|LimiterRpc)$/.test(
 						name,
 					),
 				),

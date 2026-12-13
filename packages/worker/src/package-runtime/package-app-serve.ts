@@ -124,7 +124,10 @@ import {
 	prefetchPackageAppBuild,
 } from '#worker/package-runtime/package-app.ts'
 import { prefetchPackageAppUsage } from './package-app-usage-breaker.ts'
-import { tracePackageAppPhase } from '#worker/package-runtime/package-app-tracing.ts'
+import {
+	tracePackageAppPhase,
+	tracePackageAppRequestPhase,
+} from '#worker/package-runtime/package-app-tracing.ts'
 import {
 	parsePackageAppAssetRequestPath,
 	servePackageAppAssetRequest,
@@ -933,7 +936,8 @@ function recordPackageAppDispatchTiming(
 ) {
 	if (response.webSocket || response.status === 101) return
 	const value = response.headers.get(packageAppDispatchTimingHeader)
-	const [dispatch, diagnostics, wrapperToUserFetch] = value?.split(';', 3) ?? []
+	const [dispatch, diagnostics, wrapperToUserFetch, wrapperPhases] =
+		value?.split(';', 4) ?? []
 	const match = dispatch?.match(
 		/^([01]),([0-9]{1,15}),([0-9]{0,15}),([0-9]{0,15})$/,
 	)
@@ -969,6 +973,18 @@ function recordPackageAppDispatchTiming(
 			name: 'appWrapperToUserFetch',
 			durationMs: Math.min(dispatchMs, Number(wrapperToUserFetch)),
 		})
+	}
+	const phases = wrapperPhases?.match(
+		/^([0-9]{0,15}),([0-9]{0,15}),([0-9]{0,15})$/,
+	)
+	if (phases) {
+		for (const [name, rawDuration] of [
+			['appRuntimeImport', phases[1]],
+			['appVisitStartRpc', phases[2]],
+			['appVisitStartResponseWait', phases[3]],
+		] as const) {
+			if (rawDuration) timings.push({ name, durationMs: Number(rawDuration) })
+		}
 	}
 	if (userModuleMs) {
 		timings.push({
@@ -1344,6 +1360,7 @@ async function servePackageAppRequestWithId(input: {
 	}
 
 	const { request, env, owner, visitor, packagePath, dispatch } = input
+	const requestId = packageAppRequestIdFromRequest(request)
 	// Identity rides only on an otherwise anonymous request; a visitor already
 	// names the person.
 	const identity = visitor ? null : (input.identity ?? null)
@@ -2102,6 +2119,7 @@ async function servePackageAppRequestWithId(input: {
 				baseUrl,
 				userId: owner.userId,
 				surface: 'app_fetch',
+				requestId,
 				savedPackage: {
 					id: savedPackage.id,
 					kodyId: savedPackage.kodyId,
@@ -2132,7 +2150,11 @@ async function servePackageAppRequestWithId(input: {
 		)
 		visitNonce = appWorker.visit.nonce
 		loaderCallback = appWorker.loaderCallback
-		entrypoint = appWorker.stub.getEntrypoint(appWorker.entrypointName)
+		entrypoint = tracePackageAppRequestPhase(
+			'kody.app.loader.get_entrypoint',
+			requestId,
+			() => appWorker.stub.getEntrypoint(appWorker.entrypointName),
+		)
 		const forwardedUrl = new URL(requestUrl)
 		forwardedUrl.pathname = forwardedPackageRestPath
 		forwardedRequest = applyTrustedPackageAppDispatch(
@@ -2151,7 +2173,7 @@ async function servePackageAppRequestWithId(input: {
 		)
 		forwardedRequest = withForwardedPackageAppRequestId(
 			forwardedRequest,
-			packageAppRequestIdFromRequest(request),
+			requestId,
 		)
 	} catch (error) {
 		endVisit()
@@ -2213,7 +2235,7 @@ async function servePackageAppRequestWithId(input: {
 		try {
 			const startedAt = Date.now()
 			fetched = await pushServerTiming(serverTiming, 'entrypoint', () =>
-				tracePackageAppPhase('kody.app.dispatch', () =>
+				tracePackageAppRequestPhase('kody.app.dispatch', requestId, () =>
 					entrypoint.fetch(forwardedRequest),
 				),
 			)
