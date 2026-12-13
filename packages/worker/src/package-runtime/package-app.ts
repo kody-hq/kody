@@ -5456,7 +5456,7 @@ function startPackageAppBuildReads(input: {
 type PackageAppBuildRead = {
 	cacheKey: string
 	reads: ReturnType<typeof startPackageAppBuildReads>
-	publishedTemplate?: Promise<
+	consumePublishedTemplate?: () => Promise<
 		| Awaited<ReturnType<typeof readPublishedPackageAppWorkerTemplate>>
 		| undefined
 	>
@@ -5509,6 +5509,8 @@ export function prefetchPackageAppBuild(input: {
 		publishedCommit: input.publishedCommit,
 	})
 	rawApp.catch(() => {}) // Observed by the indexed template reader.
+	const warnings: Array<() => void> = []
+	let consumed = false
 	const publishedTemplate = input.manifest.then(({ manifest, source }) => {
 		if (
 			source.user_id !== input.userId ||
@@ -5525,10 +5527,22 @@ export function prefetchPackageAppBuild(input: {
 				publishedCommit: source.published_commit,
 			},
 			rawApp,
+			reportLinkedArtifactWarning(emit) {
+				if (consumed) emit()
+				else warnings.push(emit)
+			},
 		})
 	})
 	publishedTemplate.catch(() => {}) // Observed by the build if admitted.
-	return { cacheKey, reads, publishedTemplate }
+	return {
+		cacheKey,
+		reads,
+		consumePublishedTemplate: () =>
+			publishedTemplate.finally(() => {
+				consumed = true
+				for (const emit of warnings.splice(0)) emit()
+			}),
+	}
 }
 
 async function buildPackageAppWorkerOptionsUncached(
@@ -5605,7 +5619,7 @@ async function buildPackageAppWorkerOptionsUncached(
 	rootLocation.catch(() => {}) // Awaited after hydration to preserve error order.
 	const published = input.preview
 		? null
-		: await Promise.resolve(prefetch?.publishedTemplate)
+		: await Promise.resolve(prefetch?.consumePublishedTemplate?.())
 				.then((template) =>
 					template === undefined
 						? loadPackageAppTemplate({ ...input, manifest })
@@ -5930,6 +5944,7 @@ async function readPublishedPackageAppWorkerTemplate(input: {
 	manifest: AuthoredPackageJson
 	savedPackage: { sourceId: string; publishedCommit: string | null }
 	rawApp?: Promise<unknown>
+	reportLinkedArtifactWarning?: (emit: () => void) => void
 }): Promise<{
 	bundled: ReturnType<typeof servePublishedAppArtifact> | null
 	client: { mainModule: string } | null | undefined
@@ -5946,6 +5961,7 @@ async function readPublishedPackageAppWorkerTemplate(input: {
 		appEntry,
 		clientEntry: getPackageAppClientEntryPath(input.manifest),
 		...(input.rawApp && { rawApp: input.rawApp }),
+		reportLinkedArtifactWarning: input.reportLinkedArtifactWarning,
 	})
 	const app =
 		parts.app && !(await isUnrepairablePreBindingArtifact(parts.app))

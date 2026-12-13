@@ -1047,6 +1047,7 @@ export async function readPackageAppWorkerTemplate(input: {
 	appEntry: string
 	clientEntry: string | null
 	rawApp?: Promise<unknown>
+	reportLinkedArtifactWarning?: (emit: () => void) => void
 	verify?: VerifyStoredBundleArtifact
 	verifyClient?: (pointer: { mainModule: string }) => Promise<boolean>
 }): Promise<PackageAppWorkerTemplateParts> {
@@ -1056,7 +1057,13 @@ export async function readPackageAppWorkerTemplate(input: {
 		publishedCommit: input.publishedCommit,
 	}
 	const appPending = (input.rawApp ?? readRawPackageAppWorkerTemplate(input))
-		.then((stored) => restoreLinkedArtifactGroups({ kv, stored }))
+		.then((stored) =>
+			restoreLinkedArtifactGroups({
+				kv,
+				stored,
+				reportLinkedArtifactWarning: input.reportLinkedArtifactWarning,
+			}),
+		)
 		.then((stored) =>
 			parseStoredPublishedBundleArtifact(input.env, stored, input.verify),
 		)
@@ -1102,6 +1109,7 @@ export async function readPublishedBundleArtifact(input: {
 	env: Env
 	kvKey: string
 	verify?: VerifyStoredBundleArtifact
+	reportLinkedArtifactWarning?: (emit: () => void) => void
 }) {
 	const kv = getBundleArtifactsKv(input.env)
 	return await parseStoredPublishedBundleArtifact(
@@ -1109,6 +1117,7 @@ export async function readPublishedBundleArtifact(input: {
 		await restoreLinkedArtifactGroups({
 			kv,
 			stored: await readPublishedPayloadJson(kv, input.kvKey),
+			reportLinkedArtifactWarning: input.reportLinkedArtifactWarning,
 		}),
 		input.verify,
 	)

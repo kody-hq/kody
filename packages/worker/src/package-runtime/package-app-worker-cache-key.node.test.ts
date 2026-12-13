@@ -65,9 +65,9 @@ test('template index prefetch requires a manifest from the owning tenant and pin
 				mount: 'username-path',
 			},
 		})
-		expect(build?.publishedTemplate).toBeInstanceOf(Promise)
+		expect(build?.consumePublishedTemplate).toBeTypeOf('function')
 		pending.resolve({ manifest, source: resolvedSource })
-		return build?.publishedTemplate
+		return build?.consumePublishedTemplate?.()
 	}
 	const indexReads = () =>
 		prepare.mock.calls.filter(([sql]) =>

@@ -21,7 +21,12 @@ import type * as McpAuthUserContext from '#worker/mcp-auth-user-context.ts'
 import type * as RunRecordsServiceModule from '#worker/run-records/service.ts'
 import type * as Registry from '#mcp/capabilities/registry.ts'
 import type * as PackageInvocationsService from '#worker/package-invocations/service.ts'
-import { silenceExpectedConsoleWarns } from '#worker/test-support/console-spies.ts'
+import {
+	consoleWarn,
+	silenceExpectedConsoleWarns,
+} from '#worker/test-support/console-spies.ts'
+import { linkedArtifactCommitKvPrefix } from './linked-artifact-store.ts'
+import { buildPackageAppWorkerTemplateKvKey } from './published-runtime-artifacts.ts'
 
 const packageAppSourceText = await readFile(
 	new URL('./package-app.ts', import.meta.url),
@@ -366,6 +371,7 @@ const {
 	createPackageAppWorkerId,
 	PackageAppRuntimeBridge,
 	PackageAppRuntimeBridgeRpc,
+	prefetchPackageAppBuild,
 } = await import('./package-app.ts')
 
 test('the package app RPC entrypoint exposes only the allowlisted dispatcher and mock fetch', () => {
@@ -431,6 +437,70 @@ function makeBuildInput(
 		},
 	}
 }
+
+test.each(['abandoned', 'consumed'] as const)(
+	'a missing linked artifact warns only when a prefetched template is consumed (%s)',
+	async (mode) => {
+		const { env, loader } = createPackageAppTestEnv()
+		const serverTiming: Array<{ name: string; durationMs: number }> = []
+		const runtime = {
+			servingUsername: 'kody',
+			hostedOrigin: 'https://packages.kody.test',
+			mount: 'username-path' as const,
+		}
+		const input = makeBuildInput(env, `linked-template-${mode}`, {
+			serverTiming,
+		})
+		const manifest = createPackageAppTestManifest()
+		const publishedCommit = 'commit-1'
+		const source = { ...createPackageAppTestSource(), user_id: input.userId }
+		const identity = { sourceId: source.id, publishedCommit }
+		const reference = { prefix: 'linked-dependency', sha256: 'a'.repeat(64) }
+		const templateKey = buildPackageAppWorkerTemplateKvKey(identity)
+		const groupKey = linkedArtifactCommitKvPrefix(identity) + reference.sha256
+		const get = vi
+			.spyOn(env.BUNDLE_ARTIFACTS_KV, 'get')
+			.mockImplementation((async (key: string) =>
+				key === templateKey
+					? { ...identity, modules: {}, linkedArtifacts: [reference] }
+					: null) as typeof env.BUNDLE_ARTIFACTS_KV.get)
+		const warning = 'published-bundle-linked-artifact-missing'
+		silenceExpectedConsoleWarns([warning])
+		const buildRead = prefetchPackageAppBuild({
+			...input,
+			publishedCommit,
+			manifest: Promise.resolve({ manifest, source }),
+			runtime,
+		})
+		expect(buildRead).toBeDefined()
+		await vi.waitFor(() =>
+			expect(serverTiming).toContainEqual(
+				expect.objectContaining({ name: 'appTemplate' }),
+			),
+		)
+		expect(get).toHaveBeenCalledWith(groupKey, 'json')
+		expect(consoleWarn).not.toHaveBeenCalled()
+		if (mode === 'abandoned') {
+			expect(loader.get).not.toHaveBeenCalled()
+			return
+		}
+		packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity.mockResolvedValue(
+			makeArtifact(),
+		)
+		await buildPackageAppWorker({
+			...input,
+			manifest,
+			source,
+			runtime: { ...input.runtime, ...runtime },
+			buildRead,
+		})
+		expect(loader.get).toHaveBeenCalledOnce()
+		expect(consoleWarn).toHaveBeenCalledExactlyOnceWith(warning, {
+			...identity,
+			...reference,
+		})
+	},
+)
 
 function createPackageAppRuntimeBridgeForTest(input?: {
 	packageStorageGrantIds?: Array<string>
