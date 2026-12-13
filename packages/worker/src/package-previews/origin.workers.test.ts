@@ -997,12 +997,6 @@ test('preview assets require a live member session scoped to the separate previe
 			new Request(origin + path, { headers: { Cookie: cookie } }),
 			config,
 		)
-	const pendingWork = () =>
-		db
-			.prepare(
-				'SELECT work_pending, response_done FROM package_app_visits WHERE work_pending = 1',
-			)
-			.first()
 	await db
 		.prepare(
 			"UPDATE user_integrations SET deleted_at = ? WHERE user_id = ? AND name = 'relative'",
@@ -1029,9 +1023,24 @@ test('preview assets require a live member session scoped to the separate previe
 		['POST', 'application/octet-stream', [0, 255]],
 		['POST', '', [254, 1]],
 	])
+	const findPendingVisits = async () =>
+		(
+			await db
+				.prepare(
+					'SELECT nonce, work_pending, response_done FROM package_app_visits WHERE work_pending = 1',
+				)
+				.all<{ nonce: string; work_pending: number; response_done: number }>()
+		).results
+	const previousVisits = new Set(
+		(await findPendingVisits()).map(({ nonce }) => nonce),
+	)
+	const pendingWork = async () =>
+		(await findPendingVisits()).find(
+			({ nonce }) => !previousVisits.has(nonce),
+		) ?? null
 	try {
 		expect((await fetchApp('/wait-until'))?.status).toBe(204)
-		await expect.poll(pendingWork, { timeout: 5000 }).toEqual({
+		await expect.poll(pendingWork, { timeout: 5000 }).toMatchObject({
 			work_pending: 1,
 			response_done: 1,
 		})
