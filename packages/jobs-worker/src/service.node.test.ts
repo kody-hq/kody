@@ -383,6 +383,57 @@ test('an abort fence survives blocked rollback and rejects late forward writes',
 	await expect(move('running')).rejects.toThrow('malformed JSON')
 })
 
+test('rollback restores jobs tombstoned by target org deletion but not unrelated tombstones', async () => {
+	const { sqlite, db } = createJobsDb()
+	const service = createService(db)
+	const transferId = 'aborted-transfer'
+	const updatedAt = '2026-10-05T00:00:00.000Z'
+	insertJob(sqlite, { id: 'moving-on', userId: 'org-from' })
+	insertJob(sqlite, { id: 'moving-off', userId: 'org-from' })
+	insertJob(sqlite, { id: 'target-only', userId: 'org-to' })
+	sqlite.exec("UPDATE jobs SET enabled = 0 WHERE id = 'moving-off'")
+	await service.transferJobsOwner({
+		fromUserId: 'org-from',
+		toUserId: 'org-to',
+		transferId,
+		updatedAt,
+		jobs: ['moving-on', 'moving-off'].map((jobId) => ({
+			jobId,
+			callerContextJson: '{"target":true}',
+		})),
+	})
+	await service.softDeleteJobsForUser({
+		userId: 'org-to',
+		deletedAt: updatedAt,
+	})
+	for (const jobId of ['moving-on', 'moving-off', 'target-only']) {
+		await service.rollbackJobOwner({
+			fromUserId: 'org-to',
+			toUserId: 'org-from',
+			transferId,
+			updatedAt,
+			jobId,
+			previousContext: '{}',
+		})
+	}
+	for (const [jobId, enabled] of [
+		['moving-on', true],
+		['moving-off', false],
+	] as const) {
+		expect(
+			await service.getJobById({ userId: 'org-from', jobId }),
+		).toMatchObject({
+			callerContextJson: '{}',
+			record: { enabled },
+		})
+	}
+	expect(
+		sqlite
+			.prepare("SELECT user_id, deleted_at FROM jobs WHERE id = 'target-only'")
+			.get(),
+	).toEqual({ user_id: 'org-to', deleted_at: updatedAt })
+})
+
 test('the jobs store saves a disabled reason only while the job is off', async () => {
 	const { sqlite, db } = createJobsDb()
 	const userId = ownerIdFromStored('org-reasons')

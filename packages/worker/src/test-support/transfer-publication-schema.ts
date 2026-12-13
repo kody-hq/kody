@@ -12,7 +12,7 @@ beforeAll(async () => {
 	await applyD1Migrations(
 		env.APP_DB,
 		TEST_MIGRATIONS.filter(({ name }) =>
-			/^\d{4}-org-transfer-(staging|artifacts|artifact-hashes|reconciliation)\.sql$/.test(
+			/^\d{4}-org-transfer-(staging|artifacts|artifact-hashes|reconciliation|resource-cleanup)\.sql$/.test(
 				name,
 			),
 		),

@@ -1022,9 +1022,12 @@ export async function rollbackJobRowOwner(input: {
 			.bind(input.transferId),
 		db
 			.prepare(
-				`UPDATE jobs SET user_id = ?, caller_context_json = ?, updated_at = ?, owner_transfer_id = NULL
+				`UPDATE jobs
+			 SET user_id = ?, caller_context_json = ?, updated_at = ?, owner_transfer_id = NULL,
+			   deleted_at = NULL, deleting_at = NULL,
+			   enabled = COALESCE(enabled_before_soft_delete, enabled), enabled_before_soft_delete = NULL
 			 WHERE id = ? AND owner_transfer_id = ? AND user_id = ?
-			   AND deleted_at IS NULL AND claim_token IS NULL`,
+			   AND claim_token IS NULL`,
 			)
 			.bind(
 				input.toUserId,
@@ -1038,7 +1041,7 @@ export async function rollbackJobRowOwner(input: {
 			.prepare(`SELECT id FROM jobs WHERE id = ? AND owner_transfer_id = ?`)
 			.bind(input.jobId, input.transferId),
 	])
-	// Keep the abort fence even if a claimed or soft-deleted job needs a retry.
+	// Keep the abort fence even if a claimed job needs a retry.
 	if (pending?.results.length !== 0)
 		throw new Error('Job changed during transfer rollback; retry.')
 }

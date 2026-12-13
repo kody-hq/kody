@@ -46,10 +46,14 @@ export async function cleanupOrgTransferStaging(input: {
 	if (!journal || journal.state === 'staging') return
 	const { results: resources } = await db
 		.prepare(
-			`SELECT kind, resource_key FROM org_transfer_staged_resources
-		 WHERE transfer_id = ? AND (kind = 'storage' OR ?)
-		   AND (? IS NULL OR (kind = 'storage' AND resource_key IN (SELECT value FROM json_each(?))))
-		 ORDER BY kind DESC, resource_key LIMIT ?`,
+			`UPDATE org_transfer_staged_resources SET cleanup_attempts = cleanup_attempts + 1
+		 WHERE rowid IN (
+		   SELECT rowid FROM org_transfer_staged_resources
+		   WHERE transfer_id = ? AND (kind = 'storage' OR ?)
+		     AND (? IS NULL OR (kind = 'storage' AND resource_key IN (SELECT value FROM json_each(?))))
+		   ORDER BY cleanup_attempts, kind DESC, resource_key LIMIT ?
+		 )
+		 RETURNING kind, resource_key`,
 		)
 		.bind(
 			transferId,

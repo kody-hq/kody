@@ -10,7 +10,10 @@ import {
 	startOrgTransferStaging,
 } from './staging-journal.ts'
 import { sweepOrgTransferStaging } from './staging-janitor.ts'
-import { cleanupOrgTransferStaging } from './staging-cleanup.ts'
+import {
+	cleanupOrgTransferStaging,
+	orgTransferCleanupPageSize,
+} from './staging-cleanup.ts'
 
 test('janitor clears an expired orphan and leaves active and committed payloads alone', async () => {
 	const { db, sqlite } = await seed()
@@ -109,6 +112,62 @@ test('the next janitor tick selects an unattempted transfer despite eight failin
 	await sweepOrgTransferStaging(env, now + 1)
 	expect(store.has(healthy)).toBe(false)
 	expect(store.size).toBe(8)
+})
+
+test('janitor rotates past a full failed cleanup page and retries its resources', async () => {
+	const { db, sqlite } = await seed()
+	const now = Date.now()
+	const transferId = 'failed-resource-page'
+	const { kv, store } = createMemoryKvNamespace()
+	const healthy = transferArtifactKey('z-healthy', transferId)
+	let failDeletes = true
+	const remove = vi.fn(async (key: string) => {
+		if (failDeletes && key !== healthy) throw new Error('fixture delete failed')
+		await kv.delete(key)
+	})
+	const env = {
+		APP_DB: db,
+		BUNDLE_ARTIFACTS_KV: { ...kv, delete: remove },
+	} as Env
+	await startOrgTransferStaging(db, {
+		transferId,
+		from: 'source',
+		to: 'target',
+		fingerprint: 'fixture',
+		storageIds: [],
+	})
+	for (const key of [
+		...Array.from({ length: orgTransferCleanupPageSize }, (_, i) =>
+			transferArtifactKey(`failing-${i}`, transferId),
+		),
+		healthy,
+	]) {
+		await kv.put(key, key)
+		sqlite
+			.prepare(
+				"INSERT INTO org_transfer_staged_resources (transfer_id, kind, resource_key) VALUES (?, 'artifact', ?)",
+			)
+			.run(transferId, key)
+	}
+	sqlite
+		.prepare('UPDATE org_transfer_staging SET expires_at_ms = ?')
+		.run(now - 180_001)
+	await sweepOrgTransferStaging(env, now)
+	expect(remove).toHaveBeenCalledTimes(orgTransferCleanupPageSize)
+	expect(store.has(healthy)).toBe(true)
+	await sweepOrgTransferStaging(env, now + 1)
+	expect(store.has(healthy)).toBe(false)
+	expect(store.size).toBe(orgTransferCleanupPageSize)
+	failDeletes = false
+	await sweepOrgTransferStaging(env, now + 2)
+	expect(store.size).toBe(0)
+	expect(
+		sqlite
+			.prepare(
+				'SELECT cleaned_at_ms FROM org_transfer_staging WHERE transfer_id = ?',
+			)
+			.get(transferId),
+	).toEqual({ cleaned_at_ms: now + 2 })
 })
 
 test('explicit abort rolls jobs back before expiry and preserves the artifact grace period', async () => {
