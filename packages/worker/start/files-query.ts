@@ -1,5 +1,6 @@
 import { createPageQuery } from './page-query.ts'
 import { loadFilesPage, readFilePreview } from '#start/server/files'
+import type { FileMetadata } from '#universal/files.ts'
 import type { PageResource } from './page-resources.ts'
 
 export const filesPageResources = [
@@ -43,3 +44,21 @@ export const filesEmbedQuery = createPageQuery(
 	}) => (await readFilePreview({ data: { orgSlug, fileId }, signal })).file,
 	{ staleTime: 0 },
 )
+
+export function withLatestFileMetadata<T extends FileMetadata>(
+	preview: T,
+	listed: FileMetadata,
+): T {
+	if (
+		preview.id !== listed.id ||
+		(listed.metadataVersion ?? 0) <= (preview.metadataVersion ?? 0)
+	)
+		return preview
+	return {
+		...preview,
+		name: listed.name,
+		parentId: listed.parentId,
+		metadataVersion: listed.metadataVersion,
+		updatedAt: listed.updatedAt,
+	}
+}

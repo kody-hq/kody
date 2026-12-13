@@ -94,6 +94,7 @@ import {
 	filesDocumentQuery,
 	filesEmbedQuery,
 	filesPageResources,
+	withLatestFileMetadata,
 } from '../files-query.ts'
 import { parseWorkbookRangeLink } from '#universal/workbook-range-link.ts'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -4497,7 +4498,13 @@ function WorkspaceDocumentPanel({
 				<FilesPage
 					key={query.data.file.id}
 					embedded
-					data={{ ...data, selected: query.data }}
+					data={{
+						...data,
+						selected: {
+							...query.data,
+							file: withLatestFileMetadata(query.data.file, metadata),
+						},
+					}}
 					collapsed={new Set()}
 					onToggleBranch={() => {}}
 				/>

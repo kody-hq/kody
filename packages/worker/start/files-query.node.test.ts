@@ -7,6 +7,7 @@ import {
 	filesAccessResources,
 	filesDocumentQuery,
 	filesPageQuery,
+	withLatestFileMetadata,
 } from './files-query.ts'
 import { usePageInvalidation } from './page-invalidation.ts'
 
@@ -111,4 +112,42 @@ test('a Files access mutation refreshes each visible read once and only stales v
 		for (const unsubscribe of subscriptions) unsubscribe()
 		client.clear()
 	}
+})
+
+test('inline preview actions use the renamed file metadata without re-reading content', () => {
+	const preview = {
+		id: 'file',
+		name: 'before.md',
+		metadataVersion: 1,
+		mediaType: 'text/markdown',
+		revisionId: 'revision',
+		revisions: [],
+		createdAt: '2026-12-12',
+		updatedAt: '2026-12-12',
+		content: '# Existing preview',
+	}
+	const { content: _, ...metadata } = preview
+	const renamed = {
+		...metadata,
+		name: 'after.md',
+		metadataVersion: 2,
+		updatedAt: '2026-12-13',
+	}
+	const query = (file: typeof metadata) =>
+		filesDocumentQuery('alice', {
+			orgSlug: 'first',
+			fileId: file.id,
+			version: file.revisionId,
+		}).queryKey
+	expect(query(renamed)).toEqual(query(metadata))
+	expect(withLatestFileMetadata(preview, renamed)).toEqual({
+		...preview,
+		...renamed,
+	})
+	expect(withLatestFileMetadata(preview, { ...renamed, id: 'next' })).toBe(
+		preview,
+	)
+	expect(
+		withLatestFileMetadata({ ...preview, ...renamed }, metadata),
+	).toMatchObject(renamed)
 })
