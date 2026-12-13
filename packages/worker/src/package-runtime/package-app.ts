@@ -2599,24 +2599,29 @@ export class PackageAppRuntimeBridge {
 		if (!audience) {
 			throw new Error('Package app visit ticket is not valid.')
 		}
-		const claims = await verifyPackageAppVisitTicket({
+		return await verifyPackageAppVisitTicket({
 			env: this.env,
 			ticket,
 			audience,
 			startWork,
+			authorize:
+				this.ctx.props.preview?.target === 'prod'
+					? (claims) => this.requireProdPreviewMember(claims)
+					: undefined,
 		})
+	}
+
+	private async requireProdPreviewMember(claims: PackageAppVerifiedVisit) {
 		if (
-			this.ctx.props.preview?.target === 'prod' &&
-			(!claims.visitor ||
-				claims.executorOnly ||
-				!(await getLiveOrgMembership(
-					this.env.APP_DB,
-					this.ctx.props.userId,
-					claims.visitor.userId,
-				)))
+			!claims.visitor ||
+			claims.executorOnly ||
+			!(await getLiveOrgMembership(
+				this.env.APP_DB,
+				this.ctx.props.userId,
+				claims.visitor.userId,
+			))
 		)
 			throw new Error('Prod preview authority requires an organization member.')
-		return claims
 	}
 
 	private async requireProdPreviewVisit(ticket: string | null | undefined) {

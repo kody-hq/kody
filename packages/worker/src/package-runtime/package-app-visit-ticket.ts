@@ -660,6 +660,7 @@ export async function verifyPackageAppVisitTicket(input: {
 	audience: PackageAppVisitAudience
 	now?: number
 	startWork?: boolean
+	authorize?: (claims: PackageAppVerifiedVisit) => Promise<void>
 }): Promise<PackageAppVerifiedVisit> {
 	const fail = () => new PackageAppVisitTicketError()
 	const ticket = input.ticket.trim()
@@ -712,6 +713,11 @@ export async function verifyPackageAppVisitTicket(input: {
 	) {
 		throw fail()
 	}
+	const claims =
+		'anon' in stored
+			? anonymousClaimsFromStored(stored)
+			: claimsFromStored(stored)
+	if (input.startWork && input.authorize) await input.authorize(claims)
 	const db = input.env.APP_DB
 	const live = await runOnD1Primary(async () => {
 		if (input.startWork) {
@@ -719,7 +725,7 @@ export async function verifyPackageAppVisitTicket(input: {
 				.prepare(
 					'UPDATE package_app_visits SET work_pending = 1 WHERE nonce = ? AND live_until > ? AND response_done = 0',
 				)
-				.bind(stored.nonce, now)
+				.bind(stored.nonce, input.now ?? Date.now())
 				.run()
 			return result.meta.changes === 1
 		}
@@ -731,9 +737,8 @@ export async function verifyPackageAppVisitTicket(input: {
 			.first()
 	})
 	if (!live) throw fail()
-	return 'anon' in stored
-		? anonymousClaimsFromStored(stored)
-		: claimsFromStored(stored)
+	if (!input.startWork && input.authorize) await input.authorize(claims)
+	return claims
 }
 
 /** Read and verify the platform-set visit ticket on a package-code request. */

@@ -24,7 +24,6 @@ import {
 	loadPublishedCredentialNeeds,
 	PublishedCredentialNeedsMissingError,
 } from '#worker/credentials/credential-needs-closure.ts'
-import { savedCredentialNeeds } from '#worker/credentials/credential-needs.ts'
 import { loadPackagePreviewArtifact } from '#worker/package-previews/artifact.ts'
 import {
 	getActivePackagePreview,
@@ -632,7 +631,7 @@ export async function resolvePackageAppWorkerBuildInput(input: {
 			supplierSemanticsEnabled: false,
 			packageAppCache: true,
 		}).then(
-			(needs) => savedCredentialNeeds(needs).length > 0,
+			(needs) => needs.length > 0,
 			(error: unknown) => {
 				if (error instanceof PublishedCredentialNeedsMissingError) return true
 				throw error

@@ -1868,7 +1868,7 @@ async function servePackageAppRequestWithId(input: {
 		const suppliersEnabled = await suppliersEnabledPending
 		const credentialNeeds =
 			suppliersEnabled || !visitor
-				? await needsRead.then(savedCredentialNeeds, (error: unknown) => {
+				? await needsRead.catch((error: unknown) => {
 						if (
 							!suppliersEnabled &&
 							error instanceof PublishedCredentialNeedsMissingError
@@ -1877,7 +1877,7 @@ async function servePackageAppRequestWithId(input: {
 						throw error
 					})
 				: []
-		const visitorNeeds = credentialNeeds ?? []
+		const visitorNeeds = savedCredentialNeeds(credentialNeeds ?? [])
 		const executorNeeds = suppliersEnabled
 			? visitorNeeds.filter((need) => need.supplier === 'executor')
 			: []

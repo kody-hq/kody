@@ -71,7 +71,7 @@ async function seedRealtimePackage() {
 	return { db, personId, email, packageId, packageName }
 }
 
-test.each(['inherited', 'empty', 'missing'])(
+test.each(['inherited', 'secret-provider', 'empty', 'missing'])(
 	'anonymous HTTP and team-org realtime use the effective credential closure (%s)',
 	async (closure) => {
 		const app = await setupServedPackageApp({
@@ -97,13 +97,22 @@ test.each(['inherited', 'empty', 'missing'])(
 					closure === 'missing'
 						? null
 						: [
-								{
-									key: 'calendar',
-									provider: 'google',
-									description: 'Read the calendar',
-									multiple: false,
-									from: '@example/dependency',
-								},
+								closure === 'secret-provider'
+									? {
+											key: 'vault',
+											kind: 'secret-provider',
+											provider: 'vault',
+											package: '@example/vault',
+											description: 'Read from the vault',
+											multiple: false,
+										}
+									: {
+											key: 'calendar',
+											provider: 'google',
+											description: 'Read the calendar',
+											multiple: false,
+											from: '@example/dependency',
+										},
 							],
 			})
 		}
