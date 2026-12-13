@@ -47,12 +47,14 @@ second saved package and returns `kody-deploy-probe-import-ok`.
 ## Production freeze and release ledger
 
 The freeze flag is the existence of `refs/heads/deploy-state/merge-freeze`.
-Deploy checks this ref before mutating production (a read error also fails
-closed). If promotion fails or production health checks still fail after a
-retry, Deploy sets `refs/heads/deploy-state/merge-freeze` and re-promotes the
-attempted workers to the exact versions read at the start of that run. Nightly
-Validate also sets this ref on failure. For a manual freeze, an approved
-operator can push the existing main tip to that ref with
+[Deploy](../../.github/workflows/deploy.yml) runs
+[`tools/ci/production-merge-freeze.ts`](../../tools/ci/production-merge-freeze.ts)
+`check` before mutating production (a read error also fails closed). If
+promotion fails or production health checks still fail after a retry, Deploy
+sets `refs/heads/deploy-state/merge-freeze` and re-promotes the attempted
+workers to the exact versions read at the start of that run. Nightly Validate
+also sets this ref on failure. For a manual freeze, an approved operator can
+push the existing main tip to that ref with
 `git push origin origin/main:refs/heads/deploy-state/merge-freeze`. Restrict
 writes to deployment automation and approved operators. Remove the ref with
 `git push origin :refs/heads/deploy-state/merge-freeze` only after verifying
@@ -65,13 +67,14 @@ its first-parent history is the ledger.
 
 ## Production reconciliation and drift audit
 
-Production reconciliation derives a separate, purpose-specific encryption and
-fingerprint key from the existing production `COOKIE_SECRET`. Allow the deploy
-workflow to write `refs/heads/deploy-state/reconcile-*`. These refs store
-authenticated encrypted state, including generated configuration and keyed
-fingerprints, never Worker secret values. Rotating the cookie secret requires
-retiring the old reconcile refs with an approved operator before the next deploy
-can seed new state.
+[`tools/ci/reconcile-inputs.ts`](../../tools/ci/reconcile-inputs.ts)
+(`productionStateKey`, `sealState`, `writeProductionState`) derives a separate,
+purpose-specific encryption and fingerprint key from the existing production
+`COOKIE_SECRET`. Allow the deploy workflow to write
+`refs/heads/deploy-state/reconcile-*`. These refs store authenticated encrypted
+state, including generated configuration and keyed fingerprints, never Worker
+secret values. Rotating the cookie secret requires retiring the old reconcile
+refs with an approved operator before the next deploy can seed new state.
 
 The daily production reconciliation workflow bypasses the resource cache and
 checks managed secret bindings against the last sync. It fails on drift so the
@@ -82,12 +85,14 @@ secrets as the source of truth for rotations.
 
 ## Approved Worker operations
 
-To roll back, dispatch **Approved production Worker operation** on `main` with
-operation and confirmation both set to `rollback`. The workflow checks that the
-dispatching actor and any rerun initiator have repository maintain or admin
-permission. It restores the newest recorded tuple other than the one already
-live, in platform, runtime, origin order. It does not replay old triggers or
-roll back data. Check migration compatibility before approving.
+To roll back, dispatch
+[**Approved production Worker operation**](../../.github/workflows/production-worker-operations.yml)
+on `main` with operation and confirmation both set to `rollback`. Its
+`Authorize production operation` step checks that both `GITHUB_ACTOR` and
+`GITHUB_TRIGGERING_ACTOR` have repository `maintain` or `admin` permission. It
+restores the newest recorded tuple other than the one already live, in platform,
+runtime, origin order. It does not replay old triggers or roll back data. Check
+migration compatibility before approving.
 
 For a fresh topology, select `bootstrap`. For an approved Durable Object
 migration on a steady topology, select `migrate-platform` or `migrate-runtime`.
