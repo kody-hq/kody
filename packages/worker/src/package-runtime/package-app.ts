@@ -52,7 +52,10 @@ import {
 } from '@kody-internal/shared/request-context.ts'
 import type { RuntimePackageAppVisitor } from '@kody-internal/shared/runtime-worker.ts'
 import { withRequestBilling } from './package-app-billing.ts'
-import { tracePackageAppPhase } from './package-app-tracing.ts'
+import {
+	tracePackageAppPhase,
+	tracePackageAppRequestPhase,
+} from './package-app-tracing.ts'
 import {
 	WorkerEntrypoint,
 	exports as workerExports,
@@ -496,10 +499,17 @@ const __kodyRuntimeStorage = (() => {
 // (before the user module) so optional exports see the bound store.
 const __kodyRuntimeModuleSpecifier = ${JSON.stringify(`./${runtimeModulePath}`)};
 let __kodyRunWithPackageBindingsFn = null;
-async function __kodyEnsureRuntimeLoaded() {
+function __kodyEnsureRuntimeLoaded(timing) {
 	if (typeof __kodyRunWithPackageBindingsFn === 'function') return;
-	const runtimeModule = await import(__kodyRuntimeModuleSpecifier);
-	__kodyRunWithPackageBindingsFn = runtimeModule.__kodyRunWithPackageBindings;
+	return __kodyTraceAppPhase('kody.app.runtime_module', async () => {
+		const startedAt = timing ? __kodyTimingNow() : 0;
+		try {
+			const runtimeModule = await import(__kodyRuntimeModuleSpecifier);
+			__kodyRunWithPackageBindingsFn = runtimeModule.__kodyRunWithPackageBindings;
+		} finally {
+			if (timing) timing.runtimeImport = __kodyTimingNow() - startedAt;
+		}
+	});
 }
 
 // Trusted per-package bindings (GHSA-5fv3). Package identity is never a
@@ -799,8 +809,8 @@ function __kodyCreateAppPackageBindings(bridge, identity) {
 	}
 	return map;
 }
-async function __kodyRunUserCode(env, callback, identity = null) {
-	await __kodyTraceAppPhase('kody.app.runtime_module', __kodyEnsureRuntimeLoaded);
+async function __kodyRunUserCode(env, callback, identity = null, timing = null) {
+	await __kodyEnsureRuntimeLoaded(timing);
 	const bindings = __kodyCreateAppPackageBindings(__kodyCaptureRuntimeBridge(env), identity);
 	if (typeof __kodyRunWithPackageBindingsFn !== 'function') {
 		return await callback();
@@ -1564,7 +1574,7 @@ function finishRuntimeRun(runtimeBridge, executionCtx, input) {
 	);
 }
 
-function trackVisitWork(runtimeBridge, executionCtx, ticket) {
+function trackVisitWork(runtimeBridge, executionCtx, ticket, timing = null) {
 	const signal = async (state) =>
 		runtimeBridge.packageRuntimeVisitWork(__kodyPackageBindingToken, ticket, state);
 	let started;
@@ -1576,13 +1586,20 @@ function trackVisitWork(runtimeBridge, executionCtx, ticket) {
 			void promise.catch(() => {});
 			throw new Error('Package app waitUntil requires an active visit.');
 		}
-		started ??= signal('started').then(
-			() => true,
-			(error) => {
-				console.warn('package-app-visit-work-start-failed', error);
-				return false;
-			},
-		);
+		if (!started) {
+			const startedAt = timing ? __kodyTimingNow() : 0;
+			started = __kodyTraceAppPhase('kody.app.visit_start_rpc', () => signal('started')).then(
+				() => {
+					if (timing) timing.visitStartRpc = __kodyTimingNow() - startedAt;
+					return true;
+				},
+				(error) => {
+					if (timing) timing.visitStartRpc = __kodyTimingNow() - startedAt;
+					console.warn('package-app-visit-work-start-failed', error);
+					return false;
+				},
+			);
+		}
 		pending.add(promise);
 		const remove = () => pending.delete(promise);
 		promise.then(remove, remove);
@@ -1613,17 +1630,26 @@ function trackVisitWork(runtimeBridge, executionCtx, ticket) {
 		})().catch((error) => console.warn('package-app-visit-work-cleanup-failed', error)));
 		return started;
 	};
+	const markResponseWait = () => {
+		if (!timing || !started) return;
+		const waitStartedAt = __kodyTimingNow();
+		return () => { timing.visitStartResponseWait = __kodyTimingNow() - waitStartedAt; };
+	};
 	return {
 		ctx,
 		waitUntil,
 		finish,
+		markResponseWait,
 		async withResponse(response) {
+			const markWaited = markResponseWait();
 			if (!ticket || !response.body || response.webSocket || response.status === 101) {
 				await finish();
+				markWaited?.();
 				return response;
 			}
 			// Register before the host can mark the response complete.
 			await started;
+			markWaited?.();
 			const reader = response.body.getReader();
 			return new Response(new ReadableStream({
 				async pull(controller) {
@@ -1783,6 +1809,12 @@ function tagPackageAppRuntimeRun(response, runtimeRunId) {
 export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 	async fetch(request) {
 		const startedAt = __kodyTimingNow();
+		__kodyTraceAppPhase('kody.app.wrapper_entry', (span) => {
+			if (span?.isTraced) {
+				const requestId = request.headers.get(${JSON.stringify(packageAppRequestIdHeader)});
+				if (requestId) span.setAttribute('kody.request_id', requestId);
+			}
+		});
 		const cold = !__kodyIsolateServedFetch;
 		__kodyIsolateServedFetch = true;
 		__kodyMarkCpuSample(request, cold);
@@ -1808,7 +1840,8 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 				(diagnostics.storageRpc ?? '') + ',' + (diagnostics.storage?.bridgeToDoMs ?? '') + ',' +
 				(diagnostics.storage?.doReadMs ?? '') + ',' + (diagnostics.limiterRpc ?? '') +
 				',' + (diagnostics.limiterLease ?? '') + ';' +
-				(timing.wrapperToUserFetch ?? ''),
+				(timing.wrapperToUserFetch ?? '') + ';' +
+				[timing.runtimeImport, timing.visitStartRpc, timing.visitStartResponseWait].join(','),
 			);
 			return tagged;
 		} catch {
@@ -1877,7 +1910,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 			handle: async () => {
 		let visitWork;
 		try {
-			visitWork = trackVisitWork(runtimeBridge, this.ctx, visitTicket);
+			visitWork = trackVisitWork(runtimeBridge, this.ctx, visitTicket, timing);
 			consoleCapture.install();
 			const response = await ${input.preview ? 'consoleCapture.run(() => ' : ''}__kodyVisitStorage.run({ ticket: visitTicket, waitUntil: visitWork.waitUntil }, async () => await __kodyRuntimeStorage.run(runtime, async () => await __kodyRunUserCode(this.env, async () => {
 				const userModule = await __kodyTimeAppPhase('kody.app.user_module', timing, 'userModule', () => import(${JSON.stringify(`./${input.mainModule}`)}));
@@ -1896,7 +1929,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 					timing.wrapperToUserFetch = Math.max(0, __kodyTimingNow() - startedAt);
 					return fetchHandler(request, runtimeEnv, visitWork.ctx);
 				});
-			}, identityOnlyVisitor)))${input.preview ? ')' : ''};
+			}, identityOnlyVisitor, timing)))${input.preview ? ')' : ''};
 			// Authors (or proxied upstreams) must not set the internal throw
 			// marker; only the catch path below may attach it.
 			let outgoing = withoutAuthorRuntimeErrorHeader(response);
@@ -1943,12 +1976,16 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 				},
 			});
 			if (request.method === 'HEAD') {
+				const markWaited = visitWork.markResponseWait();
 				await visitWork.finish();
+				markWaited?.();
 				return outgoing;
 			}
 			return await visitWork.withResponse(outgoing);
 		} catch (error) {
+			const markWaited = visitWork?.markResponseWait();
 			await visitWork?.finish();
+			markWaited?.();
 			const enrichedError = enrichUnboundPackagesInvokeError(error);
 			const runtimeRunId = await readRuntimeRunId(runtimeRun);
 			const serializedError = serializeRuntimeError(enrichedError);
@@ -5962,6 +5999,7 @@ export async function buildPackageAppWorker(input: {
 	}
 	/** LOADER mint surface. HTTP serve is `app_fetch`; realtime passes `app_realtime`. */
 	surface?: 'app_fetch' | 'app_realtime'
+	requestId?: string | null
 	/**
 	 * Offload the unique-worker-day claim from the HTTP/realtime critical
 	 * path. Defaults to the invocation `waitUntil` from `cloudflare:workers`.
@@ -6191,8 +6229,11 @@ export async function buildPackageAppWorker(input: {
 				},
 			})
 		const loaderCallback: { start?: number; end?: number } = {}
-		const stub = loaderId
-			? input.env.APP_LOADER.get(loaderId, () => {
+		const loadOptions = () =>
+			tracePackageAppRequestPhase(
+				'kody.app.loader.callback',
+				input.requestId,
+				(span) => {
 					const timings = input.serverTiming
 					if (timings) loaderCallback.start = Date.now()
 					try {
@@ -6201,11 +6242,28 @@ export async function buildPackageAppWorker(input: {
 							: null
 						const startedAt = timings ? Date.now() : 0
 						try {
-							return materializePackageAppWorkerOptions(
+							const options = materializePackageAppWorkerOptions(
 								build.template,
 								requestVisit,
 								tails,
 							)
+							if (span?.isTraced) {
+								span.setAttribute('kody.app.loader.bridge', true)
+								span.setAttribute(
+									'kody.app.loader.global_outbound',
+									options.globalOutbound != null,
+								)
+								span.setAttribute('kody.app.loader.tail', tails != null)
+								span.setAttribute(
+									'kody.app.loader.module_count',
+									Object.keys(options.modules ?? {}).length,
+								)
+								span.setAttribute(
+									'kody.app.loader.compatibility_flags',
+									options.compatibilityFlags ?? [],
+								)
+							}
+							return options
 						} finally {
 							if (timings)
 								recordServerTimingPhase(timings, {
@@ -6224,7 +6282,14 @@ export async function buildPackageAppWorker(input: {
 							})
 						}
 					}
-				})
+				},
+			)
+		const stub = loaderId
+			? tracePackageAppRequestPhase(
+					'kody.app.loader.get',
+					input.requestId,
+					() => input.env.APP_LOADER.get(loaderId, loadOptions),
+				)
 			: loadPackageAppWithoutWorkerId({
 					env: input.env,
 					packageId: input.savedPackage.id,

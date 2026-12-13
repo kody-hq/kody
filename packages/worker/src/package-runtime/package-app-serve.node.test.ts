@@ -1345,11 +1345,14 @@ test('/_assets/ is a 404 for apps without client or assets and author fetch stil
 
 test.each([
 	{
-		marker: '1,1012,30,40;,,,,,;14',
+		marker: '1,1012,30,40;,,,,,;14;5,40,0',
 		entries: [
 			{ name: 'appIsolate', durationMs: 12, desc: 'cold' },
 			{ name: 'appPreEntry', durationMs: 7, desc: 'unattributed' },
 			{ name: 'appWrapperToUserFetch', durationMs: 14 },
+			{ name: 'appRuntimeImport', durationMs: 5 },
+			{ name: 'appVisitStartRpc', durationMs: 40 },
+			{ name: 'appVisitStartResponseWait', durationMs: 0 },
 			{ name: 'appUserModule', durationMs: 30 },
 			{ name: 'appHandler', durationMs: 40 },
 			{ name: 'appModuleToFetch', durationMs: 0, desc: 'unavailable' },
@@ -1403,14 +1406,12 @@ test.each([
 			const response = await serveHelloWorld()
 			expect(response.headers.get(packageAppDispatchTimingHeader)).toBeNull()
 			const header = response.headers.get('Server-Timing') ?? ''
-			if (marker?.endsWith(';14'))
-				expect(header).toContain('appModuleToFetch;desc="unavailable"')
 			const timings = parseServerTimingHeader(header)
 			expect(timings).toContainEqual({ name: 'author', durationMs: 2 })
 			expect(timings).toContainEqual({ name: 'entrypoint', durationMs: 100 })
 			expect(
 				timings.filter(({ name }) =>
-					/^app(Isolate|PreEntry|WrapperToUserFetch|UserModule|Handler|ModuleToFetch|StorageRpc|StorageBridgeToDo|StorageDoRead|LimiterRpc)$/.test(
+					/^app(Isolate|PreEntry|WrapperToUserFetch|RuntimeImport|VisitStartRpc|VisitStartResponseWait|UserModule|Handler|ModuleToFetch|StorageRpc|StorageBridgeToDo|StorageDoRead|LimiterRpc)$/.test(
 						name,
 					),
 				),

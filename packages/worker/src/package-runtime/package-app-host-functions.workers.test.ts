@@ -62,6 +62,9 @@ test('imported waitUntil keeps a completed response visit live until its work se
 		},
 	})
 	expect(response.status).toBe(204)
+	expect(
+		response.headers.get(packageAppDispatchTimingHeader)?.split(';')[3],
+	).toMatch(/^\d+,\d+,\d+$/)
 	expect(nonce).not.toBeNull()
 	const findVisit = () =>
 		env.APP_DB.prepare(
@@ -121,6 +124,9 @@ test('the Dynamic Worker reports its first fetch as cold and later fetches as wa
 		expect(
 			response.headers.get(packageAppDispatchTimingHeader)?.split(';')[0],
 		).toMatch(new RegExp(`^${cold},\\d+,\\d+,\\d+$`))
+		expect(
+			response.headers.get(packageAppDispatchTimingHeader)?.split(';')[3],
+		).toMatch(cold ? /^\d+,,$/ : /^,,$/)
 		await expect(response.text()).resolves.toBe('streamed body')
 	}
 })
