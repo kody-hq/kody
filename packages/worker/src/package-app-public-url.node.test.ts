@@ -128,47 +128,22 @@ function createEnv(input?: {
 	} as unknown as Env
 }
 
-test('resolvePublicPackageAppLocation uses a verified custom domain when present', async () => {
-	const env = createEnv({ withHostname: 'verified' })
-	await expect(
-		resolvePublicPackageAppLocation({
-			env,
-			username: 'pkg-owner',
-			kodyId: 'demo',
-		}),
-	).resolves.toEqual({
-		hostedUrl: 'https://app.example.com/',
-		appBasePath: '',
-	})
-})
-
-test('resolvePublicPackageAppLocation falls back to kody.run when only pending hostnames exist', async () => {
-	const env = createEnv({ withHostname: 'pending' })
-	await expect(
-		resolvePublicPackageAppLocation({
-			env,
-			username: 'pkg-owner',
-			kodyId: 'demo',
-		}),
-	).resolves.toEqual({
-		hostedUrl: 'https://demo--pkg-owner.kody.run/',
-		appBasePath: '',
-	})
-})
-
-test('resolvePublicPackageAppLocation falls back to kody.run when no custom hostname exists', async () => {
-	const env = createEnv({ withHostname: 'none' })
-	await expect(
-		resolvePublicPackageAppLocation({
-			env,
-			username: 'pkg-owner',
-			kodyId: 'demo',
-		}),
-	).resolves.toEqual({
-		hostedUrl: 'https://demo--pkg-owner.kody.run/',
-		appBasePath: '',
-	})
-})
+test.each([
+	{ withHostname: 'verified', hostedUrl: 'https://app.example.com/' },
+	{ withHostname: 'pending', hostedUrl: 'https://demo--pkg-owner.kody.run/' },
+	{ withHostname: 'none', hostedUrl: 'https://demo--pkg-owner.kody.run/' },
+] as const)(
+	'resolves a public app URL with $withHostname custom hostname status',
+	async ({ withHostname, hostedUrl }) => {
+		await expect(
+			resolvePublicPackageAppLocation({
+				env: createEnv({ withHostname }),
+				username: 'pkg-owner',
+				kodyId: 'demo',
+			}),
+		).resolves.toEqual({ hostedUrl, appBasePath: '' })
+	},
+)
 
 test('resolvePackageAppRunLocations loads every run package in one query and gives each its served app URL', async () => {
 	const queries: Array<string> = []
@@ -234,6 +209,4 @@ test('resolvePublicPackageAppLocation never links the shared owner host path add
 		restPath: '/inbox',
 	})
 	expect(location?.hostedUrl).toBe('https://demo--pkg-owner.kody.run/inbox')
-	expect(location?.hostedUrl).not.toMatch(/^https:\/\/pkg-owner\.kody\.run\//)
-	expect(location?.hostedUrl).not.toContain('/packages/')
 })
