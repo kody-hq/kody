@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest'
 import {
 	buildOrgBillingMetadata,
+	KODY_ORG_ID_METADATA_KEY,
 	resolveOrgIdFromStripeMetadata,
 } from './org-stripe-metadata.ts'
 
@@ -11,9 +12,11 @@ test('buildOrgBillingMetadata writes only kody_org_id', () => {
 })
 
 test('reads only a nonblank kody_org_id from Stripe metadata', () => {
-	expect(resolveOrgIdFromStripeMetadata({ kody_org_id: ' org-acme ' })).toBe(
-		'org-acme',
-	)
+	expect(
+		resolveOrgIdFromStripeMetadata({
+			[KODY_ORG_ID_METADATA_KEY]: ' org-acme ',
+		}),
+	).toBe('org-acme')
 	const invalid: Array<Record<string, string> | null | undefined> = [
 		{ kody_stable_user_id: 'stable-1' },
 		null,
