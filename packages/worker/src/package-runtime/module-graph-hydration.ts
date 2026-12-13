@@ -262,7 +262,9 @@ export async function hydrateKodyRuntimeModules(input: {
 					parseKodyPackageSpecifier(specifier).packageName
 			}
 			return {
-				modules: await refreshKodyRuntimeModules(modules),
+				modules: resolvedArtifacts.size
+					? await refreshKodyRuntimeModules(modules)
+					: modules,
 				...(Object.keys(reportedCallerModules).length && {
 					reportedCallerModules,
 				}),
