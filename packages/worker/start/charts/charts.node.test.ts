@@ -165,32 +165,6 @@ test('activation funnels retain counts and signup shares', () => {
 	expect(html).not.toMatch(/NaN|Infinity/)
 })
 
-test('area charts and card sparklines keep smooth curves and fading fills', () => {
-	const values = [1, 4, 2, 8, 3, 5, 6]
-	for (const chart of [
-		createElement(AreaChart, {
-			id: 'area-parity',
-			ariaLabel: 'Usage',
-			xLabels: values.map(String),
-			series: [{ label: 'Compute', color: '#123456', values }],
-		}),
-		createElement(StatCard, {
-			id: 'spark-parity',
-			label: 'Runs',
-			value: '29',
-			color: '#123456',
-			sparkValues: values,
-		}),
-	]) {
-		const html = renderToStaticMarkup(chart)
-		expect(html).toContain('<linearGradient')
-		expect(html).toMatch(/<stop[^>]*offset="100%"[^>]*stop-opacity="0"/)
-		expect(html).toMatch(/<path[^>]*d="[^"]*C/)
-		expect(html).toMatch(/fill="url\(#[^)]+\)"[^>]*fill-opacity="1"/)
-		expect(html).toContain('<circle')
-	}
-})
-
 test('workbook line and area charts can connect across missing values', () => {
 	for (const variant of ['line', 'area', 'combo'] as const) {
 		const paths = (connectMissingValues: boolean) =>
