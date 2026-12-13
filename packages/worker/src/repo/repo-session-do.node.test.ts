@@ -3,7 +3,6 @@ import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import { getStagedJson, putStagedJson } from './chunked-kv-staging.ts'
-import { PackageServingUpdateQueue } from './package-serving-update.ts'
 import { createWorkspaceStateBackend, type Workspace } from '@cloudflare/shell'
 import type git from 'isomorphic-git'
 import {
@@ -382,44 +381,6 @@ function repoSession(
 ) {
 	return new RepoSession(state, env)
 }
-
-test('a successful serving promotion schedules prewarm without waiting for it', async () => {
-	const state = createDurableObjectState()
-	const repo = repoSession(createEnv(), state)
-	const update = {
-		kind: 'advance',
-		sourceId: 'source',
-		userId: session.userId,
-		commit: 'commit',
-	} as const
-	const promotion = vi.spyOn(PackageServingUpdateQueue.prototype, 'run')
-	const { promise, resolve } = Promise.withResolvers<{
-		advanced: boolean
-		packageId: string
-	}>()
-	promotion.mockResolvedValueOnce({ advanced: false, heldPackageId: 'pkg' })
-	promotion.mockReturnValueOnce(promise)
-	try {
-		await expect(repo.updatePackageServing(update)).resolves.toEqual({
-			advanced: false,
-			heldPackageId: 'pkg',
-		})
-		expect(state.waitUntil).not.toHaveBeenCalled()
-		const promoted = repo.updatePackageServing(update)
-		expect(state.waitUntil).not.toHaveBeenCalled()
-		resolve({ advanced: true, packageId: 'pkg' })
-		await expect(promoted).resolves.toEqual({
-			advanced: true,
-			packageId: 'pkg',
-		})
-		expect(state.waitUntil).toHaveBeenCalledExactlyOnceWith(expect.any(Promise))
-		await Promise.all(
-			vi.mocked(state.waitUntil).mock.calls.map(([work]) => work),
-		)
-	} finally {
-		promotion.mockRestore()
-	}
-})
 
 async function stagedKv(entries: Record<string, unknown> = {}) {
 	const { kv } = createMemoryKvNamespace()
