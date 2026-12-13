@@ -250,9 +250,10 @@ import {
 import { packageAppVisitorHeaderName } from './package-app-visitor-header.ts'
 import {
 	createPackageAppRequestVisit,
+	endPackageAppVisit,
 	packageAppAnonymousVisitTicketPrefix,
 	packageAppVisitTicketHeaderName,
-	setPackageAppVisitWork,
+	settlePackageAppVisitWork,
 	type PackageAppRequestVisit,
 	type PackageAppVisitAudience,
 	type PackageAppVerifiedVisit,
@@ -1563,17 +1564,29 @@ function finishRuntimeRun(runtimeBridge, executionCtx, input) {
 	);
 }
 
-async function trackVisitWork(runtimeBridge, executionCtx, ticket) {
-	const signal = (state) =>
+function trackVisitWork(runtimeBridge, executionCtx, ticket) {
+	const signal = async (state) =>
 		runtimeBridge.packageRuntimeVisitWork(__kodyPackageBindingToken, ticket, state);
-	if (ticket) await signal('started');
+	let started;
+	let closed = false;
 	const pending = new Set();
 	const waitUntil = (work) => {
 		const promise = Promise.resolve(work);
+		if (!ticket || closed) {
+			void promise.catch(() => {});
+			throw new Error('Package app waitUntil requires an active visit.');
+		}
+		started ??= signal('started').then(
+			() => true,
+			(error) => {
+				console.warn('package-app-visit-work-start-failed', error);
+				return false;
+			},
+		);
 		pending.add(promise);
 		const remove = () => pending.delete(promise);
 		promise.then(remove, remove);
-		executionCtx.waitUntil(promise);
+		executionCtx.waitUntil(started.then((live) => live ? promise : undefined));
 	};
 	const ctx = new Proxy(executionCtx, {
 		get(target, key) {
@@ -1584,35 +1597,46 @@ async function trackVisitWork(runtimeBridge, executionCtx, ticket) {
 	});
 	let finished = false;
 	const finish = () => {
-		if (finished || !ticket) return;
+		if (finished) return started;
 		finished = true;
+		if (!started) {
+			closed = true;
+			return;
+		}
 		executionCtx.waitUntil((async () => {
-			while (pending.size) await Promise.allSettled(pending);
-			await signal('settled');
+			const live = await started;
+			if (live) {
+				while (pending.size) await Promise.allSettled(pending);
+			}
+			closed = true;
+			if (live) await signal('settled');
 		})().catch((error) => console.warn('package-app-visit-work-cleanup-failed', error)));
+		return started;
 	};
 	return {
 		ctx,
 		waitUntil,
 		finish,
-		withResponse(response) {
+		async withResponse(response) {
 			if (!ticket || !response.body || response.webSocket || response.status === 101) {
-				finish();
+				await finish();
 				return response;
 			}
+			// Register before the host can mark the response complete.
+			await started;
 			const reader = response.body.getReader();
 			return new Response(new ReadableStream({
 				async pull(controller) {
 					try {
 						const { done, value } = await reader.read();
 						if (done) {
-							finish();
+							await finish();
 							controller.close();
 						} else {
 							controller.enqueue(value);
 						}
 					} catch (error) {
-						finish();
+						await finish();
 						throw error;
 					}
 				},
@@ -1620,7 +1644,7 @@ async function trackVisitWork(runtimeBridge, executionCtx, ticket) {
 					try {
 						await reader.cancel(reason);
 					} finally {
-						finish();
+						await finish();
 					}
 				},
 			}), response);
@@ -1853,7 +1877,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 			handle: async () => {
 		let visitWork;
 		try {
-			visitWork = await trackVisitWork(runtimeBridge, this.ctx, visitTicket);
+			visitWork = trackVisitWork(runtimeBridge, this.ctx, visitTicket);
 			consoleCapture.install();
 			const response = await ${input.preview ? 'consoleCapture.run(() => ' : ''}__kodyVisitStorage.run({ ticket: visitTicket, waitUntil: visitWork.waitUntil }, async () => await __kodyRuntimeStorage.run(runtime, async () => await __kodyRunUserCode(this.env, async () => {
 				const userModule = await __kodyTimeAppPhase('kody.app.user_module', timing, 'userModule', () => import(${JSON.stringify(`./${input.mainModule}`)}));
@@ -1919,12 +1943,12 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 				},
 			});
 			if (request.method === 'HEAD') {
-				visitWork.finish();
+				await visitWork.finish();
 				return outgoing;
 			}
-			return visitWork.withResponse(outgoing);
+			return await visitWork.withResponse(outgoing);
 		} catch (error) {
-			visitWork?.finish();
+			await visitWork?.finish();
 			const enrichedError = enrichUnboundPackagesInvokeError(error);
 			const runtimeRunId = await readRuntimeRunId(runtimeRun);
 			const serializedError = serializeRuntimeError(enrichedError);
@@ -2035,7 +2059,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 		);
 		let visitWork;
 		try {
-			visitWork = await trackVisitWork(runtimeBridge, this.ctx, visitTicket);
+			visitWork = trackVisitWork(runtimeBridge, this.ctx, visitTicket);
 			consoleCapture.install();
 			const result = await ${input.preview ? 'consoleCapture.run(() => ' : ''}__kodyVisitStorage.run({ ticket: visitTicket, waitUntil: visitWork.waitUntil }, async () => await __kodyRuntimeStorage.run(runtime, async () => await __kodyRunUserCode(this.env, async () => {
 				const userModule = await import(${JSON.stringify(`./${input.mainModule}`)});
@@ -2083,7 +2107,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 			});
 			throw enrichedError;
 		} finally {
-			visitWork?.finish();
+			await visitWork?.finish();
 			consoleCapture.restore();
 		}
 	}
@@ -2566,29 +2590,38 @@ export class PackageAppRuntimeBridge {
 		}
 	}
 
-	private async requireVisit(ticket: string | null | undefined) {
+	private async requireVisit(
+		ticket: string | null | undefined,
+		startWork = false,
+	) {
 		if (typeof ticket !== 'string' || ticket === '') return null
 		const audience = this.ctx.props.visitAudience
 		if (!audience) {
 			throw new Error('Package app visit ticket is not valid.')
 		}
-		const claims = await verifyPackageAppVisitTicket({
+		return await verifyPackageAppVisitTicket({
 			env: this.env,
 			ticket,
 			audience,
+			startWork,
+			authorize:
+				this.ctx.props.preview?.target === 'prod'
+					? (claims) => this.requireProdPreviewMember(claims)
+					: undefined,
 		})
+	}
+
+	private async requireProdPreviewMember(claims: PackageAppVerifiedVisit) {
 		if (
-			this.ctx.props.preview?.target === 'prod' &&
-			(!claims.visitor ||
-				claims.executorOnly ||
-				!(await getLiveOrgMembership(
-					this.env.APP_DB,
-					this.ctx.props.userId,
-					claims.visitor.userId,
-				)))
+			!claims.visitor ||
+			claims.executorOnly ||
+			!(await getLiveOrgMembership(
+				this.env.APP_DB,
+				this.ctx.props.userId,
+				claims.visitor.userId,
+			))
 		)
 			throw new Error('Prod preview authority requires an organization member.')
-		return claims
 	}
 
 	private async requireProdPreviewVisit(ticket: string | null | undefined) {
@@ -2926,10 +2959,10 @@ export class PackageAppRuntimeBridge {
 			throw new Error('Package binding capability is invalid.')
 		}
 		if (state !== 'started' && state !== 'settled') return
-		const visit = await this.requireVisit(ticket)
-		if (visit) {
-			const update = setPackageAppVisitWork(this.env.APP_DB, visit.nonce, state)
-			if (state === 'settled') this.ctx.waitUntil(update)
+		const visit = await this.requireVisit(ticket, state === 'started')
+		if (visit && state === 'settled') {
+			const update = settlePackageAppVisitWork(this.env.APP_DB, visit.nonce)
+			this.ctx.waitUntil(update)
 			await update
 		}
 		return { ok: true }
@@ -4344,6 +4377,13 @@ export class PackageAppRuntimeBridge {
 		// The full ticket: its binding scopes handles to this request, and only
 		// an executor need below reads an outside-org visitor from it.
 		const visit = await this.requireVisit(visitTicket)
+		if (!visit) {
+			throw new CredentialClientError({
+				code: 'credential_denied',
+				message: 'Package app credentials require an active visit.',
+				retryWith: [],
+			})
+		}
 		const owner = boundPackageId ?? this.ctx.props.packageId
 		const binding = this.credentialBindingFor(visit)
 		const cacheKey = JSON.stringify([
@@ -5902,6 +5942,8 @@ export async function buildPackageAppWorker(input: {
 			grantId: string
 			scopes: ReadonlyArray<string>
 		} | null
+		openedCredentialClientCount?: number
+		needsAnonymousCredentialVisit?: boolean
 	}
 	/** LOADER mint surface. HTTP serve is `app_fetch`; realtime passes `app_realtime`. */
 	surface?: 'app_fetch' | 'app_realtime'
@@ -5974,13 +6016,18 @@ export async function buildPackageAppWorker(input: {
 						}),
 					)
 				: null
+		const waitUntil = input.waitUntil ?? scheduleWorkerWaitUntil
 		if (visitorGrant) {
-			await notePackageAppOauthGrantUse({
-				db: input.env.APP_DB,
-				grant: visitorGrant,
-			})
+			waitUntil(
+				notePackageAppOauthGrantUse({
+					db: input.env.APP_DB,
+					grant: visitorGrant,
+				}).catch((error: unknown) => {
+					console.warn('package-app-grant-last-used-failed', error)
+				}),
+			)
 		}
-		const requestVisit = await pushServerTiming(
+		const visitPending = pushServerTiming(
 			input.serverTiming,
 			'appLoaderVisit',
 			() =>
@@ -6016,8 +6063,26 @@ export async function buildPackageAppWorker(input: {
 					executorVisitor: input.preview
 						? null
 						: (input.runtime.executorVisit?.visitor ?? null),
+					requireAnonymousTicket:
+						Boolean(input.preview) ||
+						input.runtime.needsAnonymousCredentialVisit === true ||
+						(input.runtime.openedCredentialClientCount ?? 0) > 0,
 				}),
 		)
+		const buildWithVisit = async <Build>(build: Promise<Build>) => {
+			try {
+				return await Promise.all([build, visitPending])
+			} catch (error) {
+				waitUntil(
+					visitPending.then(
+						(visit) => endPackageAppVisit(input.env.APP_DB, visit.nonce),
+						// A failed mint has no nonce to clean up; Promise.all reports it.
+						() => {},
+					),
+				)
+				throw error
+			}
+		}
 		const cacheKey = createPackageAppWorkerCacheKey({
 			userId: input.userId,
 			orgSlug: input.preview
@@ -6033,22 +6098,20 @@ export async function buildPackageAppWorker(input: {
 		})
 		const surface = input.surface ?? 'app_fetch'
 		if (!cacheKey) {
+			const [template, requestVisit] = await buildWithVisit(
+				buildPackageAppWorkerOptionsUncached(input, null),
+			)
 			return {
 				stub: input.env.APP_LOADER.load(
-					materializePackageAppWorkerOptions(
-						await buildPackageAppWorkerOptionsUncached(input, null),
-						requestVisit,
-					),
+					materializePackageAppWorkerOptions(template, requestVisit),
 				),
 				entrypointName: packageAppEntrypointName,
 				visit: requestVisit,
 			}
 		}
 		let builtHere = false
-		const build = await pushServerTiming(
-			input.serverTiming,
-			'appLoaderTemplate',
-			() =>
+		const [build, requestVisit] = await buildWithVisit(
+			pushServerTiming(input.serverTiming, 'appLoaderTemplate', () =>
 				packageAppWorkerOptionsCache.getOrCreate({
 					cacheKey,
 					create: async () => {
@@ -6068,6 +6131,7 @@ export async function buildPackageAppWorker(input: {
 						}
 					},
 				}),
+			),
 		)
 		await pushServerTiming(input.serverTiming, 'appLoaderWasmPolicy', () =>
 			assertWorkerModulesWasmAllowed(input.env, build.template.options.modules),

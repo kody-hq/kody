@@ -13,6 +13,7 @@ import {
 } from '#worker/test-support/workers-seed.ts'
 import { ensureSecretBucketsTestSchema } from '#worker/secrets-test-schema.ts'
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
+import { setupServedPackageApp } from '#worker/test-support/served-package-app.ts'
 import {
 	packageRealtimeSessionRpc,
 	type PackageRealtimeSession,
@@ -32,6 +33,11 @@ import {
 	type ApiPrincipal,
 } from '#worker/open-api/context.ts'
 import { runCapabilityProxyCall } from '#worker/open-api/capability-proxy.ts'
+import { isPackageCredentialSuppliersEnabled } from '#worker/credentials/credential-suppliers-flag.ts'
+import { servePackageAppRequest } from './package-app-serve.ts'
+import { buildPackageAppWorker } from './package-app.ts'
+import { endPackageAppVisit } from './package-app-visit-ticket.ts'
+import { writePublishedCredentialNeeds } from './published-runtime-artifacts.ts'
 
 import {
 	ownerIdFromStored,
@@ -64,6 +70,111 @@ async function seedRealtimePackage() {
 		.run()
 	return { db, personId, email, packageId, packageName }
 }
+
+test.each(['inherited', 'secret-provider', 'empty', 'missing'])(
+	'anonymous HTTP and team-org realtime use the effective credential closure (%s)',
+	async (closure) => {
+		const app = await setupServedPackageApp({
+			teamOrg: true,
+			appSource: `export default {
+				fetch(request) {
+					return new Response((request.headers.get('X-Kody-Visit-Ticket') ?? '').slice(0, 5))
+				},
+			}`,
+		})
+		const {
+			id: packageId,
+			sourceId,
+			kodyId,
+			publishedCommit,
+		} = app.savedPackage
+		if (closure !== 'empty') {
+			await writePublishedCredentialNeeds({
+				env,
+				sourceId,
+				publishedCommit,
+				needs:
+					closure === 'missing'
+						? null
+						: [
+								closure === 'secret-provider'
+									? {
+											key: 'vault',
+											kind: 'secret-provider',
+											provider: 'vault',
+											package: '@example/vault',
+											description: 'Read from the vault',
+											multiple: false,
+										}
+									: {
+											key: 'calendar',
+											provider: 'google',
+											description: 'Read the calendar',
+											multiple: false,
+											from: '@example/dependency',
+										},
+							],
+			})
+		}
+		const userId = ownerIdFromStored(app.appOwnerId)
+		expect(
+			await isPackageCredentialSuppliersEnabled({
+				db: env.APP_DB,
+				orgId: userId,
+			}),
+		).toBe(false)
+		const response = await servePackageAppRequest({
+			env,
+			request: new Request(
+				`https://kody.dev/@${app.appSlug}/packages/${kodyId}`,
+			),
+			owner: {
+				userId,
+				username: app.appSlug,
+				email: 'owner@example.com',
+				displayName: 'Team app org',
+			},
+			visitor: null,
+			approvedPublishedCommit: publishedCommit,
+			packagePath: {
+				username: app.appSlug,
+				kodyId,
+				restPath: '/',
+				mount: 'username-path',
+			},
+		})
+		expect(response.status).toBe(200)
+		expect(await response.text()).toBe(closure === 'empty' ? '' : 'kva1.')
+
+		const buildInput = await resolvePackageAppWorkerBuildInput({
+			env,
+			binding: {
+				userId,
+				packageId,
+				kodyId,
+				sourceId,
+				baseUrl: 'https://kody.dev',
+			},
+		})
+		const { visit } = await buildPackageAppWorker({
+			env,
+			...buildInput,
+			surface: 'app_realtime',
+		})
+		try {
+			expect(visit.visitor).toBeNull()
+			if (closure !== 'empty') {
+				expect(visit.ticket).toMatch(/^kva1\./)
+				expect(visit.nonce).not.toBeNull()
+			} else {
+				expect(visit.ticket).toBeNull()
+				expect(visit.nonce).toBeNull()
+			}
+		} finally {
+			await endPackageAppVisit(env.APP_DB, visit.nonce)
+		}
+	},
+)
 
 test('package run realtime honors app grants and credential scopes', async () => {
 	const { db, personId, email, packageId } = await seedRealtimePackage()
