@@ -261,19 +261,19 @@ export async function clearOwnerStorage(input: {
 	)
 }
 
-/** Older source peers send the rowid as a leading `rowid` column instead of `rowids`. */
+/**
+ * Older source peers fold the rowid into `columns` and drop shadowed user
+ * columns and sequences, so their rowid-table pages cannot be copied faithfully.
+ */
 function normalizeLegacyRowsPage(
 	object: StorageSqlSchemaObject,
 	page: StorageSqlRowsPage,
 ): StorageSqlRowsPage {
 	if (Array.isArray(page.rowids)) return page
-	if (object.withoutRowid || page.columns[0] !== 'rowid') {
-		return { ...page, rowids: null }
+	if (!object.withoutRowid && page.rows.length > 0) {
+		throw new Error(
+			`Source storage sent ${object.name} rows without rowids; retry once both storage runners are updated.`,
+		)
 	}
-	return {
-		...page,
-		columns: page.columns.slice(1),
-		rows: page.rows.map((row) => row.slice(1)),
-		rowids: page.rows.map((row) => Number(row[0])),
-	}
+	return { ...page, rowids: null }
 }

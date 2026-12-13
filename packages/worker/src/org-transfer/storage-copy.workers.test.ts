@@ -458,13 +458,8 @@ test('copyOwnerStorage accepts an older target when nothing needed acknowledging
 	).resolves.toMatchObject({ kvEntries: 205 })
 })
 
-test('copyOwnerStorage keeps row identity from an older source page format', async () => {
+test('copyOwnerStorage refuses rowid-table pages from an older source', async () => {
 	const { fromUserId, toUserId, storageId } = await seedSource()
-	const source = storageRunnerRpc({ env, userId: fromUserId, storageId })
-	await source.sqlQuery({
-		query: 'delete from notes where id = 1',
-		writable: true,
-	})
 	const sourceId = env.STORAGE_RUNNER.idFromName(
 		storageRunnerDurableObjectName(fromUserId, storageId),
 	)
@@ -485,17 +480,12 @@ test('copyOwnerStorage keeps row identity from an older source page format', asy
 		},
 	)
 
-	await copyOwnerStorage({
-		env: { STORAGE_RUNNER: olderSource },
-		fromUserId,
-		toUserId,
-		storageId,
-	})
-
-	const target = storageRunnerRpc({ env, userId: toUserId, storageId })
-	const query = { query: 'select rowid, * from notes order by rowid' }
-	expect((await target.sqlQuery(query)).rows).toEqual(
-		(await source.sqlQuery(query)).rows,
-	)
-	expect((await target.sqlQuery(query)).rows).toHaveLength(2)
+	await expect(
+		copyOwnerStorage({
+			env: { STORAGE_RUNNER: olderSource },
+			fromUserId,
+			toUserId,
+			storageId,
+		}),
+	).rejects.toThrow(/sent notes rows without rowids/)
 })
