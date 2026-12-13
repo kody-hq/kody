@@ -12,16 +12,18 @@ test('the dialog lists every registered shortcut under its own context or global
 	)
 	expect(sections.every((section) => !section.current)).toBe(true)
 	for (const { id, scope, hotkey, meta } of hotkeys) {
-		expect(meta?.name, id).toBeTruthy()
 		const rows = scope
 			? sections.find((section) => section.id === scope)?.rows
 			: global
-		expect(rows, id).toBeDefined()
+		expect({ [id]: meta?.name }).toEqual({ [id]: expect.stringMatching(/\S/) })
+		expect(rows).toBeDefined()
 		if (hotkey)
-			expect(
-				rows?.find((row) => row.action === (meta?.row ?? meta?.name))?.keys,
-				id,
-			).toContain(hotkey)
+			expect(rows).toContainEqual(
+				expect.objectContaining({
+					action: meta?.row ?? meta?.name,
+					keys: expect.arrayContaining([hotkey]),
+				}),
+			)
 	}
 	expect(
 		sections.find((section) => section.id === 'editor')?.rows,
