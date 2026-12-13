@@ -1,6 +1,12 @@
 import * as Sentry from '@sentry/cloudflare'
 import { DurableObject } from 'cloudflare:workers'
 import { getRecoveryBookmark, restoreToBookmark } from '#worker/dr/do-pitr.ts'
+import {
+	StorageRunnerAdmission,
+	acquireStorageRunnerPermit,
+	acknowledgeStorageRunnerDrain,
+	isStorageRunnerDrainPending,
+} from '#worker/storage-runner-admission.ts'
 import { buildSentryOptions } from '#worker/sentry-options.ts'
 import { isPackagePreviewRunnable } from '#worker/package-previews/prod-review.ts'
 import {
@@ -431,8 +437,46 @@ const storageMovingErrorMessage =
 const storageTransferFreezeMaxMs = 5 * 60_000
 
 class StorageRunnerBase extends DurableObject<Env> {
+	#withAdmission<T>(work: () => Promise<T>) {
+		if (this.env.STORAGE_RUNNER_ADMISSION_ARMED !== 'true') return work()
+		return (this.#admission ??= new StorageRunnerAdmission(() =>
+			acquireStorageRunnerPermit(this.env.APP_DB, this.ctx.id.toString()),
+		)).run(work)
+	}
+
 	#transferFreezeUntilMs = 0
 	#previewPurged = false
+	#pitrResetPending = false
+	#admission?: StorageRunnerAdmission
+
+	admissionVersion() {
+		return this.env.STORAGE_RUNNER_ADMISSION_ARMED === 'true'
+			? (this.env.CF_VERSION_METADATA?.id ?? null)
+			: null
+	}
+
+	async drainForMaintenance(generation: number, version: string) {
+		const db = this.env.APP_DB
+		const objectId = this.ctx.id.toString()
+		if (
+			!version ||
+			this.admissionVersion() !== version ||
+			!(await isStorageRunnerDrainPending(db, generation, objectId, version))
+		) {
+			return { drained: false }
+		}
+		await this.#admission?.drain()
+		if (this.#pitrResetPending) return { drained: false }
+		await this.ctx.storage.sync()
+		return {
+			drained: await acknowledgeStorageRunnerDrain(
+				db,
+				generation,
+				objectId,
+				version,
+			),
+		}
+	}
 
 	#previewStorageOwner() {
 		const name = this.ctx.id.name
@@ -467,21 +511,23 @@ class StorageRunnerBase extends DurableObject<Env> {
 	}
 
 	async purgePreviewStorage() {
-		const owner = this.#previewStorageOwner()
-		if (
-			!owner ||
-			!(await isPackagePreviewStoragePurgeable({
-				db: this.env.APP_DB,
-				id: owner.id,
-				orgId: owner.orgId,
-				storageGeneration: owner.storageGeneration,
-			}))
-		) {
-			return { purged: false }
-		}
-		this.#previewPurged = true
-		await this.ctx.storage.deleteAll()
-		return { purged: true }
+		return this.#withAdmission(async () => {
+			const owner = this.#previewStorageOwner()
+			if (
+				!owner ||
+				!(await isPackagePreviewStoragePurgeable({
+					db: this.env.APP_DB,
+					id: owner.id,
+					orgId: owner.orgId,
+					storageGeneration: owner.storageGeneration,
+				}))
+			) {
+				return { purged: false }
+			}
+			this.#previewPurged = true
+			await this.ctx.storage.deleteAll()
+			return { purged: true }
+		})
 	}
 
 	#assertNotFrozenForTransfer() {
@@ -496,130 +542,163 @@ class StorageRunnerBase extends DurableObject<Env> {
 	 * copy keeps the object busy, and the ttl bounds a stuck freeze.
 	 */
 	async freezeForTransfer(input: { ttlMs: number }): Promise<{ ok: true }> {
-		const ttlMs = Math.min(Math.max(input.ttlMs, 1), storageTransferFreezeMaxMs)
-		this.#transferFreezeUntilMs = Date.now() + ttlMs
-		return { ok: true }
+		return this.#withAdmission(async () => {
+			const ttlMs = Math.min(
+				Math.max(input.ttlMs, 1),
+				storageTransferFreezeMaxMs,
+			)
+			this.#transferFreezeUntilMs = Date.now() + ttlMs
+			return { ok: true }
+		})
 	}
 
 	async unfreezeForTransfer(): Promise<{ ok: true }> {
-		this.#transferFreezeUntilMs = 0
-		return { ok: true }
+		return this.#withAdmission(async () => {
+			this.#transferFreezeUntilMs = 0
+			return { ok: true }
+		})
 	}
 
 	async getRecoveryBookmark(input: {
 		timestampMs: number
 	}): Promise<{ bookmark: string }> {
-		return await getRecoveryBookmark(this.ctx, input, {
-			environment: this.env,
+		return this.#withAdmission(async () => {
+			return await getRecoveryBookmark(this.ctx, input, {
+				environment: this.env,
+			})
 		})
 	}
 
 	async restoreToBookmark(input: {
 		bookmark: string
 	}): Promise<{ undoBookmark: string }> {
-		return await restoreToBookmark(this.ctx, input, {
-			objectKind: 'storage-runner',
-			environment: this.env,
+		return this.#withAdmission(async () => {
+			return await restoreToBookmark(this.ctx, input, {
+				objectKind: 'storage-runner',
+				environment: this.env,
+				scheduleAbort: (reset) => {
+					this.#pitrResetPending = true
+					setTimeout(reset, 0)
+				},
+			})
 		})
 	}
 
 	async getValue(input: { key: string; measureTiming?: true }) {
-		const enteredAt = input.measureTiming ? Date.now() : undefined
-		await this.#assertPreviewStorageActive()
-		const key = normalizeStorageKey(input.key)
-		return {
-			key,
-			value: readCloneableStorageValue(await this.ctx.storage.get(key)),
-			...(enteredAt === undefined
-				? {}
-				: {
-						timing: {
-							enteredAt,
-							doReadMs: Math.max(0, Date.now() - enteredAt),
-						},
-					}),
-		}
+		return this.#withAdmission(async () => {
+			const enteredAt = input.measureTiming ? Date.now() : undefined
+			await this.#assertPreviewStorageActive()
+			const key = normalizeStorageKey(input.key)
+			return {
+				key,
+				value: readCloneableStorageValue(await this.ctx.storage.get(key)),
+				...(enteredAt === undefined
+					? {}
+					: {
+							timing: {
+								enteredAt,
+								doReadMs: Math.max(0, Date.now() - enteredAt),
+							},
+						}),
+			}
+		})
 	}
 
 	async setValue(input: {
 		key: string
 		value: unknown
 	}): Promise<StorageSetResult> {
-		await this.#assertPreviewStorageActive()
-		this.#assertNotFrozenForTransfer()
-		const key = normalizeStorageKey(input.key)
-		assertCloneableStorageValue(input.value)
-		try {
-			await this.ctx.storage.put(key, input.value)
-		} catch (error) {
-			throw explainStorageLimitError(error)
-		}
-		return { ok: true, key }
+		return this.#withAdmission(async () => {
+			await this.#assertPreviewStorageActive()
+			this.#assertNotFrozenForTransfer()
+			const key = normalizeStorageKey(input.key)
+			assertCloneableStorageValue(input.value)
+			try {
+				await this.ctx.storage.put(key, input.value)
+			} catch (error) {
+				throw explainStorageLimitError(error)
+			}
+			return { ok: true, key }
+		})
 	}
 
 	async setValueWithinLimit(
 		input: LimitedSetPayload & { recordWriteTiming?: boolean },
 	): Promise<LimitedSetOutcome> {
-		await this.#assertPreviewStorageActive()
-		const enteredAt = input.recordWriteTiming ? Date.now() : undefined
-		this.#assertNotFrozenForTransfer()
-		const key = normalizeStorageKey(input.key)
-		assertCloneableStorageValue(input.value)
-		const sqliteStartedAt = enteredAt === undefined ? undefined : Date.now()
-		let result: StorageWriteWithinLimitResult<StorageSetResult>
-		try {
-			result = runWithinDatabaseLimit(
-				this.ctx.storage,
-				input.maxDatabaseBytes,
-				() => {
-					try {
-						this.ctx.storage.kv.put(key, input.value)
-					} catch (error) {
-						throw explainStorageLimitError(error)
-					}
-					return { ok: true as const, key }
-				},
-			)
-		} catch (error) {
-			return {
-				storageError: error instanceof Error ? error.message : String(error),
+		return this.#withAdmission(async () => {
+			await this.#assertPreviewStorageActive()
+			const enteredAt = input.recordWriteTiming ? Date.now() : undefined
+			this.#assertNotFrozenForTransfer()
+			const key = normalizeStorageKey(input.key)
+			assertCloneableStorageValue(input.value)
+			const sqliteStartedAt = enteredAt === undefined ? undefined : Date.now()
+			let result: StorageWriteWithinLimitResult<StorageSetResult>
+			try {
+				result = runWithinDatabaseLimit(
+					this.ctx.storage,
+					input.maxDatabaseBytes,
+					() => {
+						try {
+							this.ctx.storage.kv.put(key, input.value)
+						} catch (error) {
+							throw explainStorageLimitError(error)
+						}
+						return { ok: true as const, key }
+					},
+				)
+			} catch (error) {
+				return {
+					storageError: error instanceof Error ? error.message : String(error),
+				}
 			}
-		}
-		if (enteredAt !== undefined && sqliteStartedAt !== undefined) {
-			return {
-				...result,
-				writeTiming: { enteredAt, sqliteMs: Date.now() - sqliteStartedAt },
+			if (enteredAt !== undefined && sqliteStartedAt !== undefined) {
+				return {
+					...result,
+					writeTiming: { enteredAt, sqliteMs: Date.now() - sqliteStartedAt },
+				}
 			}
-		}
-		return result
+			return result
+		})
 	}
 
 	async deleteValue(input: { key: string }): Promise<StorageDeleteResult> {
-		await this.#assertPreviewStorageActive()
-		this.#assertNotFrozenForTransfer()
-		const key = normalizeStorageKey(input.key)
-		const deleted = await this.ctx.storage.delete(key)
-		return {
-			ok: true,
-			key,
-			deleted,
-		}
+		return this.#withAdmission(async () => {
+			await this.#assertPreviewStorageActive()
+			this.#assertNotFrozenForTransfer()
+			const key = normalizeStorageKey(input.key)
+			const deleted = await this.ctx.storage.delete(key)
+			return {
+				ok: true,
+				key,
+				deleted,
+			}
+		})
 	}
 
 	async clearStorage(): Promise<StorageClearResult> {
-		await this.#assertPreviewStorageActive()
-		this.#assertNotFrozenForTransfer()
-		return await this.clearStorageForTransfer()
+		return this.#withAdmission(async () => {
+			await this.#assertPreviewStorageActive()
+			this.#assertNotFrozenForTransfer()
+			return await this.#clearStorage()
+		})
 	}
 
 	/** Operator clear for a transfer; works while the storage is frozen. */
 	async clearStorageForTransfer(): Promise<StorageClearResult> {
+		return this.#withAdmission(async () => {
+			return await this.#clearStorage()
+		})
+	}
+
+	async #clearStorage(): Promise<StorageClearResult> {
 		await this.ctx.storage.deleteAll()
 		return { ok: true }
 	}
 
 	async getEstimatedBytes(): Promise<StorageEstimateResult> {
-		return { estimatedBytes: this.ctx.storage.sql.databaseSize }
+		return this.#withAdmission(async () => {
+			return { estimatedBytes: this.ctx.storage.sql.databaseSize }
+		})
 	}
 
 	async listValues(input: {
@@ -627,9 +706,11 @@ class StorageRunnerBase extends DurableObject<Env> {
 		pageSize?: number
 		startAfter?: string | null
 	}): Promise<StorageListResult> {
-		await this.#assertPreviewStorageActive()
-		this.#assertNotFrozenForTransfer()
-		return this.#listEntries(input)
+		return this.#withAdmission(async () => {
+			await this.#assertPreviewStorageActive()
+			this.#assertNotFrozenForTransfer()
+			return this.#listEntries(input)
+		})
 	}
 
 	async #listEntries(input: {
@@ -677,52 +758,54 @@ class StorageRunnerBase extends DurableObject<Env> {
 		startAfter?: string | null
 		maxBytes?: number
 	}): Promise<StorageExportResult> {
-		if (
-			typeof input.maxBytes !== 'number' ||
-			!Number.isFinite(input.maxBytes)
-		) {
-			return await this.#listEntries({
-				pageSize: input.pageSize,
-				startAfter: input.startAfter,
-			})
-		}
-		const pageSize = normalizePageSize(input.pageSize)
-		const maxBytes = Math.max(1, Math.trunc(input.maxBytes))
-		const entries: Array<StorageEntry> = []
-		let cursor = input.startAfter?.trim() || undefined
-		let bytes = 0
-		for (;;) {
-			const batch = await this.ctx.storage.list({
-				...(cursor ? { startAfter: cursor } : {}),
-				limit: storageExportByteBoundedBatchSize,
-			})
-			let listed = 0
-			for (const [key, value] of batch) {
-				listed += 1
-				cursor = key
-				const readable = readCloneableStorageValue(value)
-				entries.push({ key, value: readable })
-				bytes += utf8Bytes(key) + estimateStorageValueJsonBytes(readable)
-				if (entries.length >= pageSize || bytes >= maxBytes) {
+		return this.#withAdmission(async () => {
+			if (
+				typeof input.maxBytes !== 'number' ||
+				!Number.isFinite(input.maxBytes)
+			) {
+				return await this.#listEntries({
+					pageSize: input.pageSize,
+					startAfter: input.startAfter,
+				})
+			}
+			const pageSize = normalizePageSize(input.pageSize)
+			const maxBytes = Math.max(1, Math.trunc(input.maxBytes))
+			const entries: Array<StorageEntry> = []
+			let cursor = input.startAfter?.trim() || undefined
+			let bytes = 0
+			for (;;) {
+				const batch = await this.ctx.storage.list({
+					...(cursor ? { startAfter: cursor } : {}),
+					limit: storageExportByteBoundedBatchSize,
+				})
+				let listed = 0
+				for (const [key, value] of batch) {
+					listed += 1
+					cursor = key
+					const readable = readCloneableStorageValue(value)
+					entries.push({ key, value: readable })
+					bytes += utf8Bytes(key) + estimateStorageValueJsonBytes(readable)
+					if (entries.length >= pageSize || bytes >= maxBytes) {
+						return {
+							entries,
+							estimatedBytes: this.ctx.storage.sql.databaseSize,
+							truncated: true,
+							nextStartAfter: key,
+							pageSize,
+						}
+					}
+				}
+				if (listed < storageExportByteBoundedBatchSize) {
 					return {
 						entries,
 						estimatedBytes: this.ctx.storage.sql.databaseSize,
-						truncated: true,
-						nextStartAfter: key,
+						truncated: false,
+						nextStartAfter: null,
 						pageSize,
 					}
 				}
 			}
-			if (listed < storageExportByteBoundedBatchSize) {
-				return {
-					entries,
-					estimatedBytes: this.ctx.storage.sql.databaseSize,
-					truncated: false,
-					nextStartAfter: null,
-					pageSize,
-				}
-			}
-		}
+		})
 	}
 
 	/**
@@ -738,7 +821,9 @@ class StorageRunnerBase extends DurableObject<Env> {
 		written: number
 		cleared: boolean
 	}> {
-		return await applyImportStoragePage(this.ctx.storage, input)
+		return this.#withAdmission(async () => {
+			return await applyImportStoragePage(this.ctx.storage, input)
+		})
 	}
 
 	/** Owner-to-owner copy counterpart of {@link exportStorage}; lossless. */
@@ -750,33 +835,43 @@ class StorageRunnerBase extends DurableObject<Env> {
 		written: number
 		cleared: boolean
 	}> {
-		return await applyImportStorageValuesPage(this.ctx.storage, input)
+		return this.#withAdmission(async () => {
+			return await applyImportStorageValuesPage(this.ctx.storage, input)
+		})
 	}
 
-	private readonly sqlExec: StorageSqlExec = (query, ...params) =>
+	readonly #sqlExec: StorageSqlExec = (query, ...params) =>
 		this.ctx.storage.sql.exec<Record<string, DumpSqlValue>>(query, ...params)
 
 	async exportSqlSchema(): Promise<Array<StorageSqlSchemaObject>> {
-		return readStorageSqlSchema(this.sqlExec)
+		return this.#withAdmission(async () => {
+			return readStorageSqlSchema(this.#sqlExec)
+		})
 	}
 
 	async isEmptyForTransfer(): Promise<boolean> {
-		const first = await this.ctx.storage.list({ limit: 1 })
-		return first.size === 0 && readStorageSqlSchema(this.sqlExec).length === 0
+		return this.#withAdmission(async () => {
+			const first = await this.ctx.storage.list({ limit: 1 })
+			return (
+				first.size === 0 && readStorageSqlSchema(this.#sqlExec).length === 0
+			)
+		})
 	}
 
 	async countKvEntriesForTransfer(): Promise<number> {
-		let count = 0
-		let startAfter: string | undefined
-		for (;;) {
-			const batch = await this.ctx.storage.list({
-				startAfter,
-				limit: storageExportByteBoundedBatchSize,
-			})
-			count += batch.size
-			if (batch.size < storageExportByteBoundedBatchSize) return count
-			for (const key of batch.keys()) startAfter = key
-		}
+		return this.#withAdmission(async () => {
+			let count = 0
+			let startAfter: string | undefined
+			for (;;) {
+				const batch = await this.ctx.storage.list({
+					startAfter,
+					limit: storageExportByteBoundedBatchSize,
+				})
+				count += batch.size
+				if (batch.size < storageExportByteBoundedBatchSize) return count
+				for (const key of batch.keys()) startAfter = key
+			}
+		})
 	}
 
 	async exportSqlRows(input: {
@@ -784,17 +879,21 @@ class StorageRunnerBase extends DurableObject<Env> {
 		cursor: number | null
 		pageSize?: number
 	}): Promise<StorageSqlRowsPage> {
-		return readStorageSqlRowsPage(this.sqlExec, input)
+		return this.#withAdmission(async () => {
+			return readStorageSqlRowsPage(this.#sqlExec, input)
+		})
 	}
 
 	async importSqlSchema(input: {
 		objects: Array<StorageSqlSchemaObject>
 		phase: 'tables' | 'finish'
 	}): Promise<{ ok: true }> {
-		this.ctx.storage.transactionSync(() =>
-			writeStorageSqlSchema(this.sqlExec, input),
-		)
-		return { ok: true }
+		return this.#withAdmission(async () => {
+			this.ctx.storage.transactionSync(() =>
+				writeStorageSqlSchema(this.#sqlExec, input),
+			)
+			return { ok: true }
+		})
 	}
 
 	async importSqlRows(input: {
@@ -802,15 +901,19 @@ class StorageRunnerBase extends DurableObject<Env> {
 		columns: Array<string>
 		rows: Array<Array<DumpSqlValue>>
 	}): Promise<{ written: number }> {
-		return {
-			written: this.ctx.storage.transactionSync(() =>
-				writeStorageSqlRows(this.sqlExec, input),
-			),
-		}
+		return this.#withAdmission(async () => {
+			return {
+				written: this.ctx.storage.transactionSync(() =>
+					writeStorageSqlRows(this.#sqlExec, input),
+				),
+			}
+		})
 	}
 
 	async countSqlRows(): Promise<Record<string, number>> {
-		return countStorageSqlRows(this.sqlExec)
+		return this.#withAdmission(async () => {
+			return countStorageSqlRows(this.#sqlExec)
+		})
 	}
 
 	async sqlQuery(input: {
@@ -818,15 +921,17 @@ class StorageRunnerBase extends DurableObject<Env> {
 		params?: Array<unknown>
 		writable?: boolean
 	}): Promise<StorageSqlQueryOutcome> {
-		await this.#assertPreviewStorageActive()
-		this.#assertNotFrozenForTransfer()
-		try {
-			return execStorageSqlQuery(this.ctx.storage, input)
-		} catch (error) {
-			return {
-				storageError: error instanceof Error ? error.message : String(error),
+		return this.#withAdmission(async () => {
+			await this.#assertPreviewStorageActive()
+			this.#assertNotFrozenForTransfer()
+			try {
+				return execStorageSqlQuery(this.ctx.storage, input)
+			} catch (error) {
+				return {
+					storageError: error instanceof Error ? error.message : String(error),
+				}
 			}
-		}
+		})
 	}
 
 	async sqlQueryWithinLimit(input: {
@@ -834,63 +939,67 @@ class StorageRunnerBase extends DurableObject<Env> {
 		params?: Array<unknown>
 		maxDatabaseBytes: number
 	}): Promise<StorageSqlQueryWithinLimitOutcome> {
-		await this.#assertPreviewStorageActive()
-		this.#assertNotFrozenForTransfer()
-		try {
-			return runWithinDatabaseLimit(
-				this.ctx.storage,
-				input.maxDatabaseBytes,
-				() =>
-					execStorageSqlQuery(this.ctx.storage, {
-						query: input.query,
-						params: input.params,
-						writable: true,
-					}),
-			)
-		} catch (error) {
-			return {
-				storageError: error instanceof Error ? error.message : String(error),
+		return this.#withAdmission(async () => {
+			await this.#assertPreviewStorageActive()
+			this.#assertNotFrozenForTransfer()
+			try {
+				return runWithinDatabaseLimit(
+					this.ctx.storage,
+					input.maxDatabaseBytes,
+					() =>
+						execStorageSqlQuery(this.ctx.storage, {
+							query: input.query,
+							params: input.params,
+							writable: true,
+						}),
+				)
+			} catch (error) {
+				return {
+					storageError: error instanceof Error ? error.message : String(error),
+				}
 			}
-		}
+		})
 	}
 
 	async sqlBatchWithinLimit(
 		input: StorageSqlBatchPayload,
 	): Promise<StorageSqlBatchOutcome> {
-		await this.#assertPreviewStorageActive()
-		this.#assertNotFrozenForTransfer()
-		const statements = normalizeStorageSqlBatch(input.statements)
-		let rowsRead = 0
-		try {
-			const result = runWithinDatabaseLimit(
-				this.ctx.storage,
-				input.maxDatabaseBytes,
-				(checkDatabaseLimit) =>
-					runStorageSqlBatchStatements(
-						statements,
-						(statement, onResultRow) =>
-							execStorageSqlQuery(
-								this.ctx.storage,
-								{ ...statement, writable: true },
-								onResultRow,
-							),
-						(count) => {
-							rowsRead += count
-						},
-						(statement, index) => {
-							if (!isReadOnlyStorageSqlQuery(statement.query))
-								checkDatabaseLimit(index)
-						},
-					),
-			)
-			return { ...result, rowsRead }
-		} catch (error) {
-			const statementError =
-				error instanceof StorageSqlBatchStatementError
-					? error
-					: new StorageSqlBatchStatementError(statements.length - 1, error)
-			return { statementError: statementError.message, rowsRead }
-		}
+		return this.#withAdmission(async () => {
+			await this.#assertPreviewStorageActive()
+			this.#assertNotFrozenForTransfer()
+			const statements = normalizeStorageSqlBatch(input.statements)
+			let rowsRead = 0
+			try {
+				const result = runWithinDatabaseLimit(
+					this.ctx.storage,
+					input.maxDatabaseBytes,
+					(checkDatabaseLimit) =>
+						runStorageSqlBatchStatements(
+							statements,
+							(statement, onResultRow) =>
+								execStorageSqlQuery(
+									this.ctx.storage,
+									{ ...statement, writable: true },
+									onResultRow,
+								),
+							(count) => {
+								rowsRead += count
+							},
+							(statement, index) => {
+								if (!isReadOnlyStorageSqlQuery(statement.query))
+									checkDatabaseLimit(index)
+							},
+						),
+				)
+				return { ...result, rowsRead }
+			} catch (error) {
+				const statementError =
+					error instanceof StorageSqlBatchStatementError
+						? error
+						: new StorageSqlBatchStatementError(statements.length - 1, error)
+				return { statementError: statementError.message, rowsRead }
+			}
+		})
 	}
 }
 

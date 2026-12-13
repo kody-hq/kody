@@ -405,6 +405,12 @@ const appHandler = withCors({
 			return handleDoPitrRequest(request, env)
 		}
 
+		if (url.pathname === '/__maintenance/storage-runner-admission') {
+			const { handleStorageRunnerAdmissionRequest } =
+				await import('#worker/storage-runner-admission-maintenance.ts')
+			return handleStorageRunnerAdmissionRequest(request, env)
+		}
+
 		if (url.pathname === '/__maintenance/dr-mailbox-import') {
 			return handleMailboxImportRequest(request, env)
 		}
