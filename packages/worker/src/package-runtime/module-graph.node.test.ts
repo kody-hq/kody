@@ -12,6 +12,7 @@ import {
 	type RuntimeModule,
 } from '#worker/test-support/module-graph.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
+import * as runtimeSources from './runtime-source-modules.ts'
 
 vi.mock('#worker/worker-bundler-modules.ts', () => ({
 	importWorkerBundler: async () => ({
@@ -361,6 +362,21 @@ export async function runWithRuntime(runtime) {
 			},
 		}),
 	).resolves.toBe('current-host-runtime')
+})
+
+test('hydrateKodyRuntimeModules refreshes a graph without dynamic imports once', async () => {
+	const refresh = vi.spyOn(runtimeSources, 'refreshKodyRuntimeModules')
+	try {
+		const modules = { 'entry.js': 'export const ready = true' }
+		const hydrated = await hydrateKodyRuntimeModules({ ...graphInput, modules })
+		expect(refresh).toHaveBeenCalledExactlyOnceWith(modules)
+		expect(hydrated.modules).toEqual({
+			...modules,
+			'.__kody_virtual__/runtime.js': createRuntimeModuleSource(),
+		})
+	} finally {
+		refresh.mockRestore()
+	}
 })
 
 test('hydrateKodyRuntimeModules fixes stale nested runtime modules from static package artifacts', async () => {

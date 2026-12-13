@@ -1,4 +1,5 @@
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
+import * as moduleSource from '#worker/module-source.ts'
 import {
 	createNullPackagesInvokeRewriteHostSource,
 	createUnboundRuntimeHelperMessage,
@@ -278,4 +279,24 @@ export default async () => await packages.invoke('kody:@owner/pkg/export', { par
 		`${disabledHost}\nexports.rewrite = rewriteNullPackagesInvokeErrorMessage;`,
 	)(disabledExports)
 	expect(disabledExports.rewrite?.(bare)).toBeNull()
+})
+
+test('packages.invoke detection parses only modules with a possible property access', async () => {
+	const parse = vi.spyOn(moduleSource, 'parseModuleSource')
+	try {
+		const unrelated = `import { packages } from 'kody:runtime'
+export default () => packages.invokeLater('other')`
+		const access = `import * as runtime from 'kody:runtime'
+export default () => runtime.packages .
+ invoke('kody:@owner/pkg/export')`
+		await expect(
+			modulesContainUnboundPackagesInvokeAccess({
+				'unrelated.js': unrelated,
+				'access.js': access,
+			}),
+		).resolves.toBe(true)
+		expect(parse).toHaveBeenCalledExactlyOnceWith(access)
+	} finally {
+		parse.mockRestore()
+	}
 })
