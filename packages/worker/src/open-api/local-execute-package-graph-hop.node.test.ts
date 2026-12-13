@@ -59,7 +59,15 @@ function setup() {
 				get,
 			},
 		},
-		callerContext: { user: { userId: 'user_1' } },
+		callerContext: {
+			user: { userId: 'user_1', personalOrgId: 'user_1' },
+			request: {
+				org: { id: 'user_1' },
+				credential: { kind: 'api-token', id: null },
+				attribution: { kind: 'user', userId: 'user_1' },
+				actor: { userId: 'user_1' },
+			},
+		},
 		principal: { kind: 'execution-context-run', ecid: 'ec_1', runId: 'run_1' },
 	} as unknown as ApiInvocationContext
 	return {

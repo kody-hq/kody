@@ -1,9 +1,11 @@
 import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
+import {
+	requireMcpUser,
+	requireMcpRequest,
+} from '#mcp/capabilities/meta/require-user.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { buildMcpServerAuthorizeUrl } from '#worker/mcp-client/authorize-consent.ts'
 import { enrichMcpOAuthProviderError } from '#worker/mcp-client/oauth-provider-error.ts'
@@ -85,7 +87,7 @@ export const mcpServerAddCapability = defineDomainCapability(
 			})
 			const { setting, connection } = await addMcpServer({
 				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
+				userId: requireMcpRequest(ctx.callerContext).org.id,
 				personId: ctx.callerContext.user?.userId,
 				name: args.name,
 				url: args.url,

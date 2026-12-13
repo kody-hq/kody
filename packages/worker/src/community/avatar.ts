@@ -159,7 +159,7 @@ export async function saveUserAvatar(input: {
 }): Promise<string> {
 	return await withAccountWriteLease({
 		db: input.env.APP_DB,
-		stableUserId: input.stableUserId,
+		ownerId: input.stableUserId,
 		env: input.env,
 		async write() {
 			await assertAccountWritableDb(input.env.APP_DB, input.stableUserId)
@@ -254,7 +254,7 @@ export async function deleteUserAvatar(input: {
 }): Promise<void> {
 	await withAccountWriteLease({
 		db: input.env.APP_DB,
-		stableUserId: input.stableUserId,
+		ownerId: input.stableUserId,
 		env: input.env,
 		async write() {
 			await assertAccountWritableDb(input.env.APP_DB, input.stableUserId)

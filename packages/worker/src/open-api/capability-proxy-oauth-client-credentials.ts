@@ -5,10 +5,8 @@ import {
 	type OAuthClientCredentialsInput,
 } from '#mcp/execute-modules/kody-runtime-utils.ts'
 import { secretAuthorityHeaderName } from '#mcp/secrets/secret-authority.ts'
-import {
-	entitlementEmailForOwner,
-	ownerIdFromCaller,
-} from '#worker/request-context/owner-id.ts'
+import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
+import { entitlementEmailForOwner } from '#worker/request-context/owner-id.ts'
 import { authorizeLocalExecutePackageBinding } from './capability-proxy-package-grants.ts'
 import { capabilityProxyWorkflowStepRunId } from './capability-proxy-workflow-step-run.ts'
 import type { ApiInvocationContext } from './context.ts'
@@ -113,11 +111,12 @@ async function authorizeOauthClientCredentialsPackageId(input: {
 	ctx: ApiInvocationContext
 	packageId: string
 }) {
+	const request = requireMcpRequest(input.ctx.callerContext)
 	return await authorizeLocalExecutePackageBinding({
 		db: input.ctx.env.APP_DB,
 		env: input.ctx.env,
-		request: input.ctx.callerContext.request,
-		orgUserId: ownerIdFromCaller(input.ctx.callerContext),
+		request,
+		orgUserId: request.org.id,
 		packageBinding: input.packageId,
 	})
 }
@@ -133,7 +132,7 @@ export async function runCapabilityProxyOauthClientCredentials(input: {
 			'oauthClientCredentials requires an authenticated user.',
 		)
 	}
-	const orgUserId = ownerIdFromCaller(input.ctx.callerContext)
+	const orgUserId = requireMcpRequest(input.ctx.callerContext).org.id
 	const stampedPackageId = call.packageId
 		? await authorizeOauthClientCredentialsPackageId({
 				ctx: input.ctx,

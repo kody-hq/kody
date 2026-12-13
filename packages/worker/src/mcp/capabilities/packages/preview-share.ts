@@ -58,7 +58,7 @@ export const packagePreviewShareCapability = defineDomainCapability(
 				: withAccountWriteLease({
 						db: env.APP_DB,
 						env,
-						stableUserId: personalOrgIdForPerson(person),
+						ownerId: personalOrgIdForPerson(person),
 						holder: 'mcp:packagePreviewShare',
 						write: run,
 					})

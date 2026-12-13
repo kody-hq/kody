@@ -1,4 +1,4 @@
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
+import { type ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -211,7 +211,7 @@ export const webhookUrlApplyCapability = defineDomainCapability(
 		async handler(args, ctx) {
 			const user = requireMcpUser(ctx.callerContext)
 			assertInteractiveHttpApplyCaller(ctx.callerContext)
-			const userId = ownerIdFromCaller(ctx.callerContext)
+			const userId = requireMcpRequest(ctx.callerContext).org.id
 			const approved = await assertHttpApplyDestinationApproved({
 				env: ctx.env,
 				userId,

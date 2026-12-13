@@ -1,11 +1,13 @@
 import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
-import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
+import {
+	requireMcpUser,
+	requireMcpRequest,
+} from '#mcp/capabilities/meta/require-user.ts'
 import { bindSecretProvider } from '#mcp/secrets/secret-providers/service.ts'
 import { authorizeSecretOrgWide } from './authorize-secret.ts'
 
@@ -66,7 +68,7 @@ export const secretProviderBindCapability = defineDomainCapability(
 				const bound = await bindSecretProvider({
 					env: ctx.env,
 					baseUrl: ctx.callerContext.baseUrl,
-					userId: ownerIdFromCaller(ctx.callerContext),
+					userId: requireMcpRequest(ctx.callerContext).org.id,
 					providerId: args.provider,
 					packageId: args.package_id,
 					doorSecretName: args.door_secret_name,

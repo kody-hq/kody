@@ -1,5 +1,4 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
@@ -193,7 +192,7 @@ export async function removeOrphanedPackageWebhookEndpoint(input: {
 			env,
 			request: user.request,
 			baseUrl: getAppBaseUrl({ env, requestUrl: request.url }),
-			userId: ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
+			userId: user.request.org.id,
 			kodyId: packageKodyId,
 			endpointId,
 		})
@@ -225,7 +224,7 @@ function webhookTarget(
 	return {
 		env,
 		request: user.request,
-		userId: ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
+		userId: user.request.org.id,
 		email: user.email,
 		username: user.username,
 		kodyId: packageKodyId,

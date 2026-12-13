@@ -1,7 +1,7 @@
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import {
 	ownerIdFromStored,
-	personalOrgId,
+	brandPersonKeyedOwner,
 	personIdFromStored,
 	type OwnerId,
 	type PersonId,
@@ -120,7 +120,7 @@ async function savePersonalSecret(
 	value: string,
 	grantToOrg?: OwnerId,
 ) {
-	const owner = personalOrgId(person.personId)
+	const owner = brandPersonKeyedOwner(person.personId)
 	const name = 'probeToken'
 	await saveSecret({
 		env,
@@ -168,7 +168,7 @@ function caller(
 			username: person.username,
 			email: `${person.username}@example.com`,
 			displayName: person.username,
-			personalOrgId: personalOrgId(person.personId),
+			personalOrgId: brandPersonKeyedOwner(person.personId),
 		},
 		...(team
 			? {

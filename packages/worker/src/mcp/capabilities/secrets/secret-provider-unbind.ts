@@ -1,10 +1,12 @@
 import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
-import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
+import {
+	requireMcpUser,
+	requireMcpRequest,
+} from '#mcp/capabilities/meta/require-user.ts'
 import { unbindSecretProvider } from '#mcp/secrets/secret-providers/service.ts'
 import { authorizeSecretOrgWide } from './authorize-secret.ts'
 
@@ -32,7 +34,7 @@ export const secretProviderUnbindCapability = defineDomainCapability(
 			await authorizeSecretOrgWide(ctx, 'secret:delete')
 			const result = await unbindSecretProvider({
 				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
+				userId: requireMcpRequest(ctx.callerContext).org.id,
 				providerId: args.provider,
 				audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
 			})

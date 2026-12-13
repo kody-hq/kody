@@ -1,4 +1,4 @@
-import { personalOrgId } from '@kody-internal/shared/owner-person-ids.ts'
+import { brandPersonKeyedOwner } from '@kody-internal/shared/owner-person-ids.ts'
 import { z } from 'zod'
 import { toPublicCommunityListing } from '#app/community-public.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
@@ -143,7 +143,7 @@ export async function reportWebsiteCommunityPackage(input: {
 		await reportCommunityListing({
 			env,
 			// Reports identify the acting person, not their personal org.
-			userId: personalOrgId(user.mcpUser.userId),
+			userId: brandPersonKeyedOwner(user.mcpUser.userId),
 			listingId: listingId,
 			reason: parsedReason.data,
 		})

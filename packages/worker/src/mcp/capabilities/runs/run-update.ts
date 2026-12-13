@@ -1,5 +1,4 @@
 import { authorizeOrgWide } from '#worker/authorization/authorize.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -69,7 +68,7 @@ export const runUpdateCapability = defineDomainCapability(
 			const errorTriage = args.triage === 'open' ? null : args.triage
 			const outcome = await updateRunErrorTriage({
 				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
+				userId: requireMcpRequest(ctx.callerContext).org.id,
 				triagedBy: request.actor?.userId ?? null,
 				runId: args.run_id,
 				errorTriage,

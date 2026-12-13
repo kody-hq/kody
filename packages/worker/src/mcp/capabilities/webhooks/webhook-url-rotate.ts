@@ -6,7 +6,6 @@ import {
 	requireMcpUser,
 } from '#mcp/capabilities/meta/require-user.ts'
 import { rotateWebhookUrlForUser } from '#worker/webhooks/service.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import {
 	mintedWebhookHandleSchema,
 	requirePackageRef,
@@ -58,7 +57,7 @@ export const webhookUrlRotateCapability = defineDomainCapability(
 			const rotated = await rotateWebhookUrlForUser({
 				env: ctx.env,
 				request: requireMcpRequest(ctx.callerContext),
-				userId: ownerIdFromCaller(ctx.callerContext),
+				userId: requireMcpRequest(ctx.callerContext).org.id,
 				email: user.email,
 				username: user.username,
 				packageId: args.packageId,

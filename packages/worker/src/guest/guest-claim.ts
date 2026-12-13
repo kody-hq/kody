@@ -4,7 +4,7 @@ import { recordMarketingVerifiedAccount } from '#worker/newsletter/consent-outbo
 import { onEmailVerified } from '#worker/identity/email-verified.ts'
 import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
 import { sendGatedTransactionalEmail } from '#worker/email/transactional-send-policy.ts'
-import { personalOrgId } from '@kody-internal/shared/owner-person-ids.ts'
+import { brandPersonKeyedOwner } from '@kody-internal/shared/owner-person-ids.ts'
 import { scheduleFounderWelcomeEmail } from '#app/founder-welcome-email.ts'
 import {
 	auditDatabaseFromEnv,
@@ -235,7 +235,7 @@ function claimTargetFromRow(
 		dbUserId: row.id,
 		personId: row.stable_user_id,
 		personalOrgId:
-			row.personal_org_id ?? personalOrgId(row.stable_user_id as never),
+			row.personal_org_id ?? brandPersonKeyedOwner(row.stable_user_id as never),
 		username: row.username,
 		email: row.email,
 	}

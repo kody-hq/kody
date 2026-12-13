@@ -16,7 +16,6 @@ import { PromiseLruCache } from '#worker/package-registry/published-package-cach
 import { getCachedMcpClientHubSnapshot } from '#worker/mcp-client/hub-client.ts'
 import { listEnabledMcpServerRefsCached } from '#worker/mcp-client/settings-service.ts'
 import type { McpServerSnapshot } from '#worker/mcp-client/types.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { isolateMemo } from '#worker/isolate-memo.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
@@ -175,7 +174,7 @@ export async function getCapabilityRegistryForContext(input: {
 	// resource transfer, personal can be empty while the team still holds
 	// ready servers; synthesizing from personal left kody.mcp showing
 	// connected servers with no callable capabilities.
-	const ownerId = ownerIdFromCaller(input.callerContext) || null
+	const ownerId = input.callerContext.request?.org.id ?? null
 	// Flag evaluation does not depend on MCP server refs or hub snapshots.
 	// Start it with the static registry so those reads overlap the flag D1
 	// round trips. Dynamic registries reuse this result when the static

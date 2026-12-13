@@ -19,7 +19,7 @@ import { PromiseLruCache } from '#worker/package-registry/published-package-cach
 import { memoizePerRequest } from '#worker/request-context.ts'
 import {
 	parsePersonId,
-	personalOrgId,
+	brandPersonKeyedOwner,
 	personIdFromStored,
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
@@ -233,7 +233,9 @@ async function loadPackageAppOwnerRowWithCache(input: {
 				return null
 			}
 			return {
-				userId: personalOrgId(personIdFromStored(userRecord.stable_user_id)),
+				userId: brandPersonKeyedOwner(
+					personIdFromStored(userRecord.stable_user_id),
+				),
 				personalOrgId: personalOrgIdFromUserRow(userRecord),
 				username: userRecord.username,
 				email: userRecord.email,

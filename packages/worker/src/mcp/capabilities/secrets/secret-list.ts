@@ -1,10 +1,13 @@
 import { listScopeIncludes } from '#worker/authorization/authorize.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
+import { type ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
-import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
+import {
+	requireMcpUser,
+	requireMcpRequest,
+} from '#mcp/capabilities/meta/require-user.ts'
 import { packageHasImplicitUserSecretReadAccess } from '#mcp/secrets/package-access.ts'
 import { resolveCallerSecretAuthority } from '#mcp/secrets/secret-authority.ts'
 import { listSecrets } from '#mcp/secrets/service.ts'
@@ -55,14 +58,14 @@ export const secretListCapability = defineDomainCapability(
 			const listScope = await loadSecretListScope(ctx, 'secret:use')
 			const listed = await listSecrets({
 				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
+				userId: requireMcpRequest(ctx.callerContext).org.id,
 				scope: args.scope ?? null,
 				storageContext,
 			})
 			const secrets = listed.filter((secret) =>
 				listScopeIncludes(listScope, secret.credentialId),
 			)
-			const userId = ownerIdFromCaller(ctx.callerContext)
+			const userId = requireMcpRequest(ctx.callerContext).org.id
 			const accessibleSecrets = packageId
 				? await filterSecretsForPackage({
 						env: ctx.env,

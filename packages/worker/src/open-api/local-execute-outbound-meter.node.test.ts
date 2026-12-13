@@ -1,6 +1,6 @@
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
 import {
-	personalOrgId,
+	brandPersonKeyedOwner,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
@@ -67,7 +67,7 @@ const greetSource =
 function stubPublishedGreetPackage(ownerUserId: string) {
 	mockModule.getSavedPackageByName.mockResolvedValue({
 		...createSavedPackageRecord({ name: packageName, kodyId: packageKodyId }),
-		userId: personalOrgId(personIdFromStored(ownerUserId)),
+		userId: brandPersonKeyedOwner(personIdFromStored(ownerUserId)),
 	})
 	const manifest = {
 		name: packageName,

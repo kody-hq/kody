@@ -9,11 +9,19 @@ Relational app data. Schema: `packages/worker/migrations/`. Access goes through
 `src/d1-data-table-adapter.ts`), with `remix/data-schema` for row and payload
 validation.
 
-**Ids:** TEXT `user_id` and `owner_user_id` columns hold an `OwnerId` (the
-owning team or personal org); actor columns hold a `PersonId`
+**Ids:** Legacy D1 tables use `user_id` / `owner_user_id` for three different
+concepts depending on the table: org-owned `OwnerId`, person-keyed `PersonId`,
+or an INTEGER foreign key to `users.id`
 (`@kody-internal/shared/owner-person-ids.ts`,
 [decision 0060](../../decisions/0060-owner-and-person-ids.md)). Legacy personal
-orgs reuse `stable_user_id`; newer ones use `users.personal_org_id`.
+orgs reuse `stable_user_id` as `orgs.id` indefinitely; newer ones mint a
+distinct `orgs.id` recorded on `users.personal_org_id`
+([decision 0063](../../decisions/0063-teams-expand-orgs.md)). New migrations
+must not add `user_id`, `owner_user_id`, or `owner_id` columns — use `org_id`
+for org ownership, `person_id` for an acting person's `PersonId`, and
+`users_rowid` for an INTEGER reference to `users.id` (enforced by
+`tools/check-migrations.ts`). Storage key formats stay stable, while existing D1
+columns may be renamed in place with `ALTER TABLE ... RENAME COLUMN`.
 
 ### People and orgs
 

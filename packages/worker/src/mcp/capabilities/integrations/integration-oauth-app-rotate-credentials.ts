@@ -1,9 +1,11 @@
 import { McpCallerError } from '#mcp/caller-error.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
+import {
+	requireMcpUser,
+	requireMcpRequest,
+} from '#mcp/capabilities/meta/require-user.ts'
 import { authorizeIntegrationOrgWide } from '#mcp/capabilities/integrations/authorize-integration.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import {
@@ -54,7 +56,7 @@ export const integrationOauthAppRotateCredentialsCapability =
 			await authorizeIntegrationOrgWide(ctx, 'integration:write')
 			const existing = await getOauthApp({
 				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
+				userId: requireMcpRequest(ctx.callerContext).org.id,
 				slug: args.slug,
 			})
 			if (!existing) {
@@ -64,13 +66,13 @@ export const integrationOauthAppRotateCredentialsCapability =
 			}
 			const rotated = await rotateOauthAppClientCredentials({
 				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
+				userId: requireMcpRequest(ctx.callerContext).org.id,
 				slug: args.slug,
 				clientId: args.clientId,
 			})
 			const joined = await listJoinedIntegrations({
 				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
+				userId: requireMcpRequest(ctx.callerContext).org.id,
 			})
 			const connections = joined
 				.filter(

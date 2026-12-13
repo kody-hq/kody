@@ -1,3 +1,4 @@
+import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import type { McpServerRef } from '@kody-internal/shared/mcp-servers.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineCapability } from '#mcp/capabilities/define-capability.ts'
@@ -12,7 +13,6 @@ import { wrapDownstreamMcpToolResult } from '#mcp/downstream-mcp-result.ts'
 import { assertCredentialUsesDeclared } from '#worker/credentials/credential-need-enforcement.ts'
 import { attestedPackageStampFromCaller } from '#worker/credentials/package-stamp.ts'
 import { resolveCredential } from '#worker/credentials/resolve-credential.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import {
 	mcpServerCapabilityId,
 	mcpServerDomainId,
@@ -93,7 +93,7 @@ function createCapabilityFromTool(input: {
 		inputSchema: tool.inputSchema ?? { type: 'object', properties: {} },
 		...(tool.outputSchema ? { outputSchema: tool.outputSchema } : {}),
 		async handler(args, ctx) {
-			const orgUserId = ownerIdFromCaller(ctx.callerContext)
+			const orgUserId = requireMcpRequest(ctx.callerContext).org.id
 			if (!orgUserId) {
 				throw new McpCallerError(
 					`MCP server capability "${ref.name}:${tool.name}" requires an authenticated user.`,

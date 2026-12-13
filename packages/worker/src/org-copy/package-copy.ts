@@ -405,7 +405,7 @@ export async function runPackageCopy(input: CopyInput) {
 	return await withAccountWriteLease({
 		db,
 		env,
-		stableUserId: userId,
+		ownerId: userId,
 		holder: 'adminPackageCopy',
 		async write() {
 			await assertWithinEntitlement({

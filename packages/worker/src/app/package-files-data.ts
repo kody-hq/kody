@@ -7,7 +7,6 @@ import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { getOwnerUsernameFromListingName } from '#worker/community/public-urls.ts'
 import { getCommunityListingById } from '#worker/community/repo.ts'
 import { getUserSocialRowByUsername } from '#worker/community/profile-repo.ts'
@@ -988,9 +987,7 @@ export async function loadPackagePageHasAgentsDocs(input: {
 				env: input.env,
 				requestUrl: input.request.url,
 			}),
-			userId:
-				input.ownerUserId ??
-				ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
+			userId: input.ownerUserId ?? user.request.org.id,
 			sourceId: input.ownerSourceId,
 		})
 		return findRootPackageDoc(loaded.files, 'AGENTS.md') != null

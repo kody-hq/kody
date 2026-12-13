@@ -1,5 +1,5 @@
 import {
-	personalOrgId,
+	brandPersonKeyedOwner,
 	personIdFromStored,
 	type OwnerId,
 	type PersonId,
@@ -97,7 +97,12 @@ async function createPerson(): Promise<Person> {
 		createdAt: new Date().toISOString(),
 	})
 	const personId = personIdFromStored(stableUserId)
-	return { username, stableUserId, personId, ownerId: personalOrgId(personId) }
+	return {
+		username,
+		stableUserId,
+		personId,
+		ownerId: brandPersonKeyedOwner(personId),
+	}
 }
 
 function caller(person: Person) {

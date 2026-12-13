@@ -1,7 +1,4 @@
-import {
-	entitlementEmailForOwner,
-	ownerIdFromCaller,
-} from '#worker/request-context/owner-id.ts'
+import { entitlementEmailForOwner } from '#worker/request-context/owner-id.ts'
 import {
 	enforceWalletGuard,
 	walletGuardActorUserId,
@@ -184,8 +181,8 @@ export function defineCapability<
 				{ env: ctx.env, request: ctx.callerContext.request },
 				definition.orgPermission,
 			)
-			if (definition.walletGuard) {
-				const ownerId = ownerIdFromCaller(ctx.callerContext)
+			if (definition.walletGuard && ctx.callerContext.request) {
+				const ownerId = ctx.callerContext.request.org.id
 				await enforceWalletGuard({
 					env: ctx.env,
 					ownerId,

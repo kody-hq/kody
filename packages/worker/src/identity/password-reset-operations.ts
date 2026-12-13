@@ -35,7 +35,7 @@ import {
 import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
 import type { OAuthGrantHelpers } from '#worker/oauth-grants.ts'
 import {
-	personalOrgId,
+	brandPersonKeyedOwner,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 
@@ -377,7 +377,9 @@ export async function confirmWebsitePasswordReset({
 		d1: env.APP_DB,
 		helpers,
 		userId: resetRecord.user_id,
-		stableUserId: personalOrgId(personIdFromStored(userRecord.stable_user_id)),
+		stableUserId: brandPersonKeyedOwner(
+			personIdFromStored(userRecord.stable_user_id),
+		),
 		password,
 		clearSecondFactorsAndConnections: true,
 	})

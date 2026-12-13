@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
-	personalOrgId,
+	brandPersonKeyedOwner,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import { assignUserRole } from '#worker/identity/permissions-db.ts'
@@ -195,7 +195,7 @@ test('protectLastOwner blocks demotion and removal when only one owner remains',
 		offboardOrgMember({
 			appDb: db,
 			env: { APP_DB: db } as Env,
-			orgId: personalOrgId(org.id),
+			orgId: brandPersonKeyedOwner(org.id),
 			memberUserId: ownerId,
 			memberLeftVoluntarily: true,
 		}),
@@ -245,7 +245,7 @@ test('removing a member soft-deletes their direct user grants', async () => {
 	await offboardOrgMember({
 		appDb: db,
 		env: { APP_DB: db } as Env,
-		orgId: personalOrgId(org.id),
+		orgId: brandPersonKeyedOwner(org.id),
 		memberUserId: memberId,
 		memberLeftVoluntarily: true,
 	})

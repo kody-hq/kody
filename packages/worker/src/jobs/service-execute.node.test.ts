@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
-	personalOrgId,
+	brandPersonKeyedOwner,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { inheritRequest } from '#worker/request-context/request-context.ts'
 import { expect, test, vi, afterEach } from 'vitest'
@@ -797,7 +797,7 @@ test('executeJobOnce forwards waitUntil to the registry for claimed scheduled ru
 	})
 	const claimedHandle = {
 		id: 'run-claimed-waituntil',
-		userId: personalOrgId(callerContext.user.userId),
+		userId: brandPersonKeyedOwner(callerContext.user.userId),
 		startedAt: '2026-08-21T14:40:00.000Z',
 		persistence: 'eager' as const,
 		context: {
@@ -852,7 +852,7 @@ test('executeJobOnce retries claimed platform blips and surfaces them on run-now
 	const executeSpy = vi.spyOn(registry, 'runBundledModuleWithRegistry')
 	const claimedHandle = {
 		id: 'run-platform-blip-claimed',
-		userId: personalOrgId(callerContext.user.userId),
+		userId: brandPersonKeyedOwner(callerContext.user.userId),
 		startedAt: '2026-08-21T14:40:00.000Z',
 		persistence: 'eager' as const,
 		context: {
@@ -922,7 +922,7 @@ test('runJobNow refuses a run that has no person', async () => {
 	await expect(
 		runJobNow({
 			env,
-			userId: personalOrgId(callerContext.user.userId),
+			userId: brandPersonKeyedOwner(callerContext.user.userId),
 			jobId: jobView.id,
 			callerContext: actorless as never,
 		}),
@@ -930,7 +930,7 @@ test('runJobNow refuses a run that has no person', async () => {
 	await expect(
 		runJobNow({
 			env,
-			userId: personalOrgId(callerContext.user.userId),
+			userId: brandPersonKeyedOwner(callerContext.user.userId),
 			jobId: jobView.id,
 		}),
 	).rejects.toThrow('can only be run now by a signed-in person')
@@ -947,7 +947,7 @@ test.each([
 		const { env } = createExecuteEnv()
 		mockRepoPersistence()
 		const callerContext = createBaseCallerContext()
-		const userId = personalOrgId(callerContext.user.userId)
+		const userId = brandPersonKeyedOwner(callerContext.user.userId)
 		const job = await insertPackageJob({
 			env,
 			callerContext,
@@ -1085,7 +1085,7 @@ test('runJobNow keeps the job row package storage context so later scheduled run
 	const { db, env } = createExecuteEnv()
 	mockRepoPersistence()
 	const clickerContext = createBaseCallerContext()
-	const ownerId = personalOrgId(clickerContext.user.userId)
+	const ownerId = brandPersonKeyedOwner(clickerContext.user.userId)
 	const jobView = await insertPackageJob({
 		env,
 		callerContext: clickerContext,
@@ -1174,7 +1174,7 @@ test('runJobNow can use a one-off repo check policy override without changing th
 
 	const result = await runJobNow({
 		env,
-		userId: personalOrgId(callerContext.user.userId),
+		userId: brandPersonKeyedOwner(callerContext.user.userId),
 		jobId: jobView.id,
 		callerContext,
 		repoCheckPolicyOverride: { allowTypecheckFailures: true },
@@ -1333,7 +1333,7 @@ test('runJobNow keeps a turn-off and a publish that land while it runs', async (
 	const { db, env } = createExecuteEnv()
 	mockRepoPersistence()
 	const callerContext = createBaseCallerContext()
-	const ownerId = personalOrgId(callerContext.user.userId)
+	const ownerId = brandPersonKeyedOwner(callerContext.user.userId)
 	const jobView = await insertPackageJob({
 		env,
 		callerContext,
@@ -1398,7 +1398,7 @@ test('package job runs pass params set with jobUpdate to the entry', async () =>
 	silenceIncidentalRuntimeWarnings()
 	const { db, env } = createExecuteEnv()
 	const callerContext = createBaseCallerContext()
-	const ownerId = personalOrgId(callerContext.user.userId)
+	const ownerId = brandPersonKeyedOwner(callerContext.user.userId)
 	const { jobView } = await publishInsertedPackageJob({
 		env,
 		callerContext,

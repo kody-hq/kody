@@ -15,7 +15,6 @@ import {
 } from '#worker/credentials/credential-ids.ts'
 import { operationResult } from '#app/operation-result.ts'
 import { orgAuditWriterFromRequest } from '#worker/orgs/org-audit.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { loadPinnedCredentialEditTarget } from '#worker/credentials/credential-edit-target.ts'
 import type { SetCredentialHostsResponse } from '#universal/credentials-list.ts'
 
@@ -40,7 +39,7 @@ export async function setCredentialHosts(input: {
 		return operationResult({ ok: false, error: parsed.error }, 400)
 	}
 	const request = input.user.request
-	const orgId = ownerIdFromCaller({ request, user: input.user.mcpUser })
+	const orgId = request.org.id
 	try {
 		const id = credentialId
 		const orgCredential = await getOrgCredential(input.env.APP_DB, orgId, id)

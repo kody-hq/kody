@@ -39,7 +39,7 @@ export async function armJobForEnablement(input: {
 	let jobName: string | null = null
 	const result = await withAccountWriteLease({
 		db: input.env.APP_DB,
-		stableUserId: input.orgId,
+		ownerId: input.orgId,
 		env: input.env,
 		async write(): Promise<ArmJobForEnablementResult> {
 			const row = await jobsData(input.env).getJobById({

@@ -19,7 +19,7 @@ import {
 	orgAuditWriterFromCaller,
 	orgAuditWriterFromRequest,
 } from '#worker/orgs/org-audit.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
+import { type ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -71,7 +71,7 @@ export async function saveSealedTokenSecret(
 			'sealed_token must be the sealed value a token request in this run returned (for example an access_token field).',
 		)
 	}
-	const orgId = ownerIdFromCaller(ctx.callerContext)
+	const orgId = requireMcpRequest(ctx.callerContext).org.id
 	const opened = await openSealedTokenForSave({
 		env: ctx.env,
 		name: sealedName,

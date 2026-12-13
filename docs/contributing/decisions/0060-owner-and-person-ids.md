@@ -23,11 +23,11 @@ them is a compile error.
 - `OwnerId` is the id of the org that owns a resource, and is used for storage.
 - `PersonId` is the acting person, and is used for audit, RBAC, and attribution.
 
-`personalOrgId(person)` brands a person id into `OwnerId` for **person-keyed**
-storage only. Personal org resolution reads `users.personal_org_id` (see
-[ADR 0063](./0063-teams-expand-orgs.md) #3053 phase 3). Acting in any other org
-must go through an explicit membership or grant check.
-`resolvePackageOwnerContext` (platform scope grants) and
+`brandPersonKeyedOwner(person)` brands a person id into `OwnerId` for
+**person-keyed** storage only. Personal org resolution reads
+`users.personal_org_id` (see [ADR 0063](./0063-teams-expand-orgs.md) #3053 phase
+3). Acting in any other org must go through an explicit membership or grant
+check. `resolvePackageOwnerContext` (platform scope grants) and
 `resolvePackageStorageOwner` (share grants) are the two existing checks. Caller
 contexts carry both ids, derived when constructed and never serialized:
 `McpCallerContext.request` and `AuthenticatedAppUser.request` hold `org.id` and
@@ -36,11 +36,16 @@ replaced the separate `actor` and `owner` fields).
 
 We do **not**:
 
-- add `orgs`, `org_memberships`, roles, or org switching yet
-- rename D1 columns: TEXT `user_id` columns hold an `OwnerId`
+- add `orgs`, `org_memberships`, roles, or org switching in this initial step
 - change any Durable Object name, KV/R2 key, Vectorize namespace, or secret AAD
   string (`owner-storage-formats.node.test.ts` pins them)
 - persist the request context in job caller contexts
+
+Storage key formats stay stable, while D1 column names are not frozen: existing
+tables may rename ambiguous `user_id` / `owner_user_id` / `owner_id` columns
+with `ALTER TABLE ... RENAME COLUMN`, and new migrations must name org-owned
+columns `org_id`, actor columns `person_id`, and INTEGER `users.id` references
+`users_rowid` (enforced by `tools/check-migrations.ts`).
 
 ## Consequences
 
@@ -51,6 +56,6 @@ key builders take `OwnerId`. Callers pass `request.org.id` or an id already
 branded at the storage read. Those builders do not call `ownerIdFromStored`, and
 RunLog, UserMeter, Mailbox, RepoSessionIndex, and JobManager names stay the
 stored bytes (untrimmed). Person→owner branding for person-keyed slots uses
-`personalOrgId`; personal org ids come from `users.personal_org_id` /
+`brandPersonKeyedOwner`; personal org ids come from `users.personal_org_id` /
 `request.org.id`. Org membership is the other resolver (see
 [ADR 0063](./0063-teams-expand-orgs.md)).

@@ -1,11 +1,11 @@
-import {
-	entitlementEmailForOwner,
-	ownerIdFromCaller,
-} from '#worker/request-context/owner-id.ts'
+import { entitlementEmailForOwner } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
+import {
+	requireMcpUser,
+	requireMcpRequest,
+} from '#mcp/capabilities/meta/require-user.ts'
 import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -194,7 +194,7 @@ export const secretSetCapability = defineDomainCapability(
 					expiresAt: parsed.expires_at,
 					userEmail: entitlementEmailForOwner(
 						ctx.callerContext,
-						ownerIdFromCaller(ctx.callerContext),
+						requireMcpRequest(ctx.callerContext).org.id,
 					),
 					storageContext,
 				})
@@ -208,7 +208,7 @@ export const secretSetCapability = defineDomainCapability(
 				const report = await applyCredentialFieldsOnly(ctx, optIn)
 				const metadata = await readSecretMetadata({
 					env: ctx.env,
-					userId: ownerIdFromCaller(ctx.callerContext),
+					userId: requireMcpRequest(ctx.callerContext).org.id,
 					scope: parsed.scope,
 					name: parsed.name,
 					storageContext,
@@ -229,7 +229,7 @@ export const secretSetCapability = defineDomainCapability(
 				}
 				const existing = await findSecret({
 					env: ctx.env,
-					userId: ownerIdFromCaller(ctx.callerContext),
+					userId: requireMcpRequest(ctx.callerContext).org.id,
 					name: parsed.name,
 					scope: 'user',
 					storageContext,
@@ -243,7 +243,7 @@ export const secretSetCapability = defineDomainCapability(
 					env: ctx.env,
 					baseUrl: ctx.callerContext.baseUrl,
 					orgSlug: secretPageOrgSlugFromCaller(ctx.callerContext),
-					userId: ownerIdFromCaller(ctx.callerContext),
+					userId: requireMcpRequest(ctx.callerContext).org.id,
 					storageContext,
 					authorityPackageId,
 					secretName: parsed.name,
@@ -253,10 +253,10 @@ export const secretSetCapability = defineDomainCapability(
 				saved = await updateUserSecretForPackage({
 					env: ctx.env,
 					audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
-					userId: ownerIdFromCaller(ctx.callerContext),
+					userId: requireMcpRequest(ctx.callerContext).org.id,
 					userEmail: entitlementEmailForOwner(
 						ctx.callerContext,
-						ownerIdFromCaller(ctx.callerContext),
+						requireMcpRequest(ctx.callerContext).org.id,
 					),
 					packageId: authorityPackageId,
 					name: parsed.name,
@@ -270,10 +270,10 @@ export const secretSetCapability = defineDomainCapability(
 						parsed.scope === 'user'
 							? orgAuditWriterFromCaller(ctx.env, ctx.callerContext)
 							: null,
-					userId: ownerIdFromCaller(ctx.callerContext),
+					userId: requireMcpRequest(ctx.callerContext).org.id,
 					userEmail: entitlementEmailForOwner(
 						ctx.callerContext,
-						ownerIdFromCaller(ctx.callerContext),
+						requireMcpRequest(ctx.callerContext).org.id,
 					),
 					scope: parsed.scope,
 					name: parsed.name,
@@ -293,7 +293,7 @@ export const secretSetCapability = defineDomainCapability(
 						parsed.scope === 'user'
 							? orgAuditWriterFromCaller(ctx.env, ctx.callerContext)
 							: null,
-					userId: ownerIdFromCaller(ctx.callerContext),
+					userId: requireMcpRequest(ctx.callerContext).org.id,
 					scope: parsed.scope,
 					name: parsed.name,
 					description: parsed.description,

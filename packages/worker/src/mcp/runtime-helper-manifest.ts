@@ -4,10 +4,7 @@ import {
 	type ToolProvider,
 } from '@cloudflare/codemode'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
-import {
-	entitlementEmailForOwner,
-	ownerIdFromCaller,
-} from '#worker/request-context/owner-id.ts'
+import { entitlementEmailForOwner } from '#worker/request-context/owner-id.ts'
 import {
 	createExecuteHelperPrelude,
 	getExecuteHelperCapabilityNames,
@@ -590,7 +587,7 @@ const runtimeHelperManifest: Array<RuntimeHelperManifestEntry> = [
 		createPrelude: () => createPackageStorageHelperPrelude(),
 		createKodyTools: (context) => {
 			const packageStorageTools = context.packageStorageTools
-			const ownerId = ownerIdFromCaller(context.callerContext)
+			const ownerId = context.callerContext.request?.org.id ?? null
 			if (!packageStorageTools || !ownerId) return {}
 			return createPackageStorageKodyTools({
 				env: context.env,

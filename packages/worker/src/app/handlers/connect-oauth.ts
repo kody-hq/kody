@@ -16,7 +16,6 @@ import {
 } from '#app/account-integrations-data.ts'
 import { loadConnectOauthChooser } from '#app/connect-oauth-chooser.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import {
 	AuthorizationError,
 	authorizeOrgWide,
@@ -226,10 +225,7 @@ export async function loadConnectOauthLoaderData(
 			...base,
 			chooser: await loadConnectOauthChooser({
 				env,
-				userId: ownerIdFromCaller({
-					request: user.request,
-					user: user.mcpUser,
-				}),
+				userId: user.request.org.id,
 				listScope,
 				orgSlug: input.orgSlug,
 				orgApps: orgApps?.apps,

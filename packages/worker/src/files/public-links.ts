@@ -97,7 +97,7 @@ export async function changeFilePublicLink(
 	await withAccountWriteLease({
 		db: ctx.env.APP_DB,
 		env: ctx.env,
-		stableUserId: request.org.id,
+		ownerId: request.org.id,
 		holder: 'file-public-link',
 		write: async () => {
 			const result = await withDeadline(

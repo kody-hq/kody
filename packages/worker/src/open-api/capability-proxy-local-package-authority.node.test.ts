@@ -4,7 +4,7 @@ import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
+import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import { signLocalExecutePackageBinding } from '#worker/package-runtime/local-execute-package-binding.ts'
 import type { ApiInvocationContext } from './context.ts'
 import { runCapabilityProxyAuthenticatedFetch } from './capability-proxy-authenticated-fetch.ts'
@@ -217,7 +217,7 @@ async function bindingFor(
 		env: testEnv(db),
 		packageId,
 		subject: {
-			org: ownerIdFromCaller(callerContext),
+			org: requireMcpRequest(callerContext).org.id,
 			actor:
 				overrides.actor === undefined
 					? (callerContext.request?.actor?.userId ?? null)

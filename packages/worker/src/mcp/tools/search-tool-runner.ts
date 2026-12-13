@@ -2,7 +2,7 @@ import { observeSessionToolCall } from '#worker/session-analytics/record.ts'
 import { attachGuestResultBlock } from '#worker/guest/guest-result-block.ts'
 import { recordSkillFileRead } from '#worker/package-registry/skill-read-events.ts'
 import {
-	personalOrgId,
+	brandPersonKeyedOwner,
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
@@ -242,7 +242,9 @@ async function runSearchToolWithoutGuestBlock(input: {
 	// org. Stamps and onboarding still use the acting person's users row
 	// (team orgs have no users row for activation columns). Team detection
 	// compares the bound org to the stamped personal org id (#3053).
-	const personOwnerId = callerUserId ? personalOrgId(callerUserId) : null
+	const personOwnerId = callerUserId
+		? brandPersonKeyedOwner(callerUserId)
+		: null
 	function observeSearchMetrics(
 		kind: 'ranked' | 'entity',
 		confidentMatchDetail?: boolean,

@@ -18,6 +18,7 @@ import {
 } from '#worker/api-tokens/service.ts'
 import { checkAppVisitAccess } from '#worker/app-visit/authorize.ts'
 import { loadOrgBindingForOrg, type OrgBinding } from '#worker/orgs/repo.ts'
+import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import type { AppVisitSessionCredential } from '#worker/app-visit/session-credential.ts'
 
@@ -224,16 +225,26 @@ export async function viewerIsSavedPackageOrgOwner(input: {
  */
 export async function viewerCanExecutePackageApp(input: {
 	env: Env
-	viewer: Pick<McpUserContext, 'userId' | 'username'> | null
+	viewer: Pick<McpUserContext, 'userId' | 'username' | 'personalOrgId'> | null
 	ownerId: string
 	/** Saved package id when the concrete app is known. */
 	appId?: string | null
 	credential?: AppVisitSessionCredential | null
 }): Promise<boolean> {
 	if (!input.viewer) return false
+	const viewer =
+		input.viewer.personalOrgId != null
+			? input.viewer
+			: {
+					...input.viewer,
+					personalOrgId: await loadPersonalOrgIdForPerson(
+						input.env.APP_DB,
+						input.viewer.userId,
+					),
+				}
 	const access = await checkAppVisitAccess({
 		env: input.env,
-		callerRequest: visitSessionRequestFor(input.viewer, input.credential),
+		callerRequest: visitSessionRequestFor(viewer, input.credential),
 		ownerId: input.ownerId,
 		appId: input.appId,
 	})
@@ -242,7 +253,7 @@ export async function viewerCanExecutePackageApp(input: {
 
 /** A signed-in person's own request: a session narrows nothing. */
 export function sessionRequestFor(
-	viewer: Pick<McpUserContext, 'userId' | 'username'>,
+	viewer: Pick<McpUserContext, 'userId' | 'username' | 'personalOrgId'>,
 ) {
 	return deriveRequestContext({ user: viewer, source: { kind: 'session' } })
 }
@@ -253,7 +264,7 @@ export function sessionRequestFor(
  * scopes and profile chain of the credential that minted the link.
  */
 export function visitSessionRequestFor(
-	viewer: Pick<McpUserContext, 'userId' | 'username'>,
+	viewer: Pick<McpUserContext, 'userId' | 'username' | 'personalOrgId'>,
 	credential: AppVisitSessionCredential | null | undefined,
 ): RequestContext {
 	const request = sessionRequestFor(viewer)

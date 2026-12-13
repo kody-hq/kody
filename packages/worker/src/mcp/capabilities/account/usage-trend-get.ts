@@ -1,12 +1,13 @@
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
+import {
+	requireMcpUser,
+	requireMcpRequest,
+} from '#mcp/capabilities/meta/require-user.ts'
 import { emptyCapabilityInputSchema } from '#mcp/capabilities/types.ts'
 import { userMeterDailyCounterRetentionDays } from '#worker/entitlements/user-meter-do.ts'
 import { readAccountUsageTrend } from '#worker/entitlements/usage-trend.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
-
 const usageTrendDaySchema = z.object({
 	/** UTC day key (`YYYY-MM-DD`). */
 	day: z.string(),
@@ -68,7 +69,7 @@ export const usageTrendGetCapability = defineDomainCapability(
 			const trend = await readAccountUsageTrend({
 				db: ctx.env.APP_DB,
 				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
+				userId: requireMcpRequest(ctx.callerContext).org.id,
 			})
 			return {
 				days: trend.days.map((day) => ({

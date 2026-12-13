@@ -3,7 +3,7 @@ import type * as CryptoModule from '#mcp/secrets/crypto.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
-	personalOrgId,
+	brandPersonKeyedOwner,
 	personIdFromStored,
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
@@ -394,7 +394,7 @@ test('the gateway redacts the joined request URL and the stored path and query',
 
 test("a personal url credential works only in its owner's runs, through a live org grant", async () => {
 	const t = await setup()
-	const annOrgId = personalOrgId(t.people.ann.personId)
+	const annOrgId = brandPersonKeyedOwner(t.people.ann.personId)
 	const id = await t.storeCredential({
 		ownerId: annOrgId,
 		name: 'my-hook',

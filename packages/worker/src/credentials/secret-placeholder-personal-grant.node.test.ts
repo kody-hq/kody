@@ -6,7 +6,7 @@ import type * as CloudflareWorkersModule from 'cloudflare:workers'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
-	personalOrgId,
+	brandPersonKeyedOwner,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -91,7 +91,7 @@ async function setup() {
 		.bind(acmeId, people.ann.stableUserId, now)
 		.run()
 
-	const annOrgId = personalOrgId(people.ann.personId)
+	const annOrgId = brandPersonKeyedOwner(people.ann.personId)
 	await saveSecret({
 		env,
 		userId: annOrgId,

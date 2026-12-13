@@ -64,11 +64,16 @@ move their storage keys.
   (SQL joins, binding, `isPersonalOrg`, write-lease fence, stamped
   `mcpUser.personalOrgId`). New signups mint `orgs.id` distinct from
   `stable_user_id`. Existing personal orgs keep equal ids.
-- **Phase 3 (narrow).** `personalOrgId(person)` is no longer the personal-org
-  resolver; it remains only a person→`OwnerId` brand for **person-keyed**
-  storage. Org-keyed readers use `personalOrgIdForPerson` /
-  `personalOrgIdFromUserRow` / `loadPersonalOrgIdForPerson` / `request.org.id`
-  (blank-column / unstamped callers still equal-id fall back for fixtures).
-  Migration `0146` re-asserts live rows have a non-blank `personal_org_id`.
-  Existing personal orgs still keep `orgs.id = stable_user_id` forever (no data
-  moves).
+- **Phase 3 (narrow).** `brandPersonKeyedOwner(person)` (formerly
+  `personalOrgId(person)`) is no longer a personal-org resolver; it remains only
+  a person→`OwnerId` brand for **person-keyed** storage. Org-keyed readers use
+  `request.org.id` (or `personalOrgIdForPerson` / `personalOrgIdFromUserRow` /
+  `loadPersonalOrgIdForPerson`). Blank-stamp fallbacks are removed:
+  `ownerIdFromCaller` requires `request`, and `personalOrgIdForPerson` /
+  `personalOrgIdFromUserRow` throw on blank stamps instead of silently
+  recreating the equal-id shape. Migration `0146` asserts live rows have a
+  non-blank `personal_org_id`. Existing personal orgs keep
+  `orgs.id = stable_user_id` indefinitely (no storage re-key); because equal-id
+  orgs remain permanently, code does not carry "remove when no equal-id org
+  remains" gates. D1 columns may still be renamed with
+  `ALTER TABLE ... RENAME COLUMN` without moving storage keys.

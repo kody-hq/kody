@@ -88,7 +88,7 @@ async function loadInboundMailboxAccount(db: D1Database, ownerId: OwnerId) {
 	if (personal) {
 		// ownerId is the personal org id (mailbox owner). Match via
 		// personal_org_id or legacy equal-id stable_user_id.
-		// Remove when: no org still has the legacy equal-id shape (`orgs.id` equals the person's stable user id, #3053).
+		// Permanent: legacy equal-id orgs stay keyed at their stable user id indefinitely (ADR 0063).
 		const row = await db
 			.prepare(
 				`SELECT u.stable_user_id AS actor_person_id, u.email AS email, o.plan AS plan, o.stripe_plan AS stripe_plan,
@@ -294,7 +294,7 @@ export async function handleInboundEmail(
 	const userId = ownerId
 	return await withAccountWriteLease({
 		db: env.APP_DB,
-		stableUserId: userId,
+		ownerId: userId,
 		env,
 		async write() {
 			await assertUserEmailGraphAuthority({

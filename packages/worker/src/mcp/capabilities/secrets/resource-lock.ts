@@ -1,10 +1,12 @@
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
+import {
+	requireMcpUser,
+	requireMcpRequest,
+} from '#mcp/capabilities/meta/require-user.ts'
 import { authorizeSurface } from '#worker/authorization/authorize.ts'
 import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
@@ -178,13 +180,13 @@ async function handleSecret(
 	try {
 		const state = await inspectUserSecretPackageGrant({
 			env: ctx.env,
-			userId: ownerIdFromCaller(ctx.callerContext),
+			userId: requireMcpRequest(ctx.callerContext).org.id,
 			name: args.name,
 			packageId: args.package_id,
 		})
 		const orgSlug = await resolveSecretPageOrgSlug({
 			db: ctx.env.APP_DB,
-			userId: ownerIdFromCaller(ctx.callerContext),
+			userId: requireMcpRequest(ctx.callerContext).org.id,
 			caller: ctx.callerContext,
 		})
 		if (!orgSlug) {
@@ -232,7 +234,7 @@ async function handleSecretProvider(
 	try {
 		const state = await inspectSecretProviderPackageGrant({
 			env: ctx.env,
-			userId: ownerIdFromCaller(ctx.callerContext),
+			userId: requireMcpRequest(ctx.callerContext).org.id,
 			providerId: args.provider,
 			ref: args.ref,
 			packageId: args.package_id,
@@ -279,7 +281,7 @@ async function handleIntegration(
 		const { outcome, connection, packageKodyId } =
 			await lockIntegrationToPackage({
 				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
+				userId: requireMcpRequest(ctx.callerContext).org.id,
 				name: args.name,
 				packageId: args.package_id,
 				audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
@@ -319,14 +321,14 @@ async function handleMcpServer(
 ) {
 	const setting = await resolveMcpServerSetting({
 		env: ctx.env,
-		userId: ownerIdFromCaller(ctx.callerContext),
+		userId: requireMcpRequest(ctx.callerContext).org.id,
 		server: args.server,
 	})
 	await authorizeMcpServer(ctx, 'integration:use', setting)
 	try {
 		const { outcome, server, packageKodyId } = await lockMcpServerToPackage({
 			env: ctx.env,
-			userId: ownerIdFromCaller(ctx.callerContext),
+			userId: requireMcpRequest(ctx.callerContext).org.id,
 			id: setting.id,
 			packageId: args.package_id,
 			audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),

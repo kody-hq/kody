@@ -293,6 +293,7 @@ type SearchResult = {
 
 const signedInUser = {
 	userId: ownerIdFromStored('user-1'),
+	personalOrgId: ownerIdFromStored('user-1'),
 	email: 'user@example.com',
 	displayName: 'User',
 	username: 'user',

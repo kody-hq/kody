@@ -97,7 +97,7 @@ export async function configureFileStorage(
 	return withAccountWriteLease({
 		db: ctx.env.APP_DB,
 		env: ctx.env,
-		stableUserId: s.request.org.id,
+		ownerId: s.request.org.id,
 		holder: 'file-storage-settings',
 		write: () => s.store.configureStorage(s.request.org.id, config),
 	})

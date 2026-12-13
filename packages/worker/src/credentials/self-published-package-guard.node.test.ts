@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import type * as CloudflareWorkers from 'cloudflare:workers'
 import {
-	personalOrgId,
+	brandPersonKeyedOwner,
 	personIdFromStored,
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
@@ -67,7 +67,7 @@ async function setup() {
 		username: 'bea',
 		createdAt: now,
 	})
-	const orgId: OwnerId = personalOrgId(personId)
+	const orgId: OwnerId = brandPersonKeyedOwner(personId)
 	await saveSecret({
 		env,
 		userId: orgId,

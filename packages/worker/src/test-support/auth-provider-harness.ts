@@ -35,11 +35,12 @@ export async function seedUser(
 		input.stableUserId ?? testStableUserIdFromEmail(input.email)
 	const verifiedAt = input.emailVerified ? 'CURRENT_TIMESTAMP' : 'NULL'
 	sqlite.exec(`
-		INSERT INTO users (id, username, email, stable_user_id, password_hash, email_verified_at)
+		INSERT INTO users (id, username, email, stable_user_id, personal_org_id, password_hash, email_verified_at)
 		VALUES (
 			${input.id},
 			${quoteSqlString(input.username)},
 			${quoteSqlString(input.email)},
+			${quoteSqlString(stableUserId)},
 			${quoteSqlString(stableUserId)},
 			${quoteSqlString(passwordHash)},
 			${verifiedAt}
