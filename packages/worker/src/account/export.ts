@@ -770,7 +770,9 @@ async function listUserBundleKvKeys(input: {
 			buildPublishedSourceManifestSnapshotKvKey(publication),
 		]),
 	)
-	const replacedLinkedPrefixes = publications.map(linkedArtifactCommitKvPrefix)
+	const replacedLinkedPrefixes = publications.map((publication) =>
+		linkedArtifactCommitKvPrefix(publication),
+	)
 	const keys = new Set(
 		uniqueStrings([
 			...published.map((row) => row.kv_key),
