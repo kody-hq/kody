@@ -6,47 +6,19 @@ import {
 	shouldRunClaCheckJob,
 } from './cla-workflow-events.ts'
 
-test('CLA check runs on pull_request_target for non-closed actions only', () => {
-	expect(
-		shouldRunClaCheckJob({
-			eventName: 'pull_request_target',
-			action: 'opened',
-		}),
-	).toBe(true)
-	expect(
-		shouldRunClaCheckJob({
-			eventName: 'pull_request_target',
-			action: 'reopened',
-		}),
-	).toBe(true)
-	expect(
-		shouldRunClaCheckJob({
-			eventName: 'pull_request_target',
-			action: 'synchronize',
-		}),
-	).toBe(true)
-	expect(
-		shouldRunClaCheckJob({
-			eventName: 'pull_request_target',
-			action: 'closed',
-		}),
-	).toBe(false)
-})
-
-test('CLA check does not run on pull_request or issue_comment', () => {
-	expect(
-		shouldRunClaCheckJob({
-			eventName: 'pull_request',
-			action: 'opened',
-		}),
-	).toBe(false)
-	expect(
-		shouldRunClaCheckJob({
-			eventName: 'issue_comment',
-			action: 'created',
-		}),
-	).toBe(false)
-})
+test.each([
+	['pull_request_target', 'opened', true],
+	['pull_request_target', 'reopened', true],
+	['pull_request_target', 'synchronize', true],
+	['pull_request_target', 'closed', false],
+	['pull_request', 'opened', false],
+	['issue_comment', 'created', false],
+] as const)(
+	'checks CLA eligibility for %s %s',
+	(eventName, action, expected) => {
+		expect(shouldRunClaCheckJob({ eventName, action })).toBe(expected)
+	},
+)
 
 test('post-sign re-run looks up pull_request_target only', () => {
 	expect(claRerunEventOrder()).toEqual(['pull_request_target'])
