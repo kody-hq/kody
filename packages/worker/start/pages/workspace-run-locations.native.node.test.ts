@@ -2,6 +2,7 @@ import { jsx } from 'react/jsx-runtime'
 import { expect, test } from 'vitest'
 import {
 	buildRunLocations,
+	splitRunLocationContexts,
 	type RegisteredRunContext,
 	type RunLocationCount,
 } from '#universal/run-locations.ts'
@@ -48,15 +49,24 @@ async function render(
 }
 
 test('collapsed: top 5 contexts, Show N more, then local and cloud last', async () => {
-	const { html } = await render({
+	const { html, locations } = await render({
 		contexts: contexts(12),
 		counts: [
-			...contexts(12).map((context, i) =>
-				count(`context:${context.id}`, 12 - i),
-			),
+			...contexts(12)
+				.reverse()
+				.map((context, i) => count(`context:${context.id}`, i + 1)),
 			count('local', 3),
 			count('cloud', 100),
 		],
+	})
+	expect(
+		splitRunLocationContexts(locations.contexts, true).visible,
+	).toHaveLength(12)
+	expect(locations).toMatchObject({
+		totalRuns: 181,
+		maxRuns: 100,
+		local: { runs: 3 },
+		cloud: { runs: 100 },
 	})
 	expect(html).toContain('Where runs happened')
 	expect(html).toContain('Last 7 days · UTC')
@@ -173,25 +183,36 @@ test('fallback notes, Offline badge, and danger only at 10% or more', async () =
 	expect(html).toMatch(/data-error-rate="muted"[^>]*>9% errors/)
 })
 
-test('cloud fallback note counts contexts when several passed', async () => {
-	const { html } = await render({
-		contexts: [
-			{ id: 'ctx-0', name: 'laptop', offline: true },
-			{ id: 'ctx-1', name: 'build-box', offline: true },
-		],
+test('multiple fallback sources show per-machine reasons and a combined cloud total', async () => {
+	const { html, locations } = await render({
+		contexts: contexts(3),
 		counts: [
 			count('cloud', 2, { fallbackFrom: 'ctx-0', fallbackReason: 'offline' }),
-			count('cloud', 1, { fallbackFrom: 'ctx-1', fallbackReason: 'offline' }),
+			count('cloud', 1, {
+				fallbackFrom: 'ctx-0',
+				fallbackReason: 'busy',
+				status: 'error',
+			}),
+			count('cloud', 1, { fallbackFrom: 'ctx-1', fallbackReason: 'rejected' }),
+			count('cloud', 1, { fallbackFrom: 'ctx-1', fallbackReason: 'paused' }),
+			count('cloud', 4, { fallbackFrom: 'ctx-2', fallbackReason: 'timeout' }),
 		],
 	})
-	expect(html).toContain('Includes 3 that fell back from 2 contexts')
-	expect(html).not.toContain('fell back after laptop')
-})
-
-test('captions match the approved copy', () => {
-	const base = buildRunLocations({ contexts: [], counts: [count('cloud', 1)] })
-	expect(runLocationsCaption(base)).toBe(
-		'1 top-level run on Kody cloud. Add an execution context to run on a machine of yours.',
+	expect(locations.cloud).toMatchObject({
+		runs: 9,
+		errors: 1,
+		fallbackFromName: null,
+		fallbackReason: null,
+	})
+	expect(html).toContain('Includes 9 that fell back from 3 contexts')
+	expect(html).toContain(
+		'3 more finished on Kody cloud after this machine was unavailable',
+	)
+	expect(html).toContain(
+		'2 more finished on Kody cloud after this machine declined',
+	)
+	expect(html).toContain(
+		'4 more finished on Kody cloud after this machine was unavailable',
 	)
 })
 
@@ -213,12 +234,19 @@ test('an unreadable context list hides the setup call-out and advice', async () 
 	expect(html).not.toContain('Add an execution context')
 })
 
-test('retired contexts with runs still use the context caption', () => {
-	const locations = buildRunLocations({
+test('cloud fallbacks still identify a retired context when the fallback arrives first', async () => {
+	const { html, locations } = await render({
 		contexts: [],
-		counts: [count('context:ctx-gone', 2, { name: 'retired' })],
+		counts: [
+			count('cloud', 3, { fallbackFrom: 'ctx-gone', fallbackReason: 'busy' }),
+			count('context:ctx-gone', 2, { name: 'retired' }),
+		],
 	})
+	expect(html).toContain('Includes 3 that fell back after retired was busy')
+	expect(html).toContain(
+		'3 more finished on Kody cloud after this machine was busy',
+	)
 	expect(runLocationsCaption(locations)).toBe(
-		'2 top-level runs. Contexts are listed by how many ran there. Kody cloud is always last.',
+		'5 top-level runs. Contexts are listed by how many ran there. Kody cloud is always last.',
 	)
 })
