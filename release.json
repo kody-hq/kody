@@ -1,9 +1,9 @@
 {
-	"commit": "45cfd7fb3837ef16373d144176a573c9f5613e38",
+	"commit": "0cd710ff9dd15b9d7dbff25d356c1410c7f130b6",
 	"versions": {
-		"platform": "f6cbc81f-1e63-4b44-9976-e78e064a4593",
-		"runtime": "2eaff5e4-a330-4b8b-aebf-f30f256333b9",
-		"origin": "f335e0a6-2259-4bf1-96b1-d91f23c511d9"
+		"platform": "088ecfc2-2516-4c87-bb73-779d13db16e3",
+		"runtime": "ec539909-04ca-4255-b71c-2bb31a771780",
+		"origin": "72e635ac-c6d8-430e-858f-9644793391fc"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "cc23a654304290994437353ef96ac6a610a93f15:0414-storage-runner-admission.sql",
