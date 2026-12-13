@@ -210,12 +210,15 @@ test('copyOwnerStorage keeps user columns, row identity, sequences, and generate
 	).resolves.toMatchObject({ rows: [{ id: 4, doubled: 10 }] })
 })
 
-test('copyOwnerStorage fails when the target drops copied rowids', async () => {
-	const { fromUserId, toUserId, storageId } = await seedSource()
-	const targetId = env.STORAGE_RUNNER.idFromName(
-		storageRunnerDurableObjectName(toUserId, storageId),
-	)
-	const olderTarget = {
+function overrideStorageRunnerMethod(
+	targetId: DurableObjectId,
+	method: string,
+	override: (
+		stub: StorageRunnerTransferStub,
+		payload: never,
+	) => Promise<unknown>,
+) {
+	return {
 		idFromName: (name: string) => env.STORAGE_RUNNER.idFromName(name),
 		get: (id: DurableObjectId) => {
 			const stub = env.STORAGE_RUNNER.get(id)
@@ -223,16 +226,8 @@ test('copyOwnerStorage fails when the target drops copied rowids', async () => {
 			const transfer = stub as unknown as StorageRunnerTransferStub
 			return new Proxy(stub, {
 				get(stubTarget, property) {
-					if (property === 'importSqlRows') {
-						return async (
-							payload: Parameters<typeof transfer.importSqlRows>[0],
-						) => {
-							const { written } = await transfer.importSqlRows({
-								...payload,
-								rowids: null,
-							})
-							return { written }
-						}
+					if (property === method) {
+						return (payload: never) => override(transfer, payload)
 					}
 					if (typeof property !== 'string' || property === 'then') {
 						return undefined
@@ -248,6 +243,27 @@ test('copyOwnerStorage fails when the target drops copied rowids', async () => {
 			})
 		},
 	} as unknown as typeof env.STORAGE_RUNNER
+}
+
+test('copyOwnerStorage fails when the target drops copied rowids', async () => {
+	const { fromUserId, toUserId, storageId } = await seedSource()
+	const targetId = env.STORAGE_RUNNER.idFromName(
+		storageRunnerDurableObjectName(toUserId, storageId),
+	)
+	const olderTarget = overrideStorageRunnerMethod(
+		targetId,
+		'importSqlRows',
+		async (
+			stub,
+			payload: Parameters<StorageRunnerTransferStub['importSqlRows']>[0],
+		) => {
+			const { written } = await stub.importSqlRows({
+				...payload,
+				rowids: null,
+			})
+			return { written }
+		},
+	)
 
 	await expect(
 		copyOwnerStorage({
@@ -257,4 +273,45 @@ test('copyOwnerStorage fails when the target drops copied rowids', async () => {
 			storageId,
 		}),
 	).rejects.toThrow(/dropped rowids for notes/)
+})
+
+test('copyOwnerStorage replays DDL that ran on the source during the KV copy', async () => {
+	const { fromUserId, toUserId, storageId } = await seedSource()
+	const sourceRpc = storageRunnerRpc({ env, userId: fromUserId, storageId })
+	const sourceId = env.STORAGE_RUNNER.idFromName(
+		storageRunnerDurableObjectName(fromUserId, storageId),
+	)
+	let altered = false
+	const runner = overrideStorageRunnerMethod(
+		sourceId,
+		'exportStorage',
+		async (
+			stub,
+			payload: Parameters<StorageRunnerTransferStub['exportStorage']>[0],
+		) => {
+			const page = await stub.exportStorage(payload)
+			if (!altered) {
+				altered = true
+				await sourceRpc.sqlQuery({
+					query: 'create index notes_updated on notes (updated)',
+					writable: true,
+				})
+			}
+			return page
+		},
+	)
+
+	await copyOwnerStorage({
+		env: { STORAGE_RUNNER: runner },
+		fromUserId,
+		toUserId,
+		storageId,
+	})
+
+	const target = storageRunnerRpc({ env, userId: toUserId, storageId })
+	const indexes = await target.sqlQuery({
+		query: "select name from sqlite_master where type = 'index' and name = ?",
+		params: ['notes_updated'],
+	})
+	expect(indexes.rows).toEqual([{ name: 'notes_updated' }])
 })

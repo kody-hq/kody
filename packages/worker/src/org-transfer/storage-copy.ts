@@ -79,7 +79,7 @@ export async function copyOwnerStorage(input: {
 	}
 
 	// Read (and validate) the SQL schema before writing anything to the target.
-	const schema = await withDeadline(
+	let schema = await withDeadline(
 		{
 			label: 'source.export_sql_schema',
 			timeoutMs: outboundTimeoutMs.durableObjectLongWork,
@@ -119,6 +119,15 @@ export async function copyOwnerStorage(input: {
 		}
 		startAfter = page.nextStartAfter
 	} while (startAfter)
+
+	// The source stays writable, so pick up DDL that ran during the KV copy.
+	schema = await withDeadline(
+		{
+			label: 'source.export_sql_schema',
+			timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+		},
+		() => source.exportSqlSchema(),
+	)
 
 	if (schema.length > 0) {
 		await withDeadline(
