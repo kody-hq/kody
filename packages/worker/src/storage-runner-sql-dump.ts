@@ -217,6 +217,14 @@ function readSqlSequences(exec: StorageSqlExec) {
 	return sequences
 }
 
+function declaresAutoincrement(sql: string) {
+	const code = sql.replace(
+		/'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|--[^\n]*|\/\*[\s\S]*?(?:\*\/|$)/g,
+		' ',
+	)
+	return /\bAUTOINCREMENT\b/i.test(code)
+}
+
 /**
  * The schema to replay on a transfer target, with AUTOINCREMENT high-water
  * marks. Validates every table's layout first, so an uncopyable table stops the
@@ -232,7 +240,7 @@ export function exportStorageSqlSchema(
 		requireTablePlan(exec, object.name)
 		const sequence = sequences.get(object.name)
 		// Only AUTOINCREMENT tables consult sqlite_sequence; other rows are stray.
-		return sequence === undefined || !/\bAUTOINCREMENT\b/i.test(object.sql)
+		return sequence === undefined || !declaresAutoincrement(object.sql)
 			? object
 			: { ...object, sequence }
 	})

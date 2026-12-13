@@ -396,7 +396,11 @@ test('ignores sqlite_sequence rows for tables without AUTOINCREMENT', () => {
 	sourceDb.exec(`
 		CREATE TABLE gone (id INTEGER PRIMARY KEY AUTOINCREMENT);
 		DROP TABLE gone;
-		CREATE TABLE plain (id INTEGER PRIMARY KEY, body TEXT);
+		CREATE TABLE plain (
+			id INTEGER PRIMARY KEY, /* AUTOINCREMENT */
+			body TEXT DEFAULT 'AUTOINCREMENT',
+			"autoincrement" TEXT -- AUTOINCREMENT
+		);
 		INSERT INTO plain (body) VALUES ('a');
 		INSERT INTO sqlite_sequence (name, seq) VALUES ('plain', 50);
 	`)
