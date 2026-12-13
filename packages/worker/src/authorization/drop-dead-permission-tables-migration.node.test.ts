@@ -3,10 +3,11 @@ import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 
+const directory = new URL('../../migrations/', import.meta.url)
+const migration = '0415-drop-dead-permission-tables.sql'
+
 test('retiring the permission cutover preserves grants and restores live grant uniqueness per org', () => {
 	using db = new DatabaseSync(':memory:')
-	const directory = new URL('../../migrations/', import.meta.url)
-	const migration = '0415-drop-dead-permission-tables.sql'
 	applyAllMigrations(db, directory, { before: migration })
 	db.exec(`
 		INSERT INTO grants (
@@ -50,4 +51,89 @@ test('retiring the permission cutover preserves grants and restores live grant u
 	)
 	expect(() => insert.run('other-org', 'other-org', null)).not.toThrow()
 	expect(() => insert.run('deleted', 'org', 'now')).not.toThrow()
+})
+
+test('retiring the permission cutover soft-deletes duplicate live grants and invalidates affected org access', () => {
+	using db = new DatabaseSync(':memory:')
+	applyAllMigrations(db, directory, { before: migration })
+	const oldest = '2026-01-01T00:00:00.000Z'
+	const newest = '2026-02-01T00:00:00.000Z'
+	db.prepare(`
+		INSERT INTO orgs (id, slug, access_epoch, created_at, updated_at)
+		VALUES ('org', 'org', 5, ?, ?), ('other-org', 'other-org', 5, ?, ?)
+	`).run(oldest, oldest, oldest, oldest)
+	const insert = db.prepare(`
+		INSERT INTO grants (
+			id, org_id, resource_type, resource_id, subject_type, subject_id,
+			preset, created_by_user_id, created_at, updated_at, deleted_at, backfill_source
+		) VALUES (?, ?, 'credential', ?, 'user', 'person', 'use', 'person', ?, ?, ?, ?)
+	`)
+	insert.run('backfilled', 'org', 'mixed', oldest, oldest, null, 'first')
+	insert.run('manual', 'org', 'mixed', newest, newest, null, null)
+	insert.run('old-deleted', 'org', 'mixed', oldest, oldest, oldest, null)
+	insert.run('other-org', 'other-org', 'mixed', oldest, oldest, null, null)
+	insert.run('newer', 'org', 'backfill-only', newest, newest, null, 'first')
+	insert.run(
+		'older-tied',
+		'org',
+		'backfill-only',
+		oldest,
+		oldest,
+		null,
+		'second',
+	)
+	insert.run(
+		'older-first-id',
+		'org',
+		'backfill-only',
+		oldest,
+		oldest,
+		null,
+		'third',
+	)
+
+	db.exec(readFileSync(new URL(migration, directory), 'utf8'))
+
+	expect(
+		db
+			.prepare(
+				'SELECT id, updated_at FROM grants WHERE deleted_at IS NULL ORDER BY id',
+			)
+			.all(),
+	).toEqual([
+		{ id: 'manual', updated_at: newest },
+		{ id: 'older-first-id', updated_at: oldest },
+		{ id: 'other-org', updated_at: oldest },
+	])
+	const isoTimestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u
+	const deletedAt = db
+		.prepare("SELECT deleted_at FROM grants WHERE id = 'backfilled'")
+		.get()?.deleted_at
+	expect(deletedAt).toMatch(isoTimestamp)
+	expect(
+		db
+			.prepare(
+				'SELECT id, deleted_at, updated_at FROM grants WHERE deleted_at IS NOT NULL ORDER BY id',
+			)
+			.all(),
+	).toEqual([
+		{ id: 'backfilled', deleted_at: deletedAt, updated_at: deletedAt },
+		{ id: 'newer', deleted_at: deletedAt, updated_at: deletedAt },
+		{ id: 'old-deleted', deleted_at: oldest, updated_at: oldest },
+		{ id: 'older-tied', deleted_at: deletedAt, updated_at: deletedAt },
+	])
+	expect(
+		db
+			.prepare(
+				"SELECT id, access_epoch, updated_at FROM orgs WHERE id IN ('org', 'other-org') ORDER BY id",
+			)
+			.all(),
+	).toEqual([
+		{
+			id: 'org',
+			access_epoch: 6,
+			updated_at: expect.stringMatching(isoTimestamp),
+		},
+		{ id: 'other-org', access_epoch: 5, updated_at: oldest },
+	])
 })
