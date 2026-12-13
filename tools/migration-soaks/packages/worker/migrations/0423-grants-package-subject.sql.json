@@ -1,0 +1,6 @@
+{
+	"startedAt": "2026-12-04T19:15:39Z",
+	"endedAt": "2026-12-13T23:36:00Z",
+	"dualAccept": "The rebuild keeps every grants column, row, id and index and only stops enumerating subject_type, so the Worker before it and the Worker after it read and write the same table. Every Worker deployed since 0345 last changed the grants columns already uses exactly these columns, and none writes a package subject.",
+	"evidence": "https://github.com/kody-hq/kody/pulls"
+}
