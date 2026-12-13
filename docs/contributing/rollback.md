@@ -437,7 +437,7 @@ can seed new state.
 
 The daily production reconciliation workflow bypasses the resource cache and
 checks managed secret bindings against the last sync. It fails on drift so the
-existing default-branch `@kody/ci-cards` integration opens a Factory card.
+existing default-branch `@kody-ops/ci-cards` integration opens a Factory card.
 Cloudflare does not expose deployed secret values, so this audit can detect
 missing managed bindings, not out-of-band value changes. Use GitHub's production
 secrets as the source of truth for rotations.

@@ -487,7 +487,7 @@ Two operator surfaces, one vendor:
    copy: `https://kcd.im/kody-discord`.
 
 Shipped-PR summaries go to the factory card with
-`kody:@kody/kody-factory/cards/report` (see
+`kody:@kody-ops/kody-factory/cards/report` (see
 [ship-pr](../../.agents/skills/ship-pr/SKILL.md)), not to Discord.
 
 Do not reuse the social-login app for `/connect/oauth` user integrations
