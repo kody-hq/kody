@@ -11,7 +11,6 @@ import {
 import { useResourceLifetime } from '../lib/primitives.ts'
 import { useRouter } from '@tanstack/react-router'
 import { useQueryClient } from '@tanstack/react-query'
-import { filesPageResources } from '../files-query.ts'
 import { invalidatePageResources } from '../page-invalidation-cache.ts'
 import { saveFile } from '#start/server/files'
 import { bytesToBase64 } from '@kody-internal/shared/base64.ts'
@@ -73,7 +72,7 @@ export function WorkspaceUploads({ children }: { children: ReactNode }) {
 			void invalidatePageResources(
 				query,
 				actorKey,
-				filesPageResources,
+				['loadFilesPage'],
 				'active',
 				{ orgSlug: org },
 			)
