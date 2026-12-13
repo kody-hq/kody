@@ -18,13 +18,14 @@ const workerGeneratedModules = {
 	'module-source-parser': './src/module-source-parser-module.ts',
 }
 // Generated modules the builder's import graph reaches but a build never
-// loads (git, mail, OAuth, codemode). They stay external, and nothing serves
+// loads (git, mail, OAuth, codemode, the package-app sandbox wrapper). They stay external, and nothing serves
 // them in the local workerd.
 const workerGeneratedModulesBuildsNeverLoad = new Set([
 	'codemode-normalize',
 	'disposable-email-domains',
 	'isomorphic-git',
 	'oauth-provider',
+	'package-app-worker-source',
 	'postal-mime',
 ])
 

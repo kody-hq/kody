@@ -1,4 +1,4 @@
-import { config } from "./config.ts";
+import { config } from './config.ts'
 
 /**
  * `kody dev --clock`: shifts `Date` by a fixed offset inside the package app
@@ -6,17 +6,17 @@ import { config } from "./config.ts";
  * only moves "now" so time-dependent code can be exercised. Mirrors
  * `kodyDevClockShimSource`.
  */
-const offsetMs = config.clockOffsetMs;
+const offsetMs = config.clockOffsetMs
 if (offsetMs) {
-  const RealDate = globalThis.Date;
-  class KodyDevDate extends RealDate {
-    constructor(...args: Array<unknown>) {
-      if (args.length === 0) super(RealDate.now() + offsetMs);
-      else super(...(args as ConstructorParameters<DateConstructor>));
-    }
-    static override now() {
-      return RealDate.now() + offsetMs;
-    }
-  }
-  globalThis.Date = KodyDevDate as DateConstructor;
+	const RealDate = globalThis.Date
+	class KodyDevDate extends RealDate {
+		constructor(...args: Array<unknown>) {
+			if (args.length === 0) super(RealDate.now() + offsetMs)
+			else super(...(args as ConstructorParameters<DateConstructor>))
+		}
+		static override now() {
+			return RealDate.now() + offsetMs
+		}
+	}
+	globalThis.Date = KodyDevDate as DateConstructor
 }

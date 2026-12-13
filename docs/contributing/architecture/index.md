@@ -50,9 +50,9 @@ landed in the last minute.
 ### Package-app fleet (target topology)
 
 Package apps are moving off `kody-runtime` onto a dedicated front, compute, and
-state fleet. Both serving paths exist until the wildcard and `StorageRunner`
-cut over; `tools/ci/package-app-wildcard-route.ts read` reports which script
-owns `*.kody.run/*` today.
+state fleet. Both serving paths exist until the wildcard and `StorageRunner` cut
+over; `tools/ci/package-app-wildcard-route.ts read` reports which script owns
+`*.kody.run/*` today.
 
 | Script                   | Entry (`packages/worker/src/`) | Role                                                                                                                                                                      | Reached by                                                              |
 | ------------------------ | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
@@ -66,8 +66,8 @@ owns `*.kody.run/*` today.
   workflow binding points at `kody-runtime` by `script_name`, and queues are
   producers only.
 - `StorageRunner` holds package data and must never be recreated. It stays on
-  `kody-runtime` until the separately approved
-  `transferred_classes` move to `kody-app-state`
+  `kody-runtime` until the separately approved `transferred_classes` move to
+  `kody-app-state`
   ([runbook](./runtime-worker-migration-runbook.md#future-storagerunner-transfer-not-part-of-the-limiter-cutover)).
 - The sandbox wrapper every package app runs inside is built from
   `packages/worker/src/package-runtime/package-app-worker/` into one module

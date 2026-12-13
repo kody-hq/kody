@@ -1,5 +1,5 @@
-import { utcDayKey } from "@kody-internal/shared/date-keys.ts";
-import { isolateMemoByKey } from "#worker/isolate-memo.ts";
+import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
+import { isolateMemoByKey } from '#worker/isolate-memo.ts'
 
 /**
  * The per-package bridge capability a package app wrapper holds in its private
@@ -19,43 +19,43 @@ import { isolateMemoByKey } from "#worker/isolate-memo.ts";
  */
 
 const bindingTokenInfo = new TextEncoder().encode(
-  "kody-package-app-binding-token-v1",
-);
+	'kody-package-app-binding-token-v1',
+)
 
 const derivationKey: (secretStoreKey: string) => Promise<CryptoKey> =
-  isolateMemoByKey(async (secretStoreKey) => {
-    const base = await crypto.subtle.importKey(
-      "raw",
-      new TextEncoder().encode(secretStoreKey),
-      "HKDF",
-      false,
-      ["deriveKey"],
-    );
-    return await crypto.subtle.deriveKey(
-      {
-        name: "HKDF",
-        hash: "SHA-256",
-        salt: new Uint8Array(),
-        info: bindingTokenInfo,
-      },
-      base,
-      { name: "HMAC", hash: "SHA-256", length: 256 },
-      false,
-      ["sign"],
-    );
-  });
+	isolateMemoByKey(async (secretStoreKey) => {
+		const base = await crypto.subtle.importKey(
+			'raw',
+			new TextEncoder().encode(secretStoreKey),
+			'HKDF',
+			false,
+			['deriveKey'],
+		)
+		return await crypto.subtle.deriveKey(
+			{
+				name: 'HKDF',
+				hash: 'SHA-256',
+				salt: new Uint8Array(),
+				info: bindingTokenInfo,
+			},
+			base,
+			{ name: 'HMAC', hash: 'SHA-256', length: 256 },
+			false,
+			['sign'],
+		)
+	})
 
 function toHex(bytes: Uint8Array) {
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join(
-    "",
-  );
+	return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join(
+		'',
+	)
 }
 
 /** 32 random bytes as hex: the capability for a one-off (uncached) build. */
 export function createRandomPackageBindingToken() {
-  const bytes = new Uint8Array(32);
-  crypto.getRandomValues(bytes);
-  return toHex(bytes);
+	const bytes = new Uint8Array(32)
+	crypto.getRandomValues(bytes)
+	return toHex(bytes)
 }
 
 /**
@@ -65,21 +65,21 @@ export function createRandomPackageBindingToken() {
  * bound (local and unit tests), which is safe but not stable.
  */
 export async function packageAppBindingTokenFor(input: {
-  secretStoreKey: string | undefined;
-  cacheKey: string;
-  now?: Date;
+	secretStoreKey: string | undefined
+	cacheKey: string
+	now?: Date
 }) {
-  const secretStoreKey = input.secretStoreKey?.trim() ?? "";
-  if (secretStoreKey.length < 32) {
-    return createRandomPackageBindingToken();
-  }
-  const day = utcDayKey(input.now ?? new Date(Date.now()));
-  const signature = await crypto.subtle.sign(
-    "HMAC",
-    await derivationKey(secretStoreKey),
-    new TextEncoder().encode(
-      JSON.stringify(["package-app-binding@v1", day, input.cacheKey]),
-    ),
-  );
-  return toHex(new Uint8Array(signature));
+	const secretStoreKey = input.secretStoreKey?.trim() ?? ''
+	if (secretStoreKey.length < 32) {
+		return createRandomPackageBindingToken()
+	}
+	const day = utcDayKey(input.now ?? new Date(Date.now()))
+	const signature = await crypto.subtle.sign(
+		'HMAC',
+		await derivationKey(secretStoreKey),
+		new TextEncoder().encode(
+			JSON.stringify(['package-app-binding@v1', day, input.cacheKey]),
+		),
+	)
+	return toHex(new Uint8Array(signature))
 }

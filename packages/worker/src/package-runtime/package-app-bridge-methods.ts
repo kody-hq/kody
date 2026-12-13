@@ -6,59 +6,59 @@
  * receives the flat list as data. Dependency-free on purpose.
  */
 export const packageAppBridgeMethodTable = {
-  capabilities: [
-    "appPublisherGet",
-    "appRateLimit",
-    "appSpendGet",
-    "callCapability",
-    "listMcpServerNames",
-  ],
-  credentials: [
-    "authenticatedFetch",
-    "credentialClientCall",
-    "packageSecretGet",
-    "packageSecretHas",
-  ],
-  events: ["packageEventDispatch"],
-  realtime: [
-    "realtimeBroadcast",
-    "realtimeDisconnect",
-    "realtimeEmit",
-    "realtimeListSessions",
-  ],
-  /** Run records, visit work, and the trusted per-package bindings. */
-  runtime: [
-    "packageBoundCall",
-    "packageBoundFetch",
-    "packageRuntimeRunFinish",
-    "packageRuntimeRunStart",
-    "packageRuntimeVisitWork",
-  ],
-  storage: [
-    "packageStorageClear",
-    "packageStorageDelete",
-    "packageStorageGet",
-    "packageStorageList",
-    "packageStorageSet",
-    "packageStorageSql",
-    "packageStorageSqlBatch",
-    "storageClear",
-    "storageDelete",
-    "storageGet",
-    "storageList",
-    "storageSet",
-    "storageSql",
-  ],
-  workflows: ["workflowCreate"],
-} as const;
+	capabilities: [
+		'appPublisherGet',
+		'appRateLimit',
+		'appSpendGet',
+		'callCapability',
+		'listMcpServerNames',
+	],
+	credentials: [
+		'authenticatedFetch',
+		'credentialClientCall',
+		'packageSecretGet',
+		'packageSecretHas',
+	],
+	events: ['packageEventDispatch'],
+	realtime: [
+		'realtimeBroadcast',
+		'realtimeDisconnect',
+		'realtimeEmit',
+		'realtimeListSessions',
+	],
+	/** Run records, visit work, and the trusted per-package bindings. */
+	runtime: [
+		'packageBoundCall',
+		'packageBoundFetch',
+		'packageRuntimeRunFinish',
+		'packageRuntimeRunStart',
+		'packageRuntimeVisitWork',
+	],
+	storage: [
+		'packageStorageClear',
+		'packageStorageDelete',
+		'packageStorageGet',
+		'packageStorageList',
+		'packageStorageSet',
+		'packageStorageSql',
+		'packageStorageSqlBatch',
+		'storageClear',
+		'storageDelete',
+		'storageGet',
+		'storageList',
+		'storageSet',
+		'storageSql',
+	],
+	workflows: ['workflowCreate'],
+} as const
 
-export type PackageAppBridgeArea = keyof typeof packageAppBridgeMethodTable;
+export type PackageAppBridgeArea = keyof typeof packageAppBridgeMethodTable
 
 export type PackageAppSandboxBridgeMethod =
-  (typeof packageAppBridgeMethodTable)[PackageAppBridgeArea][number];
+	(typeof packageAppBridgeMethodTable)[PackageAppBridgeArea][number]
 
 /** Bridge methods the package-app sandbox calls through `settle`. */
 export const packageAppSandboxBridgeMethods: ReadonlyArray<PackageAppSandboxBridgeMethod> =
-  Object.values(packageAppBridgeMethodTable)
-    .flat()
-    .sort((left, right) => left.localeCompare(right));
+	Object.values(packageAppBridgeMethodTable)
+		.flat()
+		.sort((left, right) => left.localeCompare(right))

@@ -9,28 +9,28 @@
  */
 
 declare function __kodyUnwrapGatewayResponse(
-  response: Response,
-): Promise<Response>;
-declare function __kodyChangedIntrinsics(): Array<string>;
+	response: Response,
+): Promise<Response>
+declare function __kodyChangedIntrinsics(): Array<string>
 declare function __kodyCreateCredentialRuntime(
-  call: (name: string, args?: unknown) => unknown,
-): CredentialRuntime;
+	call: (name: string, args?: unknown) => unknown,
+): CredentialRuntime
 
 export type CredentialRuntime = {
-  credential: unknown;
-  credentials: unknown;
-};
+	credential: unknown
+	credentials: unknown
+}
 
 export function unwrapGatewayResponse(response: Response) {
-  return __kodyUnwrapGatewayResponse(response);
+	return __kodyUnwrapGatewayResponse(response)
 }
 
 export function changedIntrinsics() {
-  return __kodyChangedIntrinsics();
+	return __kodyChangedIntrinsics()
 }
 
 export function createCredentialClientRuntime(
-  call: (name: string, args?: unknown) => unknown,
+	call: (name: string, args?: unknown) => unknown,
 ) {
-  return __kodyCreateCredentialRuntime(call);
+	return __kodyCreateCredentialRuntime(call)
 }

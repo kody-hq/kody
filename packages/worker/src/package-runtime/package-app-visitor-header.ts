@@ -1,7 +1,7 @@
 import type {
-  RuntimePackageAppIdentity,
-  RuntimePackageAppVisitor,
-} from "@kody-internal/shared/runtime-worker.ts";
+	RuntimePackageAppIdentity,
+	RuntimePackageAppVisitor,
+} from '@kody-internal/shared/runtime-worker.ts'
 
 /**
  * Verified visitor identity on the request package code receives. The
@@ -14,60 +14,60 @@ import type {
  * consent scopes. It grants no authority:
  * credential consumers recheck the current grant before use.
  */
-export const packageAppVisitorHeaderName = "X-Kody-Visitor";
+export const packageAppVisitorHeaderName = 'X-Kody-Visitor'
 
 type PackageAppVisitorHeaderValue = {
-  userId: string;
-  username: string;
-  role: string | null;
-  profile: { id: string; name: string } | null;
-  scopes: ReadonlyArray<string>;
-};
+	userId: string
+	username: string
+	role: string | null
+	profile: { id: string; name: string } | null
+	scopes: ReadonlyArray<string>
+}
 
 export function packageAppVisitorHeaderValue(input: {
-  visitor: RuntimePackageAppVisitor | null;
-  identity?: RuntimePackageAppIdentity | null;
-  scopes?: ReadonlyArray<string>;
+	visitor: RuntimePackageAppVisitor | null
+	identity?: RuntimePackageAppIdentity | null
+	scopes?: ReadonlyArray<string>
 }): string | null {
-  const value: PackageAppVisitorHeaderValue | null = input.visitor
-    ? {
-        userId: input.visitor.userId,
-        username: input.visitor.username,
-        role: input.visitor.role,
-        profile: input.visitor.profile
-          ? { id: input.visitor.profile.id, name: input.visitor.profile.name }
-          : null,
-        scopes: [...(input.scopes ?? ["profile"])],
-      }
-    : input.identity
-      ? {
-          userId: input.identity.userId,
-          username: input.identity.username,
-          role: null,
-          profile: null,
-          scopes: [...(input.scopes ?? ["profile"])],
-        }
-      : null;
-  if (!value || !value.userId) return null;
-  // Header values must be ByteStrings; escape anything outside ASCII.
-  return JSON.stringify(value).replace(
-    /[\u007f-\uffff]/g,
-    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
-  );
+	const value: PackageAppVisitorHeaderValue | null = input.visitor
+		? {
+				userId: input.visitor.userId,
+				username: input.visitor.username,
+				role: input.visitor.role,
+				profile: input.visitor.profile
+					? { id: input.visitor.profile.id, name: input.visitor.profile.name }
+					: null,
+				scopes: [...(input.scopes ?? ['profile'])],
+			}
+		: input.identity
+			? {
+					userId: input.identity.userId,
+					username: input.identity.username,
+					role: null,
+					profile: null,
+					scopes: [...(input.scopes ?? ['profile'])],
+				}
+			: null
+	if (!value || !value.userId) return null
+	// Header values must be ByteStrings; escape anything outside ASCII.
+	return JSON.stringify(value).replace(
+		/[\u007f-\uffff]/g,
+		(char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`,
+	)
 }
 
 /** Set (or clear) the visitor header on a request bound for package code. */
 export function withPackageAppVisitorHeader(
-  request: Request,
-  input: {
-    visitor: RuntimePackageAppVisitor | null;
-    identity?: RuntimePackageAppIdentity | null;
-    scopes?: ReadonlyArray<string>;
-  },
+	request: Request,
+	input: {
+		visitor: RuntimePackageAppVisitor | null
+		identity?: RuntimePackageAppIdentity | null
+		scopes?: ReadonlyArray<string>
+	},
 ) {
-  const value = packageAppVisitorHeaderValue(input);
-  const next = new Request(request);
-  next.headers.delete(packageAppVisitorHeaderName);
-  if (value) next.headers.set(packageAppVisitorHeaderName, value);
-  return next;
+	const value = packageAppVisitorHeaderValue(input)
+	const next = new Request(request)
+	next.headers.delete(packageAppVisitorHeaderName)
+	if (value) next.headers.set(packageAppVisitorHeaderName, value)
+	return next
 }

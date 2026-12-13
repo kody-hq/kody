@@ -12,28 +12,28 @@
  * never on the cached worker, so the shared per-app worker does not fork per
  * visiting org.
  */
-import type { OwnerId } from "@kody-internal/shared/owner-person-ids.ts";
+import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type {
-  RequestBilling,
-  RequestContext,
-} from "@kody-internal/shared/request-context.ts";
-import type { RuntimePackageAppVisitor } from "@kody-internal/shared/runtime-worker.ts";
-import type { McpCallerContext } from "@kody-internal/shared/chat.ts";
-import { loadOrgBindingForPerson } from "#worker/orgs/repo.ts";
+	RequestBilling,
+	RequestContext,
+} from '@kody-internal/shared/request-context.ts'
+import type { RuntimePackageAppVisitor } from '@kody-internal/shared/runtime-worker.ts'
+import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
+import { loadOrgBindingForPerson } from '#worker/orgs/repo.ts'
 
 /** Pure decision: who is billed, given the visit's facts. */
 export function decidePackageAppBilling(input: {
-  ownerId: OwnerId;
-  visitor: Pick<RuntimePackageAppVisitor, "role"> | null;
-  internetVisible: boolean;
-  visitorPersonalOrgId: OwnerId | null;
+	ownerId: OwnerId
+	visitor: Pick<RuntimePackageAppVisitor, 'role'> | null
+	internetVisible: boolean
+	visitorPersonalOrgId: OwnerId | null
 }): RequestBilling | null {
-  if (!input.visitor) return null;
-  if (input.visitor.role !== null) return null;
-  if (input.internetVisible) return null;
-  const orgId = input.visitorPersonalOrgId;
-  if (!orgId || orgId === input.ownerId) return null;
-  return { orgId };
+	if (!input.visitor) return null
+	if (input.visitor.role !== null) return null
+	if (input.internetVisible) return null
+	const orgId = input.visitorPersonalOrgId
+	if (!orgId || orgId === input.ownerId) return null
+	return { orgId }
 }
 
 /**
@@ -42,37 +42,37 @@ export function decidePackageAppBilling(input: {
  * fails, the publisher pays (today's behavior) and the request still serves.
  */
 export async function resolvePackageAppBilling(input: {
-  db: D1Database;
-  ownerId: OwnerId;
-  visitor: RuntimePackageAppVisitor | null;
-  internetVisible: boolean;
+	db: D1Database
+	ownerId: OwnerId
+	visitor: RuntimePackageAppVisitor | null
+	internetVisible: boolean
 }): Promise<RequestBilling | null> {
-  const { visitor } = input;
-  if (!visitor || visitor.role !== null || input.internetVisible) return null;
-  let visitorPersonalOrgId: OwnerId | null = null;
-  try {
-    visitorPersonalOrgId = (
-      await loadOrgBindingForPerson(input.db, visitor.userId)
-    ).org.id;
-  } catch (error) {
-    console.warn("package-app-billing-personal-org-lookup-failed", error);
-  }
-  return decidePackageAppBilling({
-    ownerId: input.ownerId,
-    visitor,
-    internetVisible: input.internetVisible,
-    visitorPersonalOrgId,
-  });
+	const { visitor } = input
+	if (!visitor || visitor.role !== null || input.internetVisible) return null
+	let visitorPersonalOrgId: OwnerId | null = null
+	try {
+		visitorPersonalOrgId = (
+			await loadOrgBindingForPerson(input.db, visitor.userId)
+		).org.id
+	} catch (error) {
+		console.warn('package-app-billing-personal-org-lookup-failed', error)
+	}
+	return decidePackageAppBilling({
+		ownerId: input.ownerId,
+		visitor,
+		internetVisible: input.internetVisible,
+		visitorPersonalOrgId,
+	})
 }
 
 /** Stamp the billed org on a caller context's request, when there is one. */
-export function withRequestBilling<T extends Pick<McpCallerContext, "request">>(
-  callerContext: T,
-  billing: RequestBilling | null | undefined,
+export function withRequestBilling<T extends Pick<McpCallerContext, 'request'>>(
+	callerContext: T,
+	billing: RequestBilling | null | undefined,
 ): T {
-  if (!billing || !callerContext.request) return callerContext;
-  return {
-    ...callerContext,
-    request: { ...callerContext.request, billing } satisfies RequestContext,
-  };
+	if (!billing || !callerContext.request) return callerContext
+	return {
+		...callerContext,
+		request: { ...callerContext.request, billing } satisfies RequestContext,
+	}
 }
