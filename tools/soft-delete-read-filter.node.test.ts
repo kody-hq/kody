@@ -19,27 +19,13 @@ async function readFilterFixture(files: Record<string, string>) {
 	}
 }
 
-test('soft-delete read filter catches unfiltered SELECT on soft-delete tables', async () => {
+test('only unfiltered reads are flagged across the Worker and jobs Worker', async () => {
 	await using fixture = await readFilterFixture({
 		'packages/worker/src/orgs/leak.ts': `
 			export function read(db: D1Database) {
 				return db.prepare('SELECT * FROM orgs WHERE id = ?')
 			}
 		`,
-	})
-	const violations = await scanSoftDeleteReadFilter(fixture.root)
-	expect(violations).toEqual(
-		expect.arrayContaining([
-			expect.objectContaining({
-				file: 'packages/worker/src/orgs/leak.ts',
-				message: expect.stringContaining('SELECT on soft-delete table(s) orgs'),
-			}),
-		]),
-	)
-})
-
-test('soft-delete read filter accepts inline deleted_at and helper templates', async () => {
-	await using fixture = await readFilterFixture({
 		'packages/worker/src/orgs/live-inline.ts': `
 			export function read(db: D1Database, id: string) {
 				return db.prepare(
@@ -61,13 +47,6 @@ test('soft-delete read filter accepts inline deleted_at and helper templates', a
 				return db.prepare('DELETE FROM users WHERE id = ?')
 			}
 		`,
-	})
-	const violations = await scanSoftDeleteReadFilter(fixture.root)
-	expect(violations).toEqual([])
-})
-
-test('soft-delete read filter allows soft-delete claim UPDATE without live filter', async () => {
-	await using fixture = await readFilterFixture({
 		'packages/worker/src/orgs/soft-delete.ts': `
 			export function mark(db: D1Database, id: string, now: string) {
 				return db.prepare(
@@ -75,13 +54,6 @@ test('soft-delete read filter allows soft-delete claim UPDATE without live filte
 				).bind(now, now, id)
 			}
 		`,
-	})
-	const violations = await scanSoftDeleteReadFilter(fixture.root)
-	expect(violations).toEqual([])
-})
-
-test('soft-delete read filter scans jobs-worker src', async () => {
-	await using fixture = await readFilterFixture({
 		'packages/jobs-worker/src/jobs/leak.ts': `
 			export function read(db: D1Database) {
 				return db.prepare('SELECT id FROM jobs')
@@ -89,11 +61,16 @@ test('soft-delete read filter scans jobs-worker src', async () => {
 		`,
 	})
 	const violations = await scanSoftDeleteReadFilter(fixture.root)
+	expect(violations).toHaveLength(2)
 	expect(violations).toEqual(
 		expect.arrayContaining([
 			expect.objectContaining({
+				file: 'packages/worker/src/orgs/leak.ts',
+				message: expect.stringContaining('SELECT on soft-delete table(s) orgs'),
+			}),
+			expect.objectContaining({
 				file: 'packages/jobs-worker/src/jobs/leak.ts',
-				message: expect.stringContaining('jobs'),
+				message: expect.stringContaining('SELECT on soft-delete table(s) jobs'),
 			}),
 		]),
 	)
