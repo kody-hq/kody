@@ -329,6 +329,7 @@ export const EnvSchema = object({
 	JWT_SIGN_ANY_HOST_EVENTS: optionalAnalyticsEngineDatasetSchema,
 	SENTRY_DSN: optionalUrlStringSchema,
 	SENTRY_ENVIRONMENT: optionalNonEmptyStringSchema,
+	STORAGE_RUNNER_ADMISSION_ARMED: optionalNonEmptyStringSchema,
 	SENTRY_TRACES_SAMPLE_RATE: optionalSentryTracesSampleRateSchema,
 	// Fathom Analytics site id (public, non-secret). When set, SSR pages embed
 	// the Fathom tracker script; when unset (local dev, preview, tests) no

@@ -5,7 +5,10 @@ const maintenanceError =
 type GateRow = {
 	generation: number
 	state: 'open' | 'closed'
+	closed_version: string | null
 }
+
+export const storageRunnerAdmissionProbe = 'storage-runner-admission-probe'
 
 function primary(db: D1Database) {
 	return db.withSession('first-primary')
@@ -30,7 +33,7 @@ export async function acquireStorageRunnerPermit(
 export async function readStorageRunnerAdmission(db: D1Database) {
 	const row = await primary(db)
 		.prepare(
-			`SELECT gate.generation, gate.state,
+			`SELECT gate.generation, gate.state, gate.closed_version,
 				(SELECT count(*) FROM storage_runner_admission_objects
 					WHERE generation = gate.generation AND drained = 0) AS pending,
 				(SELECT count(*) FROM storage_runner_admission_objects
@@ -43,6 +46,7 @@ export async function readStorageRunnerAdmission(db: D1Database) {
 	const phase = row.state === 'open' ? 'open' : ready ? 'closed' : 'closing'
 	return {
 		generation: row.generation,
+		closedVersion: row.closed_version,
 		phase,
 		pending: row.pending,
 		drained: row.drained,
@@ -53,11 +57,13 @@ export async function readStorageRunnerAdmission(db: D1Database) {
 export async function closeStorageRunnerAdmission(
 	db: D1Database,
 	generation: number,
+	version: string,
 ) {
 	return primary(db)
-		.prepare(`UPDATE storage_runner_admission SET state = 'closed'
-			WHERE id = 1 AND generation = ? RETURNING generation`)
-		.bind(generation)
+		.prepare(`UPDATE storage_runner_admission SET state = 'closed', closed_version = ?
+			WHERE id = 1 AND generation = ? AND (state = 'open' OR closed_version = ?)
+			RETURNING generation`)
+		.bind(version, generation, version)
 		.first<{ generation: number }>()
 }
 
@@ -66,7 +72,7 @@ export async function reopenStorageRunnerAdmission(
 	generation: number,
 ) {
 	return primary(db)
-		.prepare(`UPDATE storage_runner_admission SET generation = generation + 1, state = 'open'
+		.prepare(`UPDATE storage_runner_admission SET generation = generation + 1, state = 'open', closed_version = NULL
 			WHERE id = 1 AND generation = ? AND state = 'closed'
 				AND NOT EXISTS (SELECT 1 FROM storage_runner_admission_objects WHERE generation = ? AND drained = 0)
 			RETURNING generation`)
@@ -92,13 +98,14 @@ export async function isStorageRunnerDrainPending(
 	db: D1Database,
 	generation: number,
 	objectId: string,
+	version: string,
 ) {
 	return Boolean(
 		await primary(db)
 			.prepare(`SELECT 1 FROM storage_runner_admission_objects
 			WHERE generation = ? AND object_id = ? AND drained = 0
-				AND EXISTS (SELECT 1 FROM storage_runner_admission WHERE id = 1 AND generation = ? AND state = 'closed')`)
-			.bind(generation, objectId, generation)
+				AND EXISTS (SELECT 1 FROM storage_runner_admission WHERE id = 1 AND generation = ? AND closed_version = ?)`)
+			.bind(generation, objectId, generation, version)
 			.first(),
 	)
 }
@@ -107,12 +114,13 @@ export async function acknowledgeStorageRunnerDrain(
 	db: D1Database,
 	generation: number,
 	objectId: string,
+	version: string,
 ) {
 	const result = await primary(db)
 		.prepare(`UPDATE storage_runner_admission_objects SET drained = 1
 			WHERE generation = ? AND object_id = ?
-				AND EXISTS (SELECT 1 FROM storage_runner_admission WHERE id = 1 AND generation = ? AND state = 'closed')`)
-		.bind(generation, objectId, generation)
+				AND EXISTS (SELECT 1 FROM storage_runner_admission WHERE id = 1 AND generation = ? AND closed_version = ?)`)
+		.bind(generation, objectId, generation, version)
 		.run()
 	return result.meta.changes === 1
 }

@@ -7,6 +7,7 @@ import {
 	listStorageRunnerDrainBatch,
 	readStorageRunnerAdmission,
 	reopenStorageRunnerAdmission,
+	storageRunnerAdmissionProbe,
 } from '#worker/storage-runner-admission.ts'
 
 export async function handleStorageRunnerAdmissionRequest(
@@ -25,8 +26,8 @@ export async function handleStorageRunnerAdmissionRequest(
 				throw new MaintenanceClientError('Expected a JSON request body')
 			})) as Record<string, unknown> | null
 			const operation = body?.['operation']
-			if (operation === 'status') return readStorageRunnerAdmission(env.APP_DB)
 			if (
+				operation !== 'status' &&
 				operation !== 'close' &&
 				operation !== 'drain' &&
 				operation !== 'reopen'
@@ -35,6 +36,32 @@ export async function handleStorageRunnerAdmissionRequest(
 					'operation must be status, close, drain, or reopen',
 				)
 			}
+			const version = body?.['version']
+			if (typeof version !== 'string' || !version.trim()) {
+				throw new MaintenanceClientError(
+					'Expected the live armed Worker version',
+				)
+			}
+			const probe = env.STORAGE_RUNNER.getByName(storageRunnerAdmissionProbe)
+			async function verifyArmed() {
+				if ((await probe.admissionVersion()) !== version) {
+					throw new MaintenanceClientError(
+						'Live StorageRunner version does not match the expected armed version',
+					)
+				}
+			}
+			await verifyArmed()
+			async function readVerifiedStatus() {
+				const status = await readStorageRunnerAdmission(env.APP_DB)
+				await verifyArmed()
+				if (status.closedVersion !== null && status.closedVersion !== version) {
+					throw new MaintenanceClientError(
+						'StorageRunner generation was closed on a different Worker version',
+					)
+				}
+				return { ...status, version }
+			}
+			if (operation === 'status') return readVerifiedStatus()
 			const generation = body?.['generation']
 			if (
 				typeof generation !== 'number' ||
@@ -46,7 +73,9 @@ export async function handleStorageRunnerAdmissionRequest(
 				)
 			}
 			if (operation === 'close') {
-				if (!(await closeStorageRunnerAdmission(env.APP_DB, generation))) {
+				if (
+					!(await closeStorageRunnerAdmission(env.APP_DB, generation, version))
+				) {
 					throw new MaintenanceClientError(
 						'StorageRunner maintenance generation changed',
 					)
@@ -58,7 +87,7 @@ export async function handleStorageRunnerAdmissionRequest(
 					)
 				}
 			} else {
-				const status = await readStorageRunnerAdmission(env.APP_DB)
+				const status = await readVerifiedStatus()
 				if (status.generation !== generation || status.phase === 'open') {
 					throw new MaintenanceClientError(
 						'StorageRunner maintenance generation is stale or open',
@@ -69,19 +98,19 @@ export async function handleStorageRunnerAdmissionRequest(
 					ids.map(async (id) =>
 						env.STORAGE_RUNNER.get(
 							env.STORAGE_RUNNER.idFromString(id),
-						).drainForMaintenance(generation),
+						).drainForMaintenance(generation, version),
 					),
 				)
 				const unacknowledged = results.filter(
 					(result) => result.status === 'rejected' || !result.value.drained,
 				).length
 				return {
-					...(await readStorageRunnerAdmission(env.APP_DB)),
+					...(await readVerifiedStatus()),
 					attempted: results.length,
 					unacknowledged,
 				}
 			}
-			return readStorageRunnerAdmission(env.APP_DB)
+			return readVerifiedStatus()
 		},
 	})
 }

@@ -81,5 +81,5 @@ test('every StorageRunner application RPC enters the same admission gate', () =>
 			? []
 			: [name.text]
 	})
-	expect(notGated).toEqual(['drainForMaintenance'])
+	expect(notGated).toEqual(['admissionVersion', 'drainForMaintenance'])
 })

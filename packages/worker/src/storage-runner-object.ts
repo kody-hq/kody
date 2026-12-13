@@ -438,32 +438,43 @@ const storageTransferFreezeMaxMs = 5 * 60_000
 
 class StorageRunnerBase extends DurableObject<Env> {
 	#withAdmission<T>(work: () => Promise<T>) {
-		return this.env.SENTRY_ENVIRONMENT === 'production'
-			? this.#admission.run(work)
-			: work()
+		if (this.env.STORAGE_RUNNER_ADMISSION_ARMED !== 'true') return work()
+		return (this.#admission ??= new StorageRunnerAdmission(() =>
+			acquireStorageRunnerPermit(this.env.APP_DB, this.ctx.id.toString()),
+		)).run(work)
 	}
 
 	#transferFreezeUntilMs = 0
 	#previewPurged = false
 	#pitrResetPending = false
-	#admission = new StorageRunnerAdmission(() =>
-		acquireStorageRunnerPermit(this.env.APP_DB, this.ctx.id.toString()),
-	)
+	#admission?: StorageRunnerAdmission
 
-	async drainForMaintenance(generation: number) {
+	admissionVersion() {
+		return this.env.STORAGE_RUNNER_ADMISSION_ARMED === 'true'
+			? (this.env.CF_VERSION_METADATA?.id ?? null)
+			: null
+	}
+
+	async drainForMaintenance(generation: number, version: string) {
 		const db = this.env.APP_DB
 		const objectId = this.ctx.id.toString()
 		if (
-			this.env.SENTRY_ENVIRONMENT !== 'production' ||
-			!(await isStorageRunnerDrainPending(db, generation, objectId))
+			!version ||
+			this.admissionVersion() !== version ||
+			!(await isStorageRunnerDrainPending(db, generation, objectId, version))
 		) {
 			return { drained: false }
 		}
-		await this.#admission.drain()
+		await this.#admission?.drain()
 		if (this.#pitrResetPending) return { drained: false }
 		await this.ctx.storage.sync()
 		return {
-			drained: await acknowledgeStorageRunnerDrain(db, generation, objectId),
+			drained: await acknowledgeStorageRunnerDrain(
+				db,
+				generation,
+				objectId,
+				version,
+			),
 		}
 	}
 

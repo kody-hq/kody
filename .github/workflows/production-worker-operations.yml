@@ -91,6 +91,8 @@ jobs:
           'bootstrap-app-state'
         env:
           KODY_USE_APP_STATE_LIMITER: ${{ vars.KODY_USE_APP_STATE_LIMITER }}
+          STORAGE_RUNNER_ADMISSION_ARMED:
+            ${{ vars.STORAGE_RUNNER_ADMISSION_ARMED }}
           APP_BASE_URL: ${{ vars.APP_BASE_URL }}
           APP_LEGACY_HOSTS: ${{ vars.APP_LEGACY_HOSTS }}
           APP_LEGACY_REDIRECT: ${{ vars.APP_LEGACY_REDIRECT }}

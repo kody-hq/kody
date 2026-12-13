@@ -112,30 +112,54 @@ will not be reapplied.
 
 ## StorageRunner maintenance admission
 
-The production StorageRunner gate starts open. It applies inside the object, so
-package traffic, user-owned surfaces, queued work, PITR, backup and restore, and
-org transfer all use the same rules. A StorageRunner instance caches a 30-second
-admission permit. A warm permit uses no remote call; a new or expired permit
-requires a registration on the primary APP_DB. A missing permit or unavailable
-authority rejects the call.
+Normal production deployments leave StorageRunner admission unarmed. In this
+mode the object does not allocate a permit or contact the authority, even on its
+first call. When armed, package traffic, user-owned surfaces, queued work, PITR,
+backup and restore, and org transfer all enter the same gate. The gate starts
+open. A new or expired permit requires registration on the primary APP_DB; a
+valid permit is cached for 30 seconds. A missing permit or unavailable authority
+rejects the call.
 
 The authenticated maintenance endpoint is
 `POST /__maintenance/storage-runner-admission` on the production origin, with
-the existing DR restore bearer secret. Its operations are:
+the existing DR restore bearer secret. Include the expected live StorageRunner
+owner's Worker version ID as `version` in every request. The endpoint checks the
+armed version reported by an object through the live StorageRunner binding. This
+probe is not a substitute for verifying the deployment's traffic split.
 
-| JSON operation             | Behavior                                                                                                                                                           |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `status`                   | Inspect the current generation, phase, pending count, drained count, and readiness.                                                                                |
-| `close` with `generation`  | Stop granting permits. Existing permits can run until fenced or expired.                                                                                           |
-| `drain` with `generation`  | Fence a batch of registered objects, wait for admitted RPCs, and acknowledge only after storage is synchronized. Repeat until `phase: "closed"` and `ready: true`. |
-| `reopen` with `generation` | Reopen only after a complete drain. This increments the generation and invalidates its proof.                                                                      |
+| JSON operation             | Behavior                                                                                                                                                                                               |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `status`                   | Inspect the current generation, phase, pending count, drained count, and readiness.                                                                                                                    |
+| `close` with `generation`  | Stop granting permits and record the armed version for this generation. Existing permits can run until fenced or expired.                                                                              |
+| `drain` with `generation`  | On the version that closed the gate, fence a batch of registered objects and wait for admitted RPCs. Acknowledge only after storage is synchronized. Repeat until `phase: "closed"` and `ready: true`. |
+| `reopen` with `generation` | Reopen only after a complete drain. Pass the currently live armed version, which may be the destination after a transfer. This increments the generation and invalidates its proof.                    |
 
 Expiry alone is not proof of drain. A missing acknowledgement leaves the gate in
-`closing`, including when an object is waiting for a scheduled PITR reset. An
-operator must verify that gated code is active for the entire namespace before
-using this evidence, and must not deploy or roll back to ungated code while the
-gate is closed. The endpoint does not transfer ownership, switch bindings,
-verify Cloudflare's namespace ID, or grant an export/write bypass.
+`closing`, including when an object is waiting for a scheduled PITR reset. The
+endpoint does not transfer ownership, switch bindings, verify Cloudflare's
+namespace ID, or grant an export/write bypass.
+
+1. Set the GitHub Actions variable `STORAGE_RUNNER_ADMISSION_ARMED=true` and
+   deploy. Verify in Cloudflare deployment metadata that a single armed owner
+   version is live at 100%, with no gradual deployment or version overrides. The
+   armed config uses Cloudflare's
+   [immediate Durable Object code update strategy](https://developers.cloudflare.com/durable-objects/deployments/durable-objects-code-updates/).
+   Immediate updates reset active instances; the default deferred strategy can
+   leave the previous code serving for up to five minutes. Each object that
+   handles work on the armed deployment registers before starting it, including
+   objects that were already active before the deploy.
+2. Keep the armed deployment pinned: do not deploy, roll back, or alter traffic
+   splits. Read `status`, then `close` and `drain` that generation on that
+   version. Verify `ready: true` and `pending: 0`. A version change invalidates
+   this proof; do not proceed on stale status.
+3. Follow the separately approved transfer procedure below. Keep callers paused
+   and the destination armed through transfer and binding verification. After
+   verifying the destination's single live armed version, `reopen` the drained
+   generation with that version. On abort without transfer, reopen on the
+   original armed version.
+4. Only after reopening, unset `STORAGE_RUNNER_ADMISSION_ARMED` (or set it to
+   `false`) and deploy to disarm the owner. Never deploy or roll back to an
+   unarmed version while closed.
 
 ## Future StorageRunner transfer (not part of the limiter cutover)
 

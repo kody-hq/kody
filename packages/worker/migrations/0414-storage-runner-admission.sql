@@ -1,7 +1,9 @@
 CREATE TABLE storage_runner_admission (
 		id INTEGER PRIMARY KEY CHECK (id = 1),
 		generation INTEGER NOT NULL CHECK (generation > 0),
-		state TEXT NOT NULL CHECK (state IN ('open', 'closed'))
+		state TEXT NOT NULL CHECK (state IN ('open', 'closed')),
+		closed_version TEXT,
+		CHECK ((state = 'closed') = (closed_version IS NOT NULL))
 );
 
 INSERT INTO storage_runner_admission (id, generation, state) VALUES (1, 1, 'open');

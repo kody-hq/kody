@@ -351,6 +351,7 @@ export type CliOptions = {
 	baseConfigPath: string
 	outConfigPath: string
 	useAppStateLimiter?: boolean
+	armStorageRunnerAdmission?: boolean
 }
 
 function parseArgs(argv: Array<string>): CliOptions {
@@ -429,6 +430,17 @@ export async function generate(options: CliOptions) {
 		envName: options.envName,
 	})
 	rewriteWorkerNameReferences(runtimeConfig, names)
+	if (options.envName === 'production' && options.armStorageRunnerAdmission) {
+		asRecord(runtimeEnv.vars, 'runtime vars').STORAGE_RUNNER_ADMISSION_ARMED =
+			'true'
+		runtimeEnv.version_metadata = { binding: 'CF_VERSION_METADATA' }
+		asRecord(
+			runtimeEnv.durable_objects,
+			'runtime durable_objects',
+		).code_update_strategy = {
+			mode: 'immediate',
+		}
+	}
 	if (options.envName === 'production' && options.useAppStateLimiter) {
 		for (const env of [runtimeEnv, mainEnv]) {
 			const bindings = asRecord(env.durable_objects, 'durable_objects').bindings
@@ -512,6 +524,8 @@ export async function main() {
 	await generate({
 		...parseArgs(rest),
 		useAppStateLimiter: process.env.KODY_USE_APP_STATE_LIMITER === 'true',
+		armStorageRunnerAdmission:
+			process.env.STORAGE_RUNNER_ADMISSION_ARMED === 'true',
 	})
 }
 
