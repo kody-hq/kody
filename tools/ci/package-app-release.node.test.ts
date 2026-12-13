@@ -1,10 +1,11 @@
-import { readFileSync } from 'node:fs'
+import { readFileSync, statSync } from 'node:fs'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { expect, test, vi } from 'vitest'
 import {
 	deployPackageAppRelease,
+	deployPackageAppWorker,
 	packageAppReleaseConfigs,
 	packageAppServingSecrets,
 	verifyPackageAppServingFront,
@@ -243,6 +244,42 @@ test('serving front gets the narrow runtime API token, never the deploy token', 
 		packageAppServingSecrets({ ...env, CLOUDFLARE_RUNTIME_API_TOKEN: '' }),
 	).toThrow('runtime cookie and API secrets')
 })
+
+test.each([false, true])(
+	'uploads serving secrets in the deploy and deletes the file (deploy fails: %s)',
+	async (fails) => {
+		const servingSecrets = { COOKIE_SECRET: 'fixture-${DO_NOT_EXPAND}' }
+		const failure = new Error('deploy failed')
+		let secretsFile = ''
+		const run = vi.fn((_binary: string, args: Array<string>) => {
+			secretsFile = args.at(-1)!
+			expect(args).toEqual([
+				'deploy',
+				'--config',
+				'front.json',
+				'--name',
+				'front',
+				'--var',
+				'APP_COMMIT_SHA:tested',
+				'--secrets-file',
+				secretsFile,
+			])
+			expect(statSync(secretsFile).mode & 0o777).toBe(0o600)
+			expect(JSON.parse(readFileSync(secretsFile, 'utf8'))).toEqual(
+				servingSecrets,
+			)
+			if (fails) throw failure
+		})
+		const deployed = deployPackageAppWorker(
+			{ name: 'front', config: 'front.json', commit: 'tested', servingSecrets },
+			run,
+		)
+		if (fails) await expect(deployed).rejects.toBe(failure)
+		else await deployed
+		expect(run).toHaveBeenCalledTimes(1)
+		expect(() => statSync(secretsFile)).toThrow(/ENOENT/)
+	},
+)
 
 test.each(['ready', 'stale', 'public', 'no-cookie', 'canary'])(
 	'checks the serving-front commit, compute binding, secrets, and visibility (%s)',

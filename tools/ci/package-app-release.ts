@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
-import { readFile, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
@@ -188,7 +189,9 @@ export async function deployPackageAppRelease(
 		deploy = deployPackageAppWorker,
 		probe = waitForPackageAppFront,
 	}: {
-		deploy?: typeof deployPackageAppWorker
+		deploy?: (
+			input: Parameters<typeof deployPackageAppWorker>[0],
+		) => void | Promise<void>
 		probe?: typeof waitForPackageAppFront
 	} = {},
 ) {
@@ -268,42 +271,57 @@ export async function deployPackageAppRelease(
 	await production?.verifyServing()
 }
 
-function deployPackageAppWorker({
-	name,
-	config,
-	commit,
-	servingSecrets,
-}: {
-	name: string
-	config: string
-	commit: string
-	servingSecrets?: Record<string, string>
-}) {
+export async function deployPackageAppWorker(
+	{
+		name,
+		config,
+		commit,
+		servingSecrets,
+	}: {
+		name: string
+		config: string
+		commit: string
+		servingSecrets?: Record<string, string>
+	},
+	run: (
+		binary: string,
+		args: Array<string>,
+		options: { stdio: 'inherit' },
+	) => void = execFileSync,
+) {
 	const wrangler = resolveLocalBinary('wrangler')
-	const target = ['--config', config, '--name', name]
-	execFileSync(
-		wrangler,
-		[
-			'deploy',
-			...target,
-			'--var',
-			`APP_COMMIT_SHA:${commit}`,
-			...(!servingSecrets && process.env.SENTRY_DSN?.trim()
-				? [
-						'--secrets-file',
-						fileURLToPath(
-							new URL('./package-app-release.env', import.meta.url),
-						),
-					]
-				: []),
-		],
-		{ stdio: 'inherit' },
-	)
-	if (servingSecrets) {
-		execFileSync(wrangler, ['secret', 'bulk', ...target], {
-			input: JSON.stringify(servingSecrets),
-			stdio: ['pipe', 'inherit', 'inherit'],
-		})
+	const secretsDir = servingSecrets
+		? await mkdtemp(path.join(tmpdir(), 'package-app-release-secrets-'))
+		: null
+	try {
+		let secretsFile
+		if (secretsDir && servingSecrets) {
+			secretsFile = path.join(secretsDir, 'secrets.json')
+			await writeFile(secretsFile, JSON.stringify(servingSecrets), {
+				mode: 0o600,
+				flag: 'wx',
+			})
+		} else if (process.env.SENTRY_DSN?.trim()) {
+			secretsFile = fileURLToPath(
+				new URL('./package-app-release.env', import.meta.url),
+			)
+		}
+		run(
+			wrangler,
+			[
+				'deploy',
+				'--config',
+				config,
+				'--name',
+				name,
+				'--var',
+				`APP_COMMIT_SHA:${commit}`,
+				...(secretsFile ? ['--secrets-file', secretsFile] : []),
+			],
+			{ stdio: 'inherit' },
+		)
+	} finally {
+		if (secretsDir) await rm(secretsDir, { recursive: true, force: true })
 	}
 }
 
