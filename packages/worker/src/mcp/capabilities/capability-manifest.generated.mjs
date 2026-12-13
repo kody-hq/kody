@@ -19950,7 +19950,7 @@ export const capabilityManifest = {
 					"destructive": false,
 					"orgPermission": "none",
 					"contextRuns": "deny",
-					"requiresLivePerson": "always",
+					"requiresLivePerson": "never",
 					"requiredRole": "admin",
 					"source": "builtin",
 					"inputSchema": {

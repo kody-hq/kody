@@ -328,7 +328,6 @@ export const adminPackageCredentialSupplierInventoryCapability =
 		...adminCapabilityAccess,
 		name: 'adminPackageCredentialSupplierInventory',
 		contextRuns: 'deny',
-		requiresLivePerson: true,
 		allowTriggeredSiteAccess: false,
 		description:
 			'Site-admin, read-only readiness counts for package credential suppliers. Compares serving and latest published manifests and stored closures, inventories legacy visitor needs and publisher mappings, and never recovers or writes snapshots. Sum page counts and pass nextCursor unchanged until complete. No package or credential identifiers are returned.',
