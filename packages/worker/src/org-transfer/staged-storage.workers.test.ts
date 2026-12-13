@@ -57,6 +57,7 @@ test('pre-hold SQL row counts detect a lower bound above the workflow budget', a
 		await projectedMinimumOrgTransferStorageSteps({
 			env,
 			...input,
+			from: ownerIdFromStored(input.from),
 			availableSteps: 9996,
 		}),
 	).toBe(10001)
