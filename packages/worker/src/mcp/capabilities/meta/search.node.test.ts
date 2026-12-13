@@ -3,84 +3,43 @@ import {
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
-import type * as accessControl from '#mcp/capabilities/access-control.ts'
-import type * as capabilityRegistry from '#mcp/capabilities/registry.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
-import type * as secretsService from '#mcp/secrets/service.ts'
-import type * as memoryToolContext from '#mcp/tools/memory-tool-context.ts'
+import type * as MemoryToolContext from '#mcp/tools/memory-tool-context.ts'
 import type * as entitlementsService from '#worker/entitlements/service.ts'
-import type * as integrationsService from '#worker/integrations/service.ts'
-import type * as packageRepo from '#worker/package-registry/repo.ts'
 import type * as searchRateLimit from '#worker/search-rate-limit.ts'
 import type { CapabilityContext } from '../types.ts'
 
 const mockModule = vi.hoisted(() => ({
-	getCapabilityRegistryForContext: vi.fn(
-		async (
-			..._args: Parameters<
-				typeof capabilityRegistry.getCapabilityRegistryForContext
-			>
-		) => ({
-			capabilityDomains: [
-				{
-					name: 'meta',
-					description: 'Search and registry metadata.',
-				},
-			],
-			capabilitySpecs: {
-				search_docs: {
-					name: 'search_docs',
-					description: 'Search docs capability',
-					domain: 'meta',
-					keywords: [],
-					inputFields: [],
-					requiredInputFields: [],
-					outputFields: [],
-					readOnly: true,
-					idempotent: true,
-					destructive: false,
-					inputSchema: { type: 'object', properties: {} },
-				},
+	getCapabilityRegistryForContext: vi.fn(async () => ({
+		capabilityDomains: [
+			{
+				name: 'meta',
+				description: 'Search and registry metadata.',
 			},
-		}),
-	),
+		],
+		capabilitySpecs: {
+			search_docs: {
+				name: 'search_docs',
+				description: 'Search docs capability',
+				domain: 'meta',
+				keywords: [],
+				inputFields: [],
+				requiredInputFields: [],
+				outputFields: [],
+				readOnly: true,
+				idempotent: true,
+				destructive: false,
+				inputSchema: { type: 'object', properties: {} },
+			},
+		},
+	})),
 	getSavedPackageById: vi.fn(),
 	resolveSavedPackageRef: vi.fn(),
-	listSavedPackagesByUserId: vi.fn<
-		typeof packageRepo.listSavedPackagesByUserId
-	>(async () => []),
-	listUserSecretsForSearch: vi.fn<
-		typeof secretsService.listUserSecretsForSearch
-	>(async () => []),
-	listJoinedIntegrations: vi.fn<
-		typeof integrationsService.listJoinedIntegrations
-	>(async () => []),
-	loadRelevantMemoriesForTool: vi.fn<
-		typeof memoryToolContext.loadRelevantMemoriesForTool
-	>(async () => null),
-	acknowledgeToolMemories: vi.fn<
-		typeof memoryToolContext.acknowledgeToolMemories
-	>(async () => undefined),
-	buildMemoryRetrievalQuery: vi.fn<
-		typeof memoryToolContext.buildMemoryRetrievalQuery
-	>((input) =>
-		[
-			input?.task,
-			input?.query,
-			...(input?.entities ?? []),
-			...(input?.constraints ?? []),
-		]
-			.filter(Boolean)
-			.join('\n'),
-	),
+	loadRelevantMemoriesForTool: vi.fn(async () => null),
 }))
 
 vi.mock('#mcp/capabilities/registry.ts', () => ({
-	getCapabilityRegistryForContext: (
-		...args: Parameters<
-			typeof capabilityRegistry.getCapabilityRegistryForContext
-		>
-	) => mockModule.getCapabilityRegistryForContext(...args),
+	getCapabilityRegistryForContext: mockModule.getCapabilityRegistryForContext,
 }))
 
 vi.mock('#worker/community/fork-listing-relation.ts', () => ({
@@ -92,81 +51,24 @@ vi.mock('#worker/community/fork-listing-relation.ts', () => ({
 }))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
-	getSavedPackageById: (...args: Array<unknown>) =>
-		mockModule.getSavedPackageById(...args),
-	resolveSavedPackageRef: (...args: Array<unknown>) =>
-		mockModule.resolveSavedPackageRef(...args),
-	getSavedPackageWithCommunityProvenanceById: (...args: Array<unknown>) =>
-		mockModule.getSavedPackageById(...args),
-	resolveSavedPackageRefWithCommunityProvenance: (...args: Array<unknown>) =>
-		mockModule.resolveSavedPackageRef(...args),
-	listSavedPackagesByUserId: (
-		...args: Parameters<typeof packageRepo.listSavedPackagesByUserId>
-	) => mockModule.listSavedPackagesByUserId(...args),
-	listSavedPackagesWithCommunityProvenanceByUserId: (
-		...args: Parameters<typeof packageRepo.listSavedPackagesByUserId>
-	) => mockModule.listSavedPackagesByUserId(...args),
+	getSavedPackageWithCommunityProvenanceById: mockModule.getSavedPackageById,
+	resolveSavedPackageRefWithCommunityProvenance:
+		mockModule.resolveSavedPackageRef,
+	listSavedPackagesWithCommunityProvenanceByUserId: async () => [],
 }))
-
 vi.mock('#mcp/secrets/service.ts', () => ({
-	listUserSecretsForSearch: (
-		...args: Parameters<typeof secretsService.listUserSecretsForSearch>
-	) => mockModule.listUserSecretsForSearch(...args),
+	listUserSecretsForSearch: async () => [],
 }))
-
 vi.mock('#worker/integrations/service.ts', () => ({
-	listJoinedIntegrations: (
-		...args: Parameters<typeof integrationsService.listJoinedIntegrations>
-	) => mockModule.listJoinedIntegrations(...args),
+	listJoinedIntegrations: async () => [],
 }))
-
-vi.mock('#mcp/tools/memory-tool-context.ts', () => ({
-	loadRelevantMemoriesForTool: (
-		...args: Parameters<typeof memoryToolContext.loadRelevantMemoriesForTool>
-	) => mockModule.loadRelevantMemoriesForTool(...args),
-	acknowledgeToolMemories: (
-		...args: Parameters<typeof memoryToolContext.acknowledgeToolMemories>
-	) => mockModule.acknowledgeToolMemories(...args),
-	buildMemoryRetrievalQuery: (
-		...args: Parameters<typeof memoryToolContext.buildMemoryRetrievalQuery>
-	) => mockModule.buildMemoryRetrievalQuery(...args),
+vi.mock('#mcp/tools/memory-tool-context.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof MemoryToolContext>()),
+	loadRelevantMemoriesForTool: mockModule.loadRelevantMemoriesForTool,
 }))
-
-const mockFeatureFlags = vi.hoisted(() => ({
-	override: null as Record<string, boolean> | null,
-}))
-
 const mockUserPlan = vi.hoisted(() => ({
 	plan: 'free' as 'free' | 'standard' | 'pro' | 'max',
 }))
-
-vi.mock('#mcp/capabilities/access-control.ts', async (importOriginal) => {
-	const actual = await importOriginal<typeof accessControl>()
-	return {
-		...actual,
-		resolveCallerFeatureFlags: async (
-			...args: Parameters<typeof actual.resolveCallerFeatureFlags>
-		) => {
-			if (mockFeatureFlags.override) return mockFeatureFlags.override
-			return actual.resolveCallerFeatureFlags(...args)
-		},
-		resolveCallerFeatureFlagEvaluations: async (
-			...args: Parameters<typeof actual.resolveCallerFeatureFlagEvaluations>
-		) => {
-			if (mockFeatureFlags.override) {
-				return Object.fromEntries(
-					Object.entries(mockFeatureFlags.override).map(([key, enabled]) => [
-						key,
-						{ enabled, source: 'global' as const },
-					]),
-				) as Awaited<
-					ReturnType<typeof actual.resolveCallerFeatureFlagEvaluations>
-				>
-			}
-			return actual.resolveCallerFeatureFlagEvaluations(...args)
-		},
-	}
-})
 
 vi.mock('#worker/entitlements/service.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof entitlementsService>()
@@ -356,26 +258,16 @@ test('meta search wires exact package identity, hidden gating, and natural-langu
 	}
 })
 
-test('meta search supports domain browsing and empty discovery', async () => {
+test('meta domain browsing and empty discovery skip memory lookup', async () => {
 	const context = createContext({
 		userId: ownerIdFromStored('user-1'),
 		username: 'user',
 	})
-
-	const browse = await searchCapability.handler(
-		{ domain: 'meta', conversationId: 'meta-domain-browse' },
-		context,
-	)
-	expect(browse.matches).toEqual([
-		expect.objectContaining({
-			type: 'capability',
-			entityRef: 'capability:search_docs',
-			domain: 'meta',
-		}),
+	const browse = await searchCapability.handler({ domain: 'meta' }, context)
+	expect(browse.matches).toMatchObject([
+		{ type: 'capability', entityRef: 'capability:search_docs', domain: 'meta' },
 	])
 
-	const memoryCallsBeforeEmpty =
-		mockModule.loadRelevantMemoriesForTool.mock.calls.length
 	const empty = await searchCapability.handler(
 		{ conversationId: 'meta-empty-index' },
 		context,
@@ -387,7 +279,5 @@ test('meta search supports domain browsing and empty discovery', async () => {
 			capabilityCount: 1,
 		}),
 	])
-	expect(mockModule.loadRelevantMemoriesForTool).toHaveBeenCalledTimes(
-		memoryCallsBeforeEmpty,
-	)
+	expect(mockModule.loadRelevantMemoriesForTool).not.toHaveBeenCalled()
 })

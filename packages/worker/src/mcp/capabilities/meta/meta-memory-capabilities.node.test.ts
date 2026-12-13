@@ -29,6 +29,12 @@ vi.mock('#mcp/memory/service.ts', async (importOriginal) => {
 
 const { metaMemoryDeleteCapability } = await import('./meta-memory-delete.ts')
 const { metaMemorySearchCapability } = await import('./meta-memory-search.ts')
+const { metaMemoryUpsertCapability } = await import('./meta-memory-upsert.ts')
+const {
+	memoryDetailsMaxLength,
+	memorySubjectMaxLength,
+	memorySummaryMaxLength,
+} = await import('./meta-memory-shared.ts')
 const { metaMemoryVerifyCapability } = await import('./meta-memory-verify.ts')
 
 function createSignedInCapabilityContext() {
@@ -45,6 +51,35 @@ function createSignedInCapabilityContext() {
 		}),
 	}
 }
+
+test('memory verification and upsert report the limit and actual length of oversized fields', async () => {
+	const context = createSignedInCapabilityContext()
+	const oversize = {
+		subject: 'x'.repeat(memorySubjectMaxLength + 1),
+		summary: 'x'.repeat(memorySummaryMaxLength + 1),
+		details: 'x'.repeat(memoryDetailsMaxLength + 1),
+	}
+	async function expectLimits(call: Promise<unknown>) {
+		const error = await call.catch((caught: unknown) => caught)
+		expect(error).toBeInstanceOf(McpCallerError)
+		expect((error as Error).message).toContain(
+			'subject must be at most 200 characters, got 201',
+		)
+		expect((error as Error).message).toContain(
+			'summary must be at most 500 characters, got 501',
+		)
+		expect((error as Error).message).toContain(
+			'details must be at most 2000 characters, got 2001',
+		)
+	}
+	await expectLimits(metaMemoryVerifyCapability.handler(oversize, context))
+	await expectLimits(
+		metaMemoryUpsertCapability.handler(
+			{ ...oversize, verified_by_agent: true },
+			context,
+		),
+	)
+})
 
 test('memory capabilities support a verify-first mutation workflow', async () => {
 	mockModule.searchMemoryRecords.mockResolvedValueOnce({

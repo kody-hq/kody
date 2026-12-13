@@ -40,124 +40,37 @@ const uncleanApply = 'git apply patch did not apply cleanly to src/index.ts.'
 const emptyPatch = 'git apply patch did not contain any file changes.'
 
 test('repoApplyPatch maps malformed, unclean, and empty patch failures to McpCallerError', async () => {
-	const applyPatch = vi.fn().mockRejectedValue(new Error(malformedHunk))
+	const applyPatch = vi.fn()
 	mocks.repoSessionRpc.mockReturnValue({ applyPatch })
-
-	const topLevelError = await repoApplyPatchCapability
-		.handler(
-			{
-				session_id: 'session-1',
-				patch: '@@ -8,8 +8,8 @@\nbad',
-			},
-			createContext(),
-		)
-		.then(
-			() => null,
-			(thrown: unknown) => thrown,
-		)
-
-	expect(topLevelError).toBeInstanceOf(McpCallerError)
-	expect((topLevelError as Error).message).toBe(malformedHunk)
-
-	mocks.repoSessionRpc.mockReturnValue({
-		applyPatch: vi.fn().mockRejectedValue(
-			new Error('Repo session applyPatch failed', {
-				cause: new Error(uncleanApply),
-			}),
-		),
-	})
-
-	const nestedUnclean = await repoApplyPatchCapability
-		.handler(
-			{
-				session_id: 'session-1',
-				patch:
-					'--- a/src/index.ts\n+++ b/src/index.ts\n@@ -1 +1 @@\n-old\n+new\n',
-			},
-			createContext(),
-		)
-		.then(
-			() => null,
-			(thrown: unknown) => thrown,
-		)
-
-	expect(nestedUnclean).toBeInstanceOf(McpCallerError)
-	expect((nestedUnclean as Error).message).toBe(uncleanApply)
-
-	mocks.repoSessionRpc.mockReturnValue({
-		applyPatch: vi.fn().mockRejectedValue(new Error(emptyPatch)),
-	})
-
-	const emptyError = await repoApplyPatchCapability
-		.handler(
-			{
-				session_id: 'session-1',
-				// Schema requires a non-empty string; DO still reports no file changes.
-				patch: 'not a unified diff',
-			},
-			createContext(),
-		)
-		.then(
-			() => null,
-			(thrown: unknown) => thrown,
-		)
-
-	expect(emptyError).toBeInstanceOf(McpCallerError)
-	expect((emptyError as Error).message).toBe(emptyPatch)
-
-	const rawDiffParse = 'Hunk at line 4 contained invalid line @@ -8,8 +8,8 @@'
-	mocks.repoSessionRpc.mockReturnValue({
-		applyPatch: vi.fn().mockRejectedValue(new Error(rawDiffParse)),
-	})
-
-	const rawParseError = await repoApplyPatchCapability
-		.handler(
-			{
-				session_id: 'session-1',
-				patch: 'malformed',
-			},
-			createContext(),
-		)
-		.then(
-			() => null,
-			(thrown: unknown) => thrown,
-		)
-
-	expect(rawParseError).toBeInstanceOf(McpCallerError)
-	expect((rawParseError as Error).message).toBe(rawDiffParse)
-
-	const directoryTarget =
-		'repo session apply patch target "src" is a directory. Pass a file path (for example src/index.ts), not a folder.'
-	mocks.repoSessionRpc.mockReturnValue({
-		applyPatch: vi.fn().mockRejectedValue(new Error(directoryTarget)),
-	})
-	const directoryError = await repoApplyPatchCapability
-		.handler(
-			{
-				session_id: 'session-1',
-				patch: '--- a/src\n+++ b/src\n@@ -1 +1 @@\n-a\n+b\n',
-			},
-			createContext(),
-		)
-		.then(
-			() => null,
-			(thrown: unknown) => thrown,
-		)
-	expect(directoryError).toBeInstanceOf(McpCallerError)
-	expect((directoryError as Error).message).toBe(directoryTarget)
-
-	const boom = new Error('Durable Object storage unavailable')
-	mocks.repoSessionRpc.mockReturnValue({
-		applyPatch: vi.fn().mockRejectedValue(boom),
-	})
-
-	await expect(
+	const run = () =>
 		repoApplyPatchCapability.handler(
-			{
-				session_id: 'session-1',
-				patch: '--- a/a\n+++ b/a\n@@ -1 +1 @@\n-a\n+b\n',
-			},
+			{ session_id: 'session-1', patch: 'not a unified diff' },
 			createContext(),
-		),
-	).rejects.toBe(boom)
+		)
+	async function expectCallerError(
+		message: string,
+		cause = new Error(message),
+	) {
+		applyPatch.mockRejectedValueOnce(cause)
+		const failure = run()
+		await expect(failure).rejects.toBeInstanceOf(McpCallerError)
+		await expect(failure).rejects.toThrow(message)
+	}
+	await expectCallerError(malformedHunk)
+	await expectCallerError(
+		uncleanApply,
+		new Error('Repo session applyPatch failed', {
+			cause: new Error(uncleanApply),
+		}),
+	)
+	await expectCallerError(emptyPatch)
+	await expectCallerError(
+		'Hunk at line 4 contained invalid line @@ -8,8 +8,8 @@',
+	)
+	await expectCallerError(
+		'repo session apply patch target "src" is a directory. Pass a file path (for example src/index.ts), not a folder.',
+	)
+	const boom = new Error('Durable Object storage unavailable')
+	applyPatch.mockRejectedValueOnce(boom)
+	await expect(run()).rejects.toBe(boom)
 })
