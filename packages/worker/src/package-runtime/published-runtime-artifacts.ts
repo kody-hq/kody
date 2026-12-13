@@ -1048,48 +1048,46 @@ export async function readPackageAppWorkerTemplate(input: {
 	clientEntry: string | null
 	rawApp?: Promise<unknown>
 	verify?: VerifyStoredBundleArtifact
+	verifyClient?: (pointer: { mainModule: string }) => Promise<boolean>
 }): Promise<PackageAppWorkerTemplateParts> {
 	const kv = getBundleArtifactsKv(input.env)
 	const identity = {
 		sourceId: input.sourceId,
 		publishedCommit: input.publishedCommit,
 	}
-	const [storedApp, storedClient] = await Promise.all([
-		(input.rawApp ?? readRawPackageAppWorkerTemplate(input)).then((stored) =>
-			restoreLinkedArtifactGroups({ kv, stored }),
-		),
-		input.clientEntry
-			? readPublishedPayloadJson(
-					kv,
-					buildPackageAppClientPointerKvKey(identity),
-					{ cacheTtl: publishedCommitCacheTtlSeconds },
-				)
-			: null,
-	])
-	const app = await parseStoredPublishedBundleArtifact(
-		input.env,
-		storedApp,
-		input.verify,
-	)
+	const appPending = (input.rawApp ?? readRawPackageAppWorkerTemplate(input))
+		.then((stored) => restoreLinkedArtifactGroups({ kv, stored }))
+		.then((stored) =>
+			parseStoredPublishedBundleArtifact(input.env, stored, input.verify),
+		)
+	const clientPending = (async () => {
+		if (!input.clientEntry) return null
+		const stored = await readPublishedPayloadJson(
+			kv,
+			buildPackageAppClientPointerKvKey(identity),
+			{ cacheTtl: publishedCommitCacheTtlSeconds },
+		)
+		if (!stored || typeof stored !== 'object') return undefined
+		const pointer = stored as Partial<StoredPackageAppClientPointer>
+		if (
+			pointer.version !== packageAppTemplateVersion ||
+			pointer.sourceId !== input.sourceId ||
+			pointer.publishedCommit !== input.publishedCommit ||
+			pointer.entryPoint !== normalizeEntryPoint(input.clientEntry) ||
+			typeof pointer.mainModule !== 'string'
+		)
+			return undefined
+		const client = { mainModule: pointer.mainModule }
+		return !input.verifyClient || (await input.verifyClient(client))
+			? client
+			: undefined
+	})()
+	const [app, client] = await Promise.all([appPending, clientPending])
 	const appMatches =
 		app?.kind === 'app' &&
 		app.sourceId === input.sourceId &&
 		app.publishedCommit === input.publishedCommit &&
 		app.entryPoint === normalizeEntryPoint(input.appEntry)
-	let client: PackageAppWorkerTemplateParts['client'] = undefined
-	if (!input.clientEntry) client = null
-	else if (storedClient && typeof storedClient === 'object') {
-		const pointer = storedClient as Partial<StoredPackageAppClientPointer>
-		if (
-			pointer.version === packageAppTemplateVersion &&
-			pointer.sourceId === input.sourceId &&
-			pointer.publishedCommit === input.publishedCommit &&
-			pointer.entryPoint === normalizeEntryPoint(input.clientEntry) &&
-			typeof pointer.mainModule === 'string'
-		) {
-			client = { mainModule: pointer.mainModule }
-		}
-	}
 	return { app: appMatches ? app : null, client }
 }
 

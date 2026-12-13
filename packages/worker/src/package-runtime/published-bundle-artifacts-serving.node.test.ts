@@ -24,6 +24,7 @@ import {
 } from './published-bundle-artifacts.ts'
 import {
 	readPublishedBundleArtifact,
+	readRawPackageAppWorkerTemplate,
 	writePublishedBundleArtifact,
 	writePublishedSourceSnapshot,
 } from './published-runtime-artifacts.ts'
@@ -422,6 +423,84 @@ test('a cold app and its client share one owner-scoped index read and retain dig
 		const stale = await template(userId)
 		expect(stale.client).toBeUndefined()
 		expect(stale.app?.mainModule).toBe('dist/entry.js')
+	} finally {
+		prepare.mockRestore()
+	}
+})
+
+test('the app index and indexed client hydrate before a pending server template', async () => {
+	const { env, source } = await setUp()
+	const identity = { env, userId, sourceId, publishedCommit: 'commit-1' }
+	const save = async (kind: 'app' | 'app-client') =>
+		persistPublishedBundleArtifact({
+			...identity,
+			source: await source(),
+			kind,
+			entryPoint: kind + '.ts',
+			packageContext: null,
+			...(await bundleFor(kind)()),
+		})
+	await save('app')
+	const clientKey = await save('app-client')
+	if (!clientKey) throw new Error('Missing client artifact key')
+	const raw = await readRawPackageAppWorkerTemplate(identity)
+	const rawApp = Promise.withResolvers<unknown>()
+	const prepare = vi.spyOn(env.APP_DB, 'prepare')
+	const get = vi.spyOn(env.BUNDLE_ARTIFACTS_KV, 'get')
+	const pending = loadPublishedPackageAppWorkerTemplate({
+		...identity,
+		appEntry: 'app.ts',
+		clientEntry: 'app-client.ts',
+		rawApp: rawApp.promise,
+	})
+	try {
+		await vi.waitFor(() =>
+			expect(get.mock.calls.map(([key]) => key)).toContain(clientKey),
+		)
+		expect(
+			prepare.mock.calls.filter(([sql]) =>
+				sql.includes('FROM published_bundle_artifacts'),
+			),
+		).toHaveLength(1)
+	} finally {
+		rawApp.resolve(raw)
+		prepare.mockRestore()
+		get.mockRestore()
+	}
+	await expect(pending).resolves.toMatchObject({
+		app: { mainModule: 'dist/entry.js' },
+		client: { mainModule: 'dist/entry.js' },
+	})
+})
+
+test('an index failure only rejects a template that needs verification', async () => {
+	const { env, source } = await setUp()
+	const identity = { env, userId, sourceId, publishedCommit: 'commit-1' }
+	await persistPublishedBundleArtifact({
+		...identity,
+		source: await source(),
+		kind: 'app',
+		entryPoint: 'app.ts',
+		packageContext: null,
+		...(await bundleFor('app')()),
+	})
+	const error = new Error('Index unavailable')
+	const prepare = vi.spyOn(env.APP_DB, 'prepare').mockImplementation(() => {
+		throw error
+	})
+	const load = (publishedCommit: string) =>
+		loadPublishedPackageAppWorkerTemplate({
+			...identity,
+			publishedCommit,
+			appEntry: 'app.ts',
+			clientEntry: null,
+		})
+	try {
+		await expect(load('commit-1')).rejects.toBe(error)
+		await expect(load('no-template')).resolves.toEqual({
+			app: null,
+			client: null,
+		})
 	} finally {
 		prepare.mockRestore()
 	}
