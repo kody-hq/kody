@@ -866,7 +866,7 @@
 				"(input: { pageSize?: number; startAfter?: string | null; maxBytes?: number; }): Promise<StorageExportResult>"
 			],
 			"finishSqlImport": [
-				"(input: { objects: Array<StorageSqlSchemaObject>; tables: Array<StorageSqlStagedTable>; }): Promise<{ ok: true; }>"
+				"(input: { objects: Array<StorageSqlSchemaObject>; tables: Array<StorageSqlStagedTable>; }): Promise<{ ok: true; sequencesWritten: number; }>"
 			],
 			"freezeForTransfer": [
 				"(input: { ttlMs: number; }): Promise<{ ok: true; }>"
@@ -908,7 +908,7 @@
 				"(input: { query: string; params?: Array<unknown>; maxDatabaseBytes: number; }): Promise<StorageSqlQueryWithinLimitOutcome>"
 			],
 			"stageSqlRows": [
-				"(input: StorageSqlStagedTable & { rows: Array<Array<DumpSqlValue>>; }): Promise<{ ok: true; }>"
+				"(input: StorageSqlStagedTable & { rows: Array<Array<DumpSqlValue>>; rowids?: Array<number> | null; }): Promise<{ ok: true; rowidsStaged: number; }>"
 			],
 			"unfreezeForTransfer": ["(): Promise<{ ok: true; }>"]
 		},
@@ -3290,13 +3290,13 @@
 			"export type StorageWriteWithinLimitResult<T> = {\n    withinLimit: true;\n    result: T;\n    databaseBytes: number;\n    previousDatabaseBytes: number;\n} | {\n    withinLimit: false;\n    databaseBytes: number;\n    previousDatabaseBytes: number;\n    statementIndex?: number;\n};"
 		],
 		"packages/worker/src/storage-runner-sql-dump.ts:StorageSqlRowsPage": [
-			"export type StorageSqlRowsPage = {\n    columns: Array<string>;\n    rows: Array<Array<StorageSqlValue>>;\n    nextCursor: number | null;\n};"
+			"export type StorageSqlRowsPage = {\n    columns: Array<string>;\n    rows: Array<Array<StorageSqlValue>>;\n    rowids: Array<number> | null;\n    nextCursor: number | null;\n};"
 		],
 		"packages/worker/src/storage-runner-sql-dump.ts:StorageSqlSchemaObject": [
-			"export type StorageSqlSchemaObject = {\n    type: 'table' | 'index' | 'trigger' | 'view';\n    name: string;\n    tableName: string;\n    sql: string;\n    withoutRowid: boolean;\n};"
+			"export type StorageSqlSchemaObject = {\n    type: 'table' | 'index' | 'trigger' | 'view';\n    name: string;\n    tableName: string;\n    sql: string;\n    withoutRowid: boolean;\n    sequence?: number;\n};"
 		],
 		"packages/worker/src/storage-runner-sql-dump.ts:StorageSqlStagedTable": [
-			"export type StorageSqlStagedTable = {\n    table: string;\n    stagingTable: string;\n    columns: Array<string>;\n};"
+			"export type StorageSqlStagedTable = {\n    table: string;\n    stagingTable: string;\n    columns: Array<string>;\n    hasRowids?: boolean;\n};"
 		],
 		"packages/worker/src/storage-runner-sql-dump.ts:StorageSqlValue": [
 			"export type StorageSqlValue = string | number | null | ArrayBuffer;"
