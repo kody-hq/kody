@@ -1,0 +1,109 @@
+import { DatabaseSync } from 'node:sqlite'
+import { expect, test } from 'vitest'
+import { orgTransferTables } from '#worker/org-transfer/tables.ts'
+import { softDeleteAppTables } from '#worker/soft-delete/tables.ts'
+import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import {
+	accountOperatorOwnedD1Surfaces,
+	accountUserDataPendingDropTables,
+	accountUserDataTargets,
+	resolveUserScopedTargetTable,
+} from './data-targets.ts'
+
+const appTablesWithSeparateLifecycles = [
+	// Parent resources or resource-specific workflows manage these rows.
+	'app_starters',
+	'credential_fill_placement_observations',
+	'credential_fill_placement_opt_ins',
+	'file_public_root_aliases',
+	'file_transfer_attempts',
+	'follow_push_pending',
+	'grant_permissions',
+	'package_app_capability_allowances',
+	'package_preview_revisions',
+	'package_preview_runs',
+	'package_preview_shares',
+	'package_preview_storage',
+
+	// Auth, guest, and opt-in email flows own these independently of account data targets.
+	'auth_ceremony_nonces',
+	'desktop_login_grants',
+	'guest_accounts',
+	'guest_claim_codes',
+	'marketing_consent_outbox',
+	'newsletter_signups',
+	'oauth_authorization_code_claims',
+	'package_app_oauth_codes',
+	'package_app_oauth_grants',
+	'package_app_open_link_redemptions',
+	'package_app_visits',
+
+	// Platform configuration, internal processing, or operational retention.
+	'credit_debit_cursor',
+	'd1_storage_reconcile_cursor',
+	'dead_letter_messages',
+	'dr_paced_restore_drill_runs',
+	'dr_paced_restore_drill_sources',
+	'durable_object_duration_coverage_daily',
+	'email_delivery_alert_events',
+	'email_mx_lookup_cache',
+	'email_recipient_cooldowns',
+	'email_recipient_suppressions',
+	'email_rejecting_providers',
+	'email_user_graph_authority',
+	'feature_flag_repo_overrides',
+	'feature_flags',
+	'file_storage_default_quota',
+	'package_app_custom_hostname_reconcile_cursor',
+	'permissions',
+	'role_permissions',
+	'roles',
+	'session_analytics_categories',
+	'session_analytics_fix_marks',
+	'session_analytics_label_stats',
+	'storage_runner_admission',
+	'storage_runner_admission_objects',
+	'stripe_webhook_events',
+	'system_email_daily_counters',
+	'system_email_graph_authority',
+	'system_email_send_keys',
+	'system_email_sends',
+]
+
+test('every migrated APP_DB table has an explicit data lifecycle classification', () => {
+	using db = new DatabaseSync(':memory:')
+	applyAllMigrations(db, new URL('../../migrations/', import.meta.url))
+	const tables = new Set(
+		db
+			.prepare(
+				"SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT GLOB 'sqlite_*' ORDER BY name",
+			)
+			.all()
+			.map(({ name }) => String(name)),
+	)
+	const registered = new Set([
+		...accountUserDataTargets.map(resolveUserScopedTargetTable),
+		...accountOperatorOwnedD1Surfaces.map(({ table }) => table),
+		...accountUserDataPendingDropTables,
+		...Object.keys(orgTransferTables),
+		...softDeleteAppTables,
+	])
+	const separate = new Set(appTablesWithSeparateLifecycles)
+	const classified = registered.union(separate)
+	expect(
+		{
+			unclassifiedTables: [...tables.difference(classified)],
+			classifiedTablesMissingFromSchema: [
+				...classified.difference(tables),
+			].sort(),
+			separateLifecycleTablesAlsoInARegistry: [
+				...separate.intersection(registered),
+			].sort(),
+		},
+		'Classify each APP_DB table in account/data-targets.ts, org-transfer/tables.ts, soft-delete/tables.ts, or document its separate lifecycle here',
+	).toEqual({
+		unclassifiedTables: [],
+		classifiedTablesMissingFromSchema: [],
+		separateLifecycleTablesAlsoInARegistry: [],
+	})
+})

@@ -15,7 +15,7 @@ import {
 	authorizePackageAppVisitorForOrg,
 	packageAppVisitSessionFor,
 } from '#app/package-app-visit-authorization.ts'
-import { viewerCanExecutePackageApp } from '#app/package-viewer-access.ts'
+import { viewerCanExecutePackageApp } from '#worker/authorization/package-viewer-access.ts'
 import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import { resolveSavedPackageForPackageAppSlug } from '#worker/package-invocations/module-artifacts.ts'
 import {

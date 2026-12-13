@@ -26,7 +26,7 @@ vi.mock('#app/page-auth.ts', () => ({
 	requireAuthenticatedPageUser: (...args: Array<unknown>) =>
 		mockModule.requireAuthenticatedPageUser(...args),
 }))
-vi.mock('#app/package-viewer-access.ts', () => ({
+vi.mock('#worker/authorization/package-viewer-access.ts', () => ({
 	viewerCanManageSavedPackage: vi.fn(async () => true),
 	viewerCanReadSavedPackage: vi.fn(async () => true),
 }))

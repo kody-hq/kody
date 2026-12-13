@@ -20,7 +20,7 @@ import {
 	packageBranchList,
 	rejectPackageMergeRequest,
 	updatePackageMergeRequest,
-} from '#worker/app/package-merge-requests.ts'
+} from '#worker/package-capabilities/package-merge-requests.ts'
 import { resolveSavedPackageRef } from '#worker/package-registry/repo.ts'
 import type { PackageMergeRequestStatus } from '#worker/package-capabilities/merge-requests-repo.ts'
 

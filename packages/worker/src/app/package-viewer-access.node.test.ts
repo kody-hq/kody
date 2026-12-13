@@ -15,7 +15,7 @@ import {
 	viewerCanPublishSavedPackage,
 	viewerCanReadPrivatePlainRepos,
 	viewerIsSavedPackageOrgOwner,
-} from './package-viewer-access.ts'
+} from '#worker/authorization/package-viewer-access.ts'
 
 const ownerId = personIdFromStored('person-owner')
 const memberId = personIdFromStored('person-member')

@@ -28,7 +28,7 @@ vi.mock('#worker/community/package-url.ts', () => ({
 		resolvePackagePageUrl(...args),
 }))
 
-vi.mock('#worker/app/package-viewer-access.ts', () => ({
+vi.mock('#worker/authorization/package-viewer-access.ts', () => ({
 	viewerCanReadSavedPackage: (...args: Array<unknown>) =>
 		viewerCanReadSavedPackage(...args),
 }))

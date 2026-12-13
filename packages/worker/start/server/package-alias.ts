@@ -39,7 +39,7 @@ export const loadAccountPackageAlias = createServerFn({ method: 'GET' })
 			import('../../src/app/auth-session.ts'),
 			import('../../src/app/page-auth.ts'),
 			import('../../src/package-registry/repo.ts'),
-			import('../../src/app/package-viewer-access.ts'),
+			import('#worker/authorization/package-viewer-access.ts'),
 			import('../../src/orgs/repo.ts'),
 			import('../../universal/routes.ts'),
 		])

@@ -4,7 +4,7 @@ import type {
 	McpUserContext,
 } from '@kody-internal/shared/chat.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import type { PackageSourceViewerToken } from '#app/package-viewer-access.ts'
+import type { PackageSourceViewerToken } from '#worker/authorization/package-viewer-access.ts'
 import { apiTokenScopeIncludes } from '#worker/api-tokens/scopes.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { authenticateApiRequest } from '#worker/open-api/authenticate.ts'

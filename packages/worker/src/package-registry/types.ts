@@ -522,6 +522,30 @@ type WebhookTimestampFormat = (typeof webhookTimestampFormatValues)[number]
 export const webhookFormFieldsValues = ['received', 'dedupe'] as const
 export type WebhookFormFields = (typeof webhookFormFieldsValues)[number]
 
+export const webhookVerificationPublicSchema = z
+	.discriminatedUnion('type', [
+		z.object({
+			type: z.enum(['hmac-sha256', 'hmac-sha1']),
+			header: z.string(),
+			secretName: z.string().optional(),
+			encoding: z.enum(['hex', 'base64']),
+			prefix: z.string().optional(),
+			signedPayload: webhookSignedPayloadSchema.optional(),
+			formFields: z.enum(webhookFormFieldsValues).optional(),
+			profile: z.literal('standard-webhooks').optional(),
+		}),
+		z.object({ type: z.literal('url-secret') }),
+		z.object({
+			type: z.literal('oidc-jwt'),
+			issuer: z.string(),
+			jwksUrl: z.string(),
+			audience: z.string(),
+			sub: z.string().optional(),
+			email: z.string().optional(),
+		}),
+	])
+	.nullable()
+
 export const packageWebhookHmacVerificationSchema = z.object({
 	type: z.enum(['hmac-sha256', 'hmac-sha1']),
 	header: z.string().regex(httpFieldNamePattern),

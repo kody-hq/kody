@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { normalizeAllowedHosts as serverNormalizeAllowedHosts } from '#mcp/secrets/allowed-hosts.ts'
+import { normalizeAllowedHosts as serverNormalizeAllowedHosts } from '#worker/secrets/allowed-hosts.ts'
 import { normalizeAllowedPackages as serverNormalizeAllowedPackages } from '#mcp/secrets/allowed-packages.ts'
 import {
 	normalizeAllowedHosts,
