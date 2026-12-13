@@ -326,7 +326,10 @@ export default async function main() { return typeof advance }`,
 	},
 )
 
-function buildAdvanceGraphFromArtifact(modules: Record<string, string>) {
+function buildAdvanceGraphFromArtifact(
+	modules: Record<string, string>,
+	mainModule = 'dist/advance.js',
+) {
 	mockModule.getSavedPackageByName.mockResolvedValue(createSavedPackageRecord())
 	mockModule.loadPackageSourceBySourceId.mockResolvedValue(
 		makeLoadedSource({
@@ -340,7 +343,7 @@ function buildAdvanceGraphFromArtifact(modules: Record<string, string>) {
 		makeArtifactHit({
 			artifactName: './advance',
 			entryPoint: 'src/advance.ts',
-			mainModule: 'dist/advance.js',
+			mainModule,
 			modules,
 		}),
 	)
@@ -369,6 +372,28 @@ test('buildLocalExecutePackageGraph answers a typed client error when a publishe
 				/\/\.__published_bundle__\/.*\/dist\/advance\.js$/,
 			),
 			specifier: './missing-helper.js',
+		},
+	})
+})
+
+test('buildLocalExecutePackageGraph answers a typed client error when a flat published bundle.js imports a file it does not contain', async () => {
+	const error = await buildAdvanceGraphFromArtifact(
+		{
+			'bundle.js':
+				'import "./missing.js";\nexport default async function advance() {}\n',
+		},
+		'bundle.js',
+	).catch((caught: unknown) => caught)
+
+	expect(error).toMatchObject({
+		name: 'LocalExecutePackageGraphError',
+		code: 'package_import_unresolved',
+		details: {
+			import: 'kody:@kentcdodds/example-package/advance',
+			importer: expect.stringMatching(
+				/\/\.__published_bundle__\/[^/]+\/bundle\.js$/,
+			),
+			specifier: './missing.js',
 		},
 	})
 })
