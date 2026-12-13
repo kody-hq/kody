@@ -159,15 +159,16 @@ caches come in two tiers with different correctness arguments (see
   `package-app-client:v1:{sourceId}:{commit}` (the client module name) when it
   writes those bundles (`writePublishedBundleArtifact`). A cold worker build
   reads both in one parallel KV round trip instead of two D1 identity rows plus
-  two bundle reads. Template, client pointer, manifest snapshot, and app-serving
-  credential-needs reads request a **120 s** KV edge cache. The keys are per
-  commit; the bound matters for cached misses and same-commit repairs.
-  Runtime-module refresh, dynamic `kody:@…` imports, the mount, binding token,
-  and visitor stay per build, so dependency and platform updates still reach the
-  app. Packages published before templates (or a pre-binding bundle) miss and
-  fall back to the identity-row path. A same-commit snapshot repair
-  (`invalidateExistingArtifacts`) deletes both keys until the rebuild rewrites
-  them.
+  two bundle reads. Template, client pointer, and app-serving credential-needs
+  reads request a **120 s** KV edge cache. The keys are per commit; the bound
+  matters for cached misses and same-commit repairs. Manifest snapshots do not
+  request an extended TTL: publish repair can rewrite the same key before
+  listing build targets. Runtime-module refresh, dynamic `kody:@…` imports, the
+  mount, binding token, and visitor stay per build, so dependency and platform
+  updates still reach the app. Packages published before templates (or a
+  pre-binding bundle) miss and fall back to the identity-row path. A same-commit
+  snapshot repair (`invalidateExistingArtifacts`) deletes both keys until the
+  rebuild rewrites them.
 - **Package-app owner row** — per-`stableUserId` user snapshot for
   `resolvePackageAppOwnerByStableUserId`, TTL **15 s** (same clock as invoke
   freshness). Each request still re-applies suspend, deletion-fence, and

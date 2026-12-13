@@ -771,7 +771,6 @@ export async function readPublishedSourceManifestSnapshot(input: {
 	const stored = await readPublishedPayloadJson(
 		getBundleArtifactsKv(input.env),
 		key,
-		{ cacheTtl: publishedCommitCacheTtlSeconds },
 	)
 	if (!stored || typeof stored !== 'object') return null
 	const snapshot = stored as PublishedSourceManifestSnapshot
