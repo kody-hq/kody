@@ -38,13 +38,14 @@ export class OpsOutbox {
 				? `${page.id}:${Math.floor(now / sentryDedupeMs)}`
 				: page.id
 		for (const channel of channels) {
-			const closesDeliveredPage =
+			const closesOpening =
 				page.kind === 'incident_resolved' &&
 				page.openedPageId &&
 				this.sql
 					.exec(
-						`UPDATE ops_pages SET state = 'closed'
-						WHERE id = ? AND channel = ? AND state IN ('delivered', 'partial')
+						`UPDATE ops_pages
+						SET state = CASE WHEN state = 'queued' THEN 'cancelled' ELSE 'closed' END
+						WHERE id = ? AND channel = ? AND state IN ('queued', 'delivered', 'partial')
 						RETURNING id`,
 						page.openedPageId,
 						channel,
@@ -56,13 +57,13 @@ export class OpsOutbox {
 				this.sql
 					.exec<{ count: number }>(
 						`SELECT COUNT(*) AS count FROM ops_pages
-				WHERE source = ? AND channel = ? AND created_at > ?`,
+				WHERE source = ? AND channel = ? AND created_at > ? AND state != 'cancelled'`,
 						source,
 						channel,
 						now - filterWindowMs,
 					)
 					.toArray()[0]?.count ?? 0
-			if (!closesDeliveredPage && count >= cap) {
+			if (!closesOpening && count >= cap) {
 				console.warn('status-ops-page-capped', { source, channel })
 				continue
 			}
@@ -113,7 +114,8 @@ export class OpsOutbox {
 				).catch(() => 'retry')
 				const retry = result === 'retry' && attempts + 1 < maxAttempts
 				this.sql.exec(
-					`UPDATE ops_pages SET state = ?, next_at = ? WHERE id = ? AND channel = ?`,
+					`UPDATE ops_pages SET state = ?, next_at = ?
+					WHERE id = ? AND channel = ? AND state = 'queued'`,
 					retry ? 'queued' : result,
 					now + (attempts + 1) * 60_000,
 					id,

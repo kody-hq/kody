@@ -23,6 +23,7 @@ export function ImageViewer({ src, name }: { src: string; name: string }) {
 	}
 
 	const dialog = useRef<HTMLDialogElement>(null)
+	const fullscreenButton = useRef<HTMLButtonElement>(null)
 	const viewport = useRef<HTMLDivElement>(null)
 	const surface = useRef<HTMLDivElement>(null)
 	const image = useRef<HTMLImageElement>(null)
@@ -31,6 +32,8 @@ export function ImageViewer({ src, name }: { src: string; name: string }) {
 	const [mode, setMode] = useState<'fit' | 'manual'>('fit')
 	const [manualScale, setManualScale] = useState(1)
 	const [fullscreen, setFullscreen] = useState(false)
+	const returnFocusToButton = useRef(false)
+	const focusAfterFullscreenChange = useRef(false)
 	const [error, setError] = useState('')
 	const points = useRef(new Map<number, { x: number; y: number }>())
 	const anchor = useRef<{
@@ -135,11 +138,21 @@ export function ImageViewer({ src, name }: { src: string; name: string }) {
 		[fullscreen],
 	)
 
-	function toggleFullscreen() {
+	function toggleFullscreen(fromButton = false) {
+		if (!fullscreen) returnFocusToButton.current = fromButton
 		anchor.current = null
 		points.current.clear()
+		focusAfterFullscreenChange.current = true
 		setFullscreen((value) => !value)
 	}
+
+	useLayoutMeasure(() => {
+		if (!focusAfterFullscreenChange.current) return
+		focusAfterFullscreenChange.current = false
+		const target =
+			!fullscreen && returnFocusToButton.current ? fullscreenButton : viewport
+		target.current?.focus({ preventScroll: true })
+	}, [fullscreen])
 
 	useHotkeys(
 		[
@@ -289,12 +302,13 @@ export function ImageViewer({ src, name }: { src: string; name: string }) {
 						1:1
 					</Button>
 					<Button
+						ref={fullscreenButton}
 						variant="ghost"
 						size="xs"
 						iconOnly
 						aria-label={fullscreen ? 'Exit fullscreen' : 'Fullscreen'}
 						title={fullscreen ? 'Exit fullscreen' : 'Fullscreen (F)'}
-						onClick={() => void toggleFullscreen()}
+						onClick={() => toggleFullscreen(true)}
 					>
 						<svg
 							aria-hidden="true"
@@ -324,7 +338,8 @@ export function ImageViewer({ src, name }: { src: string; name: string }) {
 					ref={viewportRef}
 					role="region"
 					aria-label="Image viewer"
-					tabIndex={-1}
+					// oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- the scroll region needs focus for native keyboard panning.
+					tabIndex={0}
 					css={{
 						flex: 1,
 						minHeight: 0,
@@ -333,6 +348,10 @@ export function ImageViewer({ src, name }: { src: string; name: string }) {
 						overscrollBehavior: 'contain',
 						cursor: 'grab',
 						'&:active': { cursor: 'grabbing' },
+						'&:focus-visible': {
+							outline: `2px solid ${colors.primary}`,
+							outlineOffset: -2,
+						},
 						userSelect: 'none',
 					}}
 					onDoubleClick={(event) => {
@@ -463,7 +482,10 @@ export function ImageViewer({ src, name }: { src: string; name: string }) {
 			<dialog
 				ref={dialogRef}
 				aria-label={`Image viewer: ${name}`}
-				onCancel={() => setFullscreen(false)}
+				onCancel={(event) => {
+					event.preventDefault()
+					toggleFullscreen()
+				}}
 				onClose={() => setFullscreen(false)}
 				css={{
 					width: '100vw',

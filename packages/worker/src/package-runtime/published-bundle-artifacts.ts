@@ -184,12 +184,15 @@ export async function loadPublishedBundleArtifactByIdentity(input: {
 }
 
 export async function loadPublishedPackageAppWorkerTemplate(
-	input: Omit<Parameters<typeof readPackageAppWorkerTemplate>[0], 'verify'> & {
+	input: Omit<
+		Parameters<typeof readPackageAppWorkerTemplate>[0],
+		'verify' | 'verifyClient'
+	> & {
 		userId: string
 	},
 ) {
-	// Both payloads are pinned to the same serving commit. Read their index
-	// rows in one owner-scoped snapshot alongside the payload reads.
+	// One owner-scoped index snapshot verifies both payloads while KV hydration
+	// runs. A missing template still falls back without needing the index.
 	const app = {
 		sourceId: input.sourceId,
 		artifactKind: 'app',
@@ -207,33 +210,32 @@ export async function loadPublishedPackageAppWorkerTemplate(
 		userId: input.userId,
 		identities: client ? [app, client] : [app],
 	})
-	index.catch(() => {}) // A missing template still falls back without the index.
+	index.catch(() => {}) // Observed by verification when either payload exists.
 	async function indexed(identity: PublishedBundleArtifactIdentity) {
 		return (await index).get(publishedBundleArtifactIdentityKey(identity))
 	}
-	const parts = await readPackageAppWorkerTemplate({
+	return await readPackageAppWorkerTemplate({
 		...input,
 		verify: async (artifact) => {
 			const row = await indexed(app)
 			return row !== undefined && (await matchesIndexedBundle(row, artifact))
 		},
+		verifyClient: async (pointer) => {
+			if (!client) return false
+			const row = await indexed(client)
+			if (!row) return false
+			if (row.publishedCommit !== input.publishedCommit) return true
+			// The pointer carries only the module name, not the indexed bundle.
+			const { artifact } = await hydratePublishedBundleArtifactRow({
+				env: input.env,
+				row,
+				kind: 'app-client',
+				artifactName: null,
+				entryPoint: client.entryPoint,
+			})
+			return artifact?.mainModule === pointer.mainModule
+		},
 	})
-	if (!parts.client || !client) return parts
-	const entryPoint = client.entryPoint
-	const row = await indexed(client)
-	if (!row) return { ...parts, client: undefined }
-	if (row.publishedCommit !== input.publishedCommit) return parts
-	// The pointer carries only the module name, not the indexed bundle.
-	const { artifact } = await hydratePublishedBundleArtifactRow({
-		env: input.env,
-		row,
-		kind: 'app-client',
-		artifactName: null,
-		entryPoint,
-	})
-	return artifact?.mainModule === parts.client.mainModule
-		? parts
-		: { ...parts, client: undefined }
 }
 
 /**

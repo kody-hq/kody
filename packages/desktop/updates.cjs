@@ -25,7 +25,7 @@ const updateReadinessState = setup({
 const updateCheckState = setup({
 	schemas: {
 		context:
-			/** @type {import('xstate').TypeSchema<{ promise: Promise<void> | null }>} */ (
+			/** @type {import('xstate').TypeSchema<{ promise: Promise<void> | null, manual: boolean }>} */ (
 				types()
 			),
 		events: {
@@ -33,6 +33,9 @@ const updateCheckState = setup({
 				/** @type {import('xstate').TypeSchema<{promise: Promise<void>}>} */ (
 					types()
 				),
+			REQUEST_FEEDBACK: /** @type {import('xstate').TypeSchema<{}>} */ (
+				types()
+			),
 			SETTLED: /** @type {import('xstate').TypeSchema<{}>} */ (types()),
 		},
 	},
@@ -41,7 +44,7 @@ const updateCheckState = setup({
 	description:
 		'One update check owns its promise through download and manual feedback, independently of downloaded readiness.',
 	initial: 'idle',
-	context: { promise: null },
+	context: { promise: null, manual: false },
 	states: {
 		idle: {
 			on: {
@@ -52,7 +55,13 @@ const updateCheckState = setup({
 			},
 		},
 		checking: {
-			on: { SETTLED: { target: 'idle', context: () => ({ promise: null }) } },
+			on: {
+				REQUEST_FEEDBACK: { context: () => ({ manual: true }) },
+				SETTLED: {
+					target: 'idle',
+					context: () => ({ promise: null, manual: false }),
+				},
+			},
 		},
 	},
 })
@@ -137,18 +146,25 @@ function startUpdates({
 	})
 	async function check(manual = false) {
 		const snapshot = checking.getSnapshot()
-		if (snapshot.value === 'checking') return snapshot.context.promise
+		if (snapshot.value === 'checking') {
+			if (manual) checking.send({ type: 'REQUEST_FEEDBACK' })
+			return snapshot.context.promise
+		}
 		const promise = Promise.resolve().then(async () => {
 			try {
 				const result = await updater.checkForUpdates()
 				await result?.downloadPromise
-				if (manual && result && !result.isUpdateAvailable)
+				if (
+					checking.getSnapshot().context.manual &&
+					result &&
+					!result.isUpdateAvailable
+				)
 					await dialog.showMessageBox({
 						message: 'Kody is up to date.',
 						buttons: ['OK'],
 					})
 			} catch {
-				if (manual)
+				if (checking.getSnapshot().context.manual)
 					await dialog.showMessageBox({
 						message: 'Could not check for updates. Try again later.',
 						buttons: ['OK'],
@@ -158,6 +174,7 @@ function startUpdates({
 			}
 		})
 		checking.send({ type: 'CHECK', promise })
+		if (manual) checking.send({ type: 'REQUEST_FEEDBACK' })
 		return promise
 	}
 	void check()

@@ -1783,10 +1783,12 @@ async function servePackageAppRequestWithId(input: {
 	let clientReadableCookieNames: ReadonlyArray<string> = []
 	let appDescription: string | null = null
 	let visitNonce: string | null = null
+	let lazyVisit: { lazy?: true; exp?: number } | undefined
 	const endVisit = () => {
 		const nonce = visitNonce
 		visitNonce = null
-		if (nonce) scheduleWorkerWaitUntil(endPackageAppVisit(env.APP_DB, nonce))
+		if (nonce)
+			scheduleWorkerWaitUntil(endPackageAppVisit(env.APP_DB, nonce, lazyVisit))
 	}
 	try {
 		// The supplier flag depends only on the owning org, so it runs beside
@@ -2154,10 +2156,12 @@ async function servePackageAppRequestWithId(input: {
 					openedCredentialClientCount: requiredResults.length,
 					needsAnonymousCredentialVisit:
 						credentialNeeds === null || credentialNeeds.length > 0,
+					deferAnonymousTicket: true,
 				},
 			}),
 		)
 		visitNonce = appWorker.visit.nonce
+		lazyVisit = appWorker.visit
 		loaderCallback = appWorker.loaderCallback
 		entrypoint = tracePackageAppRequestPhase(
 			'kody.app.loader.get_entrypoint',
