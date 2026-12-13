@@ -31,7 +31,7 @@ import {
 import { packagePreviewOpenUrl } from './origin.ts'
 import { fetchPackagePreview, previewFetchSchema } from './fetch.ts'
 import {
-	previewDispatchEntry,
+	previewServerSource,
 	previewDispatchInputSchema,
 } from './dispatch-plan.ts'
 import { dispatchPackagePreview } from './dispatch.ts'
@@ -438,11 +438,6 @@ export async function handlePackagePreviewApi(
 				})
 			try {
 				const clientEntry = getPackageAppClientEntryPath(manifest)
-				const dispatchEntry = previewDispatchEntry(manifest, files, entryPoint)
-				const serverFiles = dispatchEntry
-					? { ...files, [dispatchEntry.entry]: dispatchEntry.source }
-					: files
-				const serverEntry = dispatchEntry?.entry ?? entryPoint
 				const [bundle, client, mockIntegrationApiBaseUrls] = await Promise.all([
 					buildKodyAppBundle({
 						env,
@@ -450,8 +445,7 @@ export async function handlePackagePreviewApi(
 						userId: orgId,
 						rootPackageId: pkg.id,
 						rootManifest: manifest,
-						sourceFiles: serverFiles,
-						entryPoint: serverEntry,
+						...previewServerSource(manifest, files, entryPoint),
 					}),
 					clientEntry
 						? buildKodyAppClientBundle({

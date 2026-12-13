@@ -130,7 +130,7 @@ beforeEach(() => {
 		preview: {
 			artifactDigest: 'digest',
 			bundle: { dependencies: [] },
-			manifest: { kody: { app: { entry: './app.ts' } } },
+			manifest: { exports: {}, kody: { app: { entry: './app.ts' } } },
 		},
 	})
 	mocks.bundle.mockResolvedValue({ dependencies: [] })
@@ -178,6 +178,38 @@ test('failed normal publish checks do not advance main', async () => {
 	)
 	expect(mocks.move).not.toHaveBeenCalled()
 	expect(mocks.record).not.toHaveBeenCalled()
+})
+
+test('rechecks dependency pins from handler-only imports', async () => {
+	const loaded = await mocks.load()
+	const dependencies = [{ sourceId: 'handler-dep', publishedCommit: 'pinned' }]
+	mocks.load.mockResolvedValue({
+		...loaded,
+		sourceFiles: {
+			...loaded.sourceFiles,
+			'job.ts': 'import dep from "kody:@owner/handler-dep"; export default dep',
+		},
+		preview: {
+			...loaded.preview,
+			bundle: { dependencies },
+			manifest: {
+				exports: {},
+				kody: {
+					app: { entry: './app.ts' },
+					jobs: { nightly: { entry: './job.ts' } },
+				},
+			},
+		},
+	})
+	mocks.bundle.mockImplementation(async ({ entryPoint, sourceFiles }) => ({
+		dependencies: sourceFiles[entryPoint].includes('import("./job.ts")')
+			? dependencies
+			: [],
+	}))
+	await expect(runPreviewPromotion(input, publish)).resolves.toMatchObject({
+		commit: 'candidate',
+	})
+	expect(mocks.move).toHaveBeenCalledOnce()
 })
 
 test('refuses promotion if normal publish would omit reviewed files', async () => {

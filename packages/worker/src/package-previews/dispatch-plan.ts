@@ -166,3 +166,17 @@ export async function __kodyPreviewDispatch(path, params) {
 `,
 	}
 }
+
+export function previewServerSource(
+	manifest: AuthoredPackageJson,
+	files: Record<string, string>,
+	entryPoint: string,
+) {
+	const dispatch = previewDispatchEntry(manifest, files, entryPoint)
+	return dispatch
+		? {
+				sourceFiles: { ...files, [dispatch.entry]: dispatch.source },
+				entryPoint: dispatch.entry,
+			}
+		: { sourceFiles: files, entryPoint }
+}

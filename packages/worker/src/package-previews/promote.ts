@@ -39,6 +39,7 @@ import type {
 	RepoExternalPublishResult,
 } from '#worker/repo/types.ts'
 import { loadPackagePreviewArtifact } from './artifact.ts'
+import { previewServerSource } from './dispatch-plan.ts'
 import { computeProdPreviewGrantNeeds } from './prod-grant-needs.ts'
 import {
 	getActivePackagePreview,
@@ -222,8 +223,7 @@ export async function runPreviewPromotion(
 				userId: row.org_id,
 				rootPackageId: pkg.id,
 				rootManifest: manifest,
-				sourceFiles,
-				entryPoint,
+				...previewServerSource(manifest, sourceFiles, entryPoint),
 			})
 			const pins = (dependencies: typeof current.dependencies) =>
 				JSON.stringify(
