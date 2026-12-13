@@ -5591,14 +5591,21 @@ async function buildPackageAppWorkerOptionsUncached(
 					appBasePath: publicContext.appBasePath,
 				})
 	rootLocation.catch(() => {}) // Awaited after hydration to preserve error order.
-	const prefetchedTemplate = input.preview
-		? undefined
-		: await prefetch?.publishedTemplate
 	const published = input.preview
 		? null
-		: prefetchedTemplate === undefined
-			? await loadPackageAppTemplate({ ...input, manifest })
-			: prefetchedTemplate
+		: await Promise.resolve(prefetch?.publishedTemplate)
+				.then((template) =>
+					template === undefined
+						? loadPackageAppTemplate({ ...input, manifest })
+						: template,
+				)
+				.catch((error: unknown) => {
+					console.warn('package-app-template-read-failed', {
+						sourceId: input.savedPackage.sourceId,
+						error: error instanceof Error ? error.message : String(error),
+					})
+					return null
+				})
 	const [bundled, clientArtifact, capabilityAllowance] = await Promise.all([
 		input.preview?.bundle ??
 			published?.bundled ??
@@ -5902,9 +5909,8 @@ function loadPackageAppTemplate(
 
 /**
  * The publish-time template (see `readPackageAppWorkerTemplate`) for the
- * served commit. Null when publish stored none (packages published before
- * templates), a read fails, or the stored bundle predates lexical package
- * `fetch`; the caller then resolves bundle and client the old way.
+ * served commit. Missing, unusable, or failed reads fall back to the
+ * bundle and client readers when consumed by a build.
  */
 async function readPublishedPackageAppWorkerTemplate(input: {
 	env: Env
@@ -5920,28 +5926,20 @@ async function readPublishedPackageAppWorkerTemplate(input: {
 	const appEntry = getPackageAppEntryPath(input.manifest)
 	if (!publishedCommit || !appEntry) return null
 	if (!hasPublishedRuntimeArtifacts(input.env)) return null
-	try {
-		const parts = await loadPublishedPackageAppWorkerTemplate({
-			env: input.env,
-			userId: input.userId,
-			sourceId: input.savedPackage.sourceId,
-			publishedCommit,
-			appEntry,
-			clientEntry: getPackageAppClientEntryPath(input.manifest),
-			...(input.rawApp && { rawApp: input.rawApp }),
-		})
-		const app =
-			parts.app && !(await isUnrepairablePreBindingArtifact(parts.app))
-				? servePublishedAppArtifact(parts.app)
-				: null
-		return { bundled: app, client: parts.client }
-	} catch (error) {
-		console.warn('package-app-template-read-failed', {
-			sourceId: input.savedPackage.sourceId,
-			error: error instanceof Error ? error.message : String(error),
-		})
-		return null
-	}
+	const parts = await loadPublishedPackageAppWorkerTemplate({
+		env: input.env,
+		userId: input.userId,
+		sourceId: input.savedPackage.sourceId,
+		publishedCommit,
+		appEntry,
+		clientEntry: getPackageAppClientEntryPath(input.manifest),
+		...(input.rawApp && { rawApp: input.rawApp }),
+	})
+	const app =
+		parts.app && !(await isUnrepairablePreBindingArtifact(parts.app))
+			? servePublishedAppArtifact(parts.app)
+			: null
+	return { bundled: app, client: parts.client }
 }
 
 function servePublishedAppArtifact(artifact: PublishedBundleArtifact) {
