@@ -1082,13 +1082,20 @@ export async function readPackageAppWorkerTemplate(input: {
 			? client
 			: undefined
 	})()
-	const [app, client] = await Promise.all([appPending, clientPending])
+	clientPending.catch(() => {}) // Awaited unless the missing template makes it irrelevant.
+	const app = await appPending
 	const appMatches =
 		app?.kind === 'app' &&
 		app.sourceId === input.sourceId &&
 		app.publishedCommit === input.publishedCommit &&
 		app.entryPoint === normalizeEntryPoint(input.appEntry)
-	return { app: appMatches ? app : null, client }
+	return {
+		app: appMatches ? app : null,
+		client:
+			!appMatches && input.clientEntry && input.verifyClient
+				? undefined
+				: await clientPending,
+	}
 }
 
 export async function readPublishedBundleArtifact(input: {

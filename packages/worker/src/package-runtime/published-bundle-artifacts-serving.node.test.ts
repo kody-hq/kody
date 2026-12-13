@@ -23,6 +23,7 @@ import {
 	rebuildPublishedPackageArtifacts,
 } from './published-bundle-artifacts.ts'
 import {
+	buildPackageAppClientPointerKvKey,
 	readPublishedBundleArtifact,
 	readRawPackageAppWorkerTemplate,
 	writePublishedBundleArtifact,
@@ -473,6 +474,56 @@ test('the app index and indexed client hydrate before a pending server template'
 	})
 })
 
+test('a missing server template falls back with a client pointer and a pending index', async () => {
+	const { env, source } = await setUp()
+	const identity = { env, userId, sourceId, publishedCommit: 'commit-1' }
+	await persistPublishedBundleArtifact({
+		...identity,
+		source: await source(),
+		kind: 'app-client',
+		entryPoint: 'app-client.ts',
+		packageContext: null,
+		...(await bundleFor('app-client')()),
+	})
+	const releaseIndex = Promise.withResolvers<void>()
+	const originalPrepare = env.APP_DB.prepare.bind(env.APP_DB)
+	const prepare = vi.spyOn(env.APP_DB, 'prepare').mockImplementation((sql) => {
+		const statement = originalPrepare(sql)
+		const originalBind = statement.bind.bind(statement)
+		vi.spyOn(statement, 'bind').mockImplementation((...params) => {
+			const bound = originalBind(...params)
+			const originalAll = bound.all.bind(bound)
+			vi.spyOn(bound, 'all').mockImplementation(async () => {
+				await releaseIndex.promise
+				return await originalAll<never>()
+			})
+			return bound
+		})
+		return statement
+	})
+	const get = vi.spyOn(env.BUNDLE_ARTIFACTS_KV, 'get')
+	try {
+		const fallback = vi.fn()
+		const pending = loadPublishedPackageAppWorkerTemplate({
+			...identity,
+			appEntry: 'app.ts',
+			clientEntry: 'app-client.ts',
+		}).then(fallback)
+		await vi.waitFor(() =>
+			expect(fallback).toHaveBeenCalledWith({ app: null, client: undefined }),
+		)
+		expect(prepare).toHaveBeenCalledOnce()
+		expect(get.mock.calls.map(([key]) => key)).toContain(
+			buildPackageAppClientPointerKvKey(identity),
+		)
+		await pending
+	} finally {
+		releaseIndex.resolve()
+		prepare.mockRestore()
+		get.mockRestore()
+	}
+})
+
 test('an index failure only rejects a template that needs verification', async () => {
 	const { env, source } = await setUp()
 	const identity = { env, userId, sourceId, publishedCommit: 'commit-1' }
@@ -483,6 +534,14 @@ test('an index failure only rejects a template that needs verification', async (
 		entryPoint: 'app.ts',
 		packageContext: null,
 		...(await bundleFor('app')()),
+	})
+	await persistPublishedBundleArtifact({
+		...identity,
+		source: await source(),
+		kind: 'app-client',
+		entryPoint: 'app-client.ts',
+		packageContext: null,
+		...(await bundleFor('app-client')()),
 	})
 	const error = new Error('Index unavailable')
 	const prepare = vi.spyOn(env.APP_DB, 'prepare').mockImplementation(() => {
@@ -501,6 +560,14 @@ test('an index failure only rejects a template that needs verification', async (
 			app: null,
 			client: null,
 		})
+		await expect(
+			loadPublishedPackageAppWorkerTemplate({
+				...identity,
+				appEntry: 'app.ts',
+				clientEntry: 'app-client.ts',
+				rawApp: Promise.resolve(null),
+			}),
+		).resolves.toEqual({ app: null, client: undefined })
 	} finally {
 		prepare.mockRestore()
 	}
