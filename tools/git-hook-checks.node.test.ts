@@ -17,11 +17,13 @@ test('pre-push paths select native CLI and desktop test suites once each', () =>
 			'linux',
 		),
 	).toEqual([
+		'test:e2e:ensure',
 		'test --workspace packages/cli',
 		'test --workspace packages/desktop',
 	])
 	expect(nativeHookTestScripts(['packages/cli/README.md'])).toEqual([])
 	expect(nativeHookTestScripts(null, 'linux')).toEqual([
+		'test:e2e:ensure',
 		'test --workspace packages/cli',
 		'test --workspace packages/desktop',
 	])

@@ -547,7 +547,10 @@ export function nativeHookTestScripts(
 			workspace === 'packages/cli' && platform === 'win32'
 				? 'test:windows'
 				: 'test'
-		return [`${script} --workspace ${workspace}`]
+		const command = `${script} --workspace ${workspace}`
+		return workspace === 'packages/cli' && script === 'test'
+			? ['test:e2e:ensure', command]
+			: [command]
 	})
 }
 
