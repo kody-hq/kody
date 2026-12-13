@@ -20,7 +20,7 @@ vi.mock(
 			mocks.listCandidatePackages(...args),
 	}),
 )
-vi.mock('#mcp/secrets/package-access.ts', () => ({
+vi.mock('#worker/secrets/package-access.ts', () => ({
 	savedPackageImplicitUserSecretReadAccessKind: (...args: Array<unknown>) =>
 		mocks.accessKind(...args),
 	resolveSecretPageOrgSlug: vi.fn(),

@@ -1,5 +1,5 @@
 import type { McpServerRef } from '@kody-internal/shared/mcp-servers.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { defineCapability } from '#mcp/capabilities/define-capability.ts'
 import type { CapabilityDomain } from '#mcp/capabilities/domain-metadata.ts'
 import {

@@ -272,7 +272,7 @@ Packages still on legacy placeholders or `kody.secretMounts`:
 2. Read `pending_secret_package_approvals` after save or publish. It is set for
    unadopted forks, and for any package a non-empty `allowed_packages` list
    excludes
-   ([tests](../../packages/worker/src/mcp/secrets/package-access.node.test.ts)).
+   ([tests](../../packages/worker/src/secrets/package-access.node.test.ts)).
    `secretSet`, `secretDisconnect` and `secretDelete` from a package need
    explicit grants.
 3. Send `bulk_approval_url` or each `approval_url`. For an unadopted fork you

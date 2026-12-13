@@ -11,11 +11,11 @@ import { buildCredentialPlacementSettingUrl } from '#worker/credentials/placemen
 import { orgResourcePathForAccountPath } from '#universal/org-pages.ts'
 import { buildAccountSecretPath } from '@kody-internal/shared/account-secret-route.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	buildSecretEditorUrl,
 	secretPageOrgSlugFromCaller,
-} from '#mcp/secrets/package-approval-url.ts'
+} from '#worker/secrets/package-approval-url.ts'
 
 const bodyLikeParts = ['query', 'path', 'body'] as const
 

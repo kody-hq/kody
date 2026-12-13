@@ -1,5 +1,5 @@
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 
 /** The names a `{{secret:<name>}}` placeholder can reference. */
 const placeholderSecretNamePattern = /^[a-zA-Z0-9._-]+$/

@@ -4,10 +4,14 @@
 
 ## D1 (`APP_DB`)
 
-Relational app data. Schema: `packages/worker/migrations/`. Access goes through
-`remix/data-table` metadata in `src/db.ts` (D1 adapter
-`src/d1-data-table-adapter.ts`), with `remix/data-schema` for row and payload
-validation.
+Relational app data. Schema: `packages/worker/migrations/`. Owner-scoped reads
+of the hottest aggregates go through typed repositories in `src/repos/`
+(`users`, `orgs` + `org_memberships`, `saved_packages` + `entity_sources`,
+`grants`, and `secret_entries` metadata). Each function takes an `OwnerId` (or a
+`PersonId` for people) and applies the soft-delete filter, so a cross-owner id
+resolves to null. Account and password flows keep their `remix/data-table`
+metadata in `src/db.ts` (D1 adapter `src/d1-data-table-adapter.ts`), and
+`remix/data-schema` validates rows and payloads.
 
 **Ids:** TEXT `user_id` and `owner_user_id` columns hold an `OwnerId` (the
 owning team or personal org); actor columns hold a `PersonId`
@@ -267,6 +271,17 @@ the `FILE_BLOBS` prefix, then catalog).
 `deleteAll`; discard and expiry purge before dropping the catalog row so a
 failed delete retries. A missing catalog row is not ownership proof, so cleanup
 never wipes on it. Excluded from DR exports and account export.
+
+## Durable Object SQLite migrations
+
+Durable Objects with SQLite storage declare their schema as an ordered list of
+`{ id, up }` steps and call `applyDoMigrations(ctx.storage.sql, migrations)`
+(`src/durable-object-migrations.ts`) inside `blockConcurrencyWhile`. Applied ids
+are recorded in the object's `_migrations` table, so each step runs once.
+Objects created before the ledger replay every step once, so steps use
+`CREATE ... IF NOT EXISTS` and `addColumnIfMissing`. Append new steps; never
+edit a shipped one. `ExecutionContextSessionV1`
+(`src/execution-contexts/session-do-migrations.ts`) uses it.
 
 ## Durable Objects (`MCP_OBJECT`)
 

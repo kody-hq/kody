@@ -1,5 +1,5 @@
 import { vi } from 'vitest'
-import * as secretService from '#mcp/secrets/service.ts'
+import * as secretService from '#worker/secrets/service.ts'
 
 /**
  * Routes the credential door's metadata lookup (`findSecretForUse`) through

@@ -1,5 +1,5 @@
 import type * as CloudflareWorkersModule from 'cloudflare:workers'
-import type * as CryptoModule from '#mcp/secrets/crypto.ts'
+import type * as CryptoModule from '#worker/secrets/crypto.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -21,7 +21,7 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { computeWebhookHmacSignature } from '#worker/webhooks/crypto.ts'
-import { saveSecret } from '#mcp/secrets/service.ts'
+import { saveSecret } from '#worker/secrets/service.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
 	loadCredentialRawSigningView,
@@ -57,7 +57,7 @@ vi.mock('cloudflare:workers', async (importOriginal) => ({
 	},
 }))
 
-vi.mock('#mcp/secrets/crypto.ts', async (importOriginal) => {
+vi.mock('#worker/secrets/crypto.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof CryptoModule>()
 	return {
 		...actual,

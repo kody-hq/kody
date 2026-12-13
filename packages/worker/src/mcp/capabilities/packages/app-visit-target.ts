@@ -15,7 +15,7 @@ import {
 	packageAppRunConsentRequiredHeader,
 	packageAppRunConsentUrl,
 } from '#worker/app-visit/run-consent-url.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	requireMcpRequest,
 	requireMcpUser,

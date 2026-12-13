@@ -7,9 +7,9 @@ import {
 	encryptWebhookHmacSecret,
 	userSecretContext,
 	userWebhookHmacSecretContext,
-} from '#mcp/secrets/crypto.ts'
-import { upsertSecretBucket, upsertSecretEntry } from '#mcp/secrets/repo.ts'
-import { PackageSecretAccessDeniedError } from '#mcp/secrets/package-access.ts'
+} from '#worker/secrets/crypto.ts'
+import { upsertSecretBucket, upsertSecretEntry } from '#worker/secrets/repo.ts'
+import { PackageSecretAccessDeniedError } from '#worker/secrets/package-access.ts'
 import * as authorization from '#worker/authorization/authorize.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import {
@@ -46,7 +46,7 @@ vi.mock('#worker/credentials/self-published-package-guard.ts', () => ({
 	assertSelfPublishedPackageResolvesNothing: async () => {},
 }))
 
-vi.mock('#mcp/secrets/service.ts', () => {
+vi.mock('#worker/secrets/service.ts', () => {
 	const resolveSecret = vi.fn(async (_input: unknown) => ({
 		found: true,
 		credentialId: 'cred-legacy-webhook-secret',
@@ -67,7 +67,7 @@ vi.mock('#mcp/secrets/service.ts', () => {
 })
 
 const { resolveSecret, findSecretForUse } =
-	await import('#mcp/secrets/service.ts')
+	await import('#worker/secrets/service.ts')
 
 function endpoint(
 	overrides: Partial<WebhookEndpointRecord> = {},

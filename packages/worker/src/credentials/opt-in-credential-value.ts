@@ -2,7 +2,7 @@
  * Whether a value fits an opt-in credential kind (ADR 0068). A leaf module so
  * every secret write path, including the secrets service, can check it.
  */
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { credentialHostsAllow } from './credential-request.ts'
 import { privateKeyPemToPkcs8 } from './private-key-pem.ts'
 

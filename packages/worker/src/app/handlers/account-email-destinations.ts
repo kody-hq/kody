@@ -1,6 +1,6 @@
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
-import { isMcpCallerError } from '#mcp/caller-error.ts'
+import { isMcpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,

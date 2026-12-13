@@ -4,8 +4,8 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { readFile } from 'node:fs/promises'
 import { expect, test, vi } from 'vitest'
-import { buildSecretPlaceholder } from '#mcp/secrets/placeholders.ts'
-import { secretAuthorityArgName } from '#mcp/secrets/secret-authority.ts'
+import { buildSecretPlaceholder } from '#worker/secrets/placeholders.ts'
+import { secretAuthorityArgName } from '#worker/secrets/secret-authority.ts'
 import { createDynamicWorkerCompatibilityOptions } from '#worker/dynamic-worker-compatibility.ts'
 import * as packageAppPublicUrl from '#worker/package-app-public-url.ts'
 import { buildPackageStorageId } from '#worker/storage-ids.ts'
@@ -206,7 +206,7 @@ vi.mock('#worker/repo/entity-sources.ts', () => ({
 		packageAppRuntimeMock.getEntitySourceById(...args),
 }))
 
-vi.mock('#mcp/secrets/package-access.ts', () => ({
+vi.mock('#worker/secrets/package-access.ts', () => ({
 	isPackageSecretAccessUnavailableError: (error: unknown) =>
 		error instanceof Error && error.message === 'secret-unavailable',
 }))

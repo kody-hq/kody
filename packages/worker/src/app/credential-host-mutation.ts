@@ -1,6 +1,6 @@
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { readNonEmptyTrimmedString } from '#app/request-body.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	AuthorizationError,
 	authorize,

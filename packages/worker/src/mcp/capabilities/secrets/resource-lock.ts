@@ -1,7 +1,7 @@
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
@@ -11,18 +11,18 @@ import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import {
 	createPackageLockMessage,
 	type PackageLockOutcome,
-} from '#mcp/secrets/allowed-packages.ts'
-import { resolveSecretPageOrgSlug } from '#mcp/secrets/package-access.ts'
+} from '#worker/secrets/allowed-packages.ts'
+import { resolveSecretPageOrgSlug } from '#worker/secrets/package-access.ts'
 import {
 	buildSecretPackageApprovalUrl,
 	buildSecretUsageUrl,
-} from '#mcp/secrets/package-approval-url.ts'
-import { inspectUserSecretPackageGrant } from '#mcp/secrets/service.ts'
+} from '#worker/secrets/package-approval-url.ts'
+import { inspectUserSecretPackageGrant } from '#worker/secrets/service.ts'
 import {
 	buildSecretProviderPackageApprovalUrl,
 	buildSecretProviderUsageUrl,
-} from '#mcp/secrets/secret-providers/approval-url.ts'
-import { inspectSecretProviderPackageGrant } from '#mcp/secrets/secret-providers/service.ts'
+} from '#worker/secrets/secret-providers/approval-url.ts'
+import { inspectSecretProviderPackageGrant } from '#worker/secrets/secret-providers/service.ts'
 import {
 	authorizeIntegration,
 	authorizeMcpServer,

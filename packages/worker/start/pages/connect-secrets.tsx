@@ -18,7 +18,7 @@ import { useRouteContext } from '@tanstack/react-router'
 import { connectSecretsQuery } from '../connect-approval-queries.ts'
 import type { AccountSecretsLoaderData } from '#universal/loader-data.ts'
 import { builtInOAuthHostsGuidance } from '#universal/credential-host-link.ts'
-import { normalizeBulkPackageSecretApprovalNames } from '#mcp/secrets/package-approval-url.ts'
+import { normalizeBulkPackageSecretApprovalNames } from '#worker/secrets/package-approval-url.ts'
 import { ConnectSecretsPlacementApproval } from './connect-secrets-placement.tsx'
 import {
 	ConnectSecretsOrg,

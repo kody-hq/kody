@@ -1,8 +1,8 @@
 import {
 	grantedSecretAuthorityPackageIdSet,
 	resolveCallerSecretAuthority,
-} from '#mcp/secrets/secret-authority.ts'
-import type { StorageContext } from '#mcp/storage.ts'
+} from '#worker/secrets/secret-authority.ts'
+import type { StorageContext } from '#worker/storage-context.ts'
 
 /**
  * Which package, if any, is asking `resolveCredential` for a credential.

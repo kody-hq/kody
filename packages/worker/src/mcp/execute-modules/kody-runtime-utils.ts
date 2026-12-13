@@ -1,10 +1,10 @@
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { kodyCallDispatcherName } from '#worker/kody-evaluate-bindings.ts'
-import { parseSecretNameOrPlaceholder } from '#mcp/secrets/placeholders.ts'
+import { parseSecretNameOrPlaceholder } from '#worker/secrets/placeholders.ts'
 import {
 	assertIntegrationHostAllowed,
 	IntegrationHostNotAllowedError,
-} from './integration-host-allowlist.ts'
+} from '#worker/integrations/integration-host-allowlist.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { builtInOAuthHostsGuidance } from '#universal/credential-host-link.ts'
 

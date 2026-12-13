@@ -1,7 +1,7 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { isEntitlementLimitError } from '#worker/entitlements/errors.ts'
 import { planLimits } from '#universal/plans.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -30,7 +30,7 @@ import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.t
 import * as packageManifestPlacement from '#worker/credentials/package-manifest-fill-placement.ts'
 import { readFillPlacementOptIn } from '#worker/credentials/fill-placement-opt-ins.ts'
 
-const migrationsDirectory = new URL('../../../migrations/', import.meta.url)
+const migrationsDirectory = new URL('../../migrations/', import.meta.url)
 const userId = ownerIdFromStored('user-123')
 const executeContext = ctx()
 

@@ -1,4 +1,4 @@
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import type { AuthenticatedAppUser } from '#worker/app/authenticated-user.ts'
 import { parseOwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getOrgById } from '#worker/orgs/repo.ts'

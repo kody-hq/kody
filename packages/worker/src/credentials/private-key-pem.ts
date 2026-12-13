@@ -7,7 +7,7 @@
  * but never repeat key material.
  */
 import { base64ToBytes } from '@kody-internal/shared/base64.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 
 export type PrivateKeyFormat = 'PKCS#8' | 'PKCS#1 RSA' | 'SEC1 EC'
 

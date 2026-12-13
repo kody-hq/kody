@@ -1,6 +1,6 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { authorizeSecret } from '#mcp/capabilities/secrets/authorize-secret.ts'
-import { findSecret } from '#mcp/secrets/service.ts'
+import { findSecret } from '#worker/secrets/service.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { AuthorizationError } from '#worker/authorization/authorize.ts'
 import { listOrgsForPerson, loadOrgBindingForOrg } from '#worker/orgs/repo.ts'

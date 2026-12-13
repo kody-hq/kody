@@ -57,7 +57,7 @@ first-party credential leak to package code) showed up in the surfaces reviewed.
   `PackageAppRuntimeBridge.callCapability` in
   `packages/worker/src/package-runtime/package-app.ts`;
   `savedPackageHasImplicitUserSecretReadAccess` in
-  `packages/worker/src/mcp/secrets/package-access.ts`
+  `packages/worker/src/secrets/package-access.ts`
 - **Evidence:** Adoption is the second user-secret grant next to website
   `allowed_packages`. `secretLock` is read-only and does not write grants.
   Implicit read/use is “no `community_forks` row, or `adopted_at` set.”
@@ -94,7 +94,7 @@ first-party credential leak to package code) showed up in the surfaces reviewed.
   (`Symbol.for('kody.getSecretAuthority')` /
   `Symbol.for('kody.runWithSecretAuthority')`);
   `resolveSecretAuthorityPackageId` in
-  `packages/worker/src/mcp/secrets/secret-authority.ts`; steal coverage in
+  `packages/worker/src/secrets/secret-authority.ts`; steal coverage in
   `packages/worker/src/package-runtime/package-secret-authority.workers.test.ts`
 - **Evidence:** The getter on `globalThis` is non-writable. The **run** function
   is hung off that getter with another `Symbol.for` key.

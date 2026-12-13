@@ -10,7 +10,7 @@ import {
 	confirmTwoFactorSetup,
 	totpSecretContext,
 } from '#worker/identity/two-factor.ts'
-import { openPlatformSecret } from '#mcp/secrets/crypto.ts'
+import { openPlatformSecret } from '#worker/secrets/crypto.ts'
 import {
 	createVerifySessionCookie,
 	setVerifySessionSecret,

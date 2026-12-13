@@ -1,9 +1,9 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
-import { findSecretForUse, resolveSecret } from '#mcp/secrets/service.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
+import { findSecretForUse, resolveSecret } from '#worker/secrets/service.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
-import type { StorageContext } from '#mcp/storage.ts'
+import type { StorageContext } from '#worker/storage-context.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import {
 	inheritRequest,

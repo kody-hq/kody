@@ -1,8 +1,8 @@
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import type * as authenticatedUserModule from '#app/authenticated-user.ts'
-import type * as AllowedHosts from '#mcp/secrets/allowed-hosts.ts'
-import type * as HostApproval from '#mcp/secrets/host-approval.ts'
-import type * as secretsService from '#mcp/secrets/service.ts'
+import type * as AllowedHosts from '#worker/secrets/allowed-hosts.ts'
+import type * as HostApproval from '#worker/secrets/host-approval.ts'
+import type * as secretsService from '#worker/secrets/service.ts'
 import type * as CredentialFields from '#worker/credentials/credential-fields.ts'
 import type * as IntegrationsCredentials from '#worker/integrations/credentials.ts'
 import type * as packageSubscriptions from '#worker/integrations/package-subscriptions.ts'
@@ -297,7 +297,7 @@ vi.mock('#app/auth-redirect.ts', () => ({
 	redirectToLogin: () => new Response(null, { status: 302 }),
 }))
 
-vi.mock('#mcp/secrets/allowed-hosts.ts', async (importOriginal) => {
+vi.mock('#worker/secrets/allowed-hosts.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof AllowedHosts>()
 	return {
 		normalizeAllowedHosts: actual.normalizeAllowedHosts,
@@ -305,7 +305,7 @@ vi.mock('#mcp/secrets/allowed-hosts.ts', async (importOriginal) => {
 	}
 })
 
-vi.mock('#mcp/secrets/host-approval.ts', async (importOriginal) => {
+vi.mock('#worker/secrets/host-approval.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof HostApproval>()
 	return {
 		...actual,
@@ -313,7 +313,7 @@ vi.mock('#mcp/secrets/host-approval.ts', async (importOriginal) => {
 	}
 })
 
-vi.mock('#mcp/secrets/service.ts', () => ({
+vi.mock('#worker/secrets/service.ts', () => ({
 	saveSecret: mockModule.saveSecret,
 	setSecretAllowedHosts: mockModule.setSecretAllowedHosts,
 	setSecretsAllowedHosts: mockModule.setSecretsAllowedHosts,

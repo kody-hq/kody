@@ -123,10 +123,10 @@ import { createPublishedPackagePromiseCache } from '#worker/package-registry/pub
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
 import {
-	type FetchGatewayProps,
 	outboundFetchTimeoutMs,
 	runKodyGatewayFetch,
 } from '#mcp/fetch-gateway.ts'
+import type { FetchGatewayProps } from '#worker/fetch-gateway-props.ts'
 import { buildPackageStorageId } from '#worker/storage-ids.ts'
 import {
 	getActivePackagePreview,
@@ -178,12 +178,12 @@ import {
 	createDynamicCallableWorkflow,
 	type PackageWorkflowCreateInput,
 } from './package-workflows.ts'
-import { isPackageSecretAccessUnavailableError } from '#mcp/secrets/package-access.ts'
+import { isPackageSecretAccessUnavailableError } from '#worker/secrets/package-access.ts'
 import {
 	createPackageSecretRefKey,
 	issuePackageSecretRef,
-} from '#mcp/secrets/package-secret-ref.ts'
-import { buildSecretPlaceholder } from '#mcp/secrets/placeholders.ts'
+} from '#worker/secrets/package-secret-ref.ts'
+import { buildSecretPlaceholder } from '#worker/secrets/placeholders.ts'
 import {
 	attestedPackageStamp,
 	attestedPackageStampFromCaller,
@@ -218,12 +218,12 @@ import {
 	runWithSecretAuthorityScope,
 	secretAuthorityHeaderName,
 	takeSecretAuthorityFromCapabilityArgs,
-} from '#mcp/secrets/secret-authority.ts'
+} from '#worker/secrets/secret-authority.ts'
 import {
 	createExecutionSecretRedactor,
 	type ExecutionSecretRedactor,
-} from '#mcp/secrets/execution-secret-redactor.ts'
-import { gatewayRunLogWarningHeaderNames } from '#mcp/secrets/path-segment-encoding-warning.ts'
+} from '#worker/secrets/execution-secret-redactor.ts'
+import { gatewayRunLogWarningHeaderNames } from '#worker/secrets/path-segment-encoding-warning.ts'
 import { beginRunRecord, finishRunRecord } from '#worker/run-records/service.ts'
 import type {
 	RunRecordHandle,

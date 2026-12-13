@@ -18,7 +18,10 @@ import {
 	executeBundleTimeoutMs,
 	runModuleWithRegistry,
 } from './run-kody-registry.ts'
-import { McpCallerError, isMcpCallerError } from '#mcp/caller-error.ts'
+import {
+	McpCallerError,
+	isMcpCallerError,
+} from '#worker/errors/caller-error.ts'
 import {
 	executeBundleResourceLimitMessage,
 	executeLocallyCommand,
@@ -34,8 +37,8 @@ import * as packageAppProfileHost from '#worker/package-app-profile-host.ts'
 import * as executeInterpretable from '#mcp/execute-interpretable.ts'
 import { createStableDynamicWorkerId } from '#mcp/dynamic-worker-id.ts'
 import { createDynamicWorkerCompatibilityOptions } from '#worker/dynamic-worker-compatibility.ts'
-import { PackageSecretMountError } from '#mcp/secrets/package-access.ts'
-import { secretAuthorityArgName } from '#mcp/secrets/secret-authority.ts'
+import { PackageSecretMountError } from '#worker/secrets/package-access.ts'
+import { secretAuthorityArgName } from '#worker/secrets/secret-authority.ts'
 import * as credentialDoor from '#worker/credentials/resolve-credential.ts'
 import type { JobRecord } from '#worker/jobs/types.ts'
 import { createD1JobsStore } from '@kody-internal/shared/jobs/store.ts'

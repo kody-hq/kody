@@ -1,6 +1,6 @@
 import { assertWorkerModulesWasmAllowed } from '#worker/package-runtime/package-wasm-modules.ts'
 import { kodyMcpUnlistedToolDispatchName } from '#mcp/kody-mcp-unlisted-tool.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	createCloudCallTiming,
 	timeCloudDispatch,
@@ -14,8 +14,8 @@ import { resolvePackageAppRunLocations } from '#worker/package-app-public-url.ts
 import {
 	createPackageSecretRefKey,
 	issuePackageSecretRef,
-} from '#mcp/secrets/package-secret-ref.ts'
-import { buildSecretPlaceholder } from '#mcp/secrets/placeholders.ts'
+} from '#worker/secrets/package-secret-ref.ts'
+import { buildSecretPlaceholder } from '#worker/secrets/placeholders.ts'
 import { billedOrgIdOf } from '@kody-internal/shared/request-context.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { isRecord } from '@kody-internal/shared/is-record.ts'
@@ -66,11 +66,11 @@ import { resolveCredential } from '#worker/credentials/resolve-credential.ts'
 import {
 	getSecretAuthorityScope,
 	resolveSecretAuthorityPackageId,
-} from '#mcp/secrets/secret-authority.ts'
+} from '#worker/secrets/secret-authority.ts'
 import {
 	createExecutionSecretRedactor,
 	type ExecutionSecretRedactor,
-} from '#mcp/secrets/execution-secret-redactor.ts'
+} from '#worker/secrets/execution-secret-redactor.ts'
 import type { BuiltCapabilityRegistry } from '#mcp/capabilities/build-capability-registry.ts'
 import {
 	assertCallerCanAccessCapability,

@@ -1,4 +1,4 @@
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 export class CommunityActionError extends McpCallerError {
 	constructor(message: string, options?: { retryAfterSeconds?: number }) {
 		super(message, options)

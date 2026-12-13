@@ -30,7 +30,7 @@ import { staticCallMeterRuntimeBridgeProviderName } from '#mcp/evaluation-side-e
 import {
 	getSecretAuthorityScope,
 	takeSecretAuthorityFromCapabilityArgs,
-} from '#mcp/secrets/secret-authority.ts'
+} from '#worker/secrets/secret-authority.ts'
 import { kodyCallDispatcherName } from '#worker/kody-evaluate-bindings.ts'
 import type { CredentialCallMap } from '#worker/credentials/credential-call-map.ts'
 import type { SavedCredentialNeed } from '#worker/credentials/credential-needs.ts'

@@ -44,13 +44,13 @@ import {
 	planOptInCredentialFieldsForOrg,
 	withCredentialAudit,
 } from '#mcp/capabilities/secrets/secret-set-opt-in.ts'
-import { normalizeAllowedHosts } from '#mcp/secrets/allowed-hosts.ts'
+import { normalizeAllowedHosts } from '#worker/secrets/allowed-hosts.ts'
 import { isPublicCredentialEndpoint } from '#worker/integrations/secure-credential-url.ts'
-import { normalizeAllowedPackages } from '#mcp/secrets/allowed-packages.ts'
-import { classifyBulkApprovalHosts } from '#mcp/secrets/host-approval.ts'
-import type { StorageContext } from '#mcp/storage.ts'
+import { normalizeAllowedPackages } from '#worker/secrets/allowed-packages.ts'
+import { classifyBulkApprovalHosts } from '#worker/secrets/host-approval.ts'
+import type { StorageContext } from '#worker/storage-context.ts'
 import { filterValidApprovalHosts } from '#universal/approval-host-shape.ts'
-import { normalizeBulkPackageSecretApprovalNames } from '#mcp/secrets/package-approval-url.ts'
+import { normalizeBulkPackageSecretApprovalNames } from '#worker/secrets/package-approval-url.ts'
 import {
 	deleteSecret,
 	disconnectSecret,
@@ -64,9 +64,9 @@ import {
 	setSecretAllowedPackages,
 	setSecretsAllowedHosts,
 	setSecretsAllowedPackages,
-} from '#mcp/secrets/service.ts'
-import { assertPlaceholderSecretName } from '#mcp/secrets/secret-name-references.ts'
-import type { SecretScope } from '#mcp/secrets/types.ts'
+} from '#worker/secrets/service.ts'
+import { assertPlaceholderSecretName } from '#worker/secrets/secret-name-references.ts'
+import type { SecretScope } from '#worker/secrets/types.ts'
 import {
 	credentialHostsSchema,
 	credentialProviderSchema,

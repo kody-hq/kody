@@ -3,7 +3,7 @@ import {
 	type ContentBlock,
 } from '@modelcontextprotocol/sdk/types.js'
 import { isRecord } from '@kody-internal/shared/is-record.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 
 /**
  * Explicit markers used at the synthesized MCP-server

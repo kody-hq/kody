@@ -14,11 +14,11 @@ import {
 	userSecretContext,
 	userWebhookHmacSecretContext,
 	userWebhookUrlSecretContext,
-} from '#mcp/secrets/crypto.ts'
+} from '#worker/secrets/crypto.ts'
 import {
 	readVaultItemConfig,
 	vaultItemRefContext,
-} from '#mcp/secrets/vault-item-config.ts'
+} from '#worker/secrets/vault-item-config.ts'
 import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
 import { loadPackageAppRunsAs } from '#worker/package-runtime/package-app-authority.ts'
 import {

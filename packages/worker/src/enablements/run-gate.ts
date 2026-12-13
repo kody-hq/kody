@@ -35,7 +35,7 @@ import {
 import {
 	getSecretProviderBinding,
 	normalizeProviderId,
-} from '#mcp/secrets/secret-providers/service.ts'
+} from '#worker/secrets/secret-providers/service.ts'
 import {
 	checkEnablementMappedCredentials,
 	isEnablementMappingPause,

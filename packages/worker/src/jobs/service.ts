@@ -27,7 +27,7 @@ import {
 	AccountDeletionInProgressError,
 	withAccountWriteLease,
 } from '#worker/account/deletion-state.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	backgroundRunBilledActor,
 	parseRequestLineage,

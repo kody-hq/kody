@@ -79,7 +79,7 @@ to arbitrary hosts:
   throws `IntegrationHostNotAllowedError` without making the network request and
   without including the token value in the error message.
 - The reusable enforcement logic lives in
-  `packages/worker/src/mcp/execute-modules/integration-host-allowlist.ts`
+  `packages/worker/src/integrations/integration-host-allowlist.ts`
   (`assertIntegrationHostAllowed`, `getIntegrationAllowedHosts`).
 
 This invariant must hold for any code path that materializes an integration

@@ -1,4 +1,4 @@
-import { withLanding } from '#mcp/secrets/echo-redaction.ts'
+import { withLanding } from '#worker/secrets/echo-redaction.ts'
 
 /**
  * Longest gap the gateway waits on upstream for the next response body

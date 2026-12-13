@@ -17,11 +17,11 @@ import {
 	userSecretContext,
 	userWebhookHmacSecretContext,
 	userWebhookUrlSecretContext,
-} from '#mcp/secrets/crypto.ts'
+} from '#worker/secrets/crypto.ts'
 import {
 	readVaultItemConfig,
 	vaultItemRefContext,
-} from '#mcp/secrets/vault-item-config.ts'
+} from '#worker/secrets/vault-item-config.ts'
 import type { OrgTransferPlan } from './plan.ts'
 import type { OrgTransferRow } from './snapshot.ts'
 

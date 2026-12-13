@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { expect, test, vi } from 'vitest'
-import { secretAuthorityArgName } from '#mcp/secrets/secret-authority.ts'
+import { secretAuthorityArgName } from '#worker/secrets/secret-authority.ts'
 import { packageAppCallerDisconnectGraceMs } from '#worker/package-runtime/package-app-diagnostics.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 

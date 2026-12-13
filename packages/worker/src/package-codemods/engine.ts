@@ -2,7 +2,7 @@ import { nextState } from '@kody-internal/shared/state-machine.ts'
 import { utf8ByteLength } from '@kody-internal/shared/backup-restore-safety.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { listOwnerIdsPendingDeletion } from '#worker/account/owner-deletion-state.ts'
 import {
 	credentialNeedEnforcementScope,

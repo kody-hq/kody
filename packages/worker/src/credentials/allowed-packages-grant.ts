@@ -12,7 +12,7 @@ import {
 import {
 	parseAllowedPackages,
 	stringifyAllowedPackages,
-} from '#mcp/secrets/allowed-packages.ts'
+} from '#worker/secrets/allowed-packages.ts'
 import {
 	type OrgAuditWriter,
 	runAppDbBatchWithOrgAudit,

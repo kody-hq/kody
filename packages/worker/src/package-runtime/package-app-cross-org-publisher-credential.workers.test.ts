@@ -8,7 +8,7 @@ import { env, exports } from 'cloudflare:workers'
 import { http, HttpResponse } from 'msw'
 import { beforeAll, expect, test } from 'vitest'
 import { createPackageAppSessionCookie } from '#app/package-app-session.ts'
-import { saveSecret } from '#mcp/secrets/service.ts'
+import { saveSecret } from '#worker/secrets/service.ts'
 import { ensurePersonalOrg } from '#worker/orgs/provision.ts'
 import {
 	forgetPackageAppRunsAs,

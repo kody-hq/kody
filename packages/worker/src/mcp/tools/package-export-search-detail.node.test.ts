@@ -1,6 +1,6 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
 
 import { formatPackageExportEntityDetail } from './package-export-search-detail.ts'
