@@ -1,5 +1,5 @@
 /** @jsxImportSource @emotion/react */
-import { fieldDescriptionCss } from '#universal/styles/style-primitives.ts'
+
 import { Button } from '../components/button.tsx'
 import { css } from '@emotion/react'
 import { useState, useSyncExternalStore, type FormEvent } from 'react'
@@ -117,12 +117,13 @@ export function CredentialFillPlacementEditor(props: Props) {
 		return (
 			<div css={css({ display: 'grid', gap: spacing.sm })}>
 				<code css={summaryCss}>{formatFillPlacementSummary(placement)}</code>
-				<p css={fieldDescriptionCss}>
-					Placeholders for this credential may only fill the parts above; Kody
-					refuses a fill anywhere else.
-				</p>
 				<div css={accountActionsCss}>
-					<Button type="button" variant="secondary" onClick={startEditing}>
+					<Button
+						type="button"
+						size="sm"
+						variant="secondary"
+						onClick={startEditing}
+					>
 						Edit fill placement
 					</Button>
 				</div>

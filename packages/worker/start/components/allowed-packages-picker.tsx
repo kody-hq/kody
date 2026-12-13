@@ -149,6 +149,7 @@ export function AllowedPackagesPicker(props: {
 	/** Show the "Any package in this org" vs "Only selected packages" radios. */
 	showScopeRadios?: boolean
 	scopeLegend?: string
+	onScopeChange?: (restricted: boolean) => void
 	radioName?: string
 	disabled?: boolean
 	readOnly?: boolean
@@ -199,11 +200,13 @@ export function AllowedPackagesPicker(props: {
 		setQuery('')
 		setPage(1)
 		setCheckedIds(new Set())
-		if (props.selected.length > 0) props.onChange([])
+		props.onScopeChange?.(false)
+		if (props.selected.length > 0 || props.onScopeChange) props.onChange([])
 	}
 
 	function handleSelectRestricted() {
 		setOnlySelectedMode(true)
+		props.onScopeChange?.(true)
 	}
 
 	function handleAdd(packageId: string) {
