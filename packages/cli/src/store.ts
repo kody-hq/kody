@@ -388,7 +388,7 @@ function acquireStoreLock(lockPath: string) {
 				continue
 			}
 		} catch {
-			continue
+			// the lock vanished or is unreadable; retry after the wait below
 		}
 		if (Date.now() > deadline) {
 			throw new Error(
