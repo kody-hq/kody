@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { toast } from '#client/toast.ts'
 import {
-	saveSecret,
+	saveSecretAccess,
 	setIntegrationUsage,
 } from '#start/server/account-mutations'
 import type { CredentialListItem } from '#universal/credential-contracts.ts'
@@ -100,6 +100,8 @@ export function CredentialAccessPanel(props: {
 			? draftOverride.value
 			: committed
 
+	const [editing, setEditing] = useState(false)
+	const [restricted, setRestricted] = useState(false)
 	const [error, setError] = useState<string | null>(null)
 	const [status, setStatus] = useState<string | null>(null)
 
@@ -132,25 +134,14 @@ export function CredentialAccessPanel(props: {
 				})
 				return sorted
 			}
-			const result = await saveSecret({
+			await saveSecretAccess({
 				data: {
 					orgSlug: editOrgSlug || undefined,
-					fields: {
-						currentId: credential.id,
-						name: credential.name,
-						scope: 'user',
-						packageId: null,
-						description: credential.description ?? '',
-						expiresAt: credential.expiresAt ?? null,
-						value: '',
-						allowedHosts: credential.kind === 'secret' ? credential.hosts : [],
-						allowedPackages: sorted,
-					},
+					credentialId: credential.id,
+					name: credential.name,
+					allowedPackages: sorted,
 				},
 			})
-			if (!result.ok) {
-				throw new Error(result.error)
-			}
 			return sorted
 		},
 		onSuccess: () => {
@@ -185,6 +176,7 @@ export function CredentialAccessPanel(props: {
 	}
 
 	function handleCancel() {
+		setEditing(false)
 		setDraftOverride(null)
 		setError(null)
 		setStatus(null)
@@ -198,6 +190,7 @@ export function CredentialAccessPanel(props: {
 			const saved = await mutation.mutateAsync(draft)
 			setSavedOverride({ from: credential.lockedToPackageIds, value: saved })
 			setDraftOverride(null)
+			setEditing(false)
 			setStatus('Access saved.')
 			toast.success('Access saved.')
 		} catch (caught) {
@@ -211,10 +204,33 @@ export function CredentialAccessPanel(props: {
 
 	return (
 		<Section title="Access" data-testid="credential-access-panel">
-			<p css={summaryCss} data-testid="credential-access-summary">
-				{formatAccessSummary(draft.length)}
-			</p>
-			{canEdit ? (
+			{!editing ? (
+				<Inline gap="sm">
+					<p css={summaryCss} data-testid="credential-access-summary">
+						{formatAccessSummary(committed.length)}
+					</p>
+					{canEdit ? (
+						<Button
+							size="sm"
+							variant="secondary"
+							type="button"
+							onClick={() => {
+								setRestricted(committed.length > 0)
+								setEditing(true)
+								setStatus(null)
+							}}
+						>
+							Edit access
+						</Button>
+					) : null}
+				</Inline>
+			) : null}
+			{status ? (
+				<p role="status" css={statusCss}>
+					{status}
+				</p>
+			) : null}
+			{canEdit && editing ? (
 				<>
 					<AllowedPackagesPicker
 						id={`credential-access-${credential.id}`}
@@ -226,43 +242,40 @@ export function CredentialAccessPanel(props: {
 						allSelectedText="Every package in this org is already selected."
 						noOptionsText="This org has no packages yet."
 						disabled={mutation.isPending}
+						onScopeChange={setRestricted}
 						onChange={handleDraftChange}
 					/>
-					{isDirty ? (
-						<Inline gap="sm">
-							<Button
-								type="button"
-								variant="primary"
-								size="sm"
-								disabled={mutation.isPending}
-								data-testid="credential-access-save"
-								onClick={() => void handleSave()}
-							>
-								{mutation.isPending ? 'Saving...' : 'Save access'}
-							</Button>
-							<Button
-								type="button"
-								variant="secondary"
-								size="sm"
-								disabled={mutation.isPending}
-								onClick={handleCancel}
-							>
-								Cancel
-							</Button>
-						</Inline>
-					) : null}
+
+					<Inline gap="sm">
+						<Button
+							type="button"
+							variant="primary"
+							size="sm"
+							disabled={
+								mutation.isPending || !isDirty || (restricted && !draft.length)
+							}
+							data-testid="credential-access-save"
+							onClick={() => void handleSave()}
+						>
+							{mutation.isPending ? 'Saving...' : 'Save access'}
+						</Button>
+						<Button
+							type="button"
+							variant="secondary"
+							size="sm"
+							disabled={mutation.isPending}
+							onClick={handleCancel}
+						>
+							Cancel
+						</Button>
+					</Inline>
 					{error ? (
 						<p role="alert" css={errorCss}>
 							{error}
 						</p>
 					) : null}
-					{status ? (
-						<p role="status" css={statusCss}>
-							{status}
-						</p>
-					) : null}
 				</>
-			) : draft.length > 0 ? (
+			) : !canEdit && draft.length > 0 ? (
 				<AllowedPackagesPicker
 					id={`credential-access-${credential.id}`}
 					options={options}

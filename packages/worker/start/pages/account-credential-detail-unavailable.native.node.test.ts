@@ -70,10 +70,10 @@ function render(input: {
 test('shared with says unavailable instead of "not granted" when grants failed', async () => {
 	const failed = await render({ detail: detail({ grantsUnavailable: true }) })
 	expect(failed).toContain('data-testid="shared-with-unavailable"')
-	expect(failed).not.toContain('Not granted to any team org.')
+	expect(failed).not.toContain('No team orgs')
 
 	const empty = await render({ detail: detail() })
-	expect(empty).toContain('Not granted to any team org.')
+	expect(empty).toContain('No team orgs')
 	expect(empty).not.toContain('shared-with-unavailable')
 })
 
@@ -187,4 +187,22 @@ test('a secret URL says only Keys can be read locally', async () => {
 		detail: detail(),
 	})
 	expect(html).toContain('annToken is a secret URL, and only Keys can be read')
+})
+
+test('access starts closed and possible mappings share one disclosure', async () => {
+	const html = await render({
+		detail: detail({
+			usage: ['stripe', 'alerts'].map((kodyId) => ({
+				kodyId,
+				packageId: kodyId,
+				needKey: 'token',
+				fit: 'possible',
+			})),
+		}),
+	})
+	expect(html).toContain('Edit access')
+	expect(html).not.toContain('Only selected packages')
+	expect(html).toContain('Other mapping options (2)')
+	expect(html).toContain('stripe · token')
+	expect(html).toContain('alerts · token')
 })
