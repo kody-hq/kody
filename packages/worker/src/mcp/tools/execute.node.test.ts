@@ -522,7 +522,16 @@ test('execute tool serializes successes and errors, binds no packages helper too
 	}
 	const authenticatedHandler = await getExecuteHandler(callerContext)
 	moduleReturns({ ok: true })
-	await authenticatedHandler({ code: okCode, conversationId: 'conv-packages' })
+	const cloud = await authenticatedHandler({
+		code: okCode,
+		conversationId: 'conv-packages',
+	})
+	expect(cloud.structuredContent).toMatchObject({
+		result: { ok: true },
+		ranOn: cloudRanOn,
+	})
+	expect(cloud.structuredContent).not.toHaveProperty('executionContext')
+	expect(cloud.content).toContainEqual(cloudLine)
 	expect(mockModule.runModuleWithRegistry).toHaveBeenLastCalledWith(
 		expect.anything(),
 		expect.objectContaining(callerContext),
@@ -1081,37 +1090,6 @@ test('execute tool persists a cloud fallback onto the running keyed row', async 
 			}),
 		}),
 	)
-})
-
-test('execute tool says Kody cloud ran a plain run', async () => {
-	const handler = await getExecuteHandler({
-		baseUrl: 'https://example.com',
-		user: {
-			userId: ownerIdFromStored('user-cloud-execute'),
-			email: 'cloud@example.com',
-			displayName: 'Cloud',
-		},
-	})
-	moduleReturns({ ok: true })
-	const response = await handler({
-		code: 'export default async () => ({ ok: true })',
-		conversationId: 'conv-cloud',
-	})
-	expect(response.structuredContent).toMatchObject({
-		result: { ok: true },
-		ranOn: {
-			kind: 'cloud',
-			id: 'cloud',
-			name: 'Kody cloud',
-			attempts: [],
-			fellBackToCloud: false,
-		},
-	})
-	expect(response.structuredContent).not.toHaveProperty('executionContext')
-	expect(response.content).toContainEqual({
-		type: 'text',
-		text: 'Ran on Kody cloud, 0 worker units.',
-	})
 })
 
 test('execute tool names the context a run ran on without raw ids', async () => {
