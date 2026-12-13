@@ -1,3 +1,4 @@
+import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { listScopeIncludes } from '#worker/authorization/authorize.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -93,7 +94,7 @@ type ListedSecret = Awaited<ReturnType<typeof listSecrets>>[number]
 /** Listing matches `assertPackageCanAccessResolvedSecret` for `use`. */
 async function filterSecretsForPackage(input: {
 	env: Env
-	userId: ReturnType<typeof ownerIdFromCaller>
+	userId: OwnerId
 	packageId: string
 	secrets: Array<ListedSecret>
 }) {

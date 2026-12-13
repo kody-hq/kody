@@ -15,6 +15,7 @@ import {
 	openSealedTokenForSave,
 	sealedTokenNameFromInput,
 } from '#worker/credentials/sealed-token.ts'
+import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	orgAuditWriterFromCaller,
 	orgAuditWriterFromRequest,
@@ -189,7 +190,7 @@ async function saveSealedRefreshTokenLogin(
 	ctx: CapabilityContext,
 	input: {
 		name: string
-		orgId: ReturnType<typeof ownerIdFromCaller>
+		orgId: OwnerId
 		opened: Awaited<ReturnType<typeof openSealedTokenForSave>>
 		existing: Awaited<ReturnType<typeof readStoredCredentialPlacement>>
 		loginExchange: z.infer<typeof loginExchangeSchema>
