@@ -382,64 +382,39 @@ test('resolveEntityDetail loads {name}:integration via getJoinedIntegration, iso
 	)
 })
 
-test('resolveEntityDetail hostedUrl uses PACKAGE_APP_BASE_URL when configured', async () => {
-	mockModule.resolveSavedPackageRef.mockResolvedValue({
-		packageId: 'pkg-1',
-		userId: ownerIdFromStored('user-1'),
-		kodyId: 'demo',
-		name: '@user/demo',
-		description: 'Demo package',
-		hasApp: true,
-		sourceId: 'source-1',
-	})
-	mockModule.getSavedPackageById.mockResolvedValue(null)
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue({
-		manifest: { kody: {}, exports: {} },
-		files: {},
-	})
+test.each(['demo', 'stale-id'])(
+	'uses the configured base and package name leaf for package:%s',
+	async (kodyId) => {
+		mockModule.resolveSavedPackageRef.mockResolvedValue({
+			packageId: 'pkg-1',
+			userId: ownerIdFromStored('user-1'),
+			kodyId,
+			name: '@user/demo',
+			description: 'Demo package',
+			hasApp: true,
+			sourceId: 'source-1',
+		})
+		mockModule.getSavedPackageById.mockResolvedValue(null)
+		mockModule.loadPackageSourceBySourceId.mockResolvedValue({
+			manifest: { kody: {}, exports: {} },
+			files: {},
+		})
 
-	const detail = await resolve('package:demo', {
-		agent: createAgent({
+		const detail = await resolve(`package:${kodyId}`, {
+			agent: createAgent({
+				baseUrl: 'https://heykody.dev',
+				env: { PACKAGE_APP_BASE_URL: 'https://kody.run' },
+			}),
+			username: 'kentcdodds',
+		})
+		expect(detail).toMatchObject({
+			type: 'package',
+			hostedUrl: 'https://demo--kentcdodds.kody.run/',
 			baseUrl: 'https://heykody.dev',
-			env: { PACKAGE_APP_BASE_URL: 'https://kody.run' },
-		}),
-		username: 'kentcdodds',
-	})
-	expect(detail).toMatchObject({
-		type: 'package',
-		hostedUrl: 'https://demo--kentcdodds.kody.run/',
-		baseUrl: 'https://heykody.dev',
-		listingAhead: null,
-	})
-})
-
-test('resolveEntityDetail hostedUrl uses the package name leaf when kodyId lags', async () => {
-	mockModule.resolveSavedPackageRef.mockResolvedValue({
-		packageId: 'pkg-1',
-		userId: ownerIdFromStored('user-1'),
-		kodyId: 'stale-id',
-		name: '@user/demo',
-		description: 'Demo package',
-		hasApp: true,
-		sourceId: 'source-1',
-	})
-	mockModule.getSavedPackageById.mockResolvedValue(null)
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue({
-		manifest: { kody: {}, exports: {} },
-		files: {},
-	})
-
-	const detail = await resolve('package:stale-id', {
-		agent: createAgent({
-			baseUrl: 'https://heykody.dev',
-			env: { PACKAGE_APP_BASE_URL: 'https://kody.run' },
-		}),
-		username: 'kentcdodds',
-	})
-	expect(detail).toMatchObject({
-		hostedUrl: 'https://demo--kentcdodds.kody.run/',
-	})
-})
+			listingAhead: null,
+		})
+	},
+)
 
 test('resolveEntityDetail passes package export fragments and hidden known-id packages', async () => {
 	mockModule.resolveSavedPackageRef.mockResolvedValue({
