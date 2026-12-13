@@ -434,6 +434,76 @@ test('rollback restores jobs tombstoned by target org deletion but not unrelated
 	).toEqual({ user_id: 'org-to', deleted_at: updatedAt })
 })
 
+test('rollback of a tombstoned transfer job fences its expired claim but not an active claim', async () => {
+	const { sqlite, db } = createJobsDb()
+	const service = createService(db)
+	const jobId = 'claimed-job'
+	const transferId = 'aborted-transfer'
+	const movedAt = '2026-10-05T00:00:00.000Z'
+	insertJob(sqlite, { id: jobId, userId: 'org-from' })
+	await service.transferJobsOwner({
+		fromUserId: 'org-from',
+		toUserId: 'org-to',
+		transferId,
+		updatedAt: movedAt,
+		jobs: [{ jobId, callerContextJson: '{"target":true}' }],
+	})
+	const claim = { userId: 'org-to', jobId, claimToken: 'target-claim' }
+	const claimed = await service.claimJob({
+		...claim,
+		nowMs: Date.parse(movedAt),
+	})
+	expect(claimed?.lease_expires_at).toBeTruthy()
+	const expiresAt = claimed!.lease_expires_at!
+	await service.softDeleteJobsForUser({ userId: 'org-to', deletedAt: movedAt })
+	const rollback = (updatedAt: string) =>
+		service.rollbackJobOwner({
+			fromUserId: 'org-to',
+			toUserId: 'org-from',
+			transferId,
+			jobId,
+			previousContext: '{}',
+			updatedAt,
+		})
+	await expect(
+		rollback(new Date(Date.parse(expiresAt) - 1).toISOString()),
+	).rejects.toThrow('Job changed during transfer rollback')
+	expect(
+		sqlite
+			.prepare('SELECT user_id, deleted_at, claim_token FROM jobs WHERE id = ?')
+			.get(jobId),
+	).toEqual({
+		user_id: 'org-to',
+		deleted_at: movedAt,
+		claim_token: 'target-claim',
+	})
+
+	await rollback(expiresAt)
+	expect(await service.getJobById({ userId: 'org-from', jobId })).toMatchObject(
+		{
+			callerContextJson: '{}',
+			claim_token: null,
+			running_since: null,
+			lease_expires_at: null,
+			claimed_scheduled_for: null,
+		},
+	)
+	await expect(
+		service.renewClaimedJob({ ...claim, nowMs: Date.parse(expiresAt) }),
+	).resolves.toBe(false)
+	expect(
+		await service.claimJob({
+			userId: 'org-from',
+			jobId,
+			claimToken: 'source-claim',
+			nowMs: Date.parse(expiresAt),
+		}),
+	).toMatchObject({
+		claim_token: 'source-claim',
+		claimed_scheduled_for: claimed!.claimed_scheduled_for,
+	})
+})
+
 test('the jobs store saves a disabled reason only while the job is off', async () => {
 	const { sqlite, db } = createJobsDb()
 	const userId = ownerIdFromStored('org-reasons')

@@ -1025,9 +1025,10 @@ export async function rollbackJobRowOwner(input: {
 				`UPDATE jobs
 			 SET user_id = ?, caller_context_json = ?, updated_at = ?, owner_transfer_id = NULL,
 			   deleted_at = NULL, deleting_at = NULL,
+			   claim_token = NULL, running_since = NULL, lease_expires_at = NULL, claimed_scheduled_for = NULL,
 			   enabled = COALESCE(enabled_before_soft_delete, enabled), enabled_before_soft_delete = NULL
 			 WHERE id = ? AND owner_transfer_id = ? AND user_id = ?
-			   AND claim_token IS NULL`,
+			   AND (claim_token IS NULL OR (deleted_at IS NOT NULL AND lease_expires_at <= ?))`,
 			)
 			.bind(
 				input.toUserId,
@@ -1036,6 +1037,7 @@ export async function rollbackJobRowOwner(input: {
 				input.jobId,
 				input.transferId,
 				input.fromUserId,
+				input.updatedAt,
 			),
 		db
 			.prepare(`SELECT id FROM jobs WHERE id = ? AND owner_transfer_id = ?`)
