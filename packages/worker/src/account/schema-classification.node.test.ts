@@ -11,13 +11,13 @@ import {
 } from './data-targets.ts'
 
 // Retained for the previous Worker during rollout. Remove these entries in
-// the contract migration PR that drops the tables.
+// the contract migration PR. The per-user cutover members table stays in
+// accountUserDataTargets while it exists.
 const appTablesPendingContractDrop = [
 	'access_write_guard',
 	'unified_permission_cutover',
 	'unified_permission_backfill_progress',
 	'unified_permission_backfill_snapshots',
-	'unified_permission_cutover_members',
 ]
 
 const appTablesWithSeparateLifecycles = [
