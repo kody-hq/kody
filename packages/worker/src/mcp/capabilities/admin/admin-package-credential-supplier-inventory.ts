@@ -251,7 +251,7 @@ async function countPublisherMappings(input: {
 	return results
 }
 
-export async function scanPackageCredentialSupplierInventoryPage(
+async function scanPackageCredentialSupplierInventoryPage(
 	env: Env,
 	{ cursor, limit }: { cursor: number; limit: number },
 ) {
