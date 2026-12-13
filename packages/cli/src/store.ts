@@ -380,7 +380,7 @@ function acquireStoreLock(lockPath: string) {
 			}
 			return
 		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+			if (!storeLockContended(error)) throw error
 		}
 		try {
 			if (storeLockAbandoned(lockPath)) {
@@ -397,6 +397,16 @@ function acquireStoreLock(lockPath: string) {
 		}
 		sleepSync(10 + Math.floor(Math.random() * 20))
 	}
+}
+
+/** Windows reports a lock file mid-release as EPERM/EBUSY/EACCES instead of EEXIST. */
+function storeLockContended(error: unknown): boolean {
+	const code = (error as NodeJS.ErrnoException).code
+	if (code === 'EEXIST') return true
+	return (
+		process.platform === 'win32' &&
+		(code === 'EPERM' || code === 'EBUSY' || code === 'EACCES')
+	)
 }
 
 /** The holder exited without releasing, or the lock is far older than any live update. */
