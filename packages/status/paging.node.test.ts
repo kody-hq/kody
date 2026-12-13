@@ -122,6 +122,7 @@ test.each([false, true])(
 	'recovery replaces an undelivered opening with one summary at the cap (opening attempted: %s)',
 	async (attempted) => {
 		const { sql } = outboxDb()
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
 		const outbox = new OpsOutbox(sql)
 		outbox.initialize()
 		const recovery: OpsPage = {
@@ -142,6 +143,11 @@ test.each([false, true])(
 
 		outbox.enqueue(recovery, now + 1, 1, ['email', 'discord'])
 		outbox.enqueue(recovery, now + 1, 1, ['email', 'discord'])
+		expect(warn).toHaveBeenCalledExactlyOnceWith('status-ops-page-capped', {
+			source: 'status',
+			channel: 'email',
+		})
+		warn.mockRestore()
 		const deliver = vi.fn(async () => 'delivered' as const)
 		await outbox.drain(now + 1, deliver)
 		await outbox.drain(now + 180_000, deliver)
