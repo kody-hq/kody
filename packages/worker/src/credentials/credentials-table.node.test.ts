@@ -4,7 +4,7 @@ import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 
 const migrationsDirectory = new URL('../../migrations/', import.meta.url)
-const credentialsMigration = '0415-credentials-table.sql'
+const credentialsMigration = '0416-credentials-table.sql'
 
 function credentialRows(db: DatabaseSync) {
 	return db
