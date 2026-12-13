@@ -1,0 +1,114 @@
+import { QueryClient, QueryObserver } from '@tanstack/react-query'
+import type * as ReactQuery from '@tanstack/react-query'
+import type * as ReactRouter from '@tanstack/react-router'
+import type * as React from 'react'
+import { expect, test, vi } from 'vitest'
+import {
+	filesAccessResources,
+	filesDocumentQuery,
+	filesPageQuery,
+} from './files-query.ts'
+import { usePageInvalidation } from './page-invalidation.ts'
+
+const mocks = vi.hoisted(() => ({
+	client: undefined as QueryClient | undefined,
+	invalidateRoute: vi.fn(),
+	list: vi.fn(async (_org: string) => ['before']),
+	preview: vi.fn(async (_org: string) => 'before'),
+}))
+
+vi.mock('react', async (original) => ({
+	...(await original<typeof React>()),
+	useCallback: (callback: unknown) => callback,
+}))
+vi.mock('@tanstack/react-query', async (original) => ({
+	...(await original<typeof ReactQuery>()),
+	useQueryClient: () => mocks.client,
+}))
+vi.mock('@tanstack/react-router', async (original) => ({
+	...(await original<typeof ReactRouter>()),
+	useRouter: () => ({
+		state: { matches: [] },
+		invalidate: mocks.invalidateRoute,
+	}),
+}))
+vi.mock('./use-matched-page-scope.ts', () => ({
+	useMatchedPageScope: () => ({
+		actorKey: 'alice',
+		orgSlug: 'first',
+		pageLocation: { href: '/@first/-/files' },
+	}),
+}))
+vi.mock('./shell-query.ts', () => ({ invalidateShellQueries: vi.fn() }))
+vi.mock('#start/server/files', () => ({
+	loadFilesPage: async ({
+		data,
+	}: {
+		data: { orgSlug: string; fileId?: string }
+	}) => {
+		const [files, selected] = await Promise.all([
+			mocks.list(data.orgSlug),
+			data.fileId ? mocks.preview(data.orgSlug) : null,
+		])
+		return { files, selected }
+	},
+	readFilePreview: ({ data }: { data: { orgSlug: string } }) =>
+		mocks.preview(data.orgSlug),
+}))
+
+test('a Files access mutation refreshes each visible read once and only stales variants in the submitted actor and org', async () => {
+	const client = new QueryClient()
+	mocks.client = client
+	const first = filesPageQuery('alice', { orgSlug: 'first', fileId: 'open' })
+	const firstFolder = filesPageQuery('alice', { orgSlug: 'first' })
+	const firstPreview = filesDocumentQuery('alice', {
+		orgSlug: 'first',
+		fileId: 'inline',
+	})
+	const second = filesPageQuery('alice', { orgSlug: 'second', fileId: 'open' })
+	const secondPreview = filesDocumentQuery('alice', {
+		orgSlug: 'second',
+		fileId: 'inline',
+	})
+	const otherActor = filesPageQuery('bob', { orgSlug: 'first', fileId: 'open' })
+	const page = await client.fetchQuery(first)
+	await Promise.all([
+		client.fetchQuery(firstFolder),
+		client.fetchQuery(firstPreview),
+		client.fetchQuery(second),
+		client.fetchQuery(secondPreview),
+		client.fetchQuery(otherActor),
+	])
+	const subscriptions = [
+		new QueryObserver(client, { ...first, refetchOnMount: false }).subscribe(
+			() => {},
+		),
+		new QueryObserver(client, {
+			...firstPreview,
+			refetchOnMount: false,
+		}).subscribe(() => {}),
+	]
+	mocks.list.mockClear()
+	mocks.preview.mockClear()
+	try {
+		const refreshAfterMutation = usePageInvalidation(filesAccessResources)
+		const revokeAccess = async () => {
+			mocks.list.mockResolvedValue(['after'])
+			mocks.preview.mockResolvedValue('after')
+		}
+		await revokeAccess()
+		await refreshAfterMutation()
+
+		expect(mocks.list.mock.calls).toEqual([['first']])
+		expect(mocks.preview.mock.calls).toEqual([['first'], ['first']])
+		expect(mocks.invalidateRoute).not.toHaveBeenCalled()
+		expect(client.getQueryData(first.queryKey)).not.toEqual(page)
+		expect(client.getQueryData(firstPreview.queryKey)).toBe('after')
+		expect(client.getQueryState(firstFolder.queryKey)?.isInvalidated).toBe(true)
+		for (const { queryKey } of [second, secondPreview, otherActor])
+			expect(client.getQueryState(queryKey)?.isInvalidated).toBe(false)
+	} finally {
+		for (const unsubscribe of subscriptions) unsubscribe()
+		client.clear()
+	}
+})

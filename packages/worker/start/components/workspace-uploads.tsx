@@ -9,8 +9,9 @@ import {
 	type ReactNode,
 } from 'react'
 import { useResourceLifetime } from '../lib/primitives.ts'
-import { useRouter } from '@tanstack/react-router'
 import { useQueryClient } from '@tanstack/react-query'
+import { filesPageResources } from '../files-query.ts'
+import { invalidatePageResources } from '../page-invalidation-cache.ts'
 import { saveFile } from '#start/server/files'
 import { bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import { detectFileMediaType } from '#universal/file-viewers.ts'
@@ -31,6 +32,7 @@ type Status =
 export type UploadJob = {
 	id: string
 	writeId: string
+	actorKey: string | null
 	org: string
 	parentId?: string
 	destination: string
@@ -43,6 +45,7 @@ export type UploadJob = {
 	error?: string
 }
 type Destination = {
+	actorKey: string | null
 	org: string
 	parentId?: string
 	destination: string
@@ -62,15 +65,16 @@ const activeStatus = (status: Status) =>
 	['queued', 'preparing', 'uploading', 'saving'].includes(status)
 export function WorkspaceUploads({ children }: { children: ReactNode }) {
 	const [open, setOpen] = useState(true)
-	const router = useRouter(),
-		query = useQueryClient()
+	const query = useQueryClient()
 	const [queue] = useState(() =>
-		createUploadQueue(() => {
-			void query.invalidateQueries({
-				predicate: (q) =>
-					q.queryKey[0] === 'page' && q.queryKey[2] === 'loadFilesPage',
-			})
-			void router.invalidate().catch(() => {})
+		createUploadQueue(({ actorKey, org }) => {
+			void invalidatePageResources(
+				query,
+				actorKey,
+				filesPageResources,
+				'active',
+				{ orgSlug: org },
+			)
 		}),
 	)
 	const jobs = useSyncExternalStore(queue.subscribe, queue.read, queue.read)
@@ -109,6 +113,7 @@ export function WorkspaceUploads({ children }: { children: ReactNode }) {
 						...files.map((file) => ({
 							id: crypto.randomUUID(),
 							writeId: crypto.randomUUID(),
+							actorKey: destination.actorKey,
 							org: destination.org,
 							parentId: destination.parentId,
 							destination: destination.destination,
@@ -340,7 +345,7 @@ export function WorkspaceUploads({ children }: { children: ReactNode }) {
 }
 
 /** Runs at most two uploads at a time and starts the next as each settles. */
-function createUploadQueue(onUploaded: () => void) {
+function createUploadQueue(onUploaded: (job: UploadJob) => void) {
 	let jobs: Array<UploadJob> = []
 	let scheduled = false
 	let stopped = false
@@ -430,7 +435,7 @@ function createUploadQueue(onUploaded: () => void) {
 							'message' in result ? result.message : 'Could not upload file.',
 						)
 					patch(job.id, { status: 'complete', progress: 1, file: undefined })
-					onUploaded()
+					onUploaded(job)
 				} catch (error) {
 					patch(job.id, {
 						status: controller.signal.aborted ? 'canceled' : 'failed',
