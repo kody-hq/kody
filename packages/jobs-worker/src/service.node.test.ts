@@ -309,25 +309,78 @@ test('job rollback is replay-safe and cannot undo a newer transfer with the same
 			transferId: 'first',
 			jobId,
 			previousContext: '{}',
-			targetContext: '{"target":true}',
 			updatedAt,
 		})
 	insertJob(sqlite, { id: 'job-a', userId: 'org-from' })
 	await move('first', 'job-a')
+	insertJob(sqlite, { id: 'job-deleted', userId: 'org-from' })
+	await move('first', 'job-deleted')
+	await service.deleteJob({ userId: 'org-to', jobId: 'job-deleted' })
+	const target = (await service.getJobById({
+		userId: 'org-to',
+		jobId: 'job-a',
+	}))!
+	await service.updateJob({
+		userId: 'org-to',
+		job: { ...target.record, enabled: false },
+		callerContextJson: '{"editedByTarget":true}',
+	})
 	await rollback('job-a')
 	await rollback('job-a')
 	expect(
 		await service.getJobById({ userId: 'org-from', jobId: 'job-a' }),
 	).not.toBeNull()
+	expect(
+		await service.getJobById({ userId: 'org-from', jobId: 'job-a' }),
+	).toMatchObject({
+		callerContextJson: '{}',
+		record: { enabled: false },
+	})
 	await move('second', 'job-a')
 	await rollback('job-a')
 	expect(
 		await service.getJobById({ userId: 'org-to', jobId: 'job-a' }),
 	).not.toBeNull()
-	insertJob(sqlite, { id: 'job-deleted', userId: 'org-from' })
-	await move('first', 'job-deleted')
-	await service.deleteJob({ userId: 'org-to', jobId: 'job-deleted' })
 	await expect(rollback('job-deleted')).resolves.toBeUndefined()
+})
+
+test('an abort fence survives blocked rollback and rejects late forward writes', async () => {
+	const { sqlite, db } = createJobsDb()
+	const service = createService(db)
+	const transferId = 'aborted-transfer'
+	const updatedAt = '2026-10-05T00:00:00.000Z'
+	const move = (jobId: string) =>
+		service.transferJobsOwner({
+			fromUserId: 'org-from',
+			toUserId: 'org-to',
+			transferId,
+			updatedAt,
+			jobs: [{ jobId, callerContextJson: '{"target":true}' }],
+		})
+	const rollback = (jobId: string) =>
+		service.rollbackJobOwner({
+			fromUserId: 'org-to',
+			toUserId: 'org-from',
+			transferId,
+			jobId,
+			previousContext: '{}',
+			updatedAt,
+		})
+	insertJob(sqlite, { id: 'running', userId: 'org-from' })
+	insertJob(sqlite, { id: 'late', userId: 'org-from' })
+	await move('running')
+	sqlite.exec("UPDATE jobs SET claim_token = 'claim' WHERE id = 'running'")
+	await expect(rollback('running')).rejects.toThrow(
+		'Job changed during transfer rollback',
+	)
+	await expect(move('late')).rejects.toThrow('malformed JSON')
+	expect(
+		await service.getJobById({ userId: 'org-from', jobId: 'late' }),
+	).not.toBeNull()
+	sqlite.exec("UPDATE jobs SET claim_token = NULL WHERE id = 'running'")
+	await rollback('running')
+	await rollback('late')
+	await expect(move('running')).rejects.toThrow('malformed JSON')
 })
 
 test('the jobs store saves a disabled reason only while the job is off', async () => {

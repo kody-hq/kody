@@ -92,14 +92,10 @@ export async function cleanupOrgTransferStaging(input: {
 			failures.push(error)
 		}
 	}
-	if (
-		journal.state === 'aborted' &&
-		journal.job_undo_json &&
-		now >= journal.expires_at_ms + artifactWriterGraceMs
-	) {
+	if (journal.state === 'aborted' && journal.job_undo_json) {
 		const jobs = jobsData(env)
 		const jobFailures: Array<unknown> = []
-		for (const { jobId, previousContext, targetContext } of JSON.parse(
+		for (const { jobId, previousContext } of JSON.parse(
 			journal.job_undo_json,
 		) as Array<OrgTransferJobUndo>) {
 			try {
@@ -109,7 +105,6 @@ export async function cleanupOrgTransferStaging(input: {
 					fromUserId: journal.target_owner_id,
 					toUserId: journal.source_owner_id,
 					previousContext,
-					targetContext,
 					updatedAt: new Date(now).toISOString(),
 				})
 			} catch (error) {

@@ -984,7 +984,8 @@ export async function transferJobRowsOwner(input: {
 				.prepare(
 					`UPDATE jobs
 					 SET user_id = ?, caller_context_json = ?, updated_at = ?, owner_transfer_id = ?
-					 WHERE id = ? AND user_id = ? AND deleted_at IS NULL AND claim_token IS NULL`,
+					 WHERE id = ? AND user_id = ? AND deleted_at IS NULL AND claim_token IS NULL
+					   AND NOT EXISTS (SELECT 1 FROM job_owner_transfer_aborts WHERE transfer_id = ?)`,
 				)
 				.bind(
 					input.toUserId,
@@ -993,6 +994,7 @@ export async function transferJobRowsOwner(input: {
 					input.transferId ?? null,
 					job.jobId,
 					input.fromUserId,
+					input.transferId ?? null,
 				),
 			input.db.prepare(
 				`SELECT CASE WHEN changes() != 1 THEN json('job changed during transfer') END`,
@@ -1009,16 +1011,20 @@ export async function rollbackJobRowOwner(input: {
 	fromUserId: string
 	toUserId: string
 	previousContext: string
-	targetContext: string
 	updatedAt: string
 }): Promise<void> {
 	const { db } = input
-	await db.batch([
+	const [, , pending] = await db.batch<{ id: string }>([
+		db
+			.prepare(
+				`INSERT INTO job_owner_transfer_aborts (transfer_id) VALUES (?) ON CONFLICT DO NOTHING`,
+			)
+			.bind(input.transferId),
 		db
 			.prepare(
 				`UPDATE jobs SET user_id = ?, caller_context_json = ?, updated_at = ?, owner_transfer_id = NULL
 			 WHERE id = ? AND owner_transfer_id = ? AND user_id = ?
-			   AND deleted_at IS NULL AND claim_token IS NULL AND caller_context_json = ?`,
+			   AND deleted_at IS NULL AND claim_token IS NULL`,
 			)
 			.bind(
 				input.toUserId,
@@ -1027,16 +1033,14 @@ export async function rollbackJobRowOwner(input: {
 				input.jobId,
 				input.transferId,
 				input.fromUserId,
-				input.targetContext,
 			),
 		db
-			.prepare(
-				`SELECT CASE WHEN EXISTS (
-				SELECT 1 FROM jobs WHERE id = ? AND owner_transfer_id = ?
-			   ) THEN json('job changed during transfer rollback') END`,
-			)
+			.prepare(`SELECT id FROM jobs WHERE id = ? AND owner_transfer_id = ?`)
 			.bind(input.jobId, input.transferId),
 	])
+	// Keep the abort fence even if a claimed or soft-deleted job needs a retry.
+	if (pending?.results.length !== 0)
+		throw new Error('Job changed during transfer rollback; retry.')
 }
 
 /**

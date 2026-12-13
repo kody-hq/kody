@@ -15,7 +15,6 @@ export type OrgTransferStorageHold = {
 export type OrgTransferJobUndo = {
 	jobId: string
 	previousContext: string
-	targetContext: string
 }
 
 export async function recordOrgTransferJobUndo(

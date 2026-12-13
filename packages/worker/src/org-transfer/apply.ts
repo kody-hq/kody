@@ -872,7 +872,6 @@ async function applyUnderLease(input: {
 						jobs.map((job, index) => ({
 							jobId: job.jobId,
 							previousContext: plan.jobs[index]!.callerContextJson,
-							targetContext: job.callerContextJson,
 						})),
 					)
 				: undefined

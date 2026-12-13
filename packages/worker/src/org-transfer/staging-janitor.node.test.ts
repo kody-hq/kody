@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import { seed } from '#worker/test-support/org-transfer.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -10,6 +10,7 @@ import {
 	startOrgTransferStaging,
 } from './staging-journal.ts'
 import { sweepOrgTransferStaging } from './staging-janitor.ts'
+import { cleanupOrgTransferStaging } from './staging-cleanup.ts'
 
 test('janitor clears an expired orphan and leaves active and committed payloads alone', async () => {
 	const { db, sqlite } = await seed()
@@ -110,6 +111,61 @@ test('the next janitor tick selects an unattempted transfer despite eight failin
 	expect(store.size).toBe(8)
 })
 
+test('explicit abort rolls jobs back before expiry and preserves the artifact grace period', async () => {
+	const { db, sqlite } = await seed()
+	const transferId = 'refused-apply'
+	const { expiresAt } = await startOrgTransferStaging(db, {
+		transferId,
+		from: 'source',
+		to: 'target',
+		fingerprint: 'fixture',
+		storageIds: [],
+	})
+	await recordOrgTransferJobUndo(db, transferId, [
+		{ jobId: 'job', previousContext: '{}' },
+	])
+	const key = transferArtifactKey('snapshot', transferId)
+	sqlite
+		.prepare(
+			"INSERT INTO org_transfer_staged_resources (transfer_id, kind, resource_key) VALUES (?, 'artifact', ?)",
+		)
+		.run(transferId, key)
+	const { kv, store } = createMemoryKvNamespace({ [key]: 'staged' })
+	const rollbackJobOwner = vi.fn(async () => {
+		expect(
+			sqlite
+				.prepare('SELECT state FROM org_transfer_staging WHERE transfer_id = ?')
+				.get(transferId),
+		).toEqual({ state: 'aborted' })
+	})
+	const alarms = vi.fn(async ({ userId }: { userId: string }) => ({
+		ok: true,
+		userId,
+		nextRunAt: null,
+	}))
+	const env = {
+		APP_DB: db,
+		BUNDLE_ARTIFACTS_KV: kv,
+		JOBS: { rollbackJobOwner, syncAlarm: alarms },
+	} as unknown as Env
+	await cleanupOrgTransferStaging({
+		env,
+		transferId,
+		now: expiresAt - 1,
+		abort: true,
+	})
+	expect(rollbackJobOwner).toHaveBeenCalledOnce()
+	expect(alarms).toHaveBeenCalledTimes(2)
+	expect(store.has(key)).toBe(true)
+	expect(
+		sqlite
+			.prepare(
+				'SELECT job_undo_json, cleaned_at_ms FROM org_transfer_staging WHERE transfer_id = ?',
+			)
+			.get(transferId),
+	).toEqual({ job_undo_json: null, cleaned_at_ms: null })
+})
+
 test('janitor rolls jobs back after an unconfirmed apply but not after a committed apply', async () => {
 	consoleError.mockImplementation(() => {})
 	const { db, sqlite } = await seed()
@@ -125,13 +181,11 @@ test('janitor rolls jobs back after an unconfirmed apply but not after a committ
 			fromUserId: string
 			toUserId: string
 			previousContext: string
-			targetContext: string
 		}) {
 			expect(input).toMatchObject({
 				transferId: 'abandoned',
 				jobId: 'abandoned',
 				previousContext: '{"old":true}',
-				targetContext: '{"new":true}',
 			})
 			if (owners.get(input.jobId) === input.fromUserId)
 				owners.set(input.jobId, input.toUserId)
@@ -157,7 +211,6 @@ test('janitor rolls jobs back after an unconfirmed apply but not after a committ
 			{
 				jobId: transferId,
 				previousContext: '{"old":true}',
-				targetContext: '{"new":true}',
 			},
 		])
 	}
