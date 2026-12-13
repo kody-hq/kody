@@ -5,6 +5,60 @@ import {
 	limitExecutionResultValue,
 } from './execution-result-limit.ts'
 
+test('JSON display uses pretty text only when its UTF-8 bytes fit', () => {
+	const value = { label: 'é' }
+	const compactText = JSON.stringify(value)
+	const prettyText = JSON.stringify(value, null, 2)
+	const compactBytes = new TextEncoder().encode(compactText).byteLength
+	const prettyBytes = new TextEncoder().encode(prettyText).byteLength
+
+	expect(limitExecutionResultValue(value, prettyBytes)).toEqual({
+		value,
+		displayText: prettyText,
+		returnedBytes: compactBytes,
+		truncated: false,
+	})
+	expect(limitExecutionResultValue(value, prettyBytes - 1)).toEqual({
+		value,
+		displayText: compactText,
+		returnedBytes: compactBytes,
+		truncated: false,
+	})
+	expect(limitExecutionResultValue(value, compactBytes - 1)).toMatchObject({
+		value: { truncated: true, type: 'object' },
+		returnedBytes: compactBytes,
+		truncated: true,
+	})
+})
+
+test('execution-context JSON compaction changes only the generated display block', () => {
+	const value = { rows: [{ id: 'one', label: 'é' }] }
+	const compactText = JSON.stringify(value)
+	const prettyText = JSON.stringify(value, null, 2)
+	const returnedBytes = new TextEncoder().encode(compactText).byteLength
+	const displayBlock = { type: 'text', text: prettyText }
+	const otherBlock = { type: 'text', text: 'another block' }
+	const result = {
+		isError: false,
+		content: [displayBlock, otherBlock],
+		structuredContent: { result: value, returnedBytes, logs: ['fetched'] },
+	}
+
+	const bounded = limitExecutionContextRunResult(result, returnedBytes)
+	expect(bounded.content).toEqual([
+		{ ...displayBlock, text: compactText },
+		otherBlock,
+	])
+	expect(bounded.structuredContent).toBe(result.structuredContent)
+	expect(result.content[0]).toEqual(displayBlock)
+
+	const custom = {
+		...result,
+		content: [{ type: 'text', text: `Custom output: ${prettyText}` }],
+	}
+	expect(limitExecutionContextRunResult(custom, returnedBytes)).toBe(custom)
+})
+
 test('limitExecutionContextRunResult truncates oversized object results like cloud execute', () => {
 	const bigList = Array.from({ length: 40_000 }, (_, i) => ({
 		id: i,
