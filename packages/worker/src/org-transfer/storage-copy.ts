@@ -270,7 +270,8 @@ function normalizeLegacyRowsPage(
 	page: StorageSqlRowsPage,
 ): StorageSqlRowsPage {
 	if (Array.isArray(page.rowids)) return page
-	if (!object.withoutRowid && page.rows.length > 0) {
+	// Even an empty page: the older source also dropped the AUTOINCREMENT mark.
+	if (!object.withoutRowid) {
 		throw new Error(
 			`Source storage sent ${object.name} rows without rowids; retry once both storage runners are updated.`,
 		)
