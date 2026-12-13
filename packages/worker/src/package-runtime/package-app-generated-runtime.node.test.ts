@@ -99,11 +99,12 @@ function createVisitWorkForTest(
 ) {
 	const trackVisitWork = new Function(
 		'__kodyPackageBindingToken',
+		'__kodyTraceAppPhase',
 		`${extractGeneratedSource(
 			'function trackVisitWork(',
 			'// When the caller disconnects',
 		)}; return trackVisitWork;`,
-	)('binding-token')
+	)('binding-token', (_name: string, run: () => unknown) => run())
 	const waitUntilTasks: Array<Promise<unknown>> = []
 	const work = trackVisitWork(
 		{
