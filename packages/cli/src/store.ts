@@ -372,12 +372,21 @@ function withStoreLock<T>(lockPath: string | null, work: () => T): T {
 function acquireStoreLock(lockPath: string) {
 	mkdirSync(dirname(lockPath), { recursive: true, mode: 0o700 })
 	const deadline = Date.now() + storeLockWaitMs()
+	let deniedWithoutLockSince: number | undefined
 	for (;;) {
 		try {
 			createStoreLockFile(lockPath, String(process.pid))
 			return
 		} catch (error) {
 			if (!storeLockContended(error)) throw error
+			// A Windows permission error with no lock file is a real permission problem.
+			if (
+				(error as NodeJS.ErrnoException).code !== 'EEXIST' &&
+				!existsSync(lockPath)
+			) {
+				deniedWithoutLockSince ??= Date.now()
+				if (Date.now() - deniedWithoutLockSince > 2_000) throw error
+			} else deniedWithoutLockSince = undefined
 		}
 		try {
 			if (reclaimAbandonedStoreLock(lockPath)) continue
