@@ -29,6 +29,12 @@ test('every owner-keyed account table has an org transfer decision', () => {
 })
 
 test('every org-scoped table in the migrated app schema has a transfer decision', () => {
+	// These unused tables remain for the previous Worker until the contract drop.
+	const pendingContractDrop = new Set([
+		'unified_permission_backfill_progress',
+		'unified_permission_backfill_snapshots',
+		'unified_permission_cutover_members',
+	])
 	const db = new DatabaseSync(':memory:')
 	try {
 		applyAllMigrations(db, new URL('../../migrations/', import.meta.url))
@@ -42,7 +48,11 @@ test('every org-scoped table in the migrated app schema has a transfer decision'
 		expect(
 			tables
 				.map(({ name }) => name)
-				.filter((name) => !Object.hasOwn(orgTransferTables, name)),
+				.filter(
+					(name) =>
+						!Object.hasOwn(orgTransferTables, name) &&
+						!pendingContractDrop.has(name),
+				),
 			'Classify new org-scoped tables in org-transfer/tables.ts',
 		).toEqual([])
 	} finally {

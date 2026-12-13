@@ -10,6 +10,16 @@ import {
 	resolveUserScopedTargetTable,
 } from './data-targets.ts'
 
+// Retained for the previous Worker during rollout. Remove these entries in
+// the contract migration PR that drops the tables.
+const appTablesPendingContractDrop = [
+	'access_write_guard',
+	'unified_permission_cutover',
+	'unified_permission_backfill_progress',
+	'unified_permission_backfill_snapshots',
+	'unified_permission_cutover_members',
+]
+
 const appTablesWithSeparateLifecycles = [
 	// Parent resources or resource-specific workflows manage these rows.
 	'app_starters',
@@ -91,6 +101,7 @@ test('every migrated APP_DB table has an explicit data lifecycle classification'
 	const classified = new Set([
 		...registered,
 		...appTablesWithSeparateLifecycles,
+		...appTablesPendingContractDrop,
 	])
 	expect(
 		{
