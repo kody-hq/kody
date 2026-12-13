@@ -154,9 +154,13 @@ namespace ID, or grant an export/write bypass.
    this proof; do not proceed on stale status.
 3. Follow the separately approved transfer procedure below. Keep callers paused
    and the destination armed through transfer and binding verification. After
-   verifying the destination's single live armed version, `reopen` the drained
-   generation with that version. On abort without transfer, reopen on the
-   original armed version.
+   verifying the destination's namespace ID, prepared bindings, and single live
+   armed version, `reopen` the drained generation with that version before
+   attempting canary reads or writes. These RPCs require admission. All other
+   callers stay paused until verification passes. If verification fails and
+   further transfer mutations are needed, close and drain the new generation
+   before making them. On abort without transfer, reopen on the original armed
+   version.
 4. Only after reopening, unset `STORAGE_RUNNER_ADMISSION_ARMED` (or set it to
    `false`) and deploy to disarm the owner. Never deploy or roll back to an
    unarmed version while closed.
@@ -186,11 +190,15 @@ operation cannot perform this transfer.
    production workflow before proceeding. Under an agreed maintenance window,
    stop new storage RPCs and writes from all callers, including queued work, and
    drain in-flight requests. Use `wrangler deploy` on the destination to apply
-   the transfer, not `versions upload`. Keep traffic paused while verifying
-   namespace ID, canary reads, writes, and alarms. Deploy the prepared bindings,
-   verify each caller, then resume traffic and record the new tuple with normal
-   Deploy. If the result of the transfer itself is unclear, keep traffic paused
-   and inspect namespace ownership before trying any mutation.
+   the transfer, not `versions upload`. Keep traffic paused while verifying the
+   namespace ID and deploying and checking the prepared bindings. Verify the
+   destination's single live armed version, then reopen admission on that
+   version before canary reads and writes. Keep all other callers paused while
+   verifying canary reads, writes, and alarms. If verification fails and further
+   transfer mutations are needed, close and drain the new generation first.
+   Resume traffic only after verification passes, then record the new tuple with
+   normal Deploy. If the result of the transfer itself is unclear, keep traffic
+   paused and inspect namespace ownership before trying any mutation.
 4. Before transfer, abort by retaining the original bindings. After transfer,
    roll back application code with the **new** bindings while storage stays on
    the destination. Do not promote the old tuple with its runtime-local binding.
