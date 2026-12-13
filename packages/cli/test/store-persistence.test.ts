@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
+import { spawn, spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -270,7 +270,10 @@ for (let i = 0; i < 8; i++) {
 	assert.equal(slugs.length, workers.length * 8)
 	assert.deepEqual(
 		readdirSync(dirname(path)).filter(
-			(name) => name.endsWith('.tmp') || name.endsWith('.lock'),
+			(name) =>
+				name.endsWith('.tmp') ||
+				name.endsWith('.lock') ||
+				name.endsWith('.reap'),
 		),
 		[],
 	)
@@ -317,5 +320,20 @@ test('file logout fails when the credential file cannot be removed', () => {
 	assert.equal(
 		loadCredentials(sample.mcpUrl, file, resolution, { apiUrl })?.accessToken,
 		'access-1',
+	)
+})
+
+test('a lock left by an exited process is reclaimed', () => {
+	const { resolution } = setup()
+	const path = resolution.fileStorePath()
+	const exited = spawnSync(process.execPath, ['-e', ''])
+	assert.ok(exited.pid)
+	mkdirSync(dirname(path), { recursive: true })
+	writeFileSync(`${path}.lock`, String(exited.pid))
+	saveCredentials(sample, undefined, resolution, { apiUrl })
+	assert.equal(token(resolution), 'access-1')
+	assert.deepEqual(
+		readdirSync(dirname(path)).filter((name) => /\.(lock|reap)$/.test(name)),
+		[],
 	)
 })

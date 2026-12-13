@@ -19,6 +19,7 @@ const envKeys = [
 	'KODY_ORG',
 	'KODY_MCP_URL',
 	'KODY_API_URL',
+	'KODY_TARGET',
 ] as const
 
 async function withDispatch(

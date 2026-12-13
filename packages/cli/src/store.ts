@@ -1,6 +1,7 @@
 import {
 	chmodSync,
 	closeSync,
+	existsSync,
 	mkdirSync,
 	openSync,
 	readFileSync,
@@ -235,7 +236,7 @@ export function createFileBackend(path: string): SecretBackend {
 		set(value: string) {
 			mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
 			// Readers in other processes see the old file or the new one, never a partial write.
-			const temp = `${path}.${process.pid}.${randomUUID()}.tmp`
+			const temp = join(dirname(path), `.kody-${randomUUID()}.tmp`)
 			try {
 				writeFileSync(temp, value, { mode: 0o600 })
 				try {
@@ -327,7 +328,8 @@ export function resolveBackend(
 const heldStoreLocks = new Map<string, number>()
 // A holder may sit in a Keychain approval dialog for keychainTimeoutMs().
 const storeLockWaitMs = () => keychainTimeoutMs() + 30_000
-const storeLockStaleMs = () => 2 * keychainTimeoutMs() + 60_000
+// Only a lock with no pid (holder died between create and write) ages out.
+const storeLockNoPidStaleMs = 10_000
 
 function sleepSync(ms: number) {
 	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
@@ -372,21 +374,13 @@ function acquireStoreLock(lockPath: string) {
 	const deadline = Date.now() + storeLockWaitMs()
 	for (;;) {
 		try {
-			const fd = openSync(lockPath, 'wx', 0o600)
-			try {
-				writeFileSync(fd, String(process.pid))
-			} finally {
-				closeSync(fd)
-			}
+			createStoreLockFile(lockPath, String(process.pid))
 			return
 		} catch (error) {
 			if (!storeLockContended(error)) throw error
 		}
 		try {
-			if (storeLockAbandoned(lockPath)) {
-				unlinkSync(lockPath)
-				continue
-			}
+			if (reclaimAbandonedStoreLock(lockPath)) continue
 		} catch {
 			// the lock vanished or is unreadable; retry after the wait below
 		}
@@ -409,11 +403,57 @@ function storeLockContended(error: unknown): boolean {
 	)
 }
 
-/** The holder exited without releasing, or the lock is far older than any live update. */
+/** Exclusive create; a lock whose content could not be written is removed again. */
+function createStoreLockFile(path: string, content: string) {
+	const fd = openSync(path, 'wx', 0o600)
+	try {
+		writeFileSync(fd, content)
+	} catch (error) {
+		closeSync(fd)
+		try {
+			unlinkSync(path)
+		} catch {
+			// already gone
+		}
+		throw error
+	}
+	closeSync(fd)
+}
+
+/**
+ * Remove an abandoned lock. The check and unlink run under a short-lived
+ * `.reap` lock, so a contender that saw the same dead holder cannot unlink
+ * the lock a faster contender created in the meantime.
+ */
+function reclaimAbandonedStoreLock(lockPath: string): boolean {
+	const reaper = `${lockPath}.reap`
+	try {
+		createStoreLockFile(reaper, String(process.pid))
+	} catch (error) {
+		if (!storeLockContended(error)) throw error
+		if (Date.now() - statSync(reaper).mtimeMs > storeLockNoPidStaleMs)
+			unlinkSync(reaper)
+		return false
+	}
+	try {
+		if (!storeLockAbandoned(lockPath)) return false
+		unlinkSync(lockPath)
+		return true
+	} finally {
+		try {
+			unlinkSync(reaper)
+		} catch {
+			// already gone
+		}
+	}
+}
+
+/** The recorded holder has exited (a live or unknown holder keeps the lock). */
 function storeLockAbandoned(lockPath: string): boolean {
-	if (Date.now() - statSync(lockPath).mtimeMs > storeLockStaleMs()) return true
-	const pid = Number(readFileSync(lockPath, 'utf8'))
-	if (!Number.isInteger(pid) || pid <= 0) return false
+	const raw = readFileSync(lockPath, 'utf8')
+	const pid = Number(raw)
+	if (!raw || !Number.isInteger(pid) || pid <= 0)
+		return Date.now() - statSync(lockPath).mtimeMs > storeLockNoPidStaleMs
 	try {
 		process.kill(pid, 0)
 		return false
@@ -445,8 +485,10 @@ function readableStoreValue(
 		const raw = store.get()
 		if (raw && readAccountStore({ ...store, get: () => raw }, mcpUrl, apiUrl))
 			return raw
-	} catch {
-		// unreadable keyring values fall through to the file, as loads do
+	} catch (error) {
+		// An unanswered Keychain is not proof the login is gone.
+		if (error instanceof KeychainTimeoutError) throw error
+		// unparseable keyring values fall through to the file, as loads do
 	}
 	return null
 }
@@ -486,8 +528,10 @@ function commitAccountStore(input: {
 		} catch {
 			// verified below
 		}
+		const fileRemains = (file: SecretBackend) =>
+			file.path ? existsSync(file.path) : file.get() !== null
 		if (store.kind !== 'keyring') {
-			if (store.get() !== null) throw fileNotRemoved(store)
+			if (fileRemains(store)) throw fileNotRemoved(store)
 			return store
 		}
 		// Keep the fallback file until the keyring login is really gone.
@@ -496,7 +540,7 @@ function commitAccountStore(input: {
 		if (canFallBack) {
 			const file = fileBackendFor(input.target, input.resolution)
 			file.delete()
-			if (file.get() !== null) throw fileNotRemoved(file)
+			if (fileRemains(file)) throw fileNotRemoved(file)
 		}
 		return store
 	}
@@ -1606,23 +1650,27 @@ export function deleteCredentials(
 	options?: { org?: string; apiUrl?: string },
 ): { deleted: boolean; backend: SecretBackend; remaining: number } {
 	const target = credentialStoreTarget(mcpUrl, options?.apiUrl)
-	const result = deleteCredentialsForTarget(
-		target,
-		mcpUrl,
-		backend,
-		resolution,
-		options,
-	)
-	if (result.deleted || backend) return result
-	const legacy = legacyPairedMcpTarget(mcpUrl, options?.apiUrl)
-	if (!legacy) return result
-	return deleteCredentialsForTarget(
-		legacy,
-		mcpUrl,
-		undefined,
-		resolution,
-		options,
-	)
+	// Hold the target lock through the paired-MCP-slot delete so a concurrent
+	// `org use` cannot copy that login into the target in between.
+	return withStoreLock(storeLockPath(target, backend, resolution), () => {
+		const result = deleteCredentialsForTarget(
+			target,
+			mcpUrl,
+			backend,
+			resolution,
+			options,
+		)
+		if (result.deleted || backend) return result
+		const legacy = legacyPairedMcpTarget(mcpUrl, options?.apiUrl)
+		if (!legacy) return result
+		return deleteCredentialsForTarget(
+			legacy,
+			mcpUrl,
+			undefined,
+			resolution,
+			options,
+		)
+	})
 }
 
 function deleteOrgFromStore(
