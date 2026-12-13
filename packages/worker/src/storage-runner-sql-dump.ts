@@ -33,6 +33,12 @@ export type StorageSqlRowsPage = {
 	nextCursor: number | null
 }
 
+export type StorageSqlStagedTable = {
+	table: string
+	stagingTable: string
+	columns: Array<string>
+}
+
 const schemaObjectOrder: Record<StorageSqlSchemaObject['type'], number> = {
 	table: 0,
 	index: 1,
@@ -41,6 +47,7 @@ const schemaObjectOrder: Record<StorageSqlSchemaObject['type'], number> = {
 }
 
 const maxRowsPageSize = 500
+const promotionBatchSize = 8
 
 function quoteIdentifier(name: string) {
 	return `"${name.replaceAll('"', '""')}"`
@@ -176,58 +183,84 @@ export function readStorageSqlRowsPage(
 	}
 }
 
-/**
- * Replay schema objects. The `tables` phase runs first against an empty
- * storage (refusing a non-empty one); the `finish` phase adds indexes, views,
- * and triggers after the rows are copied, so triggers do not fire on the copy.
- */
-export function writeStorageSqlSchema(
+function stagedColumns(columns: Array<string>) {
+	return columns.map((_, index) => `c${index}`).join(', ')
+}
+
+export function stageStorageSqlRows(
 	exec: StorageSqlExec,
-	input: { objects: Array<StorageSqlSchemaObject>; phase: 'tables' | 'finish' },
+	input: StorageSqlStagedTable & { rows: Array<Array<StorageSqlValue>> },
 ) {
-	if (input.phase === 'tables' && readStorageSqlSchema(exec).length > 0) {
-		throw new Error('Target storage already has SQL tables.')
-	}
-	const ordered = input.objects
-		.filter((object) =>
-			input.phase === 'tables'
-				? object.type === 'table'
-				: object.type !== 'table',
-		)
-		.sort(
-			(left, right) =>
-				schemaObjectOrder[left.type] - schemaObjectOrder[right.type],
-		)
-	for (const object of ordered) {
-		if (!isUserSchemaObjectName(object.name)) {
-			throw new Error(`Refusing reserved SQL object name ${object.name}.`)
+	const stagingTable = quoteIdentifier(input.stagingTable)
+	const columns = stagedColumns(input.columns)
+	exec(`CREATE TABLE IF NOT EXISTS ${stagingTable} (${columns})`)
+	const placeholders = input.columns.map(() => '?').join(', ')
+	for (const row of input.rows) {
+		if (row.length !== input.columns.length) {
+			throw new Error(`Row width does not match columns for ${input.table}.`)
 		}
-		exec(object.sql)
+		exec(`INSERT INTO ${stagingTable} VALUES (${placeholders})`, ...row)
 	}
 }
 
-export function writeStorageSqlRows(
+/** Promote staged rows and validate them inside one target SQL transaction. */
+export function finishStorageSqlImport(
 	exec: StorageSqlExec,
 	input: {
-		table: string
-		columns: Array<string>
-		rows: Array<Array<StorageSqlValue>>
+		objects: Array<StorageSqlSchemaObject>
+		tables: Array<StorageSqlStagedTable>
 	},
 ) {
-	const table = requireUserTable(exec, input.table)
-	if (input.columns.length === 0) return 0
-	const columnList = input.columns.map(quoteIdentifier).join(', ')
-	const placeholders = input.columns.map(() => '?').join(', ')
-	const statement = `INSERT INTO ${quoteIdentifier(table.name)} (${columnList}) VALUES (${placeholders})`
-	let written = 0
-	for (const row of input.rows) {
-		if (row.length !== input.columns.length) {
-			throw new Error(`Row width does not match columns for ${table.name}.`)
-		}
-		exec(statement, ...row)
-		written += 1
+	const stagingTables = new Set(
+		input.tables.map(({ stagingTable }) => stagingTable),
+	)
+	if (readStorageSqlSchema(exec).some(({ name }) => !stagingTables.has(name))) {
+		throw new Error('Target storage already has SQL tables.')
 	}
-	return written
+	for (const object of input.objects) {
+		if (!isUserSchemaObjectName(object.name)) {
+			throw new Error(`Refusing reserved SQL object name ${object.name}.`)
+		}
+	}
+
+	exec('PRAGMA defer_foreign_keys = ON')
+	for (const type of ['table', 'index'] as const) {
+		for (const object of input.objects) {
+			if (object.type === type) exec(object.sql)
+		}
+	}
+	for (const { table, stagingTable, columns } of input.tables) {
+		const staged = quoteIdentifier(stagingTable)
+		const insert = `INSERT INTO ${quoteIdentifier(table)} (${columns.map(quoteIdentifier).join(', ')})
+			 SELECT ${stagedColumns(columns)} FROM ${staged}`
+		// Reuse freed pages instead of holding two complete copies of a large table.
+		for (;;) {
+			const [batch] = exec(
+				`SELECT rowid FROM ${staged} ORDER BY rowid LIMIT 1 OFFSET ?`,
+				promotionBatchSize - 1,
+			).toArray()
+			if (!batch) {
+				exec(insert)
+				break
+			}
+			const through = batch.rowid ?? null
+			exec(`${insert} WHERE rowid <= ?`, through)
+			exec(`DELETE FROM ${staged} WHERE rowid <= ?`, through)
+		}
+		exec(`DROP TABLE ${staged}`)
+	}
+	const [violation] = exec('PRAGMA foreign_key_check').toArray()
+	if (violation) {
+		throw new Error(
+			`Storage SQL foreign key check failed: ${violation.table} references ${violation.parent}.`,
+		)
+	}
+	// Triggers must not run while historical rows are restored.
+	for (const type of ['view', 'trigger'] as const) {
+		for (const object of input.objects) {
+			if (object.type === type) exec(object.sql)
+		}
+	}
 }
 
 /** Row count per user table, for verifying a copy. */

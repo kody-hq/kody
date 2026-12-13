@@ -1,5 +1,6 @@
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { env } from 'cloudflare:workers'
+import { runInDurableObject } from 'cloudflare:test'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import { ensureUserStorageBucketsTestSchema } from '#worker/storage-buckets/test-schema.ts'
@@ -9,6 +10,8 @@ import {
 } from '#worker/storage-runner.ts'
 import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
 import { ensureUsageRollupsTestSchema } from '#worker/usage/test-schema.ts'
+import type { StorageRunner } from '#worker/storage-runner-object.ts'
+import { storageRunnerDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
 import {
 	clearOwnerStorage,
 	copyOwnerStorage,
@@ -16,7 +19,7 @@ import {
 	OrgTransferStorageNotEmptyError,
 } from './storage-copy.ts'
 
-async function seedSource() {
+async function storageCopyFixture() {
 	silenceIncidentalRuntimeWarnings()
 	await ensureUsageRollupsTestSchema(env.APP_DB)
 	await ensureUserStorageBucketsTestSchema(env.APP_DB)
@@ -24,6 +27,11 @@ async function seedSource() {
 	const fromUserId = ownerIdFromStored(`org-from-${crypto.randomUUID()}`)
 	const toUserId = ownerIdFromStored(`org-to-${crypto.randomUUID()}`)
 	const storageId = `package:${crypto.randomUUID()}`
+	return { env, fromUserId, toUserId, storageId }
+}
+
+async function seedSource() {
+	const { fromUserId, toUserId, storageId } = await storageCopyFixture()
 	const source = storageRunnerRpc({ env, userId: fromUserId, storageId })
 	for (let index = 0; index < 205; index += 1) {
 		await source.setValue({ key: `key-${index}`, value: { index } })
@@ -119,6 +127,117 @@ test('copyOwnerStorage keeps structured-clone values that JSON would flatten', a
 	expect((await target.getValue({ key: 'bytes' })).value).toEqual(
 		new Uint8Array([1, 2, 3]),
 	)
+})
+
+test('copyOwnerStorage restores paged FK cycles, self-references, and dependent rows', async () => {
+	const input = await storageCopyFixture()
+	const { storageId, fromUserId, toUserId } = input
+	const source = storageRunnerRpc({ env, userId: fromUserId, storageId })
+	for (const query of [
+		'CREATE TABLE a_child (id INTEGER PRIMARY KEY, code TEXT REFERENCES z_parent(code))',
+		'CREATE TABLE b_cycle (id INTEGER PRIMARY KEY, parent_id INTEGER NOT NULL REFERENCES z_parent(id))',
+		`CREATE TABLE z_parent (
+		 id INTEGER PRIMARY KEY, code TEXT NOT NULL, cycle_id INTEGER REFERENCES b_cycle(id),
+		 previous_id INTEGER REFERENCES z_parent(id)
+		)`,
+		'CREATE UNIQUE INDEX z_parent_code ON z_parent(code)',
+		`WITH RECURSIVE n(i) AS (VALUES (1) UNION ALL SELECT i + 1 FROM n WHERE i < 10)
+		 INSERT INTO z_parent (id, code) SELECT i, 'code-' || i FROM n`,
+		'INSERT INTO b_cycle SELECT id, id FROM z_parent',
+		'UPDATE z_parent SET cycle_id = id, previous_id = NULLIF(id - 1, 0)',
+		'INSERT INTO a_child SELECT id, code FROM z_parent',
+	]) {
+		expect(await source.sqlQuery({ query, writable: true })).not.toHaveProperty(
+			'storageError',
+		)
+	}
+
+	await expect(copyOwnerStorage(input)).resolves.toMatchObject({
+		sqlRows: { a_child: 10, b_cycle: 10, z_parent: 10 },
+	})
+	const target = storageRunnerRpc({ env, userId: toUserId, storageId })
+	await expect(
+		target.sqlQuery({
+			query: `SELECT p.id, p.cycle_id, b.parent_id, a.code, previous.code AS previous_code
+			 FROM z_parent p JOIN b_cycle b ON b.id = p.cycle_id
+			 JOIN a_child a ON a.code = p.code
+			 JOIN z_parent previous ON previous.id = p.previous_id WHERE p.id = 9`,
+		}),
+	).resolves.toMatchObject({
+		rows: [
+			{
+				id: 9,
+				cycle_id: 9,
+				parent_id: 9,
+				code: 'code-9',
+				previous_code: 'code-8',
+			},
+		],
+	})
+	await expect(
+		target.sqlQuery({
+			query: "INSERT INTO a_child VALUES (11, 'missing')",
+			writable: true,
+		}),
+	).rejects.toThrow('FOREIGN KEY')
+})
+
+test('copyOwnerStorage copies a table named pragma_foreign_key_check', async () => {
+	const input = await storageCopyFixture()
+	const { storageId, fromUserId, toUserId } = input
+	const source = storageRunnerRpc({ env, userId: fromUserId, storageId })
+	for (const query of [
+		'CREATE TABLE pragma_foreign_key_check (id INTEGER PRIMARY KEY, payload TEXT)',
+		"INSERT INTO pragma_foreign_key_check VALUES (1, 'ok')",
+	]) {
+		expect(await source.sqlQuery({ query, writable: true })).not.toHaveProperty(
+			'storageError',
+		)
+	}
+
+	await expect(copyOwnerStorage(input)).resolves.toMatchObject({
+		sqlRows: { pragma_foreign_key_check: 1 },
+	})
+	const target = storageRunnerRpc({ env, userId: toUserId, storageId })
+	await expect(
+		target.sqlQuery({
+			query: 'SELECT id, payload FROM pragma_foreign_key_check',
+		}),
+	).resolves.toMatchObject({ rows: [{ id: 1, payload: 'ok' }] })
+})
+
+test('copyOwnerStorage refuses invalid foreign keys before promoting staged SQL', async () => {
+	const input = await storageCopyFixture()
+	const { storageId, fromUserId, toUserId } = input
+	const namespace = env.STORAGE_RUNNER as DurableObjectNamespace<StorageRunner>
+	const source = namespace.get(
+		namespace.idFromName(storageRunnerDurableObjectName(fromUserId, storageId)),
+	)
+	await runInDurableObject(source, (_, state) => {
+		state.storage.transactionSync(() => {
+			const sql = state.storage.sql
+			sql.exec('CREATE TABLE parent (id INTEGER PRIMARY KEY)')
+			sql.exec('CREATE TABLE child (parent_id INTEGER REFERENCES parent(id))')
+			sql.exec('PRAGMA defer_foreign_keys = ON')
+			sql.exec('INSERT INTO child VALUES (123)')
+			sql.exec('PRAGMA defer_foreign_keys = OFF')
+		})
+	})
+
+	await expect(copyOwnerStorage(input)).rejects.toThrow(
+		'Storage SQL foreign key check failed: child references parent.',
+	)
+	const target = storageRunnerTransferStub({ env, userId: toUserId, storageId })
+	expect((await target.exportSqlSchema()).map(({ name }) => name)).toEqual([
+		expect.stringMatching(/^kody_sql_transfer_/),
+	])
+	await expect(
+		storageRunnerTransferStub({
+			env,
+			userId: fromUserId,
+			storageId,
+		}).countSqlRows(),
+	).resolves.toEqual({ child: 1, parent: 0 })
 })
 
 test('copyOwnerStorage refuses a target that already holds data', async () => {

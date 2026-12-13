@@ -2,11 +2,12 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import {
 	countStorageSqlRows,
+	finishStorageSqlImport,
 	readStorageSqlRowsPage,
 	readStorageSqlSchema,
-	writeStorageSqlRows,
-	writeStorageSqlSchema,
+	stageStorageSqlRows,
 	type StorageSqlExec,
+	type StorageSqlStagedTable,
 	type StorageSqlValue,
 } from './storage-runner-sql-dump.ts'
 
@@ -26,11 +27,14 @@ function createExec(db: DatabaseSync): StorageSqlExec {
 	}
 }
 
-function copyAll(source: StorageSqlExec, target: StorageSqlExec, pageSize = 2) {
+function copyAll(source: StorageSqlExec, targetDb: DatabaseSync, pageSize = 2) {
+	const target = createExec(targetDb)
 	const schema = readStorageSqlSchema(source)
-	writeStorageSqlSchema(target, { objects: schema, phase: 'tables' })
+	const tables: Array<StorageSqlStagedTable> = []
 	for (const object of schema) {
 		if (object.type !== 'table') continue
+		const stagingTable = `kody_staged_${tables.length}`
+		let staged: StorageSqlStagedTable | undefined
 		let cursor: number | null = null
 		do {
 			const page = readStorageSqlRowsPage(source, {
@@ -38,15 +42,24 @@ function copyAll(source: StorageSqlExec, target: StorageSqlExec, pageSize = 2) {
 				cursor,
 				pageSize,
 			})
-			writeStorageSqlRows(target, {
-				table: object.name,
-				columns: page.columns,
-				rows: page.rows,
-			})
+			if (page.rows.length > 0) {
+				if (!staged) {
+					staged = { table: object.name, stagingTable, columns: page.columns }
+					tables.push(staged)
+				}
+				stageStorageSqlRows(target, { ...staged, rows: page.rows })
+			}
 			cursor = page.nextCursor
 		} while (cursor !== null)
 	}
-	writeStorageSqlSchema(target, { objects: schema, phase: 'finish' })
+	targetDb.exec('BEGIN')
+	try {
+		finishStorageSqlImport(target, { objects: schema, tables })
+		targetDb.exec('COMMIT')
+	} catch (error) {
+		targetDb.exec('ROLLBACK')
+		throw error
+	}
 }
 
 test('copies tables, indexes, triggers, and rows with stable rowids', () => {
@@ -70,7 +83,7 @@ test('copies tables, indexes, triggers, and rows with stable rowids', () => {
 	}
 	sourceDb.prepare(`INSERT INTO tags VALUES ('a', 1), ('b', 2), ('c', 3)`).run()
 
-	copyAll(source, target)
+	copyAll(source, targetDb)
 
 	expect(countStorageSqlRows(target)).toEqual(countStorageSqlRows(source))
 	expect(countStorageSqlRows(target)).toEqual({ audit: 5, notes: 5, tags: 3 })
@@ -98,9 +111,31 @@ test('refuses to replay a schema into storage that already has tables', () => {
 	sourceDb.exec('CREATE TABLE a (x)')
 	targetDb.exec('CREATE TABLE b (y)')
 	expect(() =>
-		writeStorageSqlSchema(createExec(targetDb), {
+		finishStorageSqlImport(createExec(targetDb), {
 			objects: readStorageSqlSchema(createExec(sourceDb)),
-			phase: 'tables',
+			tables: [],
 		}),
 	).toThrow('Target storage already has SQL tables.')
+})
+
+test('promotes a large staged table under a page cap that cannot fit two copies', () => {
+	const sourceDb = new DatabaseSync(':memory:')
+	const targetDb = new DatabaseSync(':memory:')
+	targetDb.exec('PRAGMA page_size = 1024; PRAGMA max_page_count = 80')
+	sourceDb.exec(`
+		CREATE TABLE notes (body TEXT);
+		WITH RECURSIVE n(i) AS (VALUES (1) UNION ALL SELECT i + 1 FROM n WHERE i < 120)
+		INSERT INTO notes SELECT printf('%0450d', i) FROM n;
+	`)
+
+	copyAll(createExec(sourceDb), targetDb, 8)
+
+	expect(
+		targetDb.prepare('SELECT rowid, body FROM notes ORDER BY rowid').all(),
+	).toEqual(
+		sourceDb.prepare('SELECT rowid, body FROM notes ORDER BY rowid').all(),
+	)
+	expect(
+		readStorageSqlSchema(createExec(targetDb)).map(({ name }) => name),
+	).toEqual(['notes'])
 })
