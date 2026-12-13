@@ -363,35 +363,6 @@ test('pasted inline formatting survives page serialization', async ({
 	await expect(editor.locator('strong').last()).toHaveText('underlined')
 })
 
-test('an inserted table of contents follows heading edits and works read-only', async ({
-	page,
-}) => {
-	await page.getByRole('button', { name: 'Add block', exact: true }).click()
-	await page.getByRole('option', { name: /Table of contents/ }).click()
-	const contents = page.getByRole('navigation', { name: 'Table of contents' })
-	const link = contents.getByRole('link', { name: 'Launch checklist' })
-	await expect(link).toHaveAttribute(
-		'href',
-		'#block-00000000-0000-4000-8000-000000000001',
-	)
-	const editor = page.getByRole('textbox', { name: 'Page content' })
-	const heading = editor.locator('[data-kind="heading"] .block-text')
-	await heading.click()
-	await heading.evaluate((element) => {
-		const range = document.createRange()
-		range.selectNodeContents(element)
-		const selection = window.getSelection()
-		selection?.removeAllRanges()
-		selection?.addRange(range)
-	})
-	await page.keyboard.insertText('Launch plan')
-	const renamed = contents.getByRole('link', { name: 'Launch plan' })
-	await expect(renamed).toBeVisible()
-	await page.getByRole('button', { name: 'Toggle readonly' }).click()
-	await renamed.click()
-	await expect(page.locator(':target')).toContainText('Launch plan')
-})
-
 test('pasted tables preserve their cells and accept row edits', async ({
 	page,
 }) => {
@@ -551,6 +522,9 @@ test('new page blocks keep their content when edited and viewed read-only', asyn
 	await header.click()
 	await page.keyboard.insertText('Owner')
 	await expect(header).toHaveText('Owner')
+	await page.keyboard.press('Shift+ArrowRight')
+	await expect(table.locator('.selectedCell')).toHaveCount(2)
+	await page.keyboard.press('ArrowLeft')
 	await page.keyboard.press('Tab')
 	await page.keyboard.insertText('Status')
 	await expect(table.getByRole('columnheader').nth(1)).toHaveText('Status')
@@ -604,17 +578,6 @@ test('new page blocks keep their content when edited and viewed read-only', asyn
 	await expect(body).toBeHidden()
 	await summary.click()
 	await expect(body).toBeVisible()
-})
-
-test('Shift+Arrow selects adjacent table cells', async ({ page }) => {
-	await page.getByRole('button', { name: 'Add block', exact: true }).click()
-	await page.getByRole('option', { name: 'Table', exact: true }).click()
-	const table = page.locator('.tiptap table')
-	await table.getByRole('columnheader').first().click()
-	await page.keyboard.insertText('Owner')
-	await expect(table.getByRole('columnheader').first()).toHaveText('Owner')
-	await page.keyboard.press('Shift+ArrowRight')
-	await expect(table.locator('.selectedCell')).toHaveCount(2)
 })
 
 test('numbered items, contents, link cards and diagrams update in the editor', async ({
@@ -682,4 +645,8 @@ test('numbered items, contents, link cards and diagrams update in the editor', a
 	await expect(source).toBeHidden()
 	await expect(frame.locator('svg')).toBeVisible()
 	await expect(link).toBeVisible()
+	const renamed = contents.getByRole('link', { name: 'Launch checklist draft' })
+	await expect(renamed).toHaveAttribute('href', '#block-' + headingId)
+	await renamed.click()
+	await expect(page.locator(':target')).toContainText('Launch checklist draft')
 })
