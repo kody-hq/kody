@@ -7,61 +7,42 @@ const credential = {
 	detail: 'api.github.com',
 }
 
-test('a private app that uses nothing as the owner needs no confirm step', () => {
+test('asks for confirmation before exposing a listing or possible owner access', () => {
+	const unlisted = { isInternetVisible: false, hasCommunityListing: false }
+	const listed = { ...unlisted, hasCommunityListing: true }
+	const empty = { known: true, items: [] }
+	const unknownExposure = { known: false } as const
+	const exposure = { known: true, items: [credential] }
+	expect(internetVisibleConfirmStep(unlisted)).toBeNull()
 	expect(
 		internetVisibleConfirmStep({
-			isInternetVisible: false,
-			hasCommunityListing: false,
-			anonymousVisitorExposure: { known: true, items: [] },
+			...unlisted,
+			anonymousVisitorExposure: empty,
 		}),
 	).toBeNull()
 	expect(
-		internetVisibleConfirmStep({
-			isInternetVisible: false,
-			hasCommunityListing: false,
-		}),
-	).toBeNull()
-})
-
-test('a package listed on Community always gets the confirm step', () => {
-	expect(
-		internetVisibleConfirmStep({
-			isInternetVisible: false,
-			hasCommunityListing: true,
-			anonymousVisitorExposure: { known: true, items: [] },
-		}),
+		internetVisibleConfirmStep({ ...listed, anonymousVisitorExposure: empty }),
 	).toEqual({ listedOnCommunity: true, exposure: null })
-})
-
-test('the confirm step lists what the app runs as', () => {
 	expect(
 		internetVisibleConfirmStep({
-			isInternetVisible: false,
-			hasCommunityListing: true,
-			anonymousVisitorExposure: { known: true, items: [credential] },
+			...listed,
+			anonymousVisitorExposure: exposure,
 		}),
 	).toEqual({
 		listedOnCommunity: true,
 		exposure: { known: true, items: [credential] },
 	})
-})
-
-test('a failed exposure check still asks for confirmation', () => {
 	expect(
 		internetVisibleConfirmStep({
-			isInternetVisible: false,
-			hasCommunityListing: false,
-			anonymousVisitorExposure: { known: false },
+			...unlisted,
+			anonymousVisitorExposure: unknownExposure,
 		}),
 	).toEqual({ listedOnCommunity: false, exposure: { known: false } })
-})
-
-test('turning internet-visible off needs no confirm step', () => {
 	expect(
 		internetVisibleConfirmStep({
+			...listed,
 			isInternetVisible: true,
-			hasCommunityListing: true,
-			anonymousVisitorExposure: { known: false },
+			anonymousVisitorExposure: unknownExposure,
 		}),
 	).toBeNull()
 })

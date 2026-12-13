@@ -15,38 +15,23 @@ function allGrades(
 	}))
 }
 
-test('all passing grades compute pass', () => {
-	expect(computePackageSecurityAuditVerdict(allGrades())).toBe('pass')
-})
-
-test('a critical fail computes do_not_approve even alongside high fails', () => {
-	expect(
-		computePackageSecurityAuditVerdict(
-			allGrades({ secrets: 'fail', hosts: 'fail' }),
-		),
-	).toBe('do_not_approve')
-})
-
-test('a high fail or a critical or high not_checked computes fix_first', () => {
-	expect(computePackageSecurityAuditVerdict(allGrades({ hosts: 'fail' }))).toBe(
-		'fix_first',
-	)
-	expect(
-		computePackageSecurityAuditVerdict(allGrades({ exposure: 'not_checked' })),
-	).toBe('fix_first')
-	expect(
-		computePackageSecurityAuditVerdict(
-			allGrades({ reviewability: 'not_checked' }),
-		),
-	).toBe('fix_first')
-})
-
-test('medium fails and not_checked stay visible without blocking pass', () => {
-	expect(
-		computePackageSecurityAuditVerdict(
+test('prioritizes critical failures and unresolved high-risk findings in the audit verdict', () => {
+	for (const [grades, expected] of [
+		[allGrades(), 'pass'],
+		[allGrades({ secrets: 'fail', hosts: 'fail' }), 'do_not_approve'],
+		// a high fail or a critical or high not_checked computes fix_first
+		[allGrades({ hosts: 'fail' }), 'fix_first'],
+		[allGrades({ exposure: 'not_checked' }), 'fix_first'],
+		[allGrades({ reviewability: 'not_checked' }), 'fix_first'],
+		[
 			allGrades({ 'data-handling': 'fail', 'resource-abuse': 'not_checked' }),
-		),
-	).toBe('pass')
+			'pass',
+		],
+	] as const) {
+		expect
+			.soft(computePackageSecurityAuditVerdict(grades), JSON.stringify(grades))
+			.toBe(expected)
+	}
 })
 
 test('missing criteria read as not_checked', () => {
