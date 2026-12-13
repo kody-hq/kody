@@ -1,29 +1,29 @@
-import { isPackageAppOwnCookieName } from '@kody-internal/shared/package-app-cookie-name.ts'
+import { isPackageAppOwnCookieName } from "@kody-internal/shared/package-app-cookie-name.ts";
 
 export async function packageAppCookiePrefix(
-	packageId: string,
+  packageId: string,
 ): Promise<string> {
-	const digest = await crypto.subtle.digest(
-		'SHA-256',
-		new TextEncoder().encode(packageId),
-	)
-	const hash = [...new Uint8Array(digest)]
-		.map((byte) => byte.toString(16).padStart(2, '0'))
-		.join('')
-	return `__kapp_${hash.slice(0, 12)}_`
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(packageId),
+  );
+  const hash = [...new Uint8Array(digest)]
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+  return `__kapp_${hash.slice(0, 12)}_`;
 }
 
 export function filterPackageAppRequestCookies(
-	cookieHeader: string | null,
-	prefix: string,
+  cookieHeader: string | null,
+  prefix: string,
 ): string | null {
-	if (!cookieHeader) return null
-	const ownCookies = cookieHeader
-		.split(';')
-		.map((cookie) => cookie.trim())
-		.filter((cookie) => {
-			const name = cookie.split('=', 1)[0]?.trim() ?? ''
-			return isPackageAppOwnCookieName(name, prefix)
-		})
-	return ownCookies.length > 0 ? ownCookies.join('; ') : null
+  if (!cookieHeader) return null;
+  const ownCookies = cookieHeader
+    .split(";")
+    .map((cookie) => cookie.trim())
+    .filter((cookie) => {
+      const name = cookie.split("=", 1)[0]?.trim() ?? "";
+      return isPackageAppOwnCookieName(name, prefix);
+    });
+  return ownCookies.length > 0 ? ownCookies.join("; ") : null;
 }

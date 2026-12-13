@@ -1,13 +1,13 @@
-import type { RuntimePackageAppVisitor } from '@kody-internal/shared/runtime-worker.ts'
+import type { RuntimePackageAppVisitor } from "@kody-internal/shared/runtime-worker.ts";
 
 export function anonymousRefusalResponse(message: string) {
-	return new Response(message, {
-		status: 403,
-		headers: {
-			'Cache-Control': 'no-store',
-			'Content-Type': 'text/plain; charset=utf-8',
-		},
-	})
+  return new Response(message, {
+    status: 403,
+    headers: {
+      "Cache-Control": "no-store",
+      "Content-Type": "text/plain; charset=utf-8",
+    },
+  });
 }
 
 /**
@@ -16,11 +16,11 @@ export function anonymousRefusalResponse(message: string) {
  * approved commit at all.
  */
 export function refuseUnapprovedAnonymousServe(input: {
-	visitor: RuntimePackageAppVisitor | null
-	approvedPublishedCommit: string | null | undefined
+  visitor: RuntimePackageAppVisitor | null;
+  approvedPublishedCommit: string | null | undefined;
 }) {
-	if (input.visitor || input.approvedPublishedCommit) return null
-	return anonymousRefusalResponse(
-		'This version of the app is waiting for its owner to approve it for public visitors.',
-	)
+  if (input.visitor || input.approvedPublishedCommit) return null;
+  return anonymousRefusalResponse(
+    "This version of the app is waiting for its owner to approve it for public visitors.",
+  );
 }

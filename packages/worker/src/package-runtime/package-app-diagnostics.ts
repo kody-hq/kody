@@ -1,13 +1,13 @@
-import { fetchPreservingWebSocketUpgrade } from '#worker/package-runtime/websocket-upgrade.ts'
+import { fetchPreservingWebSocketUpgrade } from "#worker/package-runtime/websocket-upgrade.ts";
 
 /** Correlation id for one inline package-app attempt. Never a cookie or token. */
-export const packageAppRequestIdHeader = 'x-kody-request-id'
+export const packageAppRequestIdHeader = "x-kody-request-id";
 
 /**
  * Set on a package-app 500 by the runtime worker so the serve path can log the
  * run id, then removed before the response reaches the browser.
  */
-export const packageAppRuntimeRunIdHeader = 'x-kody-runtime-run-id'
+export const packageAppRuntimeRunIdHeader = "x-kody-runtime-run-id";
 
 /**
  * Marks a Dynamic Worker fetch response that stands in for a thrown package
@@ -16,31 +16,31 @@ export const packageAppRuntimeRunIdHeader = 'x-kody-runtime-run-id'
  * Serve converts it to the package-entrypoint error page; strip before the
  * browser.
  */
-export const packageAppRuntimeErrorHeader = 'x-kody-runtime-error'
+export const packageAppRuntimeErrorHeader = "x-kody-runtime-error";
 
-export const packageAppDispatchTimingHeader = 'x-kody-app-dispatch-timing'
+export const packageAppDispatchTimingHeader = "x-kody-app-dispatch-timing";
 
 /**
  * How long a package app fetch handler may keep running after its caller
  * disconnects. The runtime stops disconnected invocations about 30 seconds
  * later, so the run is finished as `client_disconnected` before that.
  */
-export const packageAppCallerDisconnectGraceMs = 25_000
+export const packageAppCallerDisconnectGraceMs = 25_000;
 
 export const packageAppCallerDisconnectGraceExpiredLog =
-	'package-app-caller-disconnect-grace-expired'
+  "package-app-caller-disconnect-grace-expired";
 
 export const packageAppCallerDisconnectGraceExpiredMessage =
-	'The caller disconnected before the app responded, and the request handler was still running 25 seconds later. Kody stopped waiting and the platform ends the handler shortly after, so its remaining work may not have completed. This is usually a slow handler, not a Kody platform failure.'
+  "The caller disconnected before the app responded, and the request handler was still running 25 seconds later. Kody stopped waiting and the platform ends the handler shortly after, so its remaining work may not have completed. This is usually a slow handler, not a Kody platform failure.";
 
 const requestIdPattern =
-	/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function packageAppRequestIdFromRequest(
-	request: Request,
+  request: Request,
 ): string | null {
-	const existing = request.headers.get(packageAppRequestIdHeader)?.trim() ?? ''
-	return requestIdPattern.test(existing) ? existing : null
+  const existing = request.headers.get(packageAppRequestIdHeader)?.trim() ?? "";
+  return requestIdPattern.test(existing) ? existing : null;
 }
 
 /**
@@ -53,100 +53,100 @@ export function packageAppRequestIdFromRequest(
  * reads it to tag a CPU sample with the id the response exposes.
  */
 export function withForwardedPackageAppRequestId(
-	forwarded: Request,
-	requestId: string | null,
+  forwarded: Request,
+  requestId: string | null,
 ): Request {
-	if (!requestId) return forwarded
-	const headers = new Headers(forwarded.headers)
-	headers.set(packageAppRequestIdHeader, requestId)
-	return new Request(forwarded, { headers })
+  if (!requestId) return forwarded;
+  const headers = new Headers(forwarded.headers);
+  headers.set(packageAppRequestIdHeader, requestId);
+  return new Request(forwarded, { headers });
 }
 
 export function withPackageAppRequestId(request: Request): {
-	request: Request
-	requestId: string
+  request: Request;
+  requestId: string;
 } {
-	const existing = packageAppRequestIdFromRequest(request)
-	if (existing) return { request, requestId: existing }
-	const requestId = crypto.randomUUID()
-	const headers = new Headers(request.headers)
-	headers.set(packageAppRequestIdHeader, requestId)
-	return {
-		request: new Request(request, { headers }),
-		requestId,
-	}
+  const existing = packageAppRequestIdFromRequest(request);
+  if (existing) return { request, requestId: existing };
+  const requestId = crypto.randomUUID();
+  const headers = new Headers(request.headers);
+  headers.set(packageAppRequestIdHeader, requestId);
+  return {
+    request: new Request(request, { headers }),
+    requestId,
+  };
 }
 
 export function logPackageAppAuthFailed(input: {
-	requestId: string
-	method: string
-	pathname: string
+  requestId: string;
+  method: string;
+  pathname: string;
 }) {
-	console.warn('package-app-auth-failed', {
-		requestId: input.requestId,
-		method: input.method,
-		pathname: input.pathname,
-		sessionCookiePresent: true,
-	})
+  console.warn("package-app-auth-failed", {
+    requestId: input.requestId,
+    method: input.method,
+    pathname: input.pathname,
+    sessionCookiePresent: true,
+  });
 }
 
 export function logPackageAppHttpError(input: {
-	request: Request
-	status: number
-	phase: string
-	runtimeRunId: string | null
+  request: Request;
+  status: number;
+  phase: string;
+  runtimeRunId: string | null;
 }) {
-	if (input.status < 500) return
-	const url = new URL(input.request.url)
-	console.error('package-app-http-error', {
-		requestId: packageAppRequestIdFromRequest(input.request),
-		status: input.status,
-		pathname: url.pathname,
-		runtimeRunId: input.runtimeRunId,
-		phase: input.phase,
-	})
+  if (input.status < 500) return;
+  const url = new URL(input.request.url);
+  console.error("package-app-http-error", {
+    requestId: packageAppRequestIdFromRequest(input.request),
+    status: input.status,
+    pathname: url.pathname,
+    runtimeRunId: input.runtimeRunId,
+    phase: input.phase,
+  });
 }
 
 export function runtimeRunIdFromError(error: unknown): string | null {
-	if (!error || typeof error !== 'object' || !('kodyRuntimeRunId' in error)) {
-		return null
-	}
-	const runtimeRunId = error.kodyRuntimeRunId
-	return typeof runtimeRunId === 'string' && runtimeRunId.length > 0
-		? runtimeRunId
-		: null
+  if (!error || typeof error !== "object" || !("kodyRuntimeRunId" in error)) {
+    return null;
+  }
+  const runtimeRunId = error.kodyRuntimeRunId;
+  return typeof runtimeRunId === "string" && runtimeRunId.length > 0
+    ? runtimeRunId
+    : null;
 }
 
 export function stripPackageAppRuntimeRunId(response: Response): {
-	response: Response
-	runtimeRunId: string | null
+  response: Response;
+  runtimeRunId: string | null;
 } {
-	const runtimeRunId = response.headers.get(packageAppRuntimeRunIdHeader)
-	const runtimeError = response.headers.get(packageAppRuntimeErrorHeader)
-	if (response.webSocket || response.status === 101) {
-		return { response, runtimeRunId }
-	}
-	if (!runtimeRunId && !runtimeError) {
-		return { response, runtimeRunId }
-	}
-	const headers = new Headers(response.headers)
-	headers.delete(packageAppRuntimeRunIdHeader)
-	headers.delete(packageAppRuntimeErrorHeader)
-	return {
-		runtimeRunId,
-		response: new Response(response.body, {
-			status: response.status,
-			statusText: response.statusText,
-			headers,
-		}),
-	}
+  const runtimeRunId = response.headers.get(packageAppRuntimeRunIdHeader);
+  const runtimeError = response.headers.get(packageAppRuntimeErrorHeader);
+  if (response.webSocket || response.status === 101) {
+    return { response, runtimeRunId };
+  }
+  if (!runtimeRunId && !runtimeError) {
+    return { response, runtimeRunId };
+  }
+  const headers = new Headers(response.headers);
+  headers.delete(packageAppRuntimeRunIdHeader);
+  headers.delete(packageAppRuntimeErrorHeader);
+  return {
+    runtimeRunId,
+    response: new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    }),
+  };
 }
 
 export function isPackageAppRuntimeThrownResponse(response: Response): boolean {
-	return (
-		response.status >= 500 &&
-		response.headers.get(packageAppRuntimeErrorHeader) === '1'
-	)
+  return (
+    response.status >= 500 &&
+    response.headers.get(packageAppRuntimeErrorHeader) === "1"
+  );
 }
 
 /**
@@ -154,30 +154,30 @@ export function isPackageAppRuntimeThrownResponse(response: Response): boolean {
  * The runtime run id is included when the runtime worker attached it.
  */
 export async function forwardRuntimeWorkerFetch(
-	fetcher: { fetch: typeof fetch },
-	request: Request,
+  fetcher: { fetch: typeof fetch },
+  request: Request,
 ): Promise<Response> {
-	const tagged = withPackageAppRequestId(request)
-	const pathname = new URL(tagged.request.url).pathname
-	try {
-		const fetched = await fetchPreservingWebSocketUpgrade(
-			fetcher,
-			tagged.request,
-		)
-		const stripped = stripPackageAppRuntimeRunId(fetched)
-		logPackageAppHttpError({
-			request: tagged.request,
-			status: stripped.response.status,
-			phase: 'runtime-worker-forward',
-			runtimeRunId: stripped.runtimeRunId,
-		})
-		return stripped.response
-	} catch (error) {
-		console.error('runtime-worker-forward-failed', {
-			requestId: tagged.requestId,
-			pathname,
-			errorName: error instanceof Error ? error.name : 'Error',
-		})
-		throw error
-	}
+  const tagged = withPackageAppRequestId(request);
+  const pathname = new URL(tagged.request.url).pathname;
+  try {
+    const fetched = await fetchPreservingWebSocketUpgrade(
+      fetcher,
+      tagged.request,
+    );
+    const stripped = stripPackageAppRuntimeRunId(fetched);
+    logPackageAppHttpError({
+      request: tagged.request,
+      status: stripped.response.status,
+      phase: "runtime-worker-forward",
+      runtimeRunId: stripped.runtimeRunId,
+    });
+    return stripped.response;
+  } catch (error) {
+    console.error("runtime-worker-forward-failed", {
+      requestId: tagged.requestId,
+      pathname,
+      errorName: error instanceof Error ? error.name : "Error",
+    });
+    throw error;
+  }
 }

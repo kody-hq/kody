@@ -5,10 +5,10 @@
  * publish checks (which keep the assets directory out of that namespace).
  */
 
-export const clientModuleHashLength = 16
+export const clientModuleHashLength = 16;
 
 export function buildPackageAppClientModuleName(hash: string) {
-	return `client.${hash}.js`
+  return `client.${hash}.js`;
 }
 
 /**
@@ -18,12 +18,12 @@ export function buildPackageAppClientModuleName(hash: string) {
  * `client.production.js`.
  */
 export const packageAppClientModuleNamePattern = new RegExp(
-	`^client\\.[A-Za-z0-9_-]{${clientModuleHashLength}}\\.js$`,
-)
+  `^client\\.[A-Za-z0-9_-]{${clientModuleHashLength}}\\.js$`,
+);
 
 /**
  * Root of `/_assets/` that the platform answers itself: the current publish's
  * version JSON, consulted by service workers and kits to discover
  * `clientModuleUrl` without a hash in their source.
  */
-export const packageAppVersionAssetName = '__version.json'
+export const packageAppVersionAssetName = "__version.json";

@@ -1,7 +1,7 @@
 import {
-	isPackageAppOwnCookieName,
-	packageAppCookieNameDroppedLabel,
-} from '@kody-internal/shared/package-app-cookie-name.ts'
+  isPackageAppOwnCookieName,
+  packageAppCookieNameDroppedLabel,
+} from "@kody-internal/shared/package-app-cookie-name.ts";
 
 /**
  * Strip Set-Cookie Domain attributes that would scope a cookie beyond the
@@ -20,105 +20,105 @@ import {
  */
 
 export type StrippedPackageAppSetCookie = {
-	cookieName: string
-	domain: string
-}
+  cookieName: string;
+  domain: string;
+};
 
 export type PackageAppSetCookieScrubResult = {
-	response: Response
-	stripped: Array<StrippedPackageAppSetCookie>
-}
+  response: Response;
+  stripped: Array<StrippedPackageAppSetCookie>;
+};
 
 export type DroppedPackageAppSetCookieResult = {
-	response: Response
-	dropped: Array<string>
-}
+  response: Response;
+  dropped: Array<string>;
+};
 
 export function packageAppCookieNameFromSetCookie(header: string): string {
-	const pair = header.split(';', 1)[0] ?? ''
-	const name = pair.split('=', 1)[0]?.trim() ?? ''
-	return name.length > 0 ? name : '(unknown)'
+  const pair = header.split(";", 1)[0] ?? "";
+  const name = pair.split("=", 1)[0]?.trim() ?? "";
+  return name.length > 0 ? name : "(unknown)";
 }
 
 function responseWithSetCookies(
-	response: Response,
-	setCookies: ReadonlyArray<string>,
+  response: Response,
+  setCookies: ReadonlyArray<string>,
 ) {
-	const headers = new Headers(response.headers)
-	headers.delete('Set-Cookie')
-	for (const cookie of setCookies) {
-		if (cookie.length > 0) headers.append('Set-Cookie', cookie)
-	}
-	const nullBody =
-		response.status === 204 ||
-		response.status === 205 ||
-		response.status === 304
-	const init: ResponseInit & { webSocket?: WebSocket } = {
-		status: response.webSocket ? 200 : response.status,
-		statusText: response.statusText,
-		headers,
-	}
-	if (response.webSocket) init.webSocket = response.webSocket
-	const rebuilt = new Response(
-		nullBody || response.webSocket ? null : response.body,
-		init,
-	)
-	if (response.webSocket && rebuilt.webSocket !== response.webSocket) {
-		Object.defineProperty(rebuilt, 'webSocket', {
-			value: response.webSocket,
-			configurable: true,
-		})
-	}
-	return rebuilt
+  const headers = new Headers(response.headers);
+  headers.delete("Set-Cookie");
+  for (const cookie of setCookies) {
+    if (cookie.length > 0) headers.append("Set-Cookie", cookie);
+  }
+  const nullBody =
+    response.status === 204 ||
+    response.status === 205 ||
+    response.status === 304;
+  const init: ResponseInit & { webSocket?: WebSocket } = {
+    status: response.webSocket ? 200 : response.status,
+    statusText: response.statusText,
+    headers,
+  };
+  if (response.webSocket) init.webSocket = response.webSocket;
+  const rebuilt = new Response(
+    nullBody || response.webSocket ? null : response.body,
+    init,
+  );
+  if (response.webSocket && rebuilt.webSocket !== response.webSocket) {
+    Object.defineProperty(rebuilt, "webSocket", {
+      value: response.webSocket,
+      configurable: true,
+    });
+  }
+  return rebuilt;
 }
 
 export function filterPackageAppSetCookies(
-	response: Response,
-	prefix: string,
+  response: Response,
+  prefix: string,
 ): DroppedPackageAppSetCookieResult {
-	if (response.status === 101 && !response.webSocket) {
-		return { response, dropped: [] }
-	}
-	const setCookies =
-		typeof response.headers.getSetCookie === 'function'
-			? response.headers.getSetCookie()
-			: []
-	if (setCookies.length === 0) return { response, dropped: [] }
-	const dropped: Array<string> = []
-	const kept: Array<string> = []
-	for (const cookie of setCookies) {
-		const cookieName = packageAppCookieNameFromSetCookie(cookie)
-		if (isPackageAppOwnCookieName(cookieName, prefix)) {
-			kept.push(cookie)
-		} else {
-			dropped.push(cookieName)
-		}
-	}
-	if (dropped.length === 0) return { response, dropped }
-	return { response: responseWithSetCookies(response, kept), dropped }
+  if (response.status === 101 && !response.webSocket) {
+    return { response, dropped: [] };
+  }
+  const setCookies =
+    typeof response.headers.getSetCookie === "function"
+      ? response.headers.getSetCookie()
+      : [];
+  if (setCookies.length === 0) return { response, dropped: [] };
+  const dropped: Array<string> = [];
+  const kept: Array<string> = [];
+  for (const cookie of setCookies) {
+    const cookieName = packageAppCookieNameFromSetCookie(cookie);
+    if (isPackageAppOwnCookieName(cookieName, prefix)) {
+      kept.push(cookie);
+    } else {
+      dropped.push(cookieName);
+    }
+  }
+  if (dropped.length === 0) return { response, dropped };
+  return { response: responseWithSetCookies(response, kept), dropped };
 }
 
 export function logPackageAppSetCookieNamesDropped(input: {
-	hostname: string
-	pathname?: string
-	dropped: ReadonlyArray<string>
-	surface?: string
+  hostname: string;
+  pathname?: string;
+  dropped: ReadonlyArray<string>;
+  surface?: string;
 }) {
-	if (input.dropped.length === 0) return
-	console.warn(packageAppCookieNameDroppedLabel, {
-		hostname: input.hostname,
-		pathname: input.pathname,
-		surface: input.surface ?? 'host',
-		dropped: [...input.dropped],
-	})
+  if (input.dropped.length === 0) return;
+  console.warn(packageAppCookieNameDroppedLabel, {
+    hostname: input.hostname,
+    pathname: input.pathname,
+    surface: input.surface ?? "host",
+    dropped: [...input.dropped],
+  });
 }
 
 export function normalizeSetCookieDomain(raw: string): string {
-	return raw.trim().toLowerCase().replace(/^\./, '').replace(/\.+$/, '')
+  return raw.trim().toLowerCase().replace(/^\./, "").replace(/\.+$/, "");
 }
 
 export function normalizeResponseHostname(hostname: string): string {
-	return hostname.trim().toLowerCase().replace(/\.+$/, '')
+  return hostname.trim().toLowerCase().replace(/\.+$/, "");
 }
 
 /**
@@ -126,30 +126,30 @@ export function normalizeResponseHostname(hostname: string): string {
  * host under that apex (not only the response host).
  */
 export function shouldStripPackageAppSetCookieDomain(input: {
-	cookieDomain: string
-	responseHostname: string
-	packageAppApexHostnames: ReadonlyArray<string>
+  cookieDomain: string;
+  responseHostname: string;
+  packageAppApexHostnames: ReadonlyArray<string>;
 }): boolean {
-	const domain = normalizeSetCookieDomain(input.cookieDomain)
-	const host = normalizeResponseHostname(input.responseHostname)
-	if (!domain || !host) return false
-	for (const apexRaw of input.packageAppApexHostnames) {
-		const apex = normalizeResponseHostname(apexRaw)
-		if (!apex) continue
-		// Apex-wide Domain always covers every tenant subdomain.
-		if (domain === apex) return true
-		// Sibling or other label under the same apex (not this host).
-		if (domain.endsWith(`.${apex}`) && domain !== host) return true
-		// A parent of the apex also covers the apex and its tenants (for a
-		// nested package-app base such as apps.example.dev under example.dev).
-		if (
-			apex.endsWith(`.${domain}`) &&
-			(host === apex || host.endsWith(`.${apex}`))
-		) {
-			return true
-		}
-	}
-	return false
+  const domain = normalizeSetCookieDomain(input.cookieDomain);
+  const host = normalizeResponseHostname(input.responseHostname);
+  if (!domain || !host) return false;
+  for (const apexRaw of input.packageAppApexHostnames) {
+    const apex = normalizeResponseHostname(apexRaw);
+    if (!apex) continue;
+    // Apex-wide Domain always covers every tenant subdomain.
+    if (domain === apex) return true;
+    // Sibling or other label under the same apex (not this host).
+    if (domain.endsWith(`.${apex}`) && domain !== host) return true;
+    // A parent of the apex also covers the apex and its tenants (for a
+    // nested package-app base such as apps.example.dev under example.dev).
+    if (
+      apex.endsWith(`.${domain}`) &&
+      (host === apex || host.endsWith(`.${apex}`))
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -157,48 +157,48 @@ export function shouldStripPackageAppSetCookieDomain(input: {
  * Returns the rewritten header and the stripped domain when one was removed.
  */
 export function rewritePackageAppSetCookieHeader(
-	header: string,
-	input: {
-		responseHostname: string
-		packageAppApexHostnames: ReadonlyArray<string>
-	},
+  header: string,
+  input: {
+    responseHostname: string;
+    packageAppApexHostnames: ReadonlyArray<string>;
+  },
 ): { header: string; strippedDomain: string | null } {
-	const parts = header.split(';')
-	if (parts.length === 0) return { header, strippedDomain: null }
-	const kept: Array<string> = []
-	let strippedDomain: string | null = null
-	for (const [index, part] of parts.entries()) {
-		const trimmed = part.trim()
-		// Segment 0 is name=value, never a Domain attribute (a cookie named
-		// "domain" must not be treated as Domain=).
-		const match = index === 0 ? null : /^domain\s*=\s*(.*)$/i.exec(trimmed)
-		if (!match) {
-			kept.push(part)
-			continue
-		}
-		const rawDomain = (match[1] ?? '').trim().replace(/^"(.*)"$/, '$1')
-		if (
-			shouldStripPackageAppSetCookieDomain({
-				cookieDomain: rawDomain,
-				responseHostname: input.responseHostname,
-				packageAppApexHostnames: input.packageAppApexHostnames,
-			})
-		) {
-			strippedDomain = normalizeSetCookieDomain(rawDomain)
-			continue
-		}
-		kept.push(part)
-	}
-	if (!strippedDomain) return { header, strippedDomain: null }
-	return {
-		header: kept
-			.map((part, index) => (index === 0 ? part.trim() : part))
-			.join(';')
-			.replace(/;\s*;/g, ';')
-			.replace(/;\s*$/, '')
-			.trim(),
-		strippedDomain,
-	}
+  const parts = header.split(";");
+  if (parts.length === 0) return { header, strippedDomain: null };
+  const kept: Array<string> = [];
+  let strippedDomain: string | null = null;
+  for (const [index, part] of parts.entries()) {
+    const trimmed = part.trim();
+    // Segment 0 is name=value, never a Domain attribute (a cookie named
+    // "domain" must not be treated as Domain=).
+    const match = index === 0 ? null : /^domain\s*=\s*(.*)$/i.exec(trimmed);
+    if (!match) {
+      kept.push(part);
+      continue;
+    }
+    const rawDomain = (match[1] ?? "").trim().replace(/^"(.*)"$/, "$1");
+    if (
+      shouldStripPackageAppSetCookieDomain({
+        cookieDomain: rawDomain,
+        responseHostname: input.responseHostname,
+        packageAppApexHostnames: input.packageAppApexHostnames,
+      })
+    ) {
+      strippedDomain = normalizeSetCookieDomain(rawDomain);
+      continue;
+    }
+    kept.push(part);
+  }
+  if (!strippedDomain) return { header, strippedDomain: null };
+  return {
+    header: kept
+      .map((part, index) => (index === 0 ? part.trim() : part))
+      .join(";")
+      .replace(/;\s*;/g, ";")
+      .replace(/;\s*$/, "")
+      .trim(),
+    strippedDomain,
+  };
 }
 
 /**
@@ -210,93 +210,93 @@ export function rewritePackageAppSetCookieHeader(
  * Domain can still be stripped.
  */
 export function scrubPackageAppSetCookieDomains(
-	response: Response,
-	input: {
-		responseHostname: string
-		packageAppApexHostnames: ReadonlyArray<string>
-	},
+  response: Response,
+  input: {
+    responseHostname: string;
+    packageAppApexHostnames: ReadonlyArray<string>;
+  },
 ): PackageAppSetCookieScrubResult {
-	if (response.status === 101 && !response.webSocket) {
-		return { response, stripped: [] }
-	}
-	if (input.packageAppApexHostnames.length === 0) {
-		return { response, stripped: [] }
-	}
-	const setCookies =
-		typeof response.headers.getSetCookie === 'function'
-			? response.headers.getSetCookie()
-			: []
-	if (setCookies.length === 0) return { response, stripped: [] }
+  if (response.status === 101 && !response.webSocket) {
+    return { response, stripped: [] };
+  }
+  if (input.packageAppApexHostnames.length === 0) {
+    return { response, stripped: [] };
+  }
+  const setCookies =
+    typeof response.headers.getSetCookie === "function"
+      ? response.headers.getSetCookie()
+      : [];
+  if (setCookies.length === 0) return { response, stripped: [] };
 
-	const stripped: Array<StrippedPackageAppSetCookie> = []
-	const rewritten: Array<string> = []
-	let changed = false
-	for (const cookie of setCookies) {
-		const result = rewritePackageAppSetCookieHeader(cookie, input)
-		rewritten.push(result.header)
-		if (result.strippedDomain) {
-			changed = true
-			stripped.push({
-				cookieName: packageAppCookieNameFromSetCookie(cookie),
-				domain: result.strippedDomain,
-			})
-		}
-	}
-	if (!changed) return { response, stripped: [] }
+  const stripped: Array<StrippedPackageAppSetCookie> = [];
+  const rewritten: Array<string> = [];
+  let changed = false;
+  for (const cookie of setCookies) {
+    const result = rewritePackageAppSetCookieHeader(cookie, input);
+    rewritten.push(result.header);
+    if (result.strippedDomain) {
+      changed = true;
+      stripped.push({
+        cookieName: packageAppCookieNameFromSetCookie(cookie),
+        domain: result.strippedDomain,
+      });
+    }
+  }
+  if (!changed) return { response, stripped: [] };
 
-	const headers = new Headers(response.headers)
-	headers.delete('Set-Cookie')
-	for (const cookie of rewritten) {
-		if (cookie.length === 0) continue
-		headers.append('Set-Cookie', cookie)
-	}
-	// 204, 205, and 304 cannot carry a body. Drop it before rewrapping so a
-	// Domain strip on a no-content or not-modified reply cannot throw.
-	const nullBody =
-		response.status === 204 ||
-		response.status === 205 ||
-		response.status === 304
-	// Workers reject `new Response(..., { status: 101 })`; status 200 with the
-	// paired webSocket is converted back to a handshake response. Node's
-	// Response ignores `webSocket` in init, so reattach when missing.
-	const init: ResponseInit & { webSocket?: WebSocket } = {
-		status: response.webSocket ? 200 : response.status,
-		statusText: response.statusText,
-		headers,
-	}
-	if (response.webSocket) {
-		init.webSocket = response.webSocket
-	}
-	const rebuilt = new Response(
-		nullBody || response.webSocket ? null : response.body,
-		init,
-	)
-	if (response.webSocket && rebuilt.webSocket !== response.webSocket) {
-		Object.defineProperty(rebuilt, 'webSocket', {
-			value: response.webSocket,
-			configurable: true,
-		})
-	}
-	return {
-		stripped,
-		response: rebuilt,
-	}
+  const headers = new Headers(response.headers);
+  headers.delete("Set-Cookie");
+  for (const cookie of rewritten) {
+    if (cookie.length === 0) continue;
+    headers.append("Set-Cookie", cookie);
+  }
+  // 204, 205, and 304 cannot carry a body. Drop it before rewrapping so a
+  // Domain strip on a no-content or not-modified reply cannot throw.
+  const nullBody =
+    response.status === 204 ||
+    response.status === 205 ||
+    response.status === 304;
+  // Workers reject `new Response(..., { status: 101 })`; status 200 with the
+  // paired webSocket is converted back to a handshake response. Node's
+  // Response ignores `webSocket` in init, so reattach when missing.
+  const init: ResponseInit & { webSocket?: WebSocket } = {
+    status: response.webSocket ? 200 : response.status,
+    statusText: response.statusText,
+    headers,
+  };
+  if (response.webSocket) {
+    init.webSocket = response.webSocket;
+  }
+  const rebuilt = new Response(
+    nullBody || response.webSocket ? null : response.body,
+    init,
+  );
+  if (response.webSocket && rebuilt.webSocket !== response.webSocket) {
+    Object.defineProperty(rebuilt, "webSocket", {
+      value: response.webSocket,
+      configurable: true,
+    });
+  }
+  return {
+    stripped,
+    response: rebuilt,
+  };
 }
 
 export function logPackageAppSetCookieDomainStripped(input: {
-	hostname: string
-	pathname?: string
-	stripped: ReadonlyArray<StrippedPackageAppSetCookie>
-	surface?: string
+  hostname: string;
+  pathname?: string;
+  stripped: ReadonlyArray<StrippedPackageAppSetCookie>;
+  surface?: string;
 }) {
-	if (input.stripped.length === 0) return
-	console.warn('package-app-set-cookie-domain-stripped', {
-		hostname: input.hostname,
-		pathname: input.pathname,
-		surface: input.surface ?? 'host',
-		stripped: input.stripped.map((entry) => ({
-			cookieName: entry.cookieName,
-			domain: entry.domain,
-		})),
-	})
+  if (input.stripped.length === 0) return;
+  console.warn("package-app-set-cookie-domain-stripped", {
+    hostname: input.hostname,
+    pathname: input.pathname,
+    surface: input.surface ?? "host",
+    stripped: input.stripped.map((entry) => ({
+      cookieName: entry.cookieName,
+      domain: entry.domain,
+    })),
+  });
 }
