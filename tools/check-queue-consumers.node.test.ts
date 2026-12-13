@@ -51,3 +51,19 @@ test('a consumer with no handler is reported with its config scope', () => {
 		},
 	])
 })
+
+test('a known queue declared on a worker with no queue handler is reported', () => {
+	expect(
+		findUnhandledQueueConsumers({
+			configPath: 'packages/platform-worker/wrangler.jsonc',
+			hasQueueHandler: false,
+			config: { queues: { consumers: [{ queue: 'kody-webhook-dispatch' }] } },
+		}),
+	).toEqual([
+		{
+			configPath: 'packages/platform-worker/wrangler.jsonc',
+			scope: 'top-level',
+			queue: 'kody-webhook-dispatch',
+		},
+	])
+})

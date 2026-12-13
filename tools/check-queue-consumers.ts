@@ -6,12 +6,17 @@ import { parseJsonc } from './ci/resource-utils.ts'
 import { isExecutedDirectly } from './node-runtime.ts'
 
 /**
- * Wrangler configs whose `queue()` export is `handleQueueBatch`
- * (packages/worker/src/queue-handler.ts). The jobs and push-queue workers
- * have their own single-queue handlers and are not listed.
+ * The origin worker is the only one whose `queue()` export is
+ * `handleQueueBatch` (packages/worker/src/queue-handler.ts).
  */
-export const queueHandlerWranglerConfigPaths = [
-	'packages/worker/wrangler.jsonc',
+const queueHandlerWranglerConfigPath = 'packages/worker/wrangler.jsonc'
+
+/**
+ * Workers on the origin source tree that export no `queue()` handler, so any
+ * consumer they declare is unhandled. The jobs and push-queue workers have
+ * their own single-queue handlers and are not checked here.
+ */
+const queuelessWranglerConfigPaths = [
 	'packages/platform-worker/wrangler.jsonc',
 	'packages/runtime-worker/wrangler.jsonc',
 ]
@@ -28,7 +33,10 @@ export type UnhandledQueueConsumer = {
 export function findUnhandledQueueConsumers(input: {
 	configPath: string
 	config: WranglerConfig
+	/** False for a worker with no `queue()` export: every consumer is unhandled. */
+	hasQueueHandler?: boolean
 }): Array<UnhandledQueueConsumer> {
+	const hasQueueHandler = input.hasQueueHandler ?? true
 	const scopes: Array<[string, WranglerScope]> = [
 		['top-level', input.config],
 		...Object.entries(input.config.env ?? {}).map(
@@ -40,6 +48,7 @@ export function findUnhandledQueueConsumers(input: {
 		for (const consumer of value?.queues?.consumers ?? []) {
 			const queue = typeof consumer.queue === 'string' ? consumer.queue : ''
 			if (
+				hasQueueHandler &&
 				queue &&
 				(resolveDeadLetterQueue(queue) || resolveWorkerQueue(queue))
 			) {
@@ -53,11 +62,20 @@ export function findUnhandledQueueConsumers(input: {
 
 export async function checkQueueConsumers(repoRoot = process.cwd()) {
 	const unhandled: Array<UnhandledQueueConsumer> = []
-	for (const configPath of queueHandlerWranglerConfigPaths) {
+	for (const configPath of [
+		queueHandlerWranglerConfigPath,
+		...queuelessWranglerConfigPaths,
+	]) {
 		const config = parseJsonc<WranglerConfig>(
 			await readFile(path.join(repoRoot, configPath), 'utf8'),
 		)
-		unhandled.push(...findUnhandledQueueConsumers({ configPath, config }))
+		unhandled.push(
+			...findUnhandledQueueConsumers({
+				configPath,
+				config,
+				hasQueueHandler: configPath === queueHandlerWranglerConfigPath,
+			}),
+		)
 	}
 	return unhandled
 }
@@ -67,7 +85,7 @@ if (isExecutedDirectly(import.meta.url)) {
 	if (unhandled.length > 0) {
 		for (const entry of unhandled) {
 			console.error(
-				`${entry.configPath} (${entry.scope}) declares consumer queue "${entry.queue}" with no handler in packages/worker/src/queue-handler.ts. Add it to workerQueueRoutes (queue-routes.ts) and handleQueueBatch, or to deadLetterQueues.`,
+				`${entry.configPath} (${entry.scope}) declares consumer queue "${entry.queue}" with no handler in packages/worker/src/queue-handler.ts. Add it to workerQueueRoutes (queue-routes.ts) and handleQueueBatch, or to deadLetterQueues; only packages/worker/wrangler.jsonc has a queue() export.`,
 			)
 		}
 		process.exit(1)
