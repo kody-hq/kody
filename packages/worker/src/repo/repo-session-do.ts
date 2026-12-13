@@ -361,6 +361,7 @@ type RepoExternalRefPublishInput = {
 	deferBundleCheckToRebuild?: boolean
 	uploadedBuildId?: string
 	resumeFinalize?: boolean
+	refuseCredentialNeedsApproval?: boolean
 	beforeFinalize?: () => Promise<void>
 }
 
@@ -5716,6 +5717,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				expectedPackageScope: input.expectedPackageScope,
 				protectedMainMerge: input.protectedMainMerge,
 				credentialNeedsApproved: input.credentialNeedsApproved,
+				refuseCredentialNeedsApproval: input.refuseCredentialNeedsApproval,
 				requirePackageDocs: input.requirePackageDocs,
 				enforceCredentialStamp: input.enforceCredentialStamp,
 				enforceAppCapabilities: input.enforceAppCapabilities,
@@ -5870,6 +5872,7 @@ class RepoSessionBase extends DurableObject<Env> {
 							expectedHead: publication.commit,
 							requestedByUserId: input.actorId,
 							resumeFinalize: publication.resume,
+							refuseCredentialNeedsApproval: true,
 							beforeFinalize: publication.beforeFinalize,
 						}),
 				)

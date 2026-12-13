@@ -36,7 +36,9 @@ commit.
 In v1, promotion refuses before changing `main` if an internet-visible app would
 need a new public-app serving approval. Use the normal publish workflow to
 review a wider capability set. Promotion does not provide a pre-advance review
-flow for this approval.
+flow for this approval. Promotion also refuses if normal publish would pause for
+credential approval: that approval resumes from the default branch and cannot
+resume a candidate still staged off `main`.
 
 ## Consequences
 
