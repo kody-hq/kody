@@ -7,6 +7,7 @@ import {
 } from '#worker/authorization/authorize.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
+import { previewStoragePrefix } from '#worker/package-previews/runtime-identity.ts'
 import {
 	buildPackageStorageId,
 	isPackageOwnedStorageId,
@@ -52,6 +53,11 @@ export function authorizeCapabilityStorageId(input: {
 	const storageId = input.storageId
 	if (!storageId.trim()) {
 		throw new McpCallerError('storage id must be a non-empty string.')
+	}
+	if (storageId.startsWith(previewStoragePrefix)) {
+		throw new McpCallerError(
+			'Preview storage is not available through this capability.',
+		)
 	}
 	const packageId = input.callerContext.storageContext?.packageId
 	if (!packageId?.trim()) return storageId

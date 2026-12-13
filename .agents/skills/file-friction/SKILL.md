@@ -15,4 +15,4 @@ one-off confusion. See the
 
 Use the
 [hosted CLI command](../../../docs/contributing/friction-log.md#file-an-entry)
-to run `kody:@kody/kody-factory/friction/file` with `target` and `items`.
+to run `kody:@kody-ops/kody-factory/friction/file` with `target` and `items`.

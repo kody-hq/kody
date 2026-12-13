@@ -25,6 +25,7 @@ import {
 	logDocumentErrors,
 } from '../src/app/document-error-log.ts'
 import { applyServerTimingHeader } from '../src/server-timing.ts'
+import { hasAccountSwitchMarker } from '#app/account-switch-cookies.ts'
 
 const startHandler = createStartHandler(async (context) => {
 	const nonce = getGlobalStartContext()?.nonce
@@ -60,6 +61,7 @@ export async function renderNativeDocument(
 	documentFailure?: { status: 403 | 404 | 500 },
 ) {
 	const nonce = crypto.randomUUID().replaceAll('-', '')
+	const accountSwitch = await readDocumentAccountSwitch(request, env)
 	const response = await recordServerTiming(
 		'ssr',
 		async () => renderStart(),
@@ -71,6 +73,7 @@ export async function renderNativeDocument(
 				nonce,
 				env,
 				documentFailure,
+				accountSwitchEvent: accountSwitch?.event,
 			},
 		})
 	}
@@ -83,6 +86,11 @@ export async function renderNativeDocument(
 		nonce,
 		documentFailure,
 	)
+	if (
+		accountSwitch &&
+		secured.headers.get('Content-Type')?.startsWith('text/html')
+	)
+		secured.headers.append('Set-Cookie', accountSwitch.clearCookie)
 	if (secured.status === 404) return secured
 	applyServerTimingHeader(
 		secured.headers,
@@ -98,6 +106,33 @@ export async function renderNativeDocument(
 		)
 	}
 	return secured
+}
+
+async function readDocumentAccountSwitch(request: Request, env: Env) {
+	if (request.method !== 'GET' || !hasAccountSwitchMarker(request)) return null
+	const [
+		{ clearAccountSwitchMarker, readAccountSwitchMarker },
+		{ setAuthSessionSecret },
+		{ readLiveAuthSession },
+	] = await Promise.all([
+		import('#app/account-switch-cookies.ts'),
+		import('#app/auth-session.ts'),
+		import('#app/request-auth-cache.ts'),
+	])
+	setAuthSessionSecret(env.COOKIE_SECRET)
+	const { parsed } = await readLiveAuthSession(request, env)
+	if (!parsed?.sessionId) return null
+	const event = await readAccountSwitchMarker(
+		request,
+		env.COOKIE_SECRET,
+		parsed.sessionId,
+	)
+	return event
+		? {
+				event,
+				clearCookie: await clearAccountSwitchMarker(request, env.COOKIE_SECRET),
+			}
+		: null
 }
 
 export default { fetch: startHandler }

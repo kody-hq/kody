@@ -215,6 +215,32 @@ async function loadSecretEntry(input: {
 	return mapSecretEntryLookup(row)
 }
 
+export async function updateSecretAccessById(input: {
+	previousPackages: string
+	db: D1Database
+	bucketId: string
+	credentialId: string
+	name: string
+	allowedPackages: string
+	updatedAt: string
+}) {
+	const result = await input.db
+		.prepare(
+			`UPDATE secret_entries SET allowed_packages = ?, updated_at = ?
+			WHERE bucket_id = ? AND id = ? AND name = ? AND allowed_packages = ?${andLiveDeletedAtSql()}`,
+		)
+		.bind(
+			input.allowedPackages,
+			input.updatedAt,
+			input.bucketId,
+			input.credentialId,
+			input.name,
+			input.previousPackages,
+		)
+		.run()
+	return result.meta.changes === 1
+}
+
 export async function getSecretEntryById(input: {
 	db: D1Database
 	bucketId: string

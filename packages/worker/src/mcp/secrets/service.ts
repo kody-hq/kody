@@ -48,6 +48,7 @@ import {
 	getSecretBucket,
 	getSecretEntry,
 	getSecretEntryById,
+	updateSecretAccessById,
 	getStoredCredentialEntry,
 	listPackageScopeSecretMetadata,
 	listSecretBucketsByScope,
@@ -2499,6 +2500,7 @@ export async function setSecretsAllowedPackages(input: {
 	userId: OwnerId
 	scope: SecretScope
 	updates: Array<{ name: string; allowedPackages: Array<string> }>
+	expectedCredentialId?: string
 	storageContext?: StorageContext | null
 	audit: OrgAuditWriter | null
 }): Promise<Array<ListedSecret>> {
@@ -2555,15 +2557,37 @@ export async function setSecretsAllowedPackages(input: {
 	})
 
 	const now = new Date().toISOString()
-	await upsertSecretEntriesAtomically({
-		db: input.env.APP_DB,
-		preserveAllowedHosts: true,
-		rows: prepared.map((entry) => ({
-			...entry.existingEntry,
-			allowed_packages: stringifyAllowedPackages(entry.allowedPackages),
-			updated_at: now,
-		})),
-	})
+	// Detail edits target one stable credential. Never replay the encrypted
+	// value or other metadata read before a concurrent rotation.
+	if (input.expectedCredentialId !== undefined) {
+		const entry = prepared[0]
+		if (
+			prepared.length !== 1 ||
+			!entry ||
+			entry.existingEntry.id !== input.expectedCredentialId ||
+			!(await updateSecretAccessById({
+				db: input.env.APP_DB,
+				bucketId: bucket.id,
+				credentialId: input.expectedCredentialId,
+				previousPackages: entry.existingEntry.allowed_packages,
+				name: entry.name,
+				allowedPackages: stringifyAllowedPackages(entry.allowedPackages),
+				updatedAt: now,
+			}))
+		) {
+			throw new McpCallerError('Credential changed. Reload and try again.')
+		}
+	} else {
+		await upsertSecretEntriesAtomically({
+			db: input.env.APP_DB,
+			preserveAllowedHosts: true,
+			rows: prepared.map((entry) => ({
+				...entry.existingEntry,
+				allowed_packages: stringifyAllowedPackages(entry.allowedPackages),
+				updated_at: now,
+			})),
+		})
+	}
 
 	const auditChanges: Array<CredentialAuditChange> = []
 	if (input.scope === 'user') {

@@ -1945,7 +1945,7 @@ export async function decideOAuthAuthorization({
 			(/(?:^|;\s*)(?:__Host-)?kody_accounts=/.test(
 				request.headers.get('Cookie') ?? '',
 			) &&
-				(await browserAccountSwitchingEnabled(env)))) &&
+				(await browserAccountSwitchingEnabled(env, request)))) &&
 		expectedActor !== (authorizeSession.stableUserId ?? '')
 	) {
 		return decisionError(

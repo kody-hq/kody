@@ -599,18 +599,12 @@ test('sqlQuery matches the shared mock parity steps', async () => {
 	await ensureStorageRunnerTestSchema()
 	const storageId = createExecuteStorageId()
 	const runner = runnerFor('user-123', storageId)
-	// A rejection that crosses the test RPC stub is also logged by workerd as
-	// an `uncaught exception`, so the failing steps run inside the Durable
-	// Object, against the same database as the passing steps.
-	const failingStub = storageRunnerStub('user-123', storageId)
 	for (const step of storageSqlParitySteps) {
 		const input = { query: step.query, params: step.params, writable: true }
 		if ('error' in step) {
-			await runInDurableObject(failingStub, async (instance: StorageRunner) => {
-				await expect(instance.sqlQuery(input), step.query).rejects.toThrow(
-					step.error,
-				)
-			})
+			await expect(runner.sqlQuery(input), step.query).rejects.toThrow(
+				step.error,
+			)
 			continue
 		}
 		const { rows, firstRow, ...expected } = step.result
@@ -782,16 +776,10 @@ test('storage runner enforces read-only SQL policy for mutations, CTE writes, mu
 	await ensureStorageRunnerTestSchema()
 	const storageId = createExecuteStorageId()
 	const runner = runnerFor('user-123', storageId)
-	// Rejections that cross the test RPC stub surface twice inside workerd and
-	// print `uncaught exception` noise, so run the intentionally failing
-	// queries inside the Durable Object instead.
-	const failingStub = storageRunnerStub('user-123', storageId)
 	const expectReadOnlyDenied = (query: string) =>
-		runInDurableObject(failingStub, async (instance: StorageRunner) => {
-			await expect(
-				instance.sqlQuery({ query, writable: false }),
-			).rejects.toThrow(readOnlyStorageSqlDeniedMessage)
-		})
+		expect(runner.sqlQuery({ query, writable: false })).rejects.toThrow(
+			readOnlyStorageSqlDeniedMessage,
+		)
 
 	await expectReadOnlyDenied('delete from counters')
 	await runner.setValue({ key: 'counter', value: 1 })

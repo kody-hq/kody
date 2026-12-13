@@ -5,6 +5,7 @@ import { sendGatedTransactionalEmail } from '#worker/email/transactional-send-po
 import { loadOrgSlug } from '#worker/orgs/owner-emails.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { orgResourcePath } from '#universal/org-pages.ts'
+import { withAccountHint } from '#universal/authuser-link.ts'
 import { routes } from '#universal/routes.ts'
 import type { NoticeKind } from './notices.ts'
 
@@ -51,7 +52,10 @@ export async function deliverRaisedMachineNotice(
 			appBaseUrl: emailConfig.appBaseUrl,
 			kind: input.kind,
 			machineName: input.machineName,
-			machineUrl: joinAppUrl({ env, path: machinePath }),
+			machineUrl: withAccountHint(
+				joinAppUrl({ env, path: machinePath }),
+				input.userId,
+			),
 			settingsUrl: joinAppUrl({
 				env,
 				path: routes.accountNotifications.href(),
@@ -60,7 +64,7 @@ export async function deliverRaisedMachineNotice(
 		const sent = await sendGatedTransactionalEmail({
 			db,
 			notificationEnv: env,
-			notificationUrl: machinePath,
+			notificationUrl: withAccountHint(machinePath, input.userId),
 			config: {
 				accountId: env.CLOUDFLARE_ACCOUNT_ID,
 				apiBaseUrl: env.CLOUDFLARE_API_BASE_URL,

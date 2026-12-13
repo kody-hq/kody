@@ -35,7 +35,6 @@ import { createPasswordHash } from '@kody-internal/shared/password-hash.ts'
 import { orgPermissions } from '@kody-internal/shared/org-permissions.ts'
 import { startMockArtifactsGitServer } from '../../../tools/mock-artifacts-git-server.ts'
 import {
-	buildSeedFeatureFlagOrgOverrideSql,
 	buildSeedUserSql,
 	seedStableUserIdFromEmail,
 } from '../../../tools/seed-sql.ts'
@@ -853,16 +852,6 @@ async function startDevRuntimeOnce(
 			state.apiToken = token.token
 			writeLocalState(stateDir, state)
 		}
-		// Local dev sandbox enables package Wasm so packages with server .wasm
-		// imports work in `kody dev` without widening the production rollout.
-		executeLocalD1Sql({
-			persistDir,
-			databaseId: 'local-app_db',
-			sql: `${buildSeedFeatureFlagOrgOverrideSql({
-				ownerEmail: state.email,
-				flagKey: 'package-wasm-modules',
-			})}\n`,
-		})
 		input.onStatus?.('Starting local Kody workers...')
 		const mockLogTail: Array<string> = []
 		const mock = spawnWrangler({

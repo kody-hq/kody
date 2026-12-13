@@ -1,3 +1,5 @@
+import { isHumanCheckError } from '#universal/auth-form-errors.ts'
+
 export type AuthInvalidField = 'username' | 'email' | 'password'
 
 const noInvalidFields = new Set<AuthInvalidField>()
@@ -7,7 +9,8 @@ export function invalidFieldsForMessage(
 	message: string | null,
 	fallback: ReadonlyArray<AuthInvalidField>,
 ): Set<AuthInvalidField> {
-	if (status !== 'error' || !message) return noInvalidFields
+	if (status !== 'error' || !message || isHumanCheckError(message))
+		return noInvalidFields
 	const text = message.toLowerCase()
 	if (/\busernames?\b/.test(text) || /\bhandle\b/.test(text)) {
 		return new Set(['username'])

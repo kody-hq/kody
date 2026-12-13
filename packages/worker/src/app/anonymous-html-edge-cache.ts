@@ -68,7 +68,10 @@ export function isAnonymousHtmlCacheRequest(
 	if (url.origin !== getCanonicalAppBaseUrl({ env, requestUrl: url })) {
 		return false
 	}
-	return !parseReferralCode({ searchParams: url.searchParams })
+	return (
+		!url.searchParams.has('authuser') &&
+		!parseReferralCode({ searchParams: url.searchParams })
+	)
 }
 
 /**

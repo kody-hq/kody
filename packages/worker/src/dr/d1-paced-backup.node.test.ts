@@ -19,14 +19,9 @@ import {
 	parsePacedD1ProgressCursor,
 } from '@kody-internal/shared/backup-d1-paced.ts'
 import { sha256HexOfText } from '@kody-internal/shared/backup-d1-paced-encode.ts'
-import {
-	DrBackupPreconditionFailedError,
-	type DrBackupS3Client,
-	type DrBackupS3PutOptions,
-} from '#worker/dr/backup-s3.ts'
+import type { DrBackupS3Client } from '#worker/dr/backup-s3.ts'
 import {
 	d1PacedBackupPartMaxBytes,
-	d1PacedBackupRunTimeBudgetMs,
 	d1PacedBackupTickByteBudget,
 	parseD1PacedSources,
 	resolvePacedD1Binding,
@@ -61,125 +56,23 @@ import {
 	collectD1PacedStatus,
 	handleD1PacedForceFullBaseRequest,
 } from '#worker/dr/d1-paced-status.ts'
-import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
-
-const day = '2026-10-24'
-const appId = '8c1014d1-6b41-4695-a0a2-159071f0f919'
-const jobsId = '5410331e-4d25-47e4-a1e5-a248f7cc764c'
-const auditId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
-
-const encode = (text: string) => new TextEncoder().encode(text)
-
-function etagFor(bytes: Uint8Array) {
-	let hash = 0
-	for (const value of bytes) hash = (hash * 31 + value) >>> 0
-	return `"${hash.toString(16)}"`
-}
-
-function createMemoryS3() {
-	const objects = new Map<string, { bytes: Uint8Array; etag: string }>()
-	const client: DrBackupS3Client = {
-		async head(key) {
-			const entry = objects.get(key)
-			return entry
-				? { exists: true, status: 200, etag: entry.etag }
-				: { exists: false, status: 404, etag: null }
-		},
-		async getText(key) {
-			const entry = objects.get(key)
-			if (!entry) return null
-			return {
-				text: new TextDecoder().decode(entry.bytes),
-				etag: entry.etag,
-			}
-		},
-		async getBytes(key) {
-			return objects.get(key)?.bytes ?? null
-		},
-		async put(key, body, options: DrBackupS3PutOptions = {}) {
-			const existing = objects.get(key)
-			if (options.ifNoneMatch === '*' && existing) {
-				throw new DrBackupPreconditionFailedError(key)
-			}
-			if (options.ifMatch) {
-				if (!existing || existing.etag !== options.ifMatch) {
-					throw new DrBackupPreconditionFailedError(key)
-				}
-			}
-			const bytes = typeof body === 'string' ? encode(body) : body
-			const etag = etagFor(bytes)
-			objects.set(key, { bytes, etag })
-			return { etag }
-		},
-	}
-	return { client, objects }
-}
-
-function seedSqlite(rowCount = 3) {
-	const sqlite = new DatabaseSync(':memory:')
-	sqlite.exec(`
-		CREATE TABLE items (
-			id TEXT PRIMARY KEY NOT NULL,
-			body TEXT NOT NULL
-		);
-		CREATE TABLE _rate_limits (
-			key TEXT PRIMARY KEY NOT NULL,
-			count INTEGER NOT NULL
-		);
-	`)
-	for (let i = 1; i <= rowCount; i += 1) {
-		sqlite
-			.prepare(`INSERT INTO items (id, body) VALUES (?, ?)`)
-			.run(`i${i}`, `body-${i}`)
-	}
-	sqlite
-		.prepare(`INSERT INTO _rate_limits (key, count) VALUES (?, ?)`)
-		.run('x', 1)
-	return sqlite
-}
-
-/** APP_DB holds the scheduled lane leases the paced backup tick claims. */
-function createAppD1(sqlite: DatabaseSync) {
-	sqlite.exec(`
-		CREATE TABLE scheduled_lane_leases (
-			lane TEXT PRIMARY KEY,
-			holder TEXT NOT NULL,
-			expires_at TEXT NOT NULL
-		);
-	`)
-	return createD1FromSqlite(sqlite)
-}
-
-function sourcesJson(
-	entries: Array<{ binding: string; name: string; id: string }>,
-) {
-	return JSON.stringify(entries)
-}
-
-function createEnv(overrides: Record<string, unknown> = {}) {
-	return {
-		DR_D1_PACED_RESTORE_DRILL_ENABLED: 'true',
-		DR_BACKUP_ACCOUNT_ID: 'acct',
-		DR_BACKUP_BUCKET_NAME: 'bucket',
-		DR_BACKUP_ACCESS_KEY_ID: 'key',
-		DR_BACKUP_SECRET_ACCESS_KEY: 'secret',
-		DR_D1_PACED_SOURCES: sourcesJson([
-			{ binding: 'APP_DB', name: 'kody', id: appId },
-		]),
-		APP_DB: createAppD1(seedSqlite()),
-		AUDIT_DB: createD1FromSqlite(seedSqlite(1)),
-		...overrides,
-	} as unknown as Env
-}
-
-const at = (time: string) => new Date(`${day}T${time}:00.000Z`)
-
-const fastWalker = {
-	minPage: 50,
-	maxPage: 200,
-	minGapMs: 0,
-	sleep: async () => {},
-}
+import {
+	day,
+	appId,
+	auditId,
+	jobsId,
+	encode,
+	etagFor,
+	createMemoryS3,
+	seedSqlite,
+	createAppD1,
+	sourcesJson,
+	createEnv,
+	at,
+	fastWalker,
+	runNightToSeal,
+	seedNarrowItems,
+} from './d1-paced-backup.test-support.ts'
 
 test('paced backup cron windows match the DR export nightly window', () => {
 	expect(
@@ -1316,24 +1209,6 @@ function startPausedTick(input: {
 	return { tick, paused: paused.opened, resume: resume.open }
 }
 
-async function runNightToSeal(input: {
-	env: Env
-	client: DrBackupS3Client
-	day: string
-}) {
-	for (let minute = 10; minute < 20; minute += 1) {
-		const result = await runD1PacedBackupTick({
-			env: input.env,
-			now: new Date(`${input.day}T01:${minute}:00.000Z`),
-			s3: input.client,
-			partMaxBytes: 8_000,
-			walkerOpts: { ...fastWalker, minPage: 2, maxPage: 2 },
-		})
-		if (result.nightsSealed > 0 || result.reason === 'already-complete') return
-	}
-	throw new Error(`night ${input.day} did not seal`)
-}
-
 async function drillItems(input: {
 	env: Env
 	client: DrBackupS3Client
@@ -1642,107 +1517,6 @@ test('a force-full-base request only accepts today or tomorrow', async () => {
 	expect(response.status).toBe(400)
 })
 
-const sunday = '2026-10-25'
-
-function seedNarrowItems(rowCount: number) {
-	const sqlite = new DatabaseSync(':memory:')
-	sqlite.exec(
-		`CREATE TABLE items (id TEXT PRIMARY KEY NOT NULL, body TEXT NOT NULL);`,
-	)
-	const insert = sqlite.prepare(`INSERT INTO items (id, body) VALUES (?, ?)`)
-	sqlite.exec('BEGIN')
-	for (let i = 1; i <= rowCount; i += 1) insert.run(`i${i}`, 'b')
-	sqlite.exec('COMMIT')
-	return sqlite
-}
-
-/**
- * Replays a Sunday on the 5 minute cron from 00:00 to the 07:00 DR health
- * check, charging simulated D1 time per page. A tick still running at a cron
- * mark holds the lane, so that mark does no work. Returns UTC HH:MM seal times.
- */
-async function replaySundayToHealthCheck(input: {
-	rowsPerSource: number
-	pageMs: number
-	budgets?: { timeBudgetMs: number; tickByteBudget: number }
-}) {
-	const { client } = createMemoryS3()
-	const sources = [
-		{ binding: 'APP_DB', name: 'kody', id: appId },
-		{ binding: 'AUDIT_DB', name: 'kody-audit', id: auditId },
-		{ binding: 'JOBS_DB', name: 'kody-jobs', id: jobsId },
-	]
-	const env = createEnv({
-		DR_D1_PACED_SOURCES: sourcesJson(sources),
-		APP_DB: createAppD1(seedNarrowItems(input.rowsPerSource)),
-		AUDIT_DB: createD1FromSqlite(seedNarrowItems(input.rowsPerSource)),
-		JOBS_DB: createD1FromSqlite(seedNarrowItems(input.rowsPerSource)),
-	})
-	const tier = pacedD1RetentionTierForDay(sunday)
-	const healthCheckMs = Date.parse(`${sunday}T07:00:00.000Z`)
-	const sealedAt = new Map<string, string>()
-	vi.useFakeTimers({ toFake: ['Date'] })
-	try {
-		let mark = Date.parse(`${sunday}T00:00:00.000Z`)
-		vi.setSystemTime(mark)
-		for (; mark < healthCheckMs; mark += 5 * 60_000) {
-			if (sealedAt.size === sources.length) break
-			if (Date.now() > mark) continue
-			vi.setSystemTime(mark)
-			await runD1PacedBackupTick({
-				env,
-				now: new Date(mark),
-				s3: client,
-				...input.budgets,
-				walkerOpts: {
-					minPage: 20,
-					maxPage: 20,
-					minGapMs: 0,
-					sleep: async () => {},
-					onPage: () => {
-						vi.setSystemTime(Date.now() + input.pageMs)
-					},
-				},
-			})
-			for (const source of sources) {
-				if (sealedAt.has(source.name)) continue
-				const sealed = await client.head(
-					pacedD1SealedManifestKey(tier, source.id, sunday),
-				)
-				if (sealed.exists) {
-					sealedAt.set(source.name, new Date().toISOString().slice(11, 16))
-				}
-			}
-		}
-	} finally {
-		vi.useRealTimers()
-	}
-	return sealedAt
-}
-
-test('a Sunday base too big for 45s ticks still seals all three sources before the 07:00 health check', async () => {
-	// 1,800 pages at 3s each is 90 tick-minutes, more than the ~63 that 45s
-	// ticks every 5 minutes fit before 07:00 (the 2026-11-22 overrun shape).
-	const night = { rowsPerSource: 12_000, pageMs: 3_000 }
-	const weekdaySized = await replaySundayToHealthCheck({
-		...night,
-		budgets: {
-			timeBudgetMs: d1PacedBackupRunTimeBudgetMs,
-			tickByteBudget: d1PacedBackupTickByteBudget,
-		},
-	})
-	expect(weekdaySized.size).toBeLessThan(3)
-
-	const sealedAt = await replaySundayToHealthCheck(night)
-	expect([...sealedAt.keys()].sort()).toEqual([
-		'kody',
-		'kody-audit',
-		'kody-jobs',
-	])
-	// Headroom: done before 04:00, three hours ahead of the health check.
-	for (const time of sealedAt.values()) expect(time < '04:00').toBe(true)
-}, 60_000)
-
 test('a large parted table seal stops between parts on budget and resumes without recopying', async () => {
 	const { client, objects } = createMemoryS3()
 	const env = createEnv({ APP_DB: createAppD1(seedWideItems(20)) })
@@ -1930,6 +1704,60 @@ test('a slow completed seal prefix advances across ticks without being checked a
 		expect(tick.sealProgress[0]).toMatchObject({ phase: 'complete' })
 		expect(prefixReads).toEqual(prefix)
 		expect(objects.has(manifest)).toBe(true)
+	} finally {
+		vi.useRealTimers()
+	}
+})
+
+test('a seal tick uses its remaining budget to finish many small tables', async () => {
+	const { client, objects } = createMemoryS3()
+	const sqlite = seedNarrowItems(1)
+	for (let i = 0; i < 7; i += 1) {
+		sqlite.exec(`CREATE TABLE small_${i} (id INTEGER PRIMARY KEY)`)
+	}
+	const env = createEnv({ APP_DB: createAppD1(sqlite) })
+	await runNightToSeal({ env, client, day })
+	for (const key of objects.keys()) {
+		if (!key.startsWith('staging/')) objects.delete(key)
+	}
+	const cursor = pacedD1SealProgressKey(day, 'kody')
+	objects.delete(cursor)
+	const put = client.put.bind(client)
+	client.put = async (key, body, options) => {
+		if (
+			key === cursor &&
+			typeof body === 'string' &&
+			JSON.parse(body).phase === 'table'
+		) {
+			vi.setSystemTime(Date.now() + 8_000)
+		}
+		return put(key, body, options)
+	}
+	vi.useFakeTimers({ toFake: ['Date'] })
+	try {
+		const tick = await runD1PacedBackupTick({
+			env,
+			day,
+			s3: client,
+			now: at('12:00'),
+		})
+		expect(tick).toMatchObject({
+			tablesCompleted: 0,
+			nightsSealed: 1,
+			sealProgress: [
+				{
+					phase: 'complete',
+					tablesSealedThisTick: 9,
+					totalTables: 9,
+					elapsedMs: 72_000,
+				},
+			],
+		})
+		expect(
+			objects.has(
+				pacedD1SealedManifestKey(pacedD1RetentionTierForDay(day), appId, day),
+			),
+		).toBe(true)
 	} finally {
 		vi.useRealTimers()
 	}

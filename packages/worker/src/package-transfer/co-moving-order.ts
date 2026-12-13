@@ -1,10 +1,16 @@
 import { packageSourceFiles } from '#worker/credentials/credential-needs-closure.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { collectModuleImportNodes } from '#worker/package-runtime/import-specifiers.ts'
+import {
+	packageSpecifierPrefix,
+	parseKodyPackageSpecifier,
+} from '#worker/package-runtime/package-import-resolution.ts'
 import { readPublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
-import { collectStaticKodyPackageImportsFromFiles } from '#worker/package-runtime/static-kody-imports.ts'
+import { isTypeDeclarationFilePath } from '#worker/package-runtime/static-kody-imports.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 
 const snapshotMaxBytes = 8 * 1024 * 1024
+const scriptPath = /\.(?:[cm]?[jt]s|[jt]sx)$/i
 
 export type CoMovingOrder = {
 	/** Each level imports only co-moving packages of earlier levels. */
@@ -75,25 +81,38 @@ export async function readCoMovingImports(input: {
 	const unread = new Set<string>()
 	const readImports = async (pkg: { id: string; sourceId: string }) => {
 		const source = await getEntitySourceById(input.env.APP_DB, pkg.sourceId)
-		const snapshot = source
-			? await readPublishedSourceSnapshot({
-					env: input.env,
-					sourceId: source.id,
-					publishedCommit: source.published_commit,
-					maxBytes: snapshotMaxBytes,
-				})
-			: null
+		if (!source?.published_commit) return []
+		const snapshot = await readPublishedSourceSnapshot({
+			env: input.env,
+			sourceId: source.id,
+			publishedCommit: source.published_commit,
+			maxBytes: snapshotMaxBytes,
+		})
+		if (!snapshot) return []
 		const deps = new Set<string>()
 		// Snapshots can hold the whole repository; only the package root counts.
-		const files =
-			source && snapshot
-				? packageSourceFiles({ source, files: snapshot.files }).files
-				: {}
-		for (const imported of await collectStaticKodyPackageImportsFromFiles(
-			files,
-		)) {
-			const dep = idByName.get(imported.packageName)
-			if (dep && dep !== pkg.id) deps.add(dep)
+		const { files } = packageSourceFiles({ source, files: snapshot.files })
+		for (const filePath in files) {
+			if (!scriptPath.test(filePath) || isTypeDeclarationFilePath(filePath))
+				continue
+			const content = files[filePath]!
+			if (!content.includes(packageSpecifierPrefix) && !content.includes('\\'))
+				continue
+			const { literalImports, parseError } = await collectModuleImportNodes(
+				content,
+				{ filePath },
+			)
+			if (parseError) return null
+			for (const imported of literalImports) {
+				if (
+					imported.kind !== 'static' ||
+					!imported.specifier.startsWith(packageSpecifierPrefix)
+				)
+					continue
+				const { packageName } = parseKodyPackageSpecifier(imported.specifier)
+				const dep = idByName.get(packageName)
+				if (dep && dep !== pkg.id) deps.add(dep)
+			}
 		}
 		return [...deps].toSorted()
 	}
@@ -102,6 +121,7 @@ export async function readCoMovingImports(input: {
 		for (let attempt = 1; deps === null && attempt <= readAttempts; attempt++) {
 			try {
 				deps = await readImports(pkg)
+				break
 			} catch (error) {
 				reportHandledError('read-co-moving-transfer-imports', error)
 			}

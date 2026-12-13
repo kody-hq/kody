@@ -276,7 +276,7 @@ export async function failSystemInboundSubscriptionEffect(input: {
 				input.deadLettered ? nowIso : null,
 				input.error,
 				...(input.fastRetry ? [nowIso] : []),
-				input.deadLettered,
+				input.deadLettered ? 1 : 0,
 				nowIso,
 				input.deliveryId,
 				input.lease,

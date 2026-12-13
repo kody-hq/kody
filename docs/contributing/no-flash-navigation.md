@@ -30,10 +30,15 @@ The root route's `shellComponent` owns the HTML document independently of loader
 success. The loaded app layout owns the header, rail, footer, and page outlet.
 Error and not-found components render inside that document.
 
-[`PageHead`](../../packages/worker/start/components/page-head.tsx) follows the
-committed page's exact Query cache reference, while Router retains
-responsibility for document assets. A background payload update can update
-metadata without another request or another copy of page data.
+[`PageHead`](../../packages/worker/start/components/page-head.tsx) subscribes to
+the committed match's Query cache key, taking it from route context when present
+and otherwise from loader data. Router still supplies document assets. A
+background payload update can update metadata without another request or another
+copy of page data. For a query-backed match, a missing cache entry or a
+not-found read uses the unavailable title instead of the old loader metadata.
+Routes can provide a `pageHeadSelection` component to derive the head from
+presentation state; Files uses it to reflect the active selection in the
+document title without reloading the route.
 
 Feature styles belong to the rendered `FeaturePage` through Emotion `Global`.
 The shared lazy feature component imports the stylesheet as raw CSS, so the

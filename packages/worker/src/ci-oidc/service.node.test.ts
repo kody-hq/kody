@@ -82,6 +82,8 @@ function setup() {
 			org: { id: 'org_acme', slug: 'acme' },
 			actor: { userId: input.userId ?? 'user_ada' },
 			credential: {
+				kind: 'session',
+				id: null,
 				profileId: input.profileId ?? null,
 				...(input.scopes ? { scopes: input.scopes } : {}),
 			},

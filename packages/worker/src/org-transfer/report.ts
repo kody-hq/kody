@@ -76,6 +76,7 @@ export type OrgTransferSummary = {
 
 export function summarizeOrgTransferPlan(
 	plan: OrgTransferPlan,
+	appHostnameCount = 0,
 ): OrgTransferSummary {
 	const packageKodyIds = new Map(
 		plan.moves.saved_packages.map((row) => [
@@ -101,9 +102,12 @@ export function summarizeOrgTransferPlan(
 		from: plan.from,
 		to: plan.to,
 		counts: Object.fromEntries(
-			Object.entries(plan.moves)
-				.map(([table, rows]) => [table, rows.length] as const)
-				.filter(([, count]) => count > 0),
+			[
+				...Object.entries(plan.moves).map(
+					([table, rows]) => [table, rows.length] as const,
+				),
+				['package_app_custom_hostnames', appHostnameCount] as const,
+			].filter(([, count]) => count > 0),
 		),
 		packages: plan.moves.saved_packages.map((row) => ({
 			id: text(row, 'id'),
@@ -187,13 +191,16 @@ function canonicalJson(value: unknown): string {
 
 /**
  * SHA-256 (hex) of the summary with keys and list entries sorted, excluding
- * the user storage bucket inventory count and transient staging details.
+ * report-only inventory counts and transient staging details.
  */
 export async function fingerprintOrgTransferSummary(
 	summary: OrgTransferSummary,
 ) {
-	const { user_storage_buckets: _storageInventoryCount, ...counts } =
-		summary.counts
+	const {
+		user_storage_buckets: _storageInventoryCount,
+		package_app_custom_hostnames: _appHostnameCount,
+		...counts
+	} = summary.counts
 	const packageReleases = summary.package_releases?.map((release) => {
 		if ('failure' in release.staging)
 			return { ...release, staging: { failure: release.staging.failure } }

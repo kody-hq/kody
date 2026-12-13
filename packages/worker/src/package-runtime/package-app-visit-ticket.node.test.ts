@@ -12,7 +12,7 @@ import {
 	createPackageAppRequestVisit,
 	endPackageAppVisit,
 	endPackageAppVisitWithResponse,
-	setPackageAppVisitWork,
+	settlePackageAppVisitWork,
 	mintPackageAppAnonymousVisitTicket,
 	mintPackageAppVisitTicket,
 	packageAppAnonymousVisitTicketPrefix,
@@ -282,6 +282,7 @@ test('createPackageAppRequestVisit mints a ticket only when the visitor is the a
 		owner,
 		audience,
 		request: null,
+		requireAnonymousTicket: true,
 	})
 	expect(anonymous.ticket).toMatch(/^kva1\./)
 	expect(anonymous.nonce).toBeTruthy()
@@ -307,6 +308,30 @@ test('createPackageAppRequestVisit mints a ticket only when the visitor is the a
 	})
 })
 
+test('a visitorless request without opened credentials needs no visit or database', async () => {
+	const prepare = vi.fn(() => {
+		throw new Error('unexpected visit query')
+	})
+	const result = await createPackageAppRequestVisit({
+		env: { ...secretEnv, APP_DB: { prepare } as unknown as D1Database },
+		visitor: null,
+		owner,
+		audience,
+		request: null,
+	})
+	expect(result).toEqual({
+		ticket: null,
+		nonce: null,
+		visitor: null,
+		request: null,
+		credentialClientBinding: '',
+		email: owner.email,
+		displayName: owner.displayName,
+		claims: null,
+	})
+	expect(prepare).not.toHaveBeenCalled()
+})
+
 test('an anonymous ticket names nobody, binds one request, and follows the ticket rules', async () => {
 	resetIsolateState()
 	const first = await createPackageAppRequestVisit({
@@ -315,6 +340,7 @@ test('an anonymous ticket names nobody, binds one request, and follows the ticke
 		owner,
 		audience,
 		request: null,
+		requireAnonymousTicket: true,
 	})
 	const second = await createPackageAppRequestVisit({
 		env: secretEnv,
@@ -322,6 +348,7 @@ test('an anonymous ticket names nobody, binds one request, and follows the ticke
 		owner,
 		audience,
 		request: null,
+		requireAnonymousTicket: true,
 	})
 	expect(first.credentialClientBinding).not.toBe(second.credentialClientBinding)
 	expect(first.nonce).not.toBe(second.nonce)
@@ -406,12 +433,17 @@ test.each(['response', 'work'] as const)(
 	async (first) => {
 		const { nonce, ticket } = await mintFor(visitorA)
 		const db = secretEnv.APP_DB
-		await setPackageAppVisitWork(db, nonce, 'started')
+		await verifyPackageAppVisitTicket({
+			env: secretEnv,
+			ticket,
+			audience,
+			startWork: true,
+		})
 		const responseDone = () =>
 			endPackageAppVisitWithResponse(new Response(null, { status: 204 }), () =>
 				endPackageAppVisit(db, nonce),
 			)
-		const workDone = () => setPackageAppVisitWork(db, nonce, 'settled')
+		const workDone = () => settlePackageAppVisitWork(db, nonce)
 		const verify = () =>
 			verifyPackageAppVisitTicket({ env: secretEnv, ticket, audience })
 		await (first === 'response' ? responseDone() : workDone())
@@ -424,7 +456,12 @@ test.each(['response', 'work'] as const)(
 test('pending visit work cannot extend the existing expiry cap', async () => {
 	const now = Date.now()
 	const { nonce, ticket } = await mintFor(visitorA, { now })
-	await setPackageAppVisitWork(secretEnv.APP_DB, nonce, 'started')
+	await verifyPackageAppVisitTicket({
+		env: secretEnv,
+		ticket,
+		audience,
+		startWork: true,
+	})
 	await endPackageAppVisit(secretEnv.APP_DB, nonce)
 	await expect(
 		verifyPackageAppVisitTicket({
@@ -434,6 +471,70 @@ test('pending visit work cannot extend the existing expiry cap', async () => {
 			now: now + 5 * packageAppVisitTicketTtlMs,
 		}),
 	).rejects.toBeInstanceOf(PackageAppVisitTicketError)
+})
+
+test('starting work verifies audience before a single conditional update and refuses ended or expired visits', async () => {
+	const now = Date.now()
+	const { nonce, ticket } = await mintFor(visitorA, { now })
+	const prepare = vi.fn(secretEnv.APP_DB.prepare.bind(secretEnv.APP_DB))
+	const env = { ...secretEnv, APP_DB: { prepare } as unknown as D1Database }
+	const start = (
+		overrides?: Partial<Parameters<typeof verifyPackageAppVisitTicket>[0]>,
+	) =>
+		verifyPackageAppVisitTicket({
+			env,
+			ticket,
+			audience,
+			now,
+			startWork: true,
+			...overrides,
+		})
+	await expect(
+		start({ audience: { ...audience, packageId: 'different' } }),
+	).rejects.toBeInstanceOf(PackageAppVisitTicketError)
+	expect(prepare).not.toHaveBeenCalled()
+	await expect(start()).resolves.toMatchObject({ nonce })
+	expect(prepare.mock.calls).toEqual([
+		[
+			'UPDATE package_app_visits SET work_pending = 1 WHERE nonce = ? AND live_until > ? AND response_done = 0',
+		],
+	])
+	await expect(
+		start({ now: now + 5 * packageAppVisitTicketTtlMs }),
+	).rejects.toBeInstanceOf(PackageAppVisitTicketError)
+	await endPackageAppVisit(secretEnv.APP_DB, nonce)
+	await expect(start()).rejects.toBeInstanceOf(PackageAppVisitTicketError)
+	await settlePackageAppVisitWork(secretEnv.APP_DB, nonce)
+	await expect(start()).rejects.toBeInstanceOf(PackageAppVisitTicketError)
+})
+
+test('visit insertion only deletes expired rows when sampled', async () => {
+	const now = Date.now()
+	const random = vi.spyOn(Math, 'random').mockReturnValue(0.5)
+	try {
+		const expired = await mintFor(visitorA, {
+			now: now - 5 * packageAppVisitTicketTtlMs,
+		})
+		const row = () =>
+			sqlite
+				.prepare('SELECT nonce FROM package_app_visits WHERE nonce = ?')
+				.get(expired.nonce)
+		await mintFor(visitorA, { now })
+		expect(row()).toMatchObject({ nonce: expired.nonce })
+		random.mockReturnValue(0)
+		const live = await mintFor(visitorA, { now })
+		expect(row()).toBeUndefined()
+		await expect(
+			verifyPackageAppVisitTicket({
+				env: secretEnv,
+				audience,
+				ticket: live.ticket,
+				now,
+			}),
+		).resolves.toMatchObject({ nonce: live.nonce })
+	} finally {
+		random.mockRestore()
+	}
 })
 
 test('a failed visit deletion does not override a completed invocation', async () => {

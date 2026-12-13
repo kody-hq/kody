@@ -32,10 +32,11 @@ export function setMsPerRead(ms: number) {
 }
 export const slowClock = () => clockMs
 const kv = {
-	get: async (key: string, type?: string) => {
+	get: async (key: string, options?: string | { type?: string }) => {
 		kvGets.push(key)
 		clockMs += msPerRead
 		const value = kvValues.get(key) ?? null
+		const type = typeof options === 'string' ? options : options?.type
 		if (value !== null && type === 'stream') return new Blob([value]).stream()
 		if (value !== null && type === 'arrayBuffer')
 			return new Blob([value]).arrayBuffer()
@@ -318,6 +319,7 @@ export function workflowTransfer(db: D1Database, nowMs?: () => number) {
 		mode: 'dry-run' | 'apply'
 		expectedFingerprint?: string
 		applyGate?: () => Promise<Array<never>>
+		beforeCommit?: Parameters<typeof packageTransferScope>[0]['beforeCommit']
 		transferId?: string
 	}) =>
 		await runOrgResourceTransfer({
@@ -338,6 +340,7 @@ export function workflowTransfer(db: D1Database, nowMs?: () => number) {
 					transferId: input.transferId ?? `transfer-${crypto.randomUUID()}`,
 					nowMs,
 					applyGate: input.applyGate,
+					beforeCommit: input.beforeCommit,
 				}),
 				freezeStorage: undefined,
 			},
@@ -351,6 +354,7 @@ export async function startWorkflow(input: {
 	expectedFingerprint: string
 	step: ReturnType<typeof fakeStep>['step']
 	nowMs?: () => number
+	maxScanSteps?: number
 	transfer?: never
 	instanceId?: string
 	env?: Env
@@ -369,6 +373,7 @@ export async function startWorkflow(input: {
 		},
 		step: input.step,
 		nowMs: input.nowMs,
+		maxScanSteps: input.maxScanSteps,
 		transfer: input.transfer ?? workflowTransfer(input.db, input.nowMs),
 	})
 }

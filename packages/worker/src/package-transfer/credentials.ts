@@ -24,10 +24,17 @@ import type {
 	OrgTransferRow,
 	OrgTransferSnapshot,
 } from '#worker/org-transfer/snapshot.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
+	createCredentialUseOwnerMetadataReader,
 	isCallerScopesDeferral,
 	scanPackagesCredentialUse,
+	workflowCredentialUsePageSize,
 } from './credential-use.ts'
+import {
+	createCallerScopePass,
+	type CallerScopePaging,
+} from './credential-caller-scopes.ts'
 import {
 	filterTransferMappings,
 	type ScanMappingRow,
@@ -983,13 +990,54 @@ export function credentialSourceUsageDryRunRefusals(
 			message:
 				scan.next_cursor === cursor &&
 				isCallerScopesDeferral(scan.stopped_at?.reason)
-					? `The credential-use scan stopped at ${subject}: caller scopes did not finish computing in time. This is transient and not a complete consumer list. Run the dry run again with the same credentialUseCursor.`
+					? `The credential-use scan stopped at ${subject}: caller scopes did not finish computing in time (${scan.stopped_at?.reason}). This is transient and not a complete consumer list. Run the dry run again with the same credentialUseCursor.`
 					: scan.next_cursor === cursor
 						? `The credential-use scan made no progress at ${subject} (${scan.stopped_at?.reason ?? 'unknown reason'}). This is not a complete consumer list. Run a credential-only dry run to give the scan more time, or report the stalled cursor if that still stalls.`
 						: `The credential-use scan stopped at ${subject}. This is not a complete consumer list. Continue the dry run with credential_use_scan.next_cursor.`,
 		})
 	}
 	return findings
+}
+
+/** Owner-wide metadata shared by pages of a single pass under the write leases. */
+export function createCredentialSourceUsagePass(env: Env, ownerId: string) {
+	const loadCredentials = () =>
+		listOrgReachableCredentials({
+			db: env.APP_DB,
+			orgId: ownerId as OwnerId,
+		})
+	const ownerMetadata = createCredentialUseOwnerMetadataReader(
+		env.APP_DB,
+		ownerId,
+	)
+	let credentials: ReturnType<typeof listOrgReachableCredentials> | undefined
+	const digest = (
+		metadata: string,
+		descriptors: Awaited<NonNullable<typeof credentials>>,
+	) =>
+		sha256Hex(
+			JSON.stringify([
+				metadata,
+				descriptors.toSorted((a, b) => a.id.localeCompare(b.id)),
+			]),
+		)
+	return {
+		readCredentials: () => (credentials ??= loadCredentials()),
+		callerScopes: createCallerScopePass(),
+		readOwnerMetadata: ownerMetadata.read,
+		async snapshotDigest() {
+			const metadata = await ownerMetadata.snapshotDigest()
+			return metadata && credentials
+				? digest(metadata, await credentials)
+				: null
+		},
+		async currentDigest() {
+			return digest(
+				await ownerMetadata.currentDigest(),
+				await loadCredentials(),
+			)
+		},
+	}
 }
 
 /**
@@ -1011,8 +1059,12 @@ export async function scanCredentialSourceUsage(input: {
 	onlyPackageIds?: ReadonlySet<string>
 	/** Return digests only, reading no bundles. */
 	digestsOnly?: boolean
+	maxPackages?: number
+	callerScopePaging?: CallerScopePaging
+	pass?: ReturnType<typeof createCredentialSourceUsagePass>
 }): Promise<CredentialSourceUsageScan> {
 	const { from } = input
+	const pageSize = input.maxPackages ?? credentialSourcePackagePageSize
 	const sourceUsers: Array<CredentialTransferSourceUser> = []
 	const blockers: Array<OrgTransferFinding> = []
 	const warnings: Array<OrgTransferFinding> = []
@@ -1030,7 +1082,7 @@ export async function scanCredentialSourceUsage(input: {
 		 WHERE user_id = ?1 AND deleted_at IS NULL AND source_id IS NOT NULL
 		   AND NOT ${inJson('id', '?2')} AND id >= ?3
 		   ${input.onlyPackageIds ? `AND ${inJson('id', '?4')}` : ''}
-		 ORDER BY id LIMIT ${credentialSourcePackagePageSize + 1}`,
+		 ORDER BY id LIMIT ${pageSize + 1}`,
 					from.id,
 					JSON.stringify([...input.packageIds]),
 					input.cursor ?? '',
@@ -1056,25 +1108,29 @@ export async function scanCredentialSourceUsage(input: {
 			stopped_at: null,
 		}
 	}
-	const credentials = await listOrgReachableCredentials({
-		db: input.env.APP_DB,
-		orgId: from.id as OwnerId,
-	})
+	const credentials = await (input.pass?.readCredentials() ??
+		listOrgReachableCredentials({
+			db: input.env.APP_DB,
+			orgId: from.id as OwnerId,
+		}))
 	const scanned = await scanPackagesCredentialUse({
 		env: input.env,
 		ownerId: from.id,
-		packages: sourcePackages.slice(0, credentialSourcePackagePageSize),
+		packages: sourcePackages.slice(0, pageSize),
 		excludedAppPackageIds: input.packageIds,
 		credentials,
 		budget: input.budget,
 		nowMs: input.nowMs,
 		digestsOnly: input.digestsOnly,
+		callerScopePaging: input.callerScopePaging,
+		readOwnerMetadata: input.pass?.readOwnerMetadata,
+		callerScopePass: input.pass?.callerScopes,
 	})
 	const deferredIndex = scanned.findIndex((usage) => usage.deferred)
 	const firstDeferred = deferredIndex < 0 ? undefined : scanned[deferredIndex]
 	const sourceUsage =
 		deferredIndex < 0 ? scanned : scanned.slice(0, deferredIndex)
-	const nextPackage = sourcePackages[credentialSourcePackagePageSize]
+	const nextPackage = sourcePackages[pageSize]
 	const used = (user: CredentialTransferSourceUser, message: string) => {
 		sourceUsers.push(user)
 		blockers.push({
@@ -1152,8 +1208,12 @@ export async function scanCredentialSourceUsage(input: {
 	}
 }
 
-/** Far under Workflows' 10,000-step limit; a page covers hundreds of packages. */
 export const orgTransferApplyMaxScanPages = 500
+/** Preserve the coverage of the wider pages within the 10,000-step limit. */
+export const workflowCredentialUseMaxPages = Math.ceil(
+	(orgTransferApplyMaxScanPages * credentialSourcePackagePageSize) /
+		workflowCredentialUsePageSize,
+)
 
 /** What a credential-use scan page keeps: ids, names, cursors and digests. */
 export type CredentialSourceUsagePage = Pick<
@@ -1198,6 +1258,7 @@ export type CredentialSourceUsageProgress = {
  */
 export async function driveCredentialSourceUsageScan(input: {
 	from: { slug: string }
+	maxPages?: number
 	runPage: (
 		cursor: string | null,
 		page: number,
@@ -1207,6 +1268,7 @@ export async function driveCredentialSourceUsageScan(input: {
 		progress: CredentialSourceUsageProgress,
 	) => Promise<OrgTransferFinding | null>
 	onPage?: (page: CredentialSourceUsagePage) => void
+	keepDigests?: boolean
 }): Promise<{
 	refusals: Array<OrgTransferFinding>
 	progress: CredentialSourceUsageProgress
@@ -1233,12 +1295,13 @@ export async function driveCredentialSourceUsageScan(input: {
 		digests,
 	})
 	let cursor: string | null = null
+	const maxPages = input.maxPages ?? orgTransferApplyMaxScanPages
 	do {
-		if (progress.pages >= orgTransferApplyMaxScanPages) {
+		if (progress.pages >= maxPages) {
 			return done([
 				{
 					code: 'credential_use_unscanned',
-					message: `The credential-use scan of @${input.from.slug} did not finish in ${orgTransferApplyMaxScanPages} pages (stopped at cursor ${cursor}); nothing moved. Applying again would stop at the same place, so report the cursor to the Kody team instead of retrying.`,
+					message: `The credential-use scan of @${input.from.slug} did not finish in ${maxPages} pages (stopped at cursor ${cursor}); nothing moved. Applying again would stop at the same place, so report the cursor to the Kody team instead of retrying.`,
 					table: 'saved_packages',
 					subject: cursor ?? undefined,
 				},
@@ -1254,7 +1317,8 @@ export async function driveCredentialSourceUsageScan(input: {
 		progress.cache_bound &&= page.cache_bound
 		blockers.push(...page.blockers)
 		unknown.push(...page.unknown)
-		for (const [id, digest] of page.digests) digests.set(id, digest)
+		if (input.keepDigests !== false)
+			for (const [id, digest] of page.digests) digests.set(id, digest)
 		input.onPage?.(page)
 		if (page.next_cursor !== null && page.next_cursor === from) {
 			// A caller's own cap running out explains the stall better.
@@ -1285,6 +1349,28 @@ export function callerScopesUnscannedFinding(slug: string): OrgTransferFinding {
 		message: `The credential-use scan of @${slug} could not compute which callers can run its packages within the caller-scope budget. Nothing moved. This is transient: apply again.`,
 		table: 'saved_packages',
 		subject: `@${slug}`,
+	}
+}
+
+export async function credentialScopeStallPackage(
+	env: Env,
+	ownerId: string,
+	cursor: string,
+	movingPackageIds: Iterable<string>,
+) {
+	try {
+		const row = await env.APP_DB.prepare(
+			`SELECT name FROM saved_packages
+		 WHERE user_id = ? AND deleted_at IS NULL AND source_id IS NOT NULL
+		   AND id >= ? AND id NOT IN (SELECT value FROM json_each(?))
+		 ORDER BY id LIMIT 1`,
+		)
+			.bind(ownerId, cursor, JSON.stringify([...movingPackageIds]))
+			.first<{ name: string }>()
+		return row?.name
+	} catch (error) {
+		reportHandledError('package-transfer-stalled-package-lookup', error)
+		return undefined
 	}
 }
 

@@ -141,7 +141,13 @@ export function SyncedPageBlock({
 						<WorkspacePageEditor
 							embedded
 							content={draft.content}
-							onChange={(content) => setDraft({ ...draft, content })}
+							onChange={(next) =>
+								setDraft((current) =>
+									current && current.content === next
+										? current
+										: current && { ...current, content: next },
+								)
+							}
 							files={[]}
 							renderFile={() => null}
 						/>

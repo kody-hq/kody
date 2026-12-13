@@ -100,7 +100,7 @@ test('candidate commands can complete without buffering migration output', () =>
 	expect(() =>
 		runCandidateCommand([
 			'-e',
-			'require("node:fs").writeSync(1, "x".repeat(2 ** 21))',
+			'require("node:fs").writeSync(1, "x".repeat(2 ** 21)); require("node:fs").writeSync(2, "y".repeat(2 ** 21))',
 		]),
 	).not.toThrow()
 	expect(
@@ -109,6 +109,42 @@ test('candidate commands can complete without buffering migration output', () =>
 	expect(() => runCandidateCommand(['-e', 'process.exit(1)'])).toThrow(
 		'Isolated candidate command failed',
 	)
+	expect(() =>
+		runCandidateCommand(
+			[
+				'-e',
+				'console.error("Cloudflare API 503 with token " + process.env.CLOUDFLARE_API_TOKEN + " and Bearer topsecret-header-token"); process.exit(1)',
+			],
+			{
+				env: {
+					...process.env,
+					CLOUDFLARE_API_TOKEN: 'cf-super-secret-value-12345',
+				},
+			},
+		),
+	).toThrow(
+		/Cloudflare API 503 with token \[REDACTED\] and Bearer \[REDACTED\]/,
+	)
+	const longSecret = 'cf-boundary-secret-'.padEnd(64, 'x')
+	try {
+		runCandidateCommand(
+			[
+				'-e',
+				'process.stderr.write(process.env.CLOUDFLARE_API_TOKEN + "\\n".repeat(8160)); process.exit(1)',
+			],
+			{
+				env: {
+					...process.env,
+					CLOUDFLARE_API_TOKEN: longSecret,
+				},
+			},
+		)
+		expect.unreachable('expected runCandidateCommand to throw')
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error)
+		expect(message).toContain('Isolated candidate command failed')
+		expect(message).not.toContain(longSecret.slice(-16))
+	}
 })
 
 test('a migration PR cannot leave its tag or D1 state for an unrelated rehearsal', async () => {

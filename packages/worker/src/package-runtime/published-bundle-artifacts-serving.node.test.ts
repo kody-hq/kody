@@ -369,3 +369,60 @@ test('a source without a serving pointer keeps importing its newest saved build'
 		'bundle-commit-1',
 	)
 })
+
+test('a cold app and its client share one owner-scoped index read and retain digest checks', async () => {
+	const { env, source } = await setUp()
+	for (const kind of ['app', 'app-client'] as const) {
+		await persistPublishedBundleArtifact({
+			env,
+			userId,
+			source: await source(),
+			kind,
+			entryPoint: kind + '.ts',
+			packageContext: null,
+			...(await bundleFor(kind)()),
+		})
+	}
+	const template = (owner: string) =>
+		loadPublishedPackageAppWorkerTemplate({
+			env,
+			userId: owner,
+			sourceId,
+			publishedCommit: 'commit-1',
+			appEntry: 'app.ts',
+			clientEntry: 'app-client.ts',
+		})
+	const prepare = vi.spyOn(env.APP_DB, 'prepare')
+	try {
+		const parts = await template(userId)
+		expect(parts.app?.mainModule).toBe('dist/entry.js')
+		expect(parts.client?.mainModule).toBe('dist/entry.js')
+		expect(
+			prepare.mock.calls.filter(([sql]) =>
+				sql.includes('FROM published_bundle_artifacts'),
+			),
+		).toHaveLength(1)
+		expect(await template('other-owner')).toMatchObject({
+			app: null,
+			client: undefined,
+		})
+		const current = await loadPublishedBundleArtifactByIdentity({
+			env,
+			userId,
+			sourceId,
+			kind: 'app-client',
+			entryPoint: 'app-client.ts',
+		})
+		if (!current?.artifact) throw new Error('Missing client artifact')
+		await writePublishedBundleArtifact({
+			env,
+			kvKey: current.row.kvKey,
+			artifact: { ...current.artifact, ...(await bundleFor('overwritten')()) },
+		})
+		const stale = await template(userId)
+		expect(stale.client).toBeUndefined()
+		expect(stale.app?.mainModule).toBe('dist/entry.js')
+	} finally {
+		prepare.mockRestore()
+	}
+})

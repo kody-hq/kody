@@ -26,40 +26,14 @@ host or package approval query params.
 
 ## What agents should assume
 
-Agents should assume a secret starts with an empty host allowlist unless the
-user has already approved one or more hosts in the admin UI.
+Follow the [host approval procedure](../guides/credentials.md#host-approval) for
+handling a denial or getting a scoped link before fetching. See the separate
+[package approval procedure](../guides/credentials.md#package-approval) for
+package access denials and bulk approval.
 
-Saving or updating a secret value does not authorize sending that secret to any
-host.
-
-If an outbound request uses a credential (through `credential(key)` or a legacy
-placeholder) and the target host is not already approved for that secret, the
-correct behavior is:
-
-1. Stop retrying.
-2. Show the user the approval link from the error.
-3. Ask the user whether they want to approve that host in the admin UI.
-4. Retry only after the user approves it.
-
-To get an approval link without attempting the outbound request, pass
-`requested_hosts: ['api.example.com']` to `secretSet` while saving the Key or to
-`secretList` for existing Keys. Give the user the matching `host_approval_url`
-unchanged. This input never changes `allowed_hosts`. Without it, Kody can build
-a link from already-approved hosts or return a `host_approval_hint` asking for
-the destination hostnames.
-
-The unscoped form (`/@<org-slug>/-/connect/secrets?names=...&hosts=...`) targets
-user-owned secrets. Package-owned secrets need
-`scope=package&packageId=<owning-package-id>`; session-owned secrets need
-`scope=session&sessionId=<owning-session-id>`. Use the URL Kody returns rather
-than constructing it. If an unscoped link finds no user-owned secret in the org,
-the page can offer scoped review links for matching secrets the viewer can
-approve there. Opening a review link grants nothing.
-
-The same stop-and-surface rule applies to package secret access denies. Use
-Kody's bulk host or package approval URL when available. Package access
-approvals, including `pending_secret_package_approvals`, do not grant host
-access. Agents must never auto-approve host or package access.
+If an unscoped link finds no user-owned secret in the org, the page can offer
+[scoped review links for matching secrets the viewer can approve there](../../packages/worker/src/app/account-secrets-approval-write.node.test.ts).
+Loading a scoped review leaves the host list unchanged.
 
 ## Placement in the same approval
 
@@ -195,11 +169,5 @@ store. Send the user to **`/connect/oauth`** and use
 **`createAuthenticatedFetch`** / **`integrationTokenRefresh`** after connect.
 See [OAuth: bring your own app](../guides/oauth.md).
 
-For secret-backed fetches (API keys, PATs, webhook HMAC secrets), prefer this
-sequence:
-
-1. Save the credential as a secret (`/connect/secret-set` or `secretSet`).
-2. Attempt the outbound request with secret placeholders.
-3. If the request is blocked on host approval, share the approval URL Kody
-   returns.
-4. Retry after approval.
+For secret-backed fetches, follow the
+[host approval procedure](../guides/credentials.md#host-approval).

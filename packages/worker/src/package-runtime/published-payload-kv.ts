@@ -238,6 +238,7 @@ async function openChunks(
 	kv: KVNamespace,
 	key: string,
 	manifest: ChunkManifest,
+	cacheTtl?: number,
 ) {
 	const prefix = await publishedPayloadChunkPrefix(key)
 	const count = chunkCount(manifest)
@@ -250,10 +251,10 @@ async function openChunks(
 			async pull(controller) {
 				while (!cancelled && index < count) {
 					if (!reader) {
-						const chunk = await kv.get(
-							`${prefix}${manifest.hash}:${index}`,
-							'stream',
-						)
+						const chunkKey = `${prefix}${manifest.hash}:${index}`
+						const chunk = await (cacheTtl === undefined
+							? kv.get(chunkKey, 'stream')
+							: kv.get(chunkKey, { type: 'stream', cacheTtl }))
 						if (cancelled) {
 							await chunk?.cancel()
 							return
@@ -301,11 +302,13 @@ async function openChunks(
 export async function readPublishedPayloadJson<T = unknown>(
 	kv: KVNamespace,
 	key: string,
-	maxBytes?: number,
+	{ maxBytes, cacheTtl }: { maxBytes?: number; cacheTtl?: number } = {},
 ): Promise<T | null> {
 	if (maxBytes !== undefined) {
 		if (typeof kv.getWithMetadata !== 'function') {
-			const inline = await kv.get(key, 'arrayBuffer')
+			const inline = await (cacheTtl === undefined
+				? kv.get(key, 'arrayBuffer')
+				: kv.get(key, { type: 'arrayBuffer', cacheTtl }))
 			if (!inline) return null
 			if (inline.byteLength > maxBytes)
 				throw new PublishedPayloadLimitError(
@@ -319,10 +322,10 @@ export async function readPublishedPayloadJson<T = unknown>(
 					'Published payload exceeds the read budget.',
 				)
 			return (await new Response(
-				await openChunks(kv, key, manifest),
+				await openChunks(kv, key, manifest, cacheTtl),
 			).json()) as T
 		}
-		const stream = await readPublishedPayloadStream(kv, key)
+		const stream = await readPublishedPayloadStream(kv, key, cacheTtl)
 		if (!stream) return null
 		const reader = stream.getReader()
 		const decoder = new TextDecoder()
@@ -347,10 +350,14 @@ export async function readPublishedPayloadJson<T = unknown>(
 			reader.releaseLock()
 		}
 	}
-	const stored = await kv.get(key, 'json')
+	const stored = await (cacheTtl === undefined
+		? kv.get(key, 'json')
+		: kv.get(key, { type: 'json', cacheTtl }))
 	const manifest = chunkManifest(stored)
 	return manifest
-		? ((await new Response(await openChunks(kv, key, manifest)).json()) as T)
+		? ((await new Response(
+				await openChunks(kv, key, manifest, cacheTtl),
+			).json()) as T)
 		: (stored as T | null)
 }
 
@@ -363,14 +370,22 @@ export async function readPublishedPayloadText(kv: KVNamespace, key: string) {
 		: value
 }
 
-export async function readPublishedPayloadStream(kv: KVNamespace, key: string) {
+export async function readPublishedPayloadStream(
+	kv: KVNamespace,
+	key: string,
+	cacheTtl?: number,
+) {
 	if (typeof kv.getWithMetadata !== 'function')
-		return await kv.get(key, 'stream')
-	const { value, metadata } = await kv.getWithMetadata(key, 'stream')
+		return await (cacheTtl === undefined
+			? kv.get(key, 'stream')
+			: kv.get(key, { type: 'stream', cacheTtl }))
+	const { value, metadata } = await (cacheTtl === undefined
+		? kv.getWithMetadata(key, 'stream')
+		: kv.getWithMetadata(key, { type: 'stream', cacheTtl }))
 	const manifest = chunkManifest(metadata)
 	if (!manifest) return value
 	await value?.cancel()
-	return await openChunks(kv, key, manifest)
+	return await openChunks(kv, key, manifest, cacheTtl)
 }
 
 export async function readPublishedPayloadBytes(kv: KVNamespace, key: string) {
@@ -438,9 +453,8 @@ function orphanSeenRecord(value: unknown): { firstSeenAt: number } | null {
  * manifest key (failed pointer writes, concurrent write races, overwrites, or
  * incomplete deletes) once past the orphan grace window.
  *
- * Uses a two-phase retirement grace window (mark first-seen-unreferenced time
- * on one sweep, delete only once `graceMs` has elapsed since retirement) so
- * in-flight lazy readers of a recently superseded generation are not broken.
+ * Defer deletion until `graceMs` after the first unreferenced observation,
+ * giving lazy readers time to finish reading a superseded generation.
  * When `persistCursor` is enabled, stores the KV list cursor so multi-page
  * sweeps resume across scheduled retention runs.
  */

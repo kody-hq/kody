@@ -6,6 +6,59 @@ import {
 } from './d1-utils.ts'
 import { buildDeleteUserAndPersonalOrgSql } from '../tools/seed-sql.ts'
 
+test('Google OAuth starts without a password-form Turnstile response', async ({
+	page,
+}) => {
+	clearAuthRateLimitsInE2eDatabase()
+	await page.goto('/login')
+	await waitForClientHydration(page)
+	await expect(page.locator('input[name="turnstileToken"]')).toHaveCount(0)
+	await page.route('**/auth/google/callback?*', (route) =>
+		route.fulfill({ body: 'Reached Google OAuth callback' }),
+	)
+
+	const oauthRequest = page.waitForRequest(
+		(request) =>
+			request.url().includes('/_serverFn/') &&
+			request.method() === 'POST' &&
+			request.postData()?.includes('"google"') === true,
+	)
+	await page.getByRole('button', { name: 'Continue with Google' }).click()
+	expect((await oauthRequest).postData()).not.toMatch(/turnstileToken|kody_hp/)
+	await expect(page).toHaveURL(/\/auth\/google\/callback\?/)
+})
+
+test('a Google OAuth start failure does not mark password fields invalid', async ({
+	page,
+}) => {
+	await page.goto('/login')
+	await waitForClientHydration(page)
+	await page.route('**/_serverFn/**', (route) =>
+		route.request().postData()?.includes('"google"')
+			? route.abort()
+			: route.continue(),
+	)
+
+	await page.getByRole('button', { name: 'Continue with Google' }).click()
+	await expect(page.getByText('Network error. Please try again.')).toBeVisible()
+	await expect(
+		page.locator('form[data-public-auth-form] [aria-invalid="true"]'),
+	).toHaveCount(0)
+
+	const providerError = page.getByText('Network error. Please try again.')
+	await page.getByRole('textbox', { name: 'Email' }).fill('user@example.com')
+	await expect(providerError).toHaveCount(0)
+
+	await page.getByRole('button', { name: 'Continue with Google' }).click()
+	await expect(providerError).toBeVisible()
+	await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+	await expect(providerError).toHaveCount(0)
+	await expect(page.getByLabel('Password', { exact: true })).toHaveAttribute(
+		'aria-invalid',
+		'true',
+	)
+})
+
 // The test wrangler env ships MOCK_ social-login client ids, so the full
 // start -> provider -> callback redirect round-trip runs in-worker against
 // canned mock provider profiles (no provider apps or network needed).

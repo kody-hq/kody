@@ -12689,11 +12689,23 @@ function WorkbookGrid(props: {
 																		sideOffset={4}
 
 																		aria-label="Cell options"
-																		finalFocus={() =>
-																			tableRef.current?.querySelector<HTMLElement>(
+																		finalFocus={() => {
+																			// Only return focus that is still in this menu. A choice
+																			// focuses its cell itself, and focus that moved on (another
+																			// cell, another menu) is not pulled back.
+																			const focused = document.activeElement
+																			if (
+																				focused &&
+																				focused !== document.body &&
+																				!focused.closest(
+																					'[aria-label="Cell options"]',
+																				)
+																			)
+																				return false
+																			return tableRef.current?.querySelector<HTMLElement>(
 																				`[data-workbook-cell="${formatAddress(rowIndex, columnIndex)}"] input`,
 																			)
-																		}
+																		}}
 																		css={overlayPopupCss}
 																	>
 																		{!choices.length && (

@@ -3,6 +3,8 @@ import { dirname } from 'node:path'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { build, type Plugin } from 'esbuild'
 import { expect, test, vi } from 'vitest'
+import { automationInternalSpecifier } from '#worker/execution-contexts/automation-settings.ts'
+import { packageRunRealtimeToolName } from '@kody-internal/shared/package-realtime-runtime-source.ts'
 import type * as PublishedBundleArtifactsModule from './published-bundle-artifacts.ts'
 import {
 	moduleGraphMockModule as mockModule,
@@ -10,8 +12,16 @@ import {
 	createTemporaryModuleGraph,
 } from '#worker/test-support/module-graph.ts'
 import { verifyLocalExecutePackageBinding } from './local-execute-package-binding.ts'
+import {
+	buildUnsignedLocalExecutePackageGraph,
+	signLocalExecutePackageGraph,
+} from './local-execute-package-graph.ts'
 import { buildLocalExecutePackageGraph } from '#worker/test-support/local-execute-package-graph.ts'
-import { buildKodyImportableModuleBundle } from './module-graph-bundle-builders.ts'
+import {
+	buildKodyImportableModuleBundle,
+	buildKodyModuleBundle,
+} from './module-graph-bundle-builders.ts'
+import { buildPackageSubscriptionArtifactName } from './subscription-artifacts.ts'
 import { prepareKodyGraphFiles } from './module-graph-import-rewriting.ts'
 import {
 	joinPath,
@@ -248,12 +258,13 @@ function artifactHit(
 		modules: Record<string, unknown>
 		dependencies?: Array<unknown>
 	},
+	kind: 'importable-module' | 'job' | 'module' = 'importable-module',
 ) {
 	return {
 		row: { id: `artifact-${pkg.kodyId}` },
 		artifact: {
 			version: 1,
-			kind: 'importable-module' as const,
+			kind,
 			sourceId: pkg.sourceId,
 			publishedCommit: 'commit-1',
 			artifactName: pkg.exportName,
@@ -406,6 +417,143 @@ export async function run(params) {
 }
 `
 }
+
+test.each([
+	{ kind: 'job', legacy: true, lazy: false },
+	{ kind: 'subscription', legacy: true, lazy: false },
+	{ kind: 'job', legacy: false, lazy: false },
+	{ kind: 'job', legacy: true, lazy: true },
+] as const)(
+	'a published EC $kind broadcasts through its own runtime facade (legacy: $legacy, lazy: $lazy)',
+	async ({ kind, legacy, lazy }) => {
+		const artifacts = new Map<string, ReturnType<typeof artifactHit>>()
+		installRegistry(artifacts)
+		const jobName = 'notify'
+		const jobSource = `import runtime from 'kody:runtime'
+import { forecastHasWakeToken } from 'kody:@acme/forecast/history'
+export default async function notify() {
+	return runtime.realtime.broadcast({ data: await forecastHasWakeToken() })
+}`
+		for (const pkg of [forecastPackage, shadesPackage]) {
+			const source: Record<string, string> = sourceFilesFor(pkg)
+			if (pkg === shadesPackage) {
+				source[pkg.entryPoint] = lazy
+					? `export default async () => (await import('./notify.js')).default()`
+					: jobSource
+				if (lazy) source['src/notify.js'] = jobSource
+			}
+			const buildBundle =
+				pkg === shadesPackage
+					? buildKodyModuleBundle
+					: buildKodyImportableModuleBundle
+			const bundle = await buildBundle({
+				env,
+				baseUrl,
+				userId,
+				sourceFiles: source,
+				entryPoint: pkg.entryPoint,
+				rootPackageId: pkg.id,
+			})
+			if (legacy) {
+				const bundled = bundle.modules[bundle.mainModule] as string
+				const legacyProxyTarget =
+					pkg === shadesPackage && lazy
+						? /^([ \t]+__kodyPackageRuntimeDefault\d* = new Proxy\()Object\.create\((__kodyBaseRuntimeDefault\d*)\)(, \{)/gm
+						: /^(var __kodyPackageRuntimeDefault\d* = new Proxy\()Object\.create\((__kodyBaseRuntimeDefault\d*)\)(, \{)/gm
+				expect(bundled).toMatch(legacyProxyTarget)
+				bundle.modules[bundle.mainModule] = bundled.replace(
+					legacyProxyTarget,
+					'$1$2$3',
+				)
+			}
+			if (pkg === shadesPackage) {
+				const hit = artifactHit(pkg, bundle, kind === 'job' ? 'job' : 'module')
+				artifacts.set(pkg.sourceId, {
+					...hit,
+					artifact: {
+						...hit.artifact,
+						artifactName:
+							kind === 'job'
+								? jobName
+								: buildPackageSubscriptionArtifactName(jobName),
+					},
+				})
+			} else {
+				artifacts.set(pkg.sourceId, artifactHit(pkg, bundle))
+			}
+		}
+		const specifier = automationInternalSpecifier(
+			shadesPackage.name,
+			kind,
+			jobName,
+		)
+		const code = `export { default } from '${specifier}'`
+		const actorUserId = 'actor-1'
+		const unsigned = await buildUnsignedLocalExecutePackageGraph({
+			env,
+			baseUrl,
+			userId,
+			code,
+			internalAutomationHandler: {
+				kind,
+				name: jobName,
+				packageName: shadesPackage.name,
+				modulePath: shadesPackage.entryPoint,
+				specifier,
+			},
+		})
+		expect(unsigned.entryPackageIds).toEqual([shadesPackage.id])
+		const subject = { org: userId, actor: actorUserId }
+		const graph = await signLocalExecutePackageGraph({
+			env,
+			graph: unsigned,
+			subject,
+		})
+		const moduleGraph = await createTemporaryModuleGraph({
+			'kody:runtime': createCliHostRuntimeSource(),
+			'entry.js': createCliEntrySource(),
+			'main.js': code.replace(specifier, `./${specifier}`),
+			...Object.fromEntries(
+				graph.modules.map((module) => [module.name, module.esModule!]),
+			),
+		})
+		const bindingFor = (token: unknown) =>
+			verifyLocalExecutePackageBinding({ env, token, subject })
+		const bridge = vi.fn(async (path: Array<string>, args: Array<unknown>) => {
+			switch (path.join('.')) {
+				case 'kody.packageSecretHas':
+					expect(
+						await bindingFor((args[0] as { packageId: string }).packageId),
+					).toBe(forecastPackage.id)
+					return { has: false }
+				case `kody.${packageRunRealtimeToolName}`:
+					expect(await bindingFor(args[1])).toBe(shadesPackage.id)
+					expect(args[0]).toMatchObject({ operation: 'broadcast', data: false })
+					return { deliveredCount: 1, sessionIds: ['session-1'] }
+				default:
+					throw new Error(`Unexpected CapabilityProxy hop ${path.join('.')}`)
+			}
+		})
+		const runtimeStorageSymbol = Symbol.for('kody.runtimeStorage')
+		const previousStorage = Reflect.get(globalThis, runtimeStorageSymbol)
+		Reflect.set(globalThis, runtimeStorageSymbol, new AsyncLocalStorage())
+		Reflect.set(globalThis, '__kodyTestBridge', bridge)
+		try {
+			const entry = (await moduleGraph.importModule('entry.js')) as {
+				run: (params: unknown) => Promise<unknown>
+			}
+			await expect(entry.run(null)).resolves.toEqual({
+				deliveredCount: 1,
+				sessionIds: ['session-1'],
+			})
+			expect(bridge).toHaveBeenCalledTimes(2)
+		} finally {
+			await moduleGraph.cleanup()
+			Reflect.deleteProperty(globalThis, '__kodyTestBridge')
+			Reflect.set(globalThis, runtimeStorageSymbol, previousStorage)
+		}
+	},
+)
 
 function createFakePackageStorageBridge() {
 	const buckets = new Map<string, Map<string, unknown>>()

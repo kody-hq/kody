@@ -48,6 +48,7 @@ test('anonymous HTML Cache API stores only cookie-less 200 HTML with the shared 
 		]
 	> = [
 		[home, {}, true],
+		[`${home}?%61uthuser=&keep=1`, {}, false],
 		[home, { method: 'HEAD' }, true],
 		[home, { method: 'POST' }, false],
 		[home, { headers: { Cookie: 'kody_session=stale' } }, false],

@@ -1,6 +1,10 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import { base64ToBytes } from '@kody-internal/shared/base64.ts'
 import { snapshotStringToBytes } from '#universal/package-file-media.ts'
+import type { TreeEntry } from 'isomorphic-git'
+import { createKodyIgnoreMatcher } from './kodyignore.ts'
+import { normalizeRepoWorkspacePath } from './manifest.ts'
 import {
 	buildArtifactsGitAuth,
 	buildAuthenticatedArtifactsRemote,
@@ -32,6 +36,261 @@ const packageCodemodCommitAuthor = {
 
 const stagedTransferRefPrefix = 'refs/kody/staged/'
 const absentGitRef = '0'.repeat(40)
+const sourceCheckoutBranch = 'codemod-source-checkout'
+
+export async function stagePackagePreviewCommit(input: {
+	env: Env
+	repoId: string
+	sourceRoot: string
+	sourceCommit: string
+	baseCommit: string
+	branch: string
+	files: Record<string, string>
+	exactSourceBytes?: Record<string, string>
+}) {
+	const access = await ensureWriteAccess(input)
+	if (access.defaultBranch !== 'main') {
+		throw new Error('Preview promotion requires main to be the default branch.')
+	}
+	const prefix = normalizeRepoWorkspacePath(input.sourceRoot).replace(
+		/\/+$/,
+		'',
+	)
+	const root = !prefix || prefix === '.' ? [] : prefix.split('/')
+	const ignored = createKodyIgnoreMatcher(input.files['.kodyignore'])
+	const {
+		git,
+		http,
+		workspace,
+		onAuth: auth,
+	} = await materializePublishedCommitWorkspace({
+		...access,
+		publishedCommit: input.baseCommit,
+		checkout: false,
+	})
+	const { fs, dir } = workspace
+	const ref = `refs/heads/${input.branch}`
+	let commit = input.baseCommit
+	if (input.sourceCommit !== input.baseCommit) {
+		const refs = await listArtifactServerRefs(access)
+		const reviewed = refs.find(
+			(entry) =>
+				entry.ref.startsWith('refs/heads/') && entry.oid === input.sourceCommit,
+		)
+		if (!reviewed) return null
+		await withDeadline(
+			{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
+			() =>
+				git.fetch({
+					fs,
+					http,
+					dir,
+					remote: 'origin',
+					ref: reviewed.ref,
+					onAuth: auth,
+				}),
+		)
+		if (
+			!(await git.isDescendent({
+				fs,
+				dir,
+				oid: input.sourceCommit,
+				ancestor: input.baseCommit,
+			}))
+		)
+			return null
+		commit = input.sourceCommit
+	}
+	const parent = await git.readCommit({ fs, dir, oid: commit })
+	const tree = await overlayPreviewSource({
+		git,
+		fs,
+		dir,
+		root,
+		baseTree: parent.commit.tree,
+		files: input.files,
+		exactSourceBytes: input.exactSourceBytes,
+		ignored,
+	})
+	if (tree !== parent.commit.tree) {
+		const author = {
+			name: 'Kody Preview Promotion',
+			email: 'preview-promotion@local.invalid',
+			timestamp: parent.commit.committer.timestamp,
+			timezoneOffset: 0,
+		}
+		commit = await git.writeCommit({
+			fs,
+			dir,
+			commit: {
+				message: 'Promote hosted package preview\n',
+				parent: [commit],
+				tree,
+				author,
+				committer: author,
+			},
+		})
+	}
+	await git.writeRef({ fs, dir, ref, value: commit })
+	await withDeadline(
+		{ label: 'git.push', timeoutMs: outboundTimeoutMs.git },
+		() =>
+			git.push({
+				fs,
+				http,
+				dir,
+				remote: 'origin',
+				ref,
+				remoteRef: ref,
+				onAuth: auth,
+				onPrePush: ({ remoteRef }) =>
+					remoteRef.oid === absentGitRef || remoteRef.oid === commit,
+			}),
+	)
+	await confirmRemoteRefAtCommit({ ...access, ref, commit })
+	return commit
+}
+
+type PreviewTree = Map<string, PreviewTree | Uint8Array>
+
+async function overlayPreviewSource(input: {
+	git: Awaited<ReturnType<typeof loadIsomorphicGit>>['git']
+	fs: ReturnType<typeof createEphemeralGitWorkspace>['fs']
+	dir: string
+	root: Array<string>
+	baseTree: string
+	files: Record<string, string>
+	exactSourceBytes?: Record<string, string>
+	ignored: ReturnType<typeof createKodyIgnoreMatcher>
+}) {
+	const { git, fs, dir, ignored } = input
+	const snapshot: PreviewTree = new Map()
+	const encoder = new TextEncoder()
+	for (const [path, content] of Object.entries(input.files)) {
+		if (ignored?.(path)) continue
+		const parts = path.split('/')
+		let tree = snapshot
+		for (const [index, name] of parts.entries()) {
+			const existing = tree.get(name)
+			if (
+				!name ||
+				name === '.' ||
+				name === '..' ||
+				name === '.git' ||
+				existing instanceof Uint8Array
+			)
+				throw new Error('Invalid preview source tree.')
+			if (index === parts.length - 1) {
+				if (existing) throw new Error('Invalid preview source tree.')
+				const binary =
+					input.exactSourceBytes && Object.hasOwn(input.exactSourceBytes, path)
+						? input.exactSourceBytes[path]
+						: undefined
+				tree.set(
+					name,
+					binary === undefined
+						? encoder.encode(content)
+						: base64ToBytes(binary),
+				)
+			} else {
+				const children = existing ?? new Map()
+				tree.set(name, children)
+				tree = children
+			}
+		}
+	}
+	const read = async (oid: string | undefined) =>
+		oid ? (await git.readTree({ fs, dir, oid })).tree : []
+	const write = async (
+		base: Array<TreeEntry>,
+		oid: string | undefined,
+		entries: Array<TreeEntry>,
+	) => {
+		const previous = new Map(base.map((entry) => [entry.path, entry]))
+		if (
+			oid &&
+			previous.size === entries.length &&
+			entries.every((entry) => {
+				const old = previous.get(entry.path)
+				return old?.oid === entry.oid && old.mode === entry.mode
+			})
+		)
+			return oid
+		return git.writeTree({ fs, dir, tree: entries })
+	}
+	const merge = async (
+		oid: string | undefined,
+		next: PreviewTree | undefined,
+		prefix: string,
+	): Promise<{ entries: Array<TreeEntry>; base: Array<TreeEntry> }> => {
+		const base = await read(oid)
+		const previous = new Map(base.map((entry) => [entry.path, entry]))
+		const result: Array<TreeEntry> = []
+		for (const [name, value] of next ?? []) {
+			const old = previous.get(name)
+			previous.delete(name)
+			if (value instanceof Uint8Array) {
+				const { oid: blobOid } = await git.hashBlob({ object: value })
+				if (old?.type === 'blob' && old.oid === blobOid) {
+					result.push(old)
+				} else {
+					await git.writeBlob({ fs, dir, blob: value })
+					result.push({
+						path: name,
+						oid: blobOid,
+						type: 'blob',
+						mode: old?.mode === '100755' ? old.mode : '100644',
+					})
+				}
+			} else {
+				const oldOid = old?.type === 'tree' ? old.oid : undefined
+				const { base, entries } = await merge(
+					oldOid,
+					value,
+					`${prefix}${name}/`,
+				)
+				result.push({
+					path: name,
+					type: 'tree',
+					mode: '040000',
+					oid: await write(base, oldOid, entries),
+				})
+			}
+		}
+		for (const old of previous.values()) {
+			const path = prefix + old.path
+			if (ignored?.(old.type === 'tree' ? path + '/' : path)) {
+				result.push(old)
+			} else if (ignored && old.type === 'tree') {
+				const { base, entries } = await merge(old.oid, undefined, path + '/')
+				if (entries.length)
+					result.push({ ...old, oid: await write(base, old.oid, entries) })
+			}
+		}
+		return { entries: result, base }
+	}
+	const replace = async (
+		oid: string | undefined,
+		depth: number,
+	): Promise<string> => {
+		const name = input.root[depth]
+		if (name === undefined) {
+			const { base, entries } = await merge(oid, snapshot, '')
+			return write(base, oid, entries)
+		}
+		const base = await read(oid)
+		const old = base.find((entry) => entry.path === name)
+		const child = await replace(
+			old?.type === 'tree' ? old.oid : undefined,
+			depth + 1,
+		)
+		return write(base, oid, [
+			...base.filter((entry) => entry.path !== name),
+			{ path: name, oid: child, mode: '040000', type: 'tree' },
+		])
+	}
+	return replace(input.baseTree, 0)
+}
 
 function canSyncPublishedSource(env: Env) {
 	const runtimeEnv = env as Env & {
@@ -84,6 +343,7 @@ async function materializePublishedCommitWorkspace(input: {
 	remote: string
 	token: string
 	publishedCommit: string
+	checkout?: false
 }) {
 	const auth = buildArtifactsGitAuth({ token: input.token })
 	const authenticatedRemote = buildAuthenticatedArtifactsRemote({
@@ -128,6 +388,7 @@ async function materializePublishedCommitWorkspace(input: {
 				error,
 			})
 		}
+		if (input.checkout === false) return next
 		try {
 			// Point a local branch at the OID before checkout. Some Artifacts
 			// fetches leave the commit reachable as an object without a named
@@ -135,14 +396,14 @@ async function materializePublishedCommitWorkspace(input: {
 			await git.branch({
 				fs: next.fs,
 				dir: next.dir,
-				ref: 'codemod-source-checkout',
+				ref: sourceCheckoutBranch,
 				object: input.publishedCommit,
 				force: true,
 			})
 			await git.checkout({
 				fs: next.fs,
 				dir: next.dir,
-				ref: 'codemod-source-checkout',
+				ref: sourceCheckoutBranch,
 				force: true,
 			})
 		} catch (error) {

@@ -216,9 +216,14 @@ Two D1 reporting projections deliberately remain:
   deletes keys derived from D1 source, commit, artifact, listing and package
   ids.
   [Published JSON payloads](../../../../packages/worker/src/package-runtime/published-payload-kv.ts)
-  may be stored inline or split across KV keys. Callers can pass a byte budget
-  to `readPublishedPayloadJson`; exceeding it raises
-  `PublishedPayloadLimitError` instead of parsing the payload.
+  may be stored inline or split across KV keys. The chunk writer writes a
+  generation's parts before publishing its manifest at the logical key.
+  `readPublishedPayloadStream` opens chunk parts as the stream is pulled.
+  Callers can pass an optional byte budget to `readPublishedPayloadJson`;
+  exceeding it raises `PublishedPayloadLimitError` instead of parsing the
+  payload. Scheduled retention uses `pruneOrphanedPublishedPayloadChunks` to
+  reclaim unreferenced generations, with a default one-hour grace window
+  measured from when retention first observes a generation as unreferenced.
 
 ## R2 (`COMMUNITY_ASSETS`, `EMAIL_BLOBS`, `FILE_BLOBS`, `REPO_SESSION_BLOBS`)
 
@@ -357,6 +362,12 @@ source.
    and attachments in one SQLite transaction.
 4. Mailbox CAS finalizes `received` or `rejected`; effects run under Mailbox
    leases.
+
+[`resolveMailboxSubscriptionEffectFailure`](../../../../packages/worker/src/email/mailbox-inbound-ledger.ts)
+gives a subscription's first pre-execution failure an uncounted retry due in 25
+seconds, if the effect has not used its fast retry or recorded a counted
+attempt. Other failures count toward the three-attempt dead-letter threshold
+and, below that threshold, schedule a retry in 15 minutes.
 
 Retries and stale reconciliation read Mailbox only. If R2 succeeds but step 3 or
 4 fails, Email Routing retries the same delivery id; the commit is idempotent

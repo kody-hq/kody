@@ -2,11 +2,22 @@ import type { WorkflowEvent, WorkflowStep } from 'cloudflare:workers'
 import { expect, test, vi } from 'vitest'
 import {
 	OrgTransferApplyWorkflow,
+	runOrgTransferApply,
 	type PackageTransferDryRunPayload,
 } from './apply-workflow.ts'
-import { PackageTransferPlanningDeadline, runPackageTransfer } from './run.ts'
-import { callerScopesDeferredReason } from './credential-use.ts'
+import {
+	PackageTransferPlanningDeadline,
+	runPackageTransfer,
+	scanPackageTransferSourceReferences,
+} from './run.ts'
+import {
+	applyCredentialDigestPageSize,
+	callerScopesDeferredReason,
+	workflowCredentialUseBudget,
+	workflowCredentialUsePageSize,
+} from './credential-use.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
+import { reviewFilesInventory } from '#worker/org-transfer/files-inventory.ts'
 import { TransferCheckpointRefused } from './stage-release.ts'
 import {
 	backgroundTransferStagingTtlSeconds,
@@ -26,6 +37,12 @@ vi.mock('@sentry/cloudflare', async (importOriginal) => ({
 vi.mock(import('./run.ts'), async (importOriginal) => ({
 	...(await importOriginal()),
 	runPackageTransfer: vi.fn(),
+	scanPackageTransferSourceReferences: vi.fn(async () => ({
+		scanned: 0,
+		next_cursor: null,
+		references: [],
+		warnings: [],
+	})),
 }))
 vi.mock('./credentials.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof import('./credentials.ts')>()),
@@ -33,6 +50,15 @@ vi.mock('./credentials.ts', async (importOriginal) => ({
 }))
 vi.mock('#worker/identity/permissions-db.ts', () => ({
 	isActiveSiteAdmin: async () => true,
+}))
+vi.mock('#worker/org-transfer/files-inventory.ts', () => ({
+	reviewFilesInventory: vi.fn(),
+}))
+const { listJobsForUser } = vi.hoisted(() => ({
+	listJobsForUser: vi.fn<() => Promise<Array<unknown>>>(async () => []),
+}))
+vi.mock('#worker/jobs/jobs-data.ts', () => ({
+	jobsData: () => ({ listJobsForUser }),
 }))
 
 function dryRunEvent(timestamp = new Date()) {
@@ -317,13 +343,25 @@ function combinedDryRun(credentialUseCursor?: string) {
 	} satisfies WorkflowEvent<PackageTransferDryRunPayload>
 }
 
-function ownedEnv() {
+function ownedEnv(readStalledPackage?: () => Promise<{ name: string }>) {
 	return {
 		APP_DB: {
-			prepare: () => ({
+			prepare: (sql: string) => ({
 				bind: () => ({
+					first: async () =>
+						sql.includes('SELECT name FROM saved_packages')
+							? readStalledPackage?.()
+							: sql.includes('FROM package_transfers')
+								? null
+								: {
+										id: 'from',
+										slug: 'source',
+										suspended_at: null,
+									},
 					all: async () => ({
-						results: [{ org_id: 'from' }, { org_id: 'to' }],
+						results: sql.includes('SELECT source_id FROM saved_packages')
+							? [{ source_id: 'moving-source' }]
+							: [{ org_id: 'from' }, { org_id: 'to' }],
 					}),
 				}),
 			}),
@@ -350,7 +388,10 @@ function cachingStep() {
 	return { step, steps }
 }
 
-function plannedWith(first: CredentialSourceUsageScan) {
+function plannedWith(
+	first: CredentialSourceUsageScan,
+	movedUseUnknown = false,
+) {
 	vi.mocked(runPackageTransfer).mockImplementation(
 		async (input) =>
 			({
@@ -364,10 +405,99 @@ function plannedWith(first: CredentialSourceUsageScan) {
 				},
 				fingerprint: 'combined',
 				refusals: [],
+				credentialUse: movedUseUnknown
+					? { uses: [], warnings: [{ code: 'credential_use_unknown' }] }
+					: null,
 				credentialUseScan: first,
 			}) as unknown as Awaited<ReturnType<typeof runPackageTransfer>>,
 	)
 }
+
+test.each([{ packageIds: [] }, { packageIds: ['package'] }])(
+	'a Files dry run checkpoints evidence and suppresses a refused fingerprint (%j)',
+	async ({ packageIds }) => {
+		vi.mocked(runPackageTransfer).mockResolvedValue({
+			fingerprint: 'package-evidence',
+			refusals: [],
+			summary: { from: { id: 'from', slug: 'source' } },
+		} as unknown as Awaited<ReturnType<typeof runPackageTransfer>>)
+		const read = vi.fn(async () => 'page')
+		const report = {
+			items: 1,
+			folders: 0,
+			trash: 0,
+			revisions: 0,
+			bytes: 0,
+			shares_mapped: 0,
+			restrictions: 0,
+			links_aliased: 0,
+			signed_urls_to_remint: 'Remint signed URLs.',
+			pending_invites: 0,
+			refusals: [],
+		}
+		vi.mocked(reviewFilesInventory).mockImplementation(
+			async ({ checkpoint }) => {
+				await checkpoint('Files evidence test page', read)
+				return {
+					fingerprint: 'file-evidence',
+					report,
+					mappedGrantIds: [],
+					itemIds: ['file'],
+					ancestorIds: [],
+					items: [],
+					revisions: [],
+					shareEvidence: [],
+					targetQuota: 0,
+					grantGuards: [],
+					inviteGuards: [],
+					roomBatches: [],
+					checkpointReservations: {},
+					cleanupSteps: 3,
+				}
+			},
+		)
+		const entry = new OrgTransferApplyWorkflow(
+			{} as ExecutionContext,
+			ownedEnv(),
+		)
+		const event = dryRunEvent()
+		const selection = {
+			...event,
+			payload: { ...event.payload, packageIds, files: 'all' as const },
+		}
+		const { step } = cachingStep()
+		const reviewed = await entry.run(selection, step)
+		expect(reviewed).toMatchObject({
+			outcome: 'complete',
+			plan: {
+				fingerprint: expect.stringMatching(/^[a-f0-9]{64}$/u),
+				files: report,
+			},
+		})
+		expect(await entry.run(selection, step)).toEqual(reviewed)
+		expect(read).toHaveBeenCalledTimes(1)
+		vi.mocked(reviewFilesInventory).mockResolvedValueOnce({
+			fingerprint: null,
+			report,
+			mappedGrantIds: [],
+			itemIds: ['file'],
+			ancestorIds: [],
+			items: [],
+			revisions: [],
+			shareEvidence: [],
+			targetQuota: 0,
+			grantGuards: [],
+			inviteGuards: [],
+			roomBatches: [],
+			checkpointReservations: {},
+			cleanupSteps: 3,
+		})
+		expect(await entry.run(selection, cachingStep().step)).toMatchObject({
+			outcome: 'refused',
+			plan: { fingerprint: '', files: report },
+		})
+	},
+)
 
 test('a combined dry-run job plans credentials and pages the credential-use scan in durable steps', async () => {
 	vi.mocked(scanCredentialSourceUsage).mockReset()
@@ -391,9 +521,17 @@ test('a combined dry-run job plans credentials and pages the credential-use scan
 				cursor: 'package-c',
 				credentialIds: new Set(['credential']),
 				packageIds: new Set(['package']),
+				budget: workflowCredentialUseBudget,
+				maxPackages: workflowCredentialUsePageSize,
 			}),
 		],
-		[expect.objectContaining({ cursor: 'package-e' })],
+		[
+			expect.objectContaining({
+				cursor: 'package-e',
+				budget: workflowCredentialUseBudget,
+				maxPackages: workflowCredentialUsePageSize,
+			}),
+		],
 	])
 	expect(result).toMatchObject({
 		outcome: 'complete',
@@ -411,6 +549,46 @@ test('a combined dry-run job plans credentials and pages the credential-use scan
 		credential_use_scan: { pages: 3, scanned: 5 },
 	})
 	expect(scanCredentialSourceUsage).toHaveBeenCalledTimes(2)
+})
+
+test('credential-use checkpoints allow the caller-scope and lead-package budgets', async () => {
+	plannedWith(usagePage(null))
+	const plan = vi.mocked(runPackageTransfer).getMockImplementation()!
+	vi.mocked(runPackageTransfer).mockImplementationOnce(async (input) => {
+		const background = input.background!
+		await background.checkpoint!('stage release', async () => true)
+		await background.credentialUseCheckpoint!(
+			'initial credential use page',
+			async () => true,
+		)
+		await background.credentialUseCheckpoint!(
+			'moved credential use page 1',
+			async () => true,
+		)
+		return plan(input)
+	})
+	const checkpointTimeouts = new Map<string, unknown>()
+	const step = {
+		do: async (
+			name: string,
+			config: { timeout?: unknown },
+			work: () => Promise<unknown>,
+		) => {
+			checkpointTimeouts.set(name, config.timeout)
+			return work()
+		},
+	} as WorkflowStep
+	const entry = new OrgTransferApplyWorkflow({} as ExecutionContext, ownedEnv())
+	expect(await entry.run(combinedDryRun(), step)).toMatchObject({
+		outcome: 'complete',
+	})
+	expect(checkpointTimeouts.get('stage release')).toBe('2 minutes')
+	expect(checkpointTimeouts.get('initial credential use page')).toBe(
+		'3 minutes',
+	)
+	expect(checkpointTimeouts.get('moved credential use page 1')).toBe(
+		'3 minutes',
+	)
 })
 
 test('a combined dry-run job refuses on a use found on a later page', async () => {
@@ -446,6 +624,207 @@ test('a combined dry-run job refuses on a use found on a later page', async () =
 	)
 })
 
+test('apply scans beyond 4000 staying packages without widening credential pages', async () => {
+	const total = 4_001
+	const blocker = {
+		code: 'credential_used_in_source',
+		message: 'The final staying package uses the credential.',
+		table: 'saved_packages',
+		subject: 'package-4000',
+	} as const
+	vi.mocked(scanCredentialSourceUsage).mockReset()
+	vi.mocked(scanCredentialSourceUsage).mockImplementation(
+		async ({ cursor, maxPackages }) => {
+			expect(maxPackages).toBe(workflowCredentialUsePageSize)
+			const offset = cursor === null ? 0 : Number(cursor)
+			const end = Math.min(total, offset + maxPackages!)
+			return usagePage(end === total ? null : String(end), {
+				scanned: end - offset,
+				cached: end - offset,
+				blockers: end === total ? [blocker] : [],
+			})
+		},
+	)
+	plannedWith(usagePage(null))
+	const { step, steps } = cachingStep()
+	expect(
+		await runOrgTransferApply({
+			env: ownedEnv(),
+			instanceId: 'job',
+			payload: { ...combinedDryRun().payload, expectedFingerprint: 'combined' },
+			step,
+		}),
+	).toMatchObject({
+		outcome: 'refused',
+		refusals: [blocker],
+		scan: { pages: 501, scanned: total, cached: total },
+	})
+	expect(steps.has('apply')).toBe(false)
+})
+
+test('apply with a completed dry-run job does not repeat the plan before scanning', async () => {
+	const blocker = {
+		code: 'credential_used_in_source',
+		message: 'A staying package uses the credential.',
+	} as const
+	vi.mocked(scanCredentialSourceUsage).mockResolvedValueOnce(
+		usagePage(null, { blockers: [blocker] }),
+	)
+	const transfer = vi.fn<typeof runPackageTransfer>()
+	const { step, steps } = cachingStep()
+	expect(
+		await runOrgTransferApply({
+			env: ownedEnv(),
+			instanceId: 'job',
+			payload: {
+				...combinedDryRun().payload,
+				expectedFingerprint: 'combined',
+				dryRunJobId: 'completed',
+			},
+			step,
+			transfer,
+		}),
+	).toMatchObject({ outcome: 'refused', refusals: [blocker] })
+	expect(steps.has('apply')).toBe(false)
+	expect(transfer).not.toHaveBeenCalled()
+})
+
+test('a running moving-package job refuses before the credential scan', async () => {
+	listJobsForUser.mockResolvedValueOnce([
+		{
+			id: 'fixture-job',
+			record: { sourceId: 'moving-source' },
+			claim_token: 'fixture-claim',
+		},
+	])
+	const { step, steps } = cachingStep()
+	const transfer = vi.fn<typeof runPackageTransfer>()
+	expect(
+		await runOrgTransferApply({
+			env: ownedEnv(),
+			instanceId: 'job',
+			payload: {
+				...combinedDryRun().payload,
+				expectedFingerprint: 'combined',
+				dryRunJobId: 'completed',
+			},
+			step,
+			transfer,
+		}),
+	).toMatchObject({
+		outcome: 'refused',
+		refusals: [
+			{ code: 'job_running', message: 'Job fixture-job is running; retry.' },
+		],
+		scan: { pages: 0 },
+	})
+	expect([...steps.keys()]).toEqual(['plan'])
+	expect(transfer).not.toHaveBeenCalled()
+})
+
+test.each([13, 103])(
+	'apply rechecks %i staying packages with one metadata page in flight',
+	async (total) => {
+		const packageIds = Array.from(
+			{ length: 9 },
+			(_, index) => `moving-${index}`,
+		)
+		const credentialIds = Array.from(
+			{ length: 11 },
+			(_, index) => `credential-${index}`,
+		)
+		const metadataBytes = 256 * 1024
+		let pendingBytes = 0
+		let peakPendingBytes = 0
+		const blocker = {
+			code: 'credential_used_in_source',
+			message: 'A changed package uses the credential.',
+		} as const
+		const scan = vi.mocked(scanCredentialSourceUsage)
+		scan.mockReset()
+		scan.mockImplementation(
+			async ({
+				cursor,
+				digestsOnly,
+				maxPackages,
+				onlyPackageIds,
+				packageIds: moving,
+				credentialIds: credentials,
+			}) => {
+				expect([...moving]).toEqual(packageIds)
+				expect([...credentials]).toEqual(credentialIds)
+				expect(maxPackages).toBe(
+					digestsOnly
+						? applyCredentialDigestPageSize
+						: onlyPackageIds
+							? 1
+							: workflowCredentialUsePageSize,
+				)
+				if (onlyPackageIds) {
+					expect([...onlyPackageIds]).toEqual([`package-${total - 1}`])
+					return usagePage(null, { blockers: [blocker] })
+				}
+				const start = Number(cursor ?? 0)
+				const end = Math.min(total, start + maxPackages!)
+				if (digestsOnly) {
+					const metadata = new Uint8Array((end - start) * metadataBytes)
+					pendingBytes += metadata.byteLength
+					peakPendingBytes = Math.max(pendingBytes, peakPendingBytes)
+					await Promise.resolve()
+					pendingBytes -= metadata.byteLength
+				}
+				return usagePage(end < total ? String(end) : null, {
+					scanned: end - start,
+					digests: Array.from({ length: end - start }, (_, offset) => {
+						const id = start + offset
+						return [
+							`package-${id}`,
+							digestsOnly && id === total - 1 ? 'changed' : 'reviewed',
+						]
+					}),
+				})
+			},
+		)
+		const transfer = vi.fn<typeof runPackageTransfer>().mockImplementation(
+			async ({ applyGate }) =>
+				({
+					outcome: 'refused',
+					applied: false,
+					fingerprint: 'combined',
+					refusals: await applyGate!(),
+					failure: null,
+					backupKey: null,
+					postCommitWarnings: [],
+					mcpConnections: [],
+				}) as unknown as Awaited<ReturnType<typeof runPackageTransfer>>,
+		)
+		expect(
+			await runOrgTransferApply({
+				env: ownedEnv(),
+				instanceId: 'job',
+				payload: {
+					...combinedDryRun().payload,
+					packageIds,
+					credentialIds,
+					expectedFingerprint: 'combined',
+					dryRunJobId: 'completed',
+				},
+				step: cachingStep().step,
+				transfer,
+			}),
+		).toMatchObject({
+			outcome: 'refused',
+			refusals: [blocker],
+			scan: { scanned: total, rechecked: 1 },
+		})
+		expect(scan.mock.calls.filter(([page]) => page.digestsOnly)).toHaveLength(
+			Math.ceil(total / applyCredentialDigestPageSize),
+		)
+		expect(peakPendingBytes).toBe(applyCredentialDigestPageSize * metadataBytes)
+		expect(pendingBytes).toBe(0)
+	},
+)
+
 test('a combined dry-run job stops paging when the scan stalls and reports it unscanned', async () => {
 	vi.mocked(scanCredentialSourceUsage).mockReset()
 	vi.mocked(scanCredentialSourceUsage).mockResolvedValue(usagePage('package-c'))
@@ -453,6 +832,7 @@ test('a combined dry-run job stops paging when the scan stalls and reports it un
 	const entry = new OrgTransferApplyWorkflow({} as ExecutionContext, ownedEnv())
 	expect(await entry.run(combinedDryRun(), cachingStep().step)).toMatchObject({
 		outcome: 'refused',
+		reason: expect.stringContaining('Incomplete scan evidence'),
 		credential_use_scan: {
 			pages: 2,
 			next_cursor: 'package-c',
@@ -465,6 +845,153 @@ test('a combined dry-run job stops paging when the scan stalls and reports it un
 		},
 	})
 	expect(scanCredentialSourceUsage).toHaveBeenCalledOnce()
+})
+
+test.each([
+	{
+		lookupFails: false,
+		previousPackage: 'previous-package',
+		expected: 'looked-up-package',
+	},
+	{
+		lookupFails: true,
+		previousPackage: 'previous-package',
+		expected: 'previous-package',
+	},
+	{ lookupFails: true, previousPackage: null, expected: 'package-c' },
+])(
+	'caller-scope refusal names $expected even when the package lookup fails: $lookupFails',
+	async ({ lookupFails, previousPackage, expected }) => {
+		const cursor = 'package-c'
+		const readPackage = vi.fn(async () => {
+			if (lookupFails) throw new Error('fixture D1 lookup failed')
+			return { name: 'looked-up-package' }
+		})
+		plannedWith(
+			usagePage(cursor, {
+				stopped_at: previousPackage
+					? { package_id: cursor, package: previousPackage, reason: 'budget' }
+					: null,
+			}),
+		)
+		vi.mocked(scanCredentialSourceUsage).mockResolvedValueOnce(
+			usagePage(cursor, {
+				stopped_at: {
+					package_id: cursor,
+					package: cursor,
+					reason: callerScopesDeferredReason,
+				},
+			}),
+		)
+		const entry = new OrgTransferApplyWorkflow(
+			{} as ExecutionContext,
+			ownedEnv(readPackage),
+		)
+		expect(await entry.run(combinedDryRun(), cachingStep().step)).toMatchObject(
+			{
+				outcome: 'refused',
+				reason: expect.stringContaining(
+					`Incomplete scan evidence: credential caller scopes could not be determined for ${expected}`,
+				),
+				credential_use_scan: {
+					next_cursor: cursor,
+					stopped_at: { package_id: cursor, package: expected },
+					refusals: [{ code: 'credential_use_unscanned', subject: expected }],
+				},
+			},
+		)
+		expect(readPackage).toHaveBeenCalledOnce()
+	},
+)
+
+test('background dry run folds durable source reference pages and refuses a stalled scan', async () => {
+	const scan = vi.mocked(scanPackageTransferSourceReferences)
+	const reference = {
+		importer_id: 'importer',
+		importer: '@source/importer',
+		package_id: 'package',
+		package: '@source/package',
+	}
+	const page = {
+		scanned: 2,
+		next_cursor: 'cursor',
+		references: [reference],
+		warnings: [],
+	}
+	scan.mockClear()
+	scan
+		.mockResolvedValueOnce(page)
+		.mockResolvedValueOnce({ ...page, next_cursor: null })
+	plannedWith(usagePage(null))
+	const entry = new OrgTransferApplyWorkflow({} as ExecutionContext, ownedEnv())
+	const { step, steps } = cachingStep()
+	const result = {
+		outcome: 'complete',
+		plan: {
+			sourceReferenceScan: {
+				scanned: 4,
+				next_cursor: null,
+				references: [reference],
+			},
+		},
+	}
+	expect(await entry.run(combinedDryRun(), step)).toMatchObject(result)
+	expect(await entry.run(combinedDryRun(), step)).toMatchObject(result)
+	expect(scan.mock.calls.map(([input]) => input.cursor)).toEqual([
+		null,
+		'cursor',
+	])
+	expect(steps.has('source reference page 2')).toBe(true)
+	scan.mockResolvedValueOnce(page).mockResolvedValueOnce(page)
+	expect(await entry.run(combinedDryRun(), cachingStep().step)).toMatchObject({
+		outcome: 'refused',
+		reason: 'Incomplete scan evidence: source reference scan did not finish.',
+		plan: { sourceReferenceScan: { next_cursor: 'cursor' } },
+	})
+})
+
+test('a background dry run is incomplete when a moved package has unknown credential use', async () => {
+	plannedWith(usagePage(null), true)
+	const entry = new OrgTransferApplyWorkflow({} as ExecutionContext, ownedEnv())
+	expect(await entry.run(combinedDryRun(), cachingStep().step)).toMatchObject({
+		outcome: 'refused',
+		reason:
+			'Incomplete scan evidence: credential use could not be fully determined.',
+	})
+})
+
+test('oversized source reference pages replay by digest and refuse changed data', async () => {
+	const { kv } = createMemoryKvNamespace()
+	const env = { ...ownedEnv(), BUNDLE_ARTIFACTS_KV: kv }
+	const scan = vi.mocked(scanPackageTransferSourceReferences)
+	scan.mockClear()
+	const references = Array.from({ length: 6000 }, (_, index) => ({
+		importer_id: String(index),
+		importer: '@source/importer',
+		package_id: 'package',
+		package: `@source/${'x'.repeat(100)}`,
+	}))
+	const page = { scanned: 600, next_cursor: null, references, warnings: [] }
+	expect(JSON.stringify(page).length).toBeGreaterThan(1024 * 1024)
+	scan.mockResolvedValueOnce(page)
+	plannedWith(usagePage(null))
+	const entry = new OrgTransferApplyWorkflow({} as ExecutionContext, env)
+	const { step, steps } = cachingStep()
+	for (let replay = 0; replay < 2; replay++) {
+		expect(await entry.run(combinedDryRun(), step)).toMatchObject({
+			outcome: 'complete',
+			plan: { sourceReferenceScan: page },
+		})
+	}
+	expect(scan).toHaveBeenCalledOnce()
+	const checkpoint = steps.get('source reference page 1') as { key: string }
+	expect(JSON.stringify(checkpoint).length).toBeLessThan(256)
+	await kv.put(checkpoint.key, JSON.stringify('{}'))
+	expect(await entry.run(combinedDryRun(), step)).toMatchObject({
+		outcome: 'refused',
+		reason:
+			'Incomplete scan evidence: a source reference page is missing or changed.',
+	})
 })
 
 function retryingStep() {

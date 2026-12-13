@@ -3,6 +3,7 @@ import {
 	env,
 	applyD1Migrations,
 	runInDurableObject,
+	runDurableObjectAlarm,
 	type D1Migration,
 } from 'cloudflare:test'
 import { beforeAll, expect, test, vi } from 'vitest'
@@ -33,6 +34,7 @@ import {
 	collaborationLimits,
 	decodeCollaborationBytes,
 	encodeCollaborationBytes,
+	type RoomServerMessage,
 } from '#universal/file-collaboration.ts'
 beforeAll(async () => {
 	await applyD1Migrations(
@@ -140,6 +142,69 @@ test('persists a Page reorder through the live write API', async () => {
 	expect(result.ok).toBe(true)
 	if (result.ok) expect(result.file.content).toBe(reordered)
 })
+test('does not report a trashed write as saved and checkpoints it after restore', async () => {
+	const f = await fixture()
+	const writeId = crypto.randomUUID()
+	const manage = async (action: 'trash' | 'restore') => {
+		const store = fileStoreRpc(env, f.ownerId)
+		const file = await store.metadata(f.ownerId, f.fileId)
+		return store.manage({
+			ownerId: f.ownerId,
+			fileId: f.fileId,
+			operationId: crypto.randomUUID(),
+			expectedVersion: file!.metadataVersion ?? 0,
+			action,
+			allowedIds: [f.fileId],
+			writableParents: [],
+			canCreate: true,
+		})
+	}
+	await runInDurableObject(f.stub, async (instance: FileRoom, { storage }) => {
+		const checkpoint = instance.checkpoint.bind(instance)
+		const intercept = vi
+			.spyOn(instance, 'checkpoint')
+			.mockImplementationOnce(async () => {
+				expect(await storage.get('must-checkpoint')).toBe(writeId)
+				await manage('trash')
+				await checkpoint()
+			})
+		try {
+			await expect(
+				instance.write(
+					f.request,
+					f.fileId,
+					writeId,
+					f.revisionId,
+					'Pending edit',
+				),
+			).rejects.toThrow('This file is in trash. Restore it before editing.')
+		} finally {
+			intercept.mockRestore()
+		}
+	})
+	expect(await runDurableObjectAlarm(f.stub)).toBe(true)
+	await runInDurableObject(f.stub, async (_instance, { storage }) => {
+		expect(await storage.get('must-checkpoint')).toBe(writeId)
+		expect(await storage.get('checkpoint-outbox')).toEqual({
+			revisionId: writeId,
+		})
+		expect(await storage.getAlarm()).not.toBeNull()
+	})
+	expect((await f.store.metadata(f.ownerId, f.fileId))?.revisionId).toBe(
+		f.revisionId,
+	)
+	await manage('restore')
+	expect(await runDurableObjectAlarm(f.stub)).toBe(true)
+	expect(await f.store.read(f.ownerId, f.fileId)).toMatchObject({
+		revisionId: writeId,
+		content: 'Pending edit',
+	})
+	await runInDurableObject(f.stub, async (_instance, { storage }) => {
+		expect(await storage.get('must-checkpoint')).toBeUndefined()
+		expect(await storage.get('checkpoint-outbox')).toBeUndefined()
+	})
+})
+
 test('an open human session stays present without heartbeat messages', async () => {
 	const f = await fixture()
 	const sessionId = crypto.randomUUID()
@@ -296,6 +361,11 @@ test('comment commands persist independently from content revisions and an inval
 		.catch((error: unknown) => error)
 	expect(isMcpCallerError(unknownThread)).toBe(true)
 	expect((unknownThread as Error).message).toBe('Discussion not found.')
+	await expect(
+		(
+			f.stub as unknown as Pick<FileRoom, 'threadCommentsResult'>
+		).threadCommentsResult(f.request, f.fileId, crypto.randomUUID()),
+	).resolves.toEqual({ ok: false, message: 'Discussion not found.' })
 	expect((await f.room.read(f.request, f.fileId)).content).toBe('Hello team')
 })
 test('room bindings cannot be reused for another file or org', async () => {
@@ -1384,4 +1454,158 @@ test('a shared session lookup still closes an expired socket with 4000', async (
 		expired!.socket.close()
 		live!.socket.close()
 	}
+})
+
+async function liveSocket(f: Awaited<ReturnType<typeof fixture>>) {
+	const socket = (
+		await f.room.openSession(f.request, f.fileId, crypto.randomUUID())
+	).webSocket!
+	socket.accept()
+	const messages: Array<RoomServerMessage> = []
+	const waiters: Array<() => void> = []
+	socket.addEventListener('message', (event) => {
+		messages.push(JSON.parse(event.data as string) as RoomServerMessage)
+		for (const wake of waiters.splice(0)) wake()
+	})
+	async function next<T extends RoomServerMessage['type']>(type: T) {
+		for (;;) {
+			const index = messages.findIndex((m) => m.type === type)
+			if (index >= 0)
+				return messages.splice(index, 1)[0] as Extract<
+					RoomServerMessage,
+					{ type: T }
+				>
+			await new Promise<void>((resolve) => waiters.push(resolve))
+		}
+	}
+	const { snapshot } = await next('snapshot')
+	const doc = new Y.Doc()
+	Y.applyUpdate(doc, decodeCollaborationBytes(snapshot.state))
+	return { socket, next, messages, doc }
+}
+
+test('live socket edits relay without per-keystroke D1 or RPC round trips and survive losing the live document', async () => {
+	const f = await fixture()
+	const typist = await liveSocket(f),
+		reader = await liveSocket(f)
+	const outgoing: Array<Uint8Array> = []
+	typist.doc.on('update', (update: Uint8Array) => outgoing.push(update))
+	const type = async (text: string, operationId = crypto.randomUUID()) => {
+		const content = typist.doc.getText('content')
+		content.insert(content.length, text)
+		const update = encodeCollaborationBytes(outgoing.shift()!)
+		typist.socket.send(JSON.stringify({ type: 'update', operationId, update }))
+		typist.socket.send(JSON.stringify({ type: 'presence', state: 'editing' }))
+		const [relayed, ack] = await Promise.all([
+			reader.next('update'),
+			typist.next('ack'),
+		])
+		Y.applyUpdate(reader.doc, decodeCollaborationBytes(relayed.update))
+		return { operationId, update, ack }
+	}
+	await type(' ')
+	const counts = { d1: 0, rpc: 0 }
+	const restore: Array<() => void> = []
+	await runInDurableObject(f.stub, async (instance: FileRoom) => {
+		const bindings = (instance as unknown as { env: Env }).env
+		const prepare = bindings.APP_DB.prepare.bind(bindings.APP_DB)
+		const spy = vi
+			.spyOn(bindings.APP_DB, 'prepare')
+			.mockImplementation((query: string) => {
+				counts.d1++
+				return prepare(query)
+			})
+		restore.push(() => spy.mockRestore())
+		for (const name of ['FILE_STORE', 'USER_METER'] as const) {
+			const namespace = bindings[name] as DurableObjectNamespace
+			const get = namespace.get.bind(namespace)
+			const spy = vi
+				.spyOn(namespace, 'get')
+				.mockImplementation((id: DurableObjectId) => {
+					counts.rpc++
+					return get(id)
+				})
+			restore.push(() => spy.mockRestore())
+		}
+	})
+	const keystrokes = 40
+	let last: Awaited<ReturnType<typeof type>> | undefined
+	for (let i = 0; i < keystrokes; i++) last = await type('x')
+	for (const undo of restore) undo()
+	// The exact path made 15 D1 queries and 10 RPCs per keystroke. The live
+	// path reuses access and the write lease; only the debounced commit and
+	// lease renewal touch D1 or other objects.
+	expect(counts.d1).toBeLessThan(keystrokes / 4)
+	expect(counts.rpc).toBeLessThan(keystrokes / 4)
+	const expected = 'Hello team ' + 'x'.repeat(keystrokes)
+	expect(reader.doc.getText('content').toString()).toBe(expected)
+
+	// Live edits were appended to the log, not rewritten into the room record.
+	await runInDurableObject(f.stub, async (instance: FileRoom) => {
+		const storage = (instance as unknown as { ctx: DurableObjectState }).ctx
+			.storage
+		expect((await storage.list({ prefix: 'room-log:' })).size).toBeGreaterThan(
+			0,
+		)
+	})
+
+	// A retried operation is acknowledged once and not applied again; a reused
+	// operation id with different content is refused.
+	typist.socket.send(
+		JSON.stringify({
+			type: 'update',
+			operationId: last!.operationId,
+			update: last!.update,
+		}),
+	)
+	expect((await typist.next('ack')).sequence).toBe(last!.ack.sequence)
+	typist.socket.send(
+		JSON.stringify({
+			type: 'update',
+			operationId: last!.operationId,
+			update: encodeCollaborationBytes(Y.encodeStateAsUpdate(typist.doc)),
+		}),
+	)
+	expect((await typist.next('error')).message).toBe(
+		'Operation id was already used.',
+	)
+
+	// Simulate eviction: the next reader must rebuild from storage alone.
+	await runInDurableObject(f.stub, async (instance: FileRoom) => {
+		;(instance as unknown as { invalidateLive(): void }).invalidateLive()
+	})
+	const late = await liveSocket(f)
+	expect(late.doc.getText('content').toString()).toBe(expected)
+	expect((await f.room.read(f.request, f.fileId)).content).toBe(expected)
+	await runInDurableObject(f.stub, async (instance: FileRoom) => {
+		await instance.checkpoint()
+		const storage = (instance as unknown as { ctx: DurableObjectState }).ctx
+			.storage
+		expect((await storage.list({ prefix: 'room-log:' })).size).toBe(0)
+	})
+	expect((await f.store.read(f.ownerId, f.fileId)).content).toBe(expected)
+	for (const s of [typist, reader, late]) s.socket.close()
+})
+
+test('a live socket edit that breaks room limits is refused by the exact path', async () => {
+	const f = await fixture()
+	const typist = await liveSocket(f),
+		reader = await liveSocket(f)
+	const big = new Y.Doc()
+	Y.applyUpdate(big, Y.encodeStateAsUpdate(typist.doc))
+	const before = Y.encodeStateVector(big)
+	big.getText('content').insert(0, 'y'.repeat(70_000))
+	typist.socket.send(
+		JSON.stringify({
+			type: 'update',
+			operationId: crypto.randomUUID(),
+			update: encodeCollaborationBytes(Y.encodeStateAsUpdate(big, before)),
+		}),
+	)
+	expect((await typist.next('error')).message).toBe(
+		'This shared document is too large.',
+	)
+	expect(reader.messages.some((m) => m.type === 'update')).toBe(false)
+	expect((await f.room.read(f.request, f.fileId)).content).toBe('Hello team')
+	for (const s of [typist, reader]) s.socket.close()
 })

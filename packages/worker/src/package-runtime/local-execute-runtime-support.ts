@@ -9,7 +9,11 @@
  */
 
 import { credentialClientHeaderName } from '#worker/credentials/credential-client-header.ts'
-import { unavailablePackageRealtimeRuntimeSource } from '@kody-internal/shared/package-realtime-runtime-source.ts'
+import {
+	createPackageRealtimeRuntimeSource,
+	packageRunRealtimeToolName,
+	unavailablePackageRealtimeRuntimeSource,
+} from '@kody-internal/shared/package-realtime-runtime-source.ts'
 import { maxGatewayFetchJsonHopBodyBytes } from '#worker/open-api/api-body-limits.ts'
 import { createCredentialClientRuntimeSource } from '#worker/mcp/execute-modules/credential-client-source.ts'
 import type { PackageAppRunLocation } from '#worker/package-app-public-url.ts'
@@ -1448,8 +1452,11 @@ export const packageSecrets = {
 };
 
 const __kodyUnavailableRealtime = ${unavailablePackageRealtimeRuntimeSource};
-export function __kodyCreatePackageBoundRealtime() {
-	return () => __kodyUnavailableRealtime;
+export function __kodyCreatePackageBoundRealtime(packageId) {
+	if (packageId == null) return () => __kodyUnavailableRealtime;
+	const binding = __kodyPackageBinding(packageId);
+	const realtime = ${createPackageRealtimeRuntimeSource(`(args) => kody[${JSON.stringify(packageRunRealtimeToolName)}](args, binding)`)};
+	return () => realtime;
 }
 
 const __kodyLocalRuntimeDefault = Object.freeze({
@@ -1498,31 +1505,17 @@ export function createLocalExecutePackageRuntimeModuleSource(
 	return `
 export { ${sharedNames.join(', ')} } from ${JSON.stringify(baseRuntimeSpecifier)};
 import __kodyBaseRuntimeDefault, {
+	__kodyCreatePackageBoundRealtime,
 	${packageBoundRuntimeCreatorNames().join(',\n\t')},
 } from ${JSON.stringify(baseRuntimeSpecifier)};
 // Same lexical bindings as the hosted facade (GHSA-5fv3-qv7j-rqf5): stamped
 // modules import \`fetch\` and \`kody\` from here, so they act as this package.
 ${createPackageBoundRuntimeExportLines(packageId)}
-const __kodyPackageBound = { ${boundNames.join(', ')} };
-// Local base runtime default is Object.freeze'd. Proxying that frozen target
-// while returning different package-bound values violates Proxy invariants
-// and throws on default-export property access. Clone with the bound
-// overrides first.
-const __kodyPackageRuntimeDefault = new Proxy(
-	Object.freeze({
-		...__kodyBaseRuntimeDefault,
-		...__kodyPackageBound,
-	}),
-	{
-		get(target, property, receiver) {
-			if (Object.hasOwn(__kodyPackageBound, property)) return __kodyPackageBound[property];
-			return Reflect.get(target, property, receiver);
-		},
-		has(target, property) {
-			return Object.hasOwn(__kodyPackageBound, property) || Reflect.has(target, property);
-		},
-	},
-);
+const __kodyPackageRuntimeDefault = Object.freeze({
+	...__kodyBaseRuntimeDefault,
+	${boundNames.join(', ')},
+	realtime: __kodyCreatePackageBoundRealtime(${JSON.stringify(packageId)})(),
+});
 export default __kodyPackageRuntimeDefault;
 export const KodyRuntime = Object.freeze({ defaultValue: __kodyPackageRuntimeDefault });
 `.trim()

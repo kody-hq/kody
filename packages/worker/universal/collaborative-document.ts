@@ -2299,44 +2299,70 @@ export function writePageStorageDocument(
 	doc: Y.Doc,
 	storage: ProseMirrorNode,
 	origin?: unknown,
+	/**
+	 * Y types paired with the ProseMirror nodes they last matched. A block whose
+	 * mapped node is the incoming node is unchanged, so editors that keep this
+	 * mapping current write in proportion to their edit.
+	 */
+	mapping: Parameters<typeof updateYFragment>[3]['mapping'] = new Map(),
 ) {
-	const replacement = prosemirrorToYDoc(storage, 'default')
-	try {
-		const fragment = doc.getXmlFragment('default')
-		const nextBlocks = replacement.getXmlFragment('default').toArray()
-		if (!nextBlocks.every((block) => block instanceof Y.XmlElement))
-			throw new Error('Invalid shared page structure.')
-		const retainedIds = new Set(
-			nextBlocks.map((block) => block.getAttribute('id')),
-		)
-		doc.transact(() => {
-			// Align by Page ID before editing text. The generic fragment diff can
-			// otherwise reuse a removed block for a changed neighbor of the same type.
-			for (let index = fragment.length - 1; index >= 0; index--) {
-				const block = fragment.get(index)
-				if (
-					!(block instanceof Y.XmlElement) ||
-					!retainedIds.has(block.getAttribute('id')!)
-				)
-					fragment.delete(index, 1)
+	const fragment = doc.getXmlFragment('default')
+	const meta = { mapping, isOMark: new Map() }
+	// Y stores a null attribute as a missing one.
+	const idOf = (node: ProseMirrorNode): unknown => node.attrs.id ?? undefined
+	const retainedIds = new Set<unknown>()
+	storage.forEach((node) => retainedIds.add(idOf(node)))
+	doc.transact(() => {
+		// Align by Page ID before editing text. The generic fragment diff can
+		// otherwise reuse a removed block for a changed neighbor of the same type.
+		for (let index = fragment.length - 1; index >= 0; index--) {
+			const block = fragment.get(index)
+			if (
+				!(block instanceof Y.XmlElement) ||
+				!retainedIds.has(block.getAttribute('id'))
+			) {
+				mapping.delete(block)
+				fragment.delete(index, 1)
 			}
-			for (const [index, next] of nextBlocks.entries()) {
-				const current = fragment.get(index)
-				if (
-					current instanceof Y.XmlElement &&
-					current.getAttribute('id') === next.getAttribute('id')
-				) {
-					if (current.nodeName === next.nodeName) continue
-					fragment.delete(index, 1)
+		}
+		storage.forEach((next, _offset, index) => {
+			const current = fragment.get(index)
+			if (
+				current instanceof Y.XmlElement &&
+				current.getAttribute('id') === idOf(next)
+			) {
+				if (current.nodeName === next.type.name) {
+					const mapped = mapping.get(current)
+					if (mapped === next) return
+					if (mapped && !Array.isArray(mapped) && mapped.eq(next)) {
+						mapping.set(current, next)
+						return
+					}
+					updateYFragment(doc, current, next, meta)
+					return
 				}
-				fragment.insert(index, [next.clone()])
+				mapping.delete(current)
+				fragment.delete(index, 1)
 			}
-			updateYFragment(doc, fragment, storage, {
-				mapping: new Map(),
-				isOMark: new Map(),
-			})
-		}, origin)
-	} finally {
-		replacement.destroy()
-	}
+			const replacement = prosemirrorToYDoc(
+				storage.type.create(null, next),
+				'default',
+			)
+			try {
+				const block = replacement.getXmlFragment('default').get(0)
+				if (!(block instanceof Y.XmlElement))
+					throw new Error('Invalid shared page structure.')
+				const inserted = block.clone()
+				fragment.insert(index, [inserted])
+				updateYFragment(doc, inserted, next, meta)
+			} finally {
+				replacement.destroy()
+			}
+		})
+		if (fragment.length > storage.childCount) {
+			for (const block of fragment.slice(storage.childCount))
+				mapping.delete(block)
+			fragment.delete(storage.childCount, fragment.length - storage.childCount)
+		}
+	}, origin)
 }

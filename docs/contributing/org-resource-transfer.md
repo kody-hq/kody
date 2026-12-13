@@ -7,8 +7,21 @@ they stay with their owning user and are never moved to another org, including
 when the source is a personal org. Use it when an owner approves consolidating a
 personal org into a team org, or the reverse.
 
-It is an admin capability. It is destructive, audited on both orgs, and runs
-only through `execute`; never call it from package or user code.
+Choose the operation by what should happen to the source:
+
+| Goal                                                      | Procedure                                                                                                                                                               |
+| --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Consolidate two orgs by moving the source org's resources | [Review a transfer dry-run](#dry-run), then [apply the transfer](#apply).                                                                                               |
+| Copy selected credentials to another org                  | [Review a credential copy](#copy-credentials-without-transferring-them). For OAuth, [stage and verify the copy before finalizing](#stage-and-finalize-oauth-transfers). |
+| Make a new draft from one published package               | [Copy a package](#copy-a-package-without-transferring-it). To move selected packages instead, use [package transfer](./package-transfer.md).                            |
+
+## Transfer an org's resources
+
+The transfer is a destructive
+[site-admin capability](../../packages/worker/src/mcp/capabilities/admin/admin-org-resource-transfer.node.test.ts)
+with an
+[audit record in both orgs](../../packages/worker/src/org-transfer/apply.node.test.ts).
+Run it through `execute` as an operator, not from package or user code.
 
 ```ts
 await kody.adminOrgResourceTransfer({
@@ -25,11 +38,14 @@ The engine lives in `packages/worker/src/org-transfer/`.
 
 ## Copy credentials without transferring them
 
-`adminCredentialCopy` is execute-only. Use a signed-in session or a user-owned
-device token from `kody login`. The caller must be a site admin and an owner or
-admin of the source org, and must be able to create credentials in the target
-org. Only the owner can copy credentials from their private vault. Switch the
-source gate to unified Reveal when #5916 lands.
+Run `adminCredentialCopy` through `execute` with a signed-in session or a
+[user-owned device token from `kody login`](../../packages/worker/src/org-copy/credential-copy.node.test.ts).
+The
+[copy permission checks](../../packages/worker/src/org-copy/credential-copy.ts)
+require an active site admin who is also an owner or admin of the source org,
+without a delegated profile. The caller needs Create on secrets or integrations
+in the target, depending on what they copy.
+[Only the vault owner can copy from their private vault](../../packages/worker/src/org-copy/credential-copy.node.test.ts).
 
 ```ts
 const selection = {
@@ -73,12 +89,17 @@ reconnected, the pending copy cannot pick up a replacement grant.
 
 Wire up and verify the target before finalizing. Use the same org and source
 credential IDs for `finalize-dry-run`, then pass that fingerprint to
-`finalize-apply`. Source usage does not block staging a copy. It blocks
-finalization with `credential_used_in_source`, and an incomplete usage scan also
-blocks finalization. Successful finalization seals the original's latest tokens
-for the target, hands over refresh, and deletes the original locally without
-revoking the upstream grant. It records an audit event in both orgs. The source
-bring-your-own app stays in place.
+`finalize-apply`. The
+[`reviewCredentialRemoval` check](../../packages/worker/src/package-transfer/credentials.ts)
+treats the original as a source removal, not a move: a personal grant to the
+target org counts as a dependency, just like a grant to any other org. Source
+usage does not block staging a copy. The
+[finalization check](../../packages/worker/src/org-copy/credential-copy.ts)
+refuses known use with `credential_used_in_source` and also refuses an
+incomplete usage scan. Successful finalization seals the original's latest
+tokens for the target, hands over refresh, and deletes the original locally
+without revoking the upstream grant. It records an audit event in both orgs. The
+source bring-your-own app stays in place.
 
 MCP servers, vault-backed credentials, package-scoped keys, rotating
 refresh-token logins, and compositions still require separate setup.

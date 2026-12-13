@@ -19,6 +19,7 @@ import {
 	upsertGrant,
 } from '#worker/orgs/access-writes.ts'
 import { insertSavedPackage } from '#worker/package-registry/repo.ts'
+import { reservePackagePreview } from '#worker/package-previews/repo.ts'
 import { insertEntitySource } from '#worker/repo/entity-sources.ts'
 import { insertRepoSession } from '#worker/repo/repo-sessions.ts'
 import { insertUserRepo } from '#worker/repo/user-repos.ts'
@@ -355,6 +356,24 @@ test('a missing package points at packageList, which lists the bound org package
 			),
 		),
 	).toContain('was not found in @rocket-co')
+
+	const listed = await listPackagesCapability.handler({}, boundToTeam)
+	expect(listed.packages.map((pkg) => pkg.package_id)).toEqual([team.packageId])
+})
+
+test('packageList does not expose previews of packages visible to the caller', async () => {
+	const { db, boundToTeam, kentId, team, teamOrgId } = await setup()
+	expect(
+		await reservePackagePreview({
+			db,
+			id: crypto.randomUUID(),
+			orgId: teamOrgId,
+			creatorUserId: kentId,
+			sourcePackageId: team.packageId,
+			sourceId: team.sourceId,
+			sourceCommit: 'commit-1',
+		}),
+	).not.toBeNull()
 
 	const listed = await listPackagesCapability.handler({}, boundToTeam)
 	expect(listed.packages.map((pkg) => pkg.package_id)).toEqual([team.packageId])

@@ -188,13 +188,14 @@ export type PackageAppUsageRead = {
 	pending: Promise<unknown>
 }
 
-/** Start the anonymous usage-denial KV read used by a package-app request. */
-export function prefetchAnonymousPackageAppUsage(
+/** Start the usage-denial KV read used by a package-app request. */
+export function prefetchPackageAppUsage(
 	env: BreakerEnv,
 	ownerId: OwnerId,
+	actorId: string | null,
 ): PackageAppUsageRead | undefined {
 	if (!env.BUNDLE_ARTIFACTS_KV) return undefined
-	const scope = breakerScope(ownerId, null)
+	const scope = breakerScope(ownerId, actorId)
 	const startedAt = Date.now()
 	const cached = isolateState.get(scope)
 	if (cached && cached.expiresAt > startedAt) return undefined

@@ -4,7 +4,7 @@ import {
 } from '@kody-internal/shared/wasm-bundle-plugin.ts'
 import { rootSourcePrefix } from './module-graph-paths.ts'
 
-type BundleSide = 'worker' | 'client' | 'execute' | 'any'
+type BundleSide = 'worker' | 'client' | 'execute'
 
 type UnsupportedImportsPluginBuild = {
 	onResolve(
@@ -28,12 +28,7 @@ const textModulePathPattern = /\.(?:[cm]?[jt]sx?|json|css)$/
  * The package bundler has no WebAssembly loader (it would parse the bytes as
  * JavaScript), so name the import and the supported alternatives instead.
  */
-/** Shown when the package owner's org does not have package Wasm enabled. */
-export function packageWasmNotEnabledMessage(what: string) {
-	return `${what} needs WebAssembly support, which is in early access and not enabled for this package's owner yet.`
-}
-
-export function unsupportedWasmImportMessage(input: {
+function unsupportedWasmImportMessage(input: {
 	specifier: string
 	side: BundleSide
 }) {
@@ -41,12 +36,7 @@ export function unsupportedWasmImportMessage(input: {
 	if (input.side === 'execute') {
 		return `${head} WebAssembly is only available through a published package; import one that uses it.`
 	}
-	const notEnabled = packageWasmNotEnabledMessage(
-		input.side === 'client'
-			? 'A browser .wasm?url import'
-			: 'A server .wasm import',
-	)
-	return `${head} ${notEnabled}`
+	return `${head} this bundle has no WebAssembly loader. Import \`.wasm\` from a package's server code, or as \`.wasm?url\` from its browser client.`
 }
 
 function unsupportedBinaryImportMessage(path: string) {

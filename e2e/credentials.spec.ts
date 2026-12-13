@@ -165,6 +165,8 @@ test('Credentials lists a key, filters by kind, and opens its detail pane withou
 		new RegExp(`/@${user.username}/-/credentials/[^/?]+\\?kind=secret$`),
 	)
 	const pane = page.getByRole('region', { name: 'DEMO_API_KEY details' })
+	await expect(pane.getByText('{{secret:DEMO_API_KEY}}')).toBeHidden()
+	await pane.getByText('How filling works').click()
 	await expect(pane.getByText('{{secret:DEMO_API_KEY}}')).toBeVisible()
 	await expect(pane.getByText('api.example.com')).toBeVisible()
 	await expect(pane.getByText('Authorization: Bearer {value}')).toBeVisible()

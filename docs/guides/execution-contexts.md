@@ -33,6 +33,9 @@ Credential-bearing requests leave through Kody cloud. See the
 [execution context protocol](../contributing/architecture/execution-contexts.md)
 for what stays in the cloud and what the machine can do with a run.
 
+For app notifications from a saved-package automation, see
+[Realtime from package runs](./package-apps.md#realtime-from-package-runs).
+
 ### Storage on a machine
 
 Ad hoc code has no `packageStorage()`. An imported published package uses its
@@ -346,7 +349,15 @@ line says it too: `Ran on my-laptop (your machine), 0 worker units.`
 
 `attempts` lists every entry Kody skipped and why (`offline`, `busy`, …).
 `fellBackToCloud: true` means no context could take the run and it ran on Kody
-cloud. Automation runs record the same `ranOn` on their run records.
+cloud. In `runGet` and `runList`, job, subscription, webhook, and workflow run
+records show where they ran in `metadata.ranOn`.
+
+A job, subscription, webhook, or workflow running on a machine can have both a
+parent run record and a context child record. `runList` shows only the parent,
+even when you filter by `package_id`, `surface`, or `execution_context_id`, so
+one fire is counted once. Use the parent for job logs. To inspect a machine's
+history, use `executionContextRunList`. If you already know the child run ID,
+`runGet` still returns that record, with `parent_run_id` set and no `job_id`.
 
 ## Cancel a run
 

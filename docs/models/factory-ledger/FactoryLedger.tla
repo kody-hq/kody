@@ -1,6 +1,6 @@
 ---------------------------- MODULE FactoryLedger ----------------------------
 (* The factory ledger is one JSON value in package storage.
-   Code (@kody/kody-factory):
+   Code (@kody-ops/kody-factory):
      src/lib/ledger-lock.ts   withLock / mutateLedger -> Acquire, Read, Write, Release
      src/cards/claims.ts      claimCard: a claimer under mutateLedger
      src/exports/link-pr.ts   link-pr: representative PR-link writer

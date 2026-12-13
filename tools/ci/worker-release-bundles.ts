@@ -13,10 +13,6 @@ import {
 import path from 'node:path'
 import { isExecutedDirectly, resolveLocalBinary } from '../node-runtime.ts'
 import { retainClientAssets } from '../retain-client-assets.ts'
-import {
-	deployPackageProbeConfigFromEnv,
-	runPackageProbes,
-} from './deploy-package-probe.ts'
 import { cloudflareApiRequest, parseJsonc } from './resource-utils.ts'
 import { freezeProductionMerges } from './production-merge-freeze.ts'
 import {
@@ -25,17 +21,22 @@ import {
 	uploadWorkerVersion,
 } from './split-worker-deploy.ts'
 import { runWorkerPromotion } from './worker-promotion.ts'
+import { createWorkerReleaseHealthCheck } from './worker-release-health.ts'
 
 export const releaseWorkers = ['platform', 'runtime', 'origin'] as const
 export type ReleaseWorker = (typeof releaseWorkers)[number]
+export const packageAppReleaseWorkers = ['compute', 'front'] as const
+type BundleWorker = ReleaseWorker | (typeof packageAppReleaseWorkers)[number]
 
 type Bundle = { entry: string; sha256: string }
-type ReleaseBundles = { tree: string; workers: Record<ReleaseWorker, Bundle> }
+type ReleaseBundles = { tree: string; workers: Record<BundleWorker, Bundle> }
 type WranglerConfig = Record<string, unknown>
 const entries = {
 	origin: 'origin/server/index.js',
 	platform: 'platform/platform-worker.js',
 	runtime: 'runtime/runtime-worker.js',
+	compute: 'compute/app-compute-worker.js',
+	front: 'front/package-app-front.js',
 }
 
 export const releaseWorkerNames = {
@@ -48,6 +49,7 @@ const generatedFiles = new Set([
 	'README.md',
 	'server/wrangler.json',
 	'release.wrangler.json',
+	'package-app.wrangler.json',
 	'server/release.wrangler.json',
 ])
 
@@ -83,14 +85,21 @@ export async function hashReleaseWorker(root: string) {
 	return hash.digest('hex')
 }
 
-export async function readReleaseBundles(root: string, tree: string) {
+export async function readReleaseBundles(
+	root: string,
+	tree: string,
+	workers: ReadonlyArray<BundleWorker> = [
+		...releaseWorkers,
+		...packageAppReleaseWorkers,
+	],
+) {
 	const manifest = JSON.parse(
 		await readFile(path.join(root, 'release.json'), 'utf8'),
 	) as ReleaseBundles
 	if (manifest.tree !== tree)
 		throw new Error('Worker artifact was not built from the tested tree.')
 	await Promise.all(
-		releaseWorkers.map(async (worker) => {
+		workers.map(async (worker) => {
 			const bundle = manifest.workers[worker]
 			if (
 				bundle?.entry !== entries[worker] ||
@@ -107,7 +116,7 @@ export async function readReleaseBundles(root: string, tree: string) {
 }
 
 function configForReleaseBundle(input: {
-	worker: ReleaseWorker
+	worker: BundleWorker
 	entry: string
 	generated: WranglerConfig
 	buildTree: string
@@ -157,7 +166,7 @@ function configForReleaseBundle(input: {
 export async function recordReleaseBundles(root: string, tree: string) {
 	const workers = Object.fromEntries(
 		await Promise.all(
-			releaseWorkers.map(
+			[...releaseWorkers, ...packageAppReleaseWorkers].map(
 				async (worker) =>
 					[
 						worker,
@@ -178,7 +187,7 @@ export async function recordReleaseBundles(root: string, tree: string) {
 
 export async function stageReleaseConfig(input: {
 	root: string
-	worker: ReleaseWorker
+	worker: BundleWorker
 	generatedPath: string
 	buildTree: string
 	envName: string
@@ -269,7 +278,6 @@ async function deployReleaseBundles(root: string) {
 		platform: PLATFORM_CONFIG,
 		runtime: RUNTIME_CONFIG,
 	}
-	const liveProbe = await deployPackageProbeConfigFromEnv()
 	const manifest = await readReleaseBundles(root, buildTree)
 	const command = resolveLocalBinary('wrangler')
 	const targets = await Promise.all(
@@ -317,13 +325,9 @@ async function deployReleaseBundles(root: string) {
 	const subdomain = result?.subdomain
 	if (!subdomain || !/^[a-z\d-]+$/.test(subdomain))
 		throw new Error('Missing Worker healthcheck subdomain.')
-	const outputs = [
-		`url=${APP_BASE_URL || 'https://kody.codes'}`,
-		...(['platform', 'runtime'] as const).map(
-			(worker) =>
-				`${worker}_url=https://${releaseWorkerNames[worker]}.${subdomain}.workers.dev`,
-		),
-	]
+	const origin = APP_BASE_URL || 'https://kody.codes'
+	const outputs = [`url=${origin}`]
+	const checkWorkerReleaseHealth = createWorkerReleaseHealthCheck()
 	const versions = await runWorkerPromotion({
 		async readLive() {
 			return {
@@ -346,7 +350,7 @@ async function deployReleaseBundles(root: string) {
 				throw new Error(`Could not prepare candidate Worker: ${worker}`)
 			return uploaded.versionId
 		},
-		async probe(phase) {
+		async probe(phase, tuple) {
 			if (phase === 'before') {
 				if (process.env.CANDIDATE_PROBE_TREE !== buildTree)
 					throw new Error(
@@ -354,7 +358,27 @@ async function deployReleaseBundles(root: string) {
 					)
 				return
 			}
-			await runPackageProbes(liveProbe)
+			const healthTarget = (worker: ReleaseWorker, url: string) => {
+				const { live } = getTarget(worker)
+				const expectedCommit =
+					tuple[worker] === live.versionId ? live.commit : commit
+				if (!expectedCommit || !/^[a-f0-9]{40}$/.test(expectedCommit))
+					throw new Error(
+						`Missing expected commit for ${worker} health checks.`,
+					)
+				return { url, expectedCommit }
+			}
+			await checkWorkerReleaseHealth({
+				origin: healthTarget('origin', origin),
+				platform: healthTarget(
+					'platform',
+					`https://${releaseWorkerNames.platform}.${subdomain}.workers.dev`,
+				),
+				runtime: healthTarget(
+					'runtime',
+					`https://${releaseWorkerNames.runtime}.${subdomain}.workers.dev`,
+				),
+			})
 		},
 		async promote(worker, versionId) {
 			const { input, live } = getTarget(worker)
@@ -373,14 +397,6 @@ async function deployReleaseBundles(root: string) {
 			freezeProductionMerges()
 		},
 	})
-	for (const worker of releaseWorkers) {
-		const { live } = getTarget(worker)
-		const expectedCommit =
-			versions[worker] === live.versionId ? live.commit : commit
-		if (!expectedCommit || !/^[a-f0-9]{40}$/.test(expectedCommit))
-			throw new Error(`Missing expected commit for ${worker} health checks.`)
-		outputs.push(`${worker}_commit=${expectedCommit}`)
-	}
 	await appendFile(
 		output,
 		[...outputs, `versions=${JSON.stringify(versions)}`].join('\n') + '\n',

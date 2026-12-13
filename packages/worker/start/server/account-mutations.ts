@@ -55,6 +55,29 @@ const secretRefreshSchema = connectSecretsSchema
 const secretMutationScope = resourceInput
 	.omit({ search: true })
 	.extend({ refresh: secretRefreshSchema })
+export const saveSecretAccess = createServerFn({ method: 'POST' })
+	.validator(
+		resourceInput.omit({ search: true }).extend({
+			credentialId: z.string().min(1),
+			name: z.string().trim().min(1),
+			allowedPackages: z.array(z.string().trim().min(1)),
+		}),
+	)
+	.handler(async ({ data }) => {
+		const { withWebsiteMutation } = await import('./mutation-context.ts')
+		const { saveAccountSecretAccess } =
+			await import('../../src/app/handlers/account-secrets.ts')
+		const { requireOperationResult } =
+			await import('../../src/app/operation-result.ts')
+		return withWebsiteMutation(
+			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
+			async (context) =>
+				requireOperationResult(
+					await saveAccountSecretAccess({ ...context, ...data }),
+				),
+		)
+	})
+
 export const saveSecret = createServerFn({ method: 'POST' })
 	.validator(
 		resourceInput.omit({ search: true }).extend({ fields: saveSecretSchema }),

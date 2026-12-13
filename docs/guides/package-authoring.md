@@ -220,8 +220,8 @@ fork for personal wiring), and wait for explicit go-ahead.
 
 ## `kody.wasm` (external WebAssembly)
 
-Where server `.wasm` imports are enabled, pin a binary that is too big for the
-repo (or built by someone else) to an https URL:
+Pin a WebAssembly binary that is too big for the repo (or built by someone else)
+to an https URL:
 
 ```json
 {

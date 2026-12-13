@@ -66,6 +66,7 @@ import {
 	resolveSavedPackageRef,
 } from '#worker/package-registry/repo.ts'
 import { buildSentryOptions } from '#worker/sentry-options.ts'
+import { isEntitlementLimitError } from '#worker/entitlements/errors.ts'
 import { assertWithinEntitlement } from '#worker/entitlements/service.ts'
 import { resolveBackgroundMcpUser } from '#worker/identity/background-mcp-user.ts'
 import {
@@ -1667,30 +1668,6 @@ export async function createDynamicCallableWorkflow(input: {
 			projection: reservationProjection,
 			...(reconcile ? { skipActivePackagePublish: true } : {}),
 		})
-	let reservation = await reserve()
-	while (!reservation.reserved) {
-		// Insert-only reserve refused to clobber queued/running/terminal.
-		const row = mapWorkflowProjectionToInspection(
-			reservation.projection,
-			input.userId,
-		)
-		if (!reservation.skippedActivePublish) return existingResult(row)
-		await refreshPublish(row)
-		if (!isTerminalWorkflowStatus(row.status)) {
-			return {
-				...createWorkflowCreateResultFromRow(row),
-				skippedActivePublish: true,
-			}
-		}
-		if (await isPublished(row)) {
-			return {
-				...createWorkflowCreateResultFromRow(row),
-				skippedPublishedCommit: true,
-			}
-		}
-		reservation = await reserve()
-	}
-
 	const releaseCreatingReservation = async () => {
 		await deleteWorkflowProjectionIfCreating({
 			env,
@@ -1699,19 +1676,85 @@ export async function createDynamicCallableWorkflow(input: {
 		})
 	}
 
-	// APP_DB remains for entitlement plan lookup only (not workflow projection).
-	try {
-		await assertWithinEntitlement({
-			db: input.env.APP_DB,
-			userId: payload.userId,
-			email: input.userEmail,
-			resource: 'concurrent_workflows',
-			getCurrent: async () => reservation.countBeforeReservation,
-		})
-	} catch (error) {
-		await releaseCreatingReservation()
-		throw error
+	const reserveAndCheckEntitlement = async () => {
+		let retriedAfterRefresh = false
+		for (;;) {
+			let currentReservation = await reserve()
+			while (!currentReservation.reserved) {
+				// Insert-only reserve refused to clobber queued/running/terminal.
+				const row = mapWorkflowProjectionToInspection(
+					currentReservation.projection,
+					input.userId,
+				)
+				if (!currentReservation.skippedActivePublish) {
+					return {
+						kind: 'existing' as const,
+						result: await existingResult(row),
+					}
+				}
+				await refreshPublish(row)
+				if (!isTerminalWorkflowStatus(row.status)) {
+					return {
+						kind: 'existing' as const,
+						result: {
+							...createWorkflowCreateResultFromRow(row),
+							skippedActivePublish: true as const,
+						},
+					}
+				}
+				if (await isPublished(row)) {
+					return {
+						kind: 'existing' as const,
+						result: {
+							...createWorkflowCreateResultFromRow(row),
+							skippedPublishedCommit: true as const,
+						},
+					}
+				}
+				currentReservation = await reserve()
+			}
+
+			// APP_DB remains for entitlement plan lookup only (not workflow projection).
+			try {
+				await assertWithinEntitlement({
+					db: input.env.APP_DB,
+					userId: payload.userId,
+					email: input.userEmail,
+					resource: 'concurrent_workflows',
+					getCurrent: async () => currentReservation.countBeforeReservation,
+				})
+				return { kind: 'reserved' as const, reservation: currentReservation }
+			} catch (error) {
+				await releaseCreatingReservation()
+				if (
+					!retriedAfterRefresh &&
+					isEntitlementLimitError(error) &&
+					error.details.resource === 'concurrent_workflows'
+				) {
+					retriedAfterRefresh = true
+					const freed = await refreshStaleActiveWorkflowSlots({
+						env,
+						userId: input.userId,
+						bindingName: dynamicCallableWorkflowsBindingName,
+					}).catch((refreshError) => {
+						console.warn(
+							'Failed to refresh stale active workflow slots after concurrent_workflows limit:',
+							refreshError,
+						)
+						return false
+					})
+					if (freed) continue
+				}
+				throw error
+			}
+		}
 	}
+
+	const reservedOutcome = await reserveAndCheckEntitlement()
+	if (reservedOutcome.kind === 'existing') {
+		return reservedOutcome.result
+	}
+	const reservation = reservedOutcome.reservation
 
 	let instance: WorkflowInstance
 	try {
@@ -2199,11 +2242,50 @@ export function workflowStatusNeedsRefresh(
 	)
 }
 
+const missingWorkflowInstanceReconcileGraceMs = 5 * 60_000
+
+async function refreshStaleActiveWorkflowSlots(input: {
+	env: Env
+	userId: OwnerId
+	bindingName: string
+}) {
+	const activeProjections = await listAllActiveWorkflowProjections({
+		env: input.env,
+		userId: input.userId,
+		bindingName: input.bindingName,
+	})
+	if (activeProjections.length === 0) return false
+	const rows = activeProjections.map((projection) =>
+		mapWorkflowProjectionToInspection(projection, input.userId),
+	)
+	const results = await Promise.allSettled(
+		rows.map((row) =>
+			refreshListedWorkflowRunStatuses({
+				env: input.env,
+				userId: input.userId,
+				rows: [row],
+				forceRefresh: true,
+				reconcileMissingAfterMs: missingWorkflowInstanceReconcileGraceMs,
+			}),
+		),
+	)
+	for (const result of results) {
+		if (result.status === 'rejected') {
+			console.warn(
+				'Failed to refresh stale active workflow slot after concurrent_workflows limit:',
+				result.reason,
+			)
+		}
+	}
+	return rows.some((row) => isTerminalWorkflowStatus(row.status))
+}
+
 async function refreshListedWorkflowRunStatuses(input: {
 	env: Env
 	userId: OwnerId
 	rows: Array<WorkflowRunInspection>
 	forceRefresh: boolean
+	reconcileMissingAfterMs?: number
 }) {
 	const now = new Date()
 	await Promise.all(
@@ -2222,7 +2304,39 @@ async function refreshListedWorkflowRunStatuses(input: {
 			try {
 				instance = await workflowBinding.get(row.id)
 			} catch (error) {
-				if (isMissingWorkflowInstanceError(error)) return
+				if (isMissingWorkflowInstanceError(error)) {
+					if (input.reconcileMissingAfterMs !== undefined) {
+						const lastActivityMs = Date.parse(row.updatedAt || row.createdAt)
+						if (
+							Number.isFinite(lastActivityMs) &&
+							now.getTime() - lastActivityMs >= input.reconcileMissingAfterMs
+						) {
+							const completedAt = now.toISOString()
+							const lastError =
+								'Workflow instance is no longer present in the workflow engine.'
+							row.status = 'terminated'
+							row.updatedAt = completedAt
+							row.completedAt = completedAt
+							row.lastError = lastError
+							const payload = payloadFromWorkflowInspection(row)
+							await projectWorkflowRun({
+								env: input.env,
+								userId: input.userId,
+								id: row.id,
+								payload,
+								status: 'terminated',
+								failure: {
+									message: lastError,
+									retryHint: null,
+								},
+								now: completedAt,
+								completedAt,
+								createdAt: row.createdAt,
+							})
+						}
+					}
+					return
+				}
 				throw error
 			}
 			const summary = await readWorkflowInstanceSummary(instance)

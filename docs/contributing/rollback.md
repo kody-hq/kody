@@ -3,20 +3,16 @@
 Runbook for a bad production deploy. Wrong D1 or Durable Object **data** is
 [disaster recovery](./disaster-recovery.md) instead.
 
-- Five interdependent scripts: `kody-production`, `kody-platform`,
-  `kody-runtime`, `kody-jobs`, `kody-highlight`. Origin owns **zero** Durable
-  Object classes
-  ([ADR 0034](./decisions/0034-origin-owns-no-durable-objects.md)) and binds
-  platform and runtime classes cross-script. D1 migrations are forward-only.
-  "Revert the commit and let deploy.yml run" is not the fast path.
-- `deploy.yml` order: jobs and highlight (parallel), then `APP_DB` / `AUDIT_DB`
-  migrations, platform, runtime, origin, health checks, origin-only execute
-  smoke. Group `deploy-production` queues (`cancel-in-progress: false`); GitHub
-  keeps one pending run and replaces it with newer ones.
-- **Never cancel a Deploy run**, queued or running: a mid-sequence cancel leaves
-  new schema with old code or mismatched DO bindings. Wait, then roll back from
-  the resulting live versions, after you
-  [freeze the deploy queue](#freeze-the-deploy-queue).
+1. [Identify the bad SHA and affected Workers](#1-decide-fast). If Deploy
+   attempted [automatic recovery](#ci-only-production-deploys), check whether it
+   restored service before rolling back manually.
+2. Use
+   [Path A: version rollback](#2-path-a--cloudflare-version-rollback-minutes) if
+   the live schema, bindings, and secrets are compatible with the rollback
+   versions. [Freeze the deploy queue](#freeze-the-deploy-queue) and wait for
+   queued or running Deploy runs; do not cancel them.
+3. If [Path A is unsafe](#3-when-path-a-is-not-safe), use
+   [Path B: forward fix](#4-path-b--forward-fix-via-main).
 
 ## 1. Decide fast
 
@@ -409,79 +405,18 @@ final segment is the typed approval. The normal run records its Validate run ID
 so the label fits GitHub's 50-character limit. The label verifies the normal
 run's checked-out tree even if the PR has advanced.
 
-The saved importer must import a second saved package and return
-`kody-deploy-probe-import-ok`. Run the following from the PR branch. For the
-first login, use a `kody` org account granted Execute on `@kody/github` and Use
-on the `github-kody-bot` OAuth credential, which must have GitHub access to
-manage `kody-hq/kody` production Actions settings. For the second login, use
-**publishtest**, Owner of `release-probe-7c25`. Use the appropriate browser
-account for each login; these are separate saved workspaces.
-
-```sh
-npm ci
-unset KODY_API_TOKEN DEPLOY_KODY_API_TOKEN
-node --import tsx packages/cli/src/bin.ts login --org kody --lifetime long
-node --import tsx packages/cli/src/bin.ts login --org release-probe-7c25 --lifetime long
-node tools/ci/provision-deploy-probe-oauth.ts --skip-oauth \
-  --package-import kody:@release-probe-7c25/probe-importer
-```
-
-The helper mints separate org-bound tokens via `POST /v1/tokens?org=…`:
-
-- `DEPLOY_PROBE_API_TOKEN`: the synthetic org Owner's token, with `org:execute`,
-  `package:read`, and `package:execute`.
-- `DEPLOY_KODY_API_TOKEN`: the `kody` org operator's token, with `org:execute`,
-  `package:execute`, and `integration:use`. The helper tests that it can read
-  the production environment's GitHub secret public key through
-  `github-kody-bot` before storing it.
-
-The tokens are minted with the long lifetime, bounded by the issuing
-credential's expiry. Replace them before they expire. The helper stores the
-import as `DEPLOY_PROBE_PACKAGE_IMPORT` and skips existing settings without
-overwriting them. Add `--start-measurement` to set
-`DEPLOY_PROBE_MEASUREMENT_START` to the current UTC time for one week of hourly
-sampling. It is not required for deployment.
-
-For initial OAuth provisioning, omit `--skip-oauth`. If none of the OAuth
-secrets are present, the helper dynamically registers **Kody production
-deployment probe** for `https://kody.codes/mcp`, with a callback at
-`http://127.0.0.1:<local-port>/oauth/callback`. Open the one-time
-`https://kody.codes/oauth/authorize` URL printed by the helper on the same
-machine. Sign in as publishtest, confirm **release-probe-7c25** under
-**Organization**, and select **Approve connection**. Wait for the terminal to
-confirm storage. Do not paste the URL, callback, or any credentials into chat or
-the PR. If only some OAuth secrets exist, the helper stops rather than mixing
-grants. The helper writes `DEPLOY_PROBE_MCP_CLIENT_ID`,
-`DEPLOY_PROBE_MCP_CLIENT_SECRET`, and `DEPLOY_PROBE_MCP_REFRESH_TOKEN`. Every
-write uses `kody:@kody/github/request` as `github-kody-bot` (dry run, then
-confirmation); the helper seals secret values locally and never prints them.
-
-The production measurement workflow runs from `main` only. It does not expose
-production credentials to pull request code or promote Workers.
-
-Deploy and scheduled measurements exchange the grant once per run and persist
-any rotated refresh token through the same bot, using the existing production
-`DEPLOY_KODY_API_TOKEN`. The workflows share the production queue so two jobs
-cannot consume and overwrite the grant concurrently. Missing credentials fail
-with the secret name; no static MCP bearer is accepted. If rotation storage
-fails, restore bot access before retrying. If Kody rejects the stored grant or
-the secret set is incomplete, run
-`node tools/ci/provision-deploy-probe-oauth.ts --replace-oauth` with the same
-logins and consent steps. This replaces all three OAuth secrets and cannot be
-combined with `--skip-oauth`. Make sure no production deployment or measurement
-is queued or running during replacement: GitHub updates the three secrets
-individually. If a write fails partway through, repeat replacement before
-resuming those workflows.
+Both isolated package probe lanes must execute a saved importer that imports a
+second saved package and returns `kody-deploy-probe-import-ok`.
 
 ### Production freeze
 
 The freeze flag is the existence of `refs/heads/deploy-state/merge-freeze`.
 Deploy checks this ref before mutating production (a read error also fails
-closed). On two consecutive live probe failures, Deploy sets
-`refs/heads/deploy-state/merge-freeze` and re-promotes the changed workers to
-the exact versions read at the start of that run. Nightly Validate also sets
-this ref on failure. For a manual freeze, an approved operator can push the
-existing main tip to that ref with
+closed). If promotion fails or production health checks still fail after a
+retry, Deploy sets `refs/heads/deploy-state/merge-freeze` and re-promotes the
+attempted workers to the exact versions read at the start of that run. Nightly
+Validate also sets this ref on failure. For a manual freeze, an approved
+operator can push the existing main tip to that ref with
 `git push origin origin/main:refs/heads/deploy-state/merge-freeze`. Restrict
 writes to deployment automation and approved operators. Remove the ref with
 `git push origin :refs/heads/deploy-state/merge-freeze` only after verifying
@@ -502,7 +437,7 @@ can seed new state.
 
 The daily production reconciliation workflow bypasses the resource cache and
 checks managed secret bindings against the last sync. It fails on drift so the
-existing default-branch `@kody/ci-cards` integration opens a Factory card.
+existing default-branch `@kody-ops/ci-cards` integration opens a Factory card.
 Cloudflare does not expose deployed secret values, so this audit can detect
 missing managed bindings, not out-of-band value changes. Use GitHub's production
 secrets as the source of truth for rotations.
@@ -534,13 +469,24 @@ and local shells never run `wrangler deploy`, `wrangler versions upload`,
 `versions view` and `deployments status` are fine; the rollback commands above
 are an incident-only exception for a human operator.
 
+The [production Worker fleet](./architecture/index.md#production-worker-fleet)
+shares cross-script bindings. [Deploy](../../.github/workflows/deploy.yml)
+orders jobs and highlight (parallel), then `APP_DB` / `AUDIT_DB` migrations,
+platform, runtime, origin, health checks, and the origin-only execute smoke.
+Group `deploy-production` queues (`cancel-in-progress: false`); GitHub keeps one
+pending run and replaces it with newer ones. D1 migrations are forward-only.
+
 **Multi-region check:** after origin health, `tools/ci/regional-health-check.ts`
 GETs `/health` from Globalping probes in Paris, London, Amsterdam, Frankfurt,
 Madrid, Chicago and Ashburn for ~150 s, failing when two or more probes get a
-Cloudflare 503 or `error code: 1105`, or any serves another commit (Globalping
-outages only warn). It does not remediate: **re-run the failed deploy job**; the
-new attempt's tag uploads a fresh version of the same build (this cleared the
-2026-11-20 Western Europe 1105 outage). If that fails too, choose Path A or B.
+Cloudflare 503 or `error code: 1105`, or any serves another commit. An
+inconclusive Globalping result only warns if no regional failure was detected.
+After a failure, every affected probe location must report the expected commit.
+If a retry cannot confirm recovery, Deploy attempts to freeze production merges
+and restore the starting Worker versions. Verify that those versions are live
+and healthy before following the manual rollback procedure. Roll back manually
+only if automatic recovery did not restore service or a further rollback is
+needed.
 
 **Split deploy** (`tools/ci/split-worker-deploy.ts`,
 `tools/ci/worker-orphan-check.ts`) exists because an uploaded but undeployed

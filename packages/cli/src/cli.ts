@@ -121,6 +121,7 @@ export type CommandName =
 	| 'package'
 	| 'execute'
 	| 'dev'
+	| 'preview'
 	| 'app'
 	| 'billing'
 	| 'install'
@@ -148,6 +149,7 @@ const orgScopedCommands = new Set<CommandName>([
 	'package',
 	'execute',
 	'dev',
+	'preview',
 	'app',
 	'billing',
 	'auth',
@@ -200,6 +202,7 @@ function commandUsesStoredActiveOrg(input: {
 		case 'package':
 		case 'execute':
 		case 'dev':
+		case 'preview':
 		case 'app':
 		case 'billing':
 		case 'auth':
@@ -372,6 +375,7 @@ export function resolveCommand(argv: Array<string>): {
 		case 'package':
 		case 'execute':
 		case 'dev':
+		case 'preview':
 		case 'app':
 		case 'billing':
 		case 'install':
@@ -613,10 +617,11 @@ async function dispatch(
 		parsed.values['reset-storage'] === true &&
 		parsed.command !== 'dev' &&
 		parsed.command !== 'execute' &&
-		parsed.command !== 'search'
+		parsed.command !== 'search' &&
+		parsed.command !== 'preview'
 	) {
 		throw new Error(
-			'`--reset-storage` is only used with --target mock on execute, search, or dev.',
+			'`--reset-storage` is only used on preview update or with --target mock on execute, search, or dev.',
 		)
 	}
 	if (
@@ -635,18 +640,25 @@ async function dispatch(
 			'`--debug` is only used with `kody dev check` (prints the HTTP status, server error code and request id of the publish checks call).',
 		)
 	}
-	if (parsed.values['dry-run'] === true && parsed.command !== 'dev') {
+	if (
+		parsed.values['dry-run'] === true &&
+		parsed.command !== 'dev' &&
+		parsed.command !== 'preview'
+	) {
 		throw new Error(
-			'`--dry-run` is only used with `kody dev job|webhook|emit` (shows the plan without invoking).',
+			'`--dry-run` is only used with dev or preview dispatch (shows the plan without invoking).',
 		)
 	}
 	if (parsed.values.desktop && parsed.command !== 'login')
 		throw new Error('`--desktop` is only used with `kody login`.')
 	if (
 		parsed.values['no-wait'] === true &&
+		parsed.command !== 'preview' &&
 		(parsed.command !== 'dev' || parsed.positionals[0] !== 'job')
 	) {
-		throw new Error('`--no-wait` is only used with `kody dev job`.')
+		throw new Error(
+			'`--no-wait` is only used with `kody dev job` or preview dispatch.',
+		)
 	}
 	if (
 		typeof parsed.values.passthrough === 'string' &&
@@ -661,7 +673,7 @@ async function dispatch(
 		typeof parsed.values.org === 'string' ? parsed.values.org : undefined
 	if (orgFlag !== undefined && !orgScopedCommands.has(parsed.command)) {
 		throw new Error(
-			`\`--org\` is not used with \`kody ${parsed.command}\`. Use it with login, logout, whoami, search, api, package, execute, dev, app, auth, secret, or run.`,
+			`\`--org\` is not used with \`kody ${parsed.command}\`. Use it with login, logout, whoami, search, api, package, execute, dev, preview, app, auth, secret, or run.`,
 		)
 	}
 	// Version checks must work without opening the user's keychain.
@@ -1964,6 +1976,60 @@ async function dispatch(
 				: await runBillingManageLink({ json, call })
 			write(output)
 			return exitCode
+		}
+		case 'preview': {
+			const { runPreview } = await import('./preview.js')
+			const { terminalConfirm } =
+				await import('./execution-context/service-commands.js')
+			const apiUrlFlag = parsed.values['api-url']
+			const targetFlag = parsed.values.target
+			const apiUrl = apiUrlFrom(
+				{ apiUrl: typeof apiUrlFlag === 'string' ? apiUrlFlag : undefined },
+				process.env,
+				mcpUrl,
+			)
+			const result = await runPreview({
+				args: parsed.positionals,
+				dryRun: parsed.values['dry-run'] === true,
+				noWait: parsed.values['no-wait'] === true,
+				follow: parsed.values.follow === true,
+				write,
+				method:
+					typeof parsed.values.method === 'string'
+						? parsed.values.method
+						: undefined,
+				bodyPath:
+					typeof parsed.values.body === 'string'
+						? parsed.values.body
+						: undefined,
+				yes: parsed.values.yes === true,
+				resetStorage: parsed.values['reset-storage'] === true,
+				confirm: parsed.values.json
+					? undefined
+					: (terminalConfirm() ?? undefined),
+				target:
+					typeof targetFlag === 'string'
+						? targetFlag
+						: parsed.positionals[0] === 'create'
+							? process.env.KODY_TARGET
+							: undefined,
+				apiUrl,
+				org,
+				token: () =>
+					accessTokenForOpenApi({
+						tokenValues: tokenFlagValues(parsed.values),
+						apiUrl,
+						mcpUrl,
+						org,
+					}),
+			})
+			write(`${JSON.stringify(result, null, 2)}\n`)
+			return result &&
+				typeof result === 'object' &&
+				'status' in result &&
+				result.status === 'error'
+				? 1
+				: 0
 		}
 		case 'dev': {
 			const { resolveTarget } = await import('./target.js')

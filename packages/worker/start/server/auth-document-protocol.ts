@@ -10,7 +10,10 @@ import { getStartRequestEnv } from './request-env.ts'
 
 // Top-level `import type` is erased; an inline `{ type X }` would keep a
 // side-effect import.
-import type { AuthFormError } from '../../universal/auth-form-errors.ts'
+import {
+	isHumanCheckError,
+	type AuthFormError,
+} from '../../universal/auth-form-errors.ts'
 import { mediaType } from '@kody-internal/shared/media-type.ts'
 import { deletedAccountAddMessage } from '#universal/account-switching.ts'
 
@@ -126,7 +129,7 @@ function errorForStatus(status: number, error: unknown): AuthFormError {
 	if (error === deletedAccountAddMessage) return 'account_deleted'
 	if (status === 429) return 'rate_limited'
 	if (status >= 500) return 'unavailable'
-	if (typeof error === 'string' && /human verification/i.test(error)) {
+	if (isHumanCheckError(error)) {
 		return 'human_check'
 	}
 	return 'invalid'

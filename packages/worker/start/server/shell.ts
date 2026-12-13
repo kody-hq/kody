@@ -124,7 +124,7 @@ export const loadShell = createServerFn({ method: 'GET' })
 		const accountSwitching = session
 			? await import('#app/browser-account-switch.ts').then(
 					({ browserAccountSwitchingEnabled }) =>
-						browserAccountSwitchingEnabled(appEnv),
+						browserAccountSwitchingEnabled(appEnv, request),
 				)
 			: false
 		return {

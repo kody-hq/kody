@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { expect, test } from 'vitest'
 import {
 	assertCheckoutSatisfiesDeployWorkflowContract,
@@ -6,6 +7,21 @@ import {
 	parseExpectedContractFromEnv,
 	parseExpectedContractFromWorkflowSource,
 } from './deploy-workflow-contract.ts'
+
+test('archives live origin assets before the optional package-app release', () => {
+	const workflow = readFileSync(
+		new URL('../../.github/workflows/deploy.yml', import.meta.url),
+		'utf8',
+	)
+	const steps = Array.from(
+		workflow.matchAll(/^      - name: (.+)$/gm),
+		([, name]) => name,
+	)
+	const archive = steps.indexOf('Save deployed production client assets')
+	const release = steps.indexOf('Release unrouted package-app Workers')
+	expect(archive).toBeGreaterThanOrEqual(0)
+	expect(release).toBeGreaterThan(archive)
+})
 
 test('parseExpectedContractFromWorkflowSource reads quoted and bare integers', () => {
 	expect(

@@ -167,6 +167,29 @@ test('store writes fetched bytes under the content address with the source url',
 	)
 })
 
+test('store stops before writing past the per-package cap', async () => {
+	const big = new Uint8Array(packageWasmModuleMaxBytes)
+	big.set(wasmBytes)
+	const other = big.slice()
+	other[8] = 1
+	const third = big.slice()
+	third[8] = 2
+	stubFetch(new Response(big), new Response(other), new Response(third))
+	const bucket = { get: vi.fn(async () => null), put: vi.fn() }
+	const entries = [
+		{ ...(await external(big)), path: 'a.wasm' },
+		{ ...(await external(other)), path: 'b.wasm' },
+		{ ...(await external(third)), path: 'c.wasm' },
+	]
+	await expect(
+		storePackageWasmExternals({
+			env: { PACKAGE_WASM: bucket } as unknown as Env,
+			externals: entries,
+		}),
+	).rejects.toThrow(/kody\.wasm "c\.wasm": .* byte limit per package/)
+	expect(bucket.put).toHaveBeenCalledTimes(2)
+})
+
 test('graph prep reads only reachable externals, once per request scope', async () => {
 	const used = await external()
 	const unusedSha256 = 'b'.repeat(64)

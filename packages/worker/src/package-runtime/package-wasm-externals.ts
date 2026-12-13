@@ -11,7 +11,10 @@ import { assertPublicHttpsUrl } from '#worker/mcp/events/ssrf.ts'
 import { normalizePackageWorkspacePath } from '#worker/package-registry/manifest.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
 import { sha256Hex } from '#worker/publish-offload/module-hashes.ts'
-import { packageWasmModuleMaxBytes } from '@kody-internal/shared/wasm-bundle-plugin.ts'
+import {
+	packageWasmModuleMaxBytes,
+	packageWasmPackageMaxBytes,
+} from '@kody-internal/shared/wasm-bundle-plugin.ts'
 import {
 	assertPackageWasmSha256Allowed,
 	buildPackageWasmR2Key,
@@ -164,7 +167,8 @@ export function findPackageWasmExternalProblems(input: {
  * Makes every external's bytes exist as a content-addressed `PACKAGE_WASM`
  * object. An object already stored under the pinned hash is reused without a
  * fetch; otherwise the bytes are fetched, verified against the pin in memory,
- * and written once (R2 checks the hash again on put).
+ * and written once (R2 checks the hash again on put). Stops before writing a
+ * binary that takes the distinct externals over the per-package cap.
  */
 export async function storePackageWasmExternals(input: {
 	env: Env
@@ -172,6 +176,15 @@ export async function storePackageWasmExternals(input: {
 }): Promise<Map<string, PackageWasmBinaryLabelInfo>> {
 	const bucket = getPackageWasmBucket(input.env)
 	const binaries = new Map<string, PackageWasmBinaryLabelInfo>()
+	let totalBytes = 0
+	const addToTotal = (external: PackageWasmExternal, byteSize: number) => {
+		totalBytes += byteSize
+		if (totalBytes > packageWasmPackageMaxBytes) {
+			throw new PackageWasmExternalError(
+				`kody.wasm "${external.path}": the package's kody.wasm binaries total over the ${packageWasmPackageMaxBytes} byte limit per package.`,
+			)
+		}
+	}
 	const denied =
 		input.externals.length > 0
 			? await loadPackageWasmDeniedSha256s(input.env)
@@ -191,15 +204,15 @@ export async function storePackageWasmExternals(input: {
 			() => bucket.get(key),
 		)
 		if (existing) {
-			binaries.set(
-				external.sha256,
-				readPackageWasmBinaryLabelInfo(
-					new Uint8Array(await existing.arrayBuffer()),
-				),
+			const info = readPackageWasmBinaryLabelInfo(
+				new Uint8Array(await existing.arrayBuffer()),
 			)
+			addToTotal(external, info.byteSize)
+			binaries.set(external.sha256, info)
 			continue
 		}
 		const bytes = await fetchPackageWasmExternal(external)
+		addToTotal(external, bytes.byteLength)
 		await withDeadline(
 			{ label: 'bucket.put', timeoutMs: outboundTimeoutMs.r2 },
 			() =>

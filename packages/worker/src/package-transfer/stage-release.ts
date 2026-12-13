@@ -67,7 +67,8 @@ import {
 import { UnverifiedTransferEventDispatch } from './rewrite-event-dispatch.ts'
 import { StagedTransferCredentialNeedsUnavailable } from './staged-credential-needs.ts'
 
-const transferSnapshotMaxBytes = 8 * 1024 * 1024
+const transferSnapshotMaxMiB = 16
+const transferSnapshotMaxBytes = transferSnapshotMaxMiB * 1024 * 1024
 const transferMaxArtifactTargets = 128
 const backgroundTransferMaxArtifactTargets = 512
 const backgroundTransferWaveBuilds = 8
@@ -597,16 +598,14 @@ async function stageRelease(
 				if (!wave.result.ok) {
 					step?.recordError(wave.result.message)
 					step?.finish(false)
-					return { failure: renamedBuildFailure(wave.result.message) }
+					return renamedBuildFailure(wave.result.message)
 				}
 				if (input.checkpoint && wave.completed.length !== waveTargets.length) {
 					step?.recordError('The wave did not stage every artifact target.')
 					step?.finish(false)
-					return {
-						failure: renamedBuildFailure(
-							'The wave did not stage every artifact target.',
-						),
-					}
+					return renamedBuildFailure(
+						'The wave did not stage every artifact target.',
+					)
 				}
 				step?.finish(true)
 				return { wave }
@@ -619,7 +618,7 @@ async function stageRelease(
 					if (failed) return null
 					try {
 						const outcome = await buildWave(index, waveTargets)
-						if (outcome.failure) failed = true
+						if ('failure' in outcome) failed = true
 						return outcome
 					} catch (error) {
 						failed = true
@@ -640,7 +639,7 @@ async function stageRelease(
 			for (const built of builtWaves) {
 				if (!built) continue
 				if ('error' in built) throw built.error
-				if (built.failure) return built.failure
+				if ('failure' in built) return built
 				const { wave } = built
 				for (const {
 					sourceId,
@@ -865,7 +864,7 @@ async function stageRelease(
 		if (error instanceof PublishedPayloadLimitError)
 			return {
 				failure: 'published_source_read_failed',
-				message: `Could not verify retained bundle dependencies for ${input.targetName}: the published release exceeds the 8 MiB transfer staging budget.`,
+				message: `Could not verify retained bundle dependencies for ${input.targetName}: the published release exceeds the ${transferSnapshotMaxMiB} MiB transfer staging budget.`,
 			}
 		reportHandledError(
 			'stage-renamed-transfer-release',

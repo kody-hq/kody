@@ -156,3 +156,56 @@ export async function clearAddAccountIntent(request: Request, secret: string) {
 		expires: new Date(0),
 	})
 }
+
+const switchMarkerLifetimeSeconds = 45
+
+export function writeAccountSwitchMarker(
+	request: Request,
+	secret: string,
+	sessionId: string,
+) {
+	return browserCookie('kody_account_switch', request, secret).serialize(
+		JSON.stringify({
+			sessionId,
+			eventId: crypto.randomUUID(),
+			expiresAt: Date.now() + switchMarkerLifetimeSeconds * 1000,
+		}),
+		{ maxAge: switchMarkerLifetimeSeconds },
+	)
+}
+
+export async function readAccountSwitchMarker(
+	request: Request,
+	secret: string,
+	sessionId: string,
+) {
+	if (!hasAccountSwitchMarker(request)) return null
+	const value = readJson(
+		await browserCookie('kody_account_switch', request, secret).parse(
+			cookieHeader(request),
+		),
+	)
+	if (!value || typeof value !== 'object') return null
+	return 'sessionId' in value &&
+		value.sessionId === sessionId &&
+		'expiresAt' in value &&
+		typeof value.expiresAt === 'number' &&
+		value.expiresAt > Date.now() &&
+		'eventId' in value &&
+		typeof value.eventId === 'string'
+		? value.eventId
+		: null
+}
+
+export function hasAccountSwitchMarker(request: Request) {
+	return /(?:^|;\s*)(?:__Host-)?kody_account_switch=/.test(
+		cookieHeader(request),
+	)
+}
+
+export function clearAccountSwitchMarker(request: Request, secret: string) {
+	return browserCookie('kody_account_switch', request, secret).serialize('', {
+		maxAge: 0,
+		expires: new Date(0),
+	})
+}

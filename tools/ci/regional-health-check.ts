@@ -7,14 +7,9 @@
  * several European and US cities to GET `/health`, retries for a propagation
  * window, and fails when two or more probes get a Cloudflare error page or
  * any probe still serves a different commit after the window. When the
- * Globalping API itself is unavailable or rate-limited it warns and passes.
- *
- * Env: `REGIONAL_HEALTH_URL` (default https://kody.codes/health),
- * `EXPECTED_COMMIT_SHA` (required), `REGIONAL_HEALTH_WINDOW_SECONDS`
- * (default 150).
+ * Globalping API is unavailable or rate-limited, an inconclusive window does
+ * not clear an earlier failure.
  */
-import { appendFileSync } from 'node:fs'
-import { isExecutedDirectly } from '../node-runtime.ts'
 
 export const globalpingApi = 'https://api.globalping.io/v1/measurements'
 
@@ -252,14 +247,16 @@ async function runGlobalpingMeasurement(input: {
 }
 
 export type RegionalCheckOutcome = {
-	exitCode: 0 | 1
+	status: 'healthy' | 'failed' | 'inconclusive'
 	lines: Array<string>
+	pendingRecovery: Array<string>
 }
 
 export async function runRegionalHealthCheck(input: {
 	url: string
 	expectedCommitSha: string
 	windowMs: number
+	pendingRecovery?: ReadonlyArray<string>
 	retryDelayMs?: number
 	fetchImpl?: typeof fetch
 	sleep?: (ms: number) => Promise<void>
@@ -280,6 +277,7 @@ export async function runRegionalHealthCheck(input: {
 	const deadline = now() + input.windowMs
 	let lastConclusive: MeasurementVerdict | null = null
 	let lastProblem = ''
+	const pendingRecovery = new Set(input.pendingRecovery)
 	for (let attempt = 1; ; attempt++) {
 		const measured = await runGlobalpingMeasurement({
 			target,
@@ -296,14 +294,33 @@ export async function runRegionalHealthCheck(input: {
 			)
 			log(`Attempt ${attempt}: ${verdict.kind}`)
 			for (const probe of verdict.probes) log(`  ${formatProbe(probe)}`)
-			if (verdict.kind === 'pass') {
-				log(
-					`Regional health ok from ${verdict.probes.length} probes at ${input.expectedCommitSha}.`,
-				)
-				return { exitCode: 0, lines }
+			if (verdict.kind === 'fail') {
+				lastConclusive = verdict
+				for (const probe of verdict.probes) {
+					if (probe.kind !== 'ok' && probe.kind !== 'probe-failed')
+						pendingRecovery.add(probe.location)
+				}
+			} else if (verdict.kind === 'inconclusive') {
+				lastProblem = verdict.reason
+			} else {
+				const waiting = [...pendingRecovery].filter((location) => {
+					const probes = verdict.probes.filter(
+						(probe) =>
+							probe.location === location && probe.kind !== 'probe-failed',
+					)
+					return (
+						probes.length === 0 || probes.some((probe) => probe.kind !== 'ok')
+					)
+				})
+				if (waiting.length === 0) {
+					log(
+						`Regional health ok from ${verdict.probes.length} probes at ${input.expectedCommitSha}.`,
+					)
+					return { status: 'healthy', lines, pendingRecovery: [] }
+				}
+				lastProblem = `recovery not confirmed in ${waiting.join('; ')}`
+				log(lastProblem)
 			}
-			if (verdict.kind === 'inconclusive') lastProblem = verdict.reason
-			else lastConclusive = verdict
 		}
 		if (now() + (input.retryDelayMs ?? 20_000) > deadline) break
 		await sleep(input.retryDelayMs ?? 20_000)
@@ -317,45 +334,16 @@ export async function runRegionalHealthCheck(input: {
 			log(`::error title=Regional probe ${probe.kind}::${formatProbe(probe)}`)
 		}
 		log(
-			'::error title=Remediation::Re-run this deploy job. A new run attempt uploads a fresh Worker version of the same build (new split deploy tag), which cleared the 2026-11-20 error 1105 outage. If it fails again, follow docs/contributing/rollback.md.',
+			'::error title=Remediation::Follow the production freeze and rollback procedure in docs/contributing/rollback.md.',
 		)
-		return { exitCode: 1, lines }
+		return { status: 'failed', lines, pendingRecovery: [...pendingRecovery] }
 	}
 	log(
-		`::warning title=Regional health check skipped::Globalping gave no conclusive result (${lastProblem || 'unknown'}); not failing the deploy.`,
+		`::warning title=Regional health check inconclusive::Globalping gave no conclusive result (${lastProblem || 'unknown'}).`,
 	)
-	return { exitCode: 0, lines }
-}
-
-async function main() {
-	const expectedCommitSha = process.env.EXPECTED_COMMIT_SHA?.trim()
-	if (!expectedCommitSha) {
-		console.error('Missing EXPECTED_COMMIT_SHA.')
-		process.exit(1)
+	return {
+		status: 'inconclusive',
+		lines,
+		pendingRecovery: [...pendingRecovery],
 	}
-	const windowSeconds = Number(process.env.REGIONAL_HEALTH_WINDOW_SECONDS)
-	const outcome = await runRegionalHealthCheck({
-		url: process.env.REGIONAL_HEALTH_URL?.trim() || 'https://kody.codes/health',
-		expectedCommitSha,
-		windowMs:
-			(Number.isFinite(windowSeconds) && windowSeconds > 0
-				? windowSeconds
-				: 150) * 1000,
-		log: (line) => console.log(line),
-	})
-	const summaryPath = process.env.GITHUB_STEP_SUMMARY
-	if (summaryPath) {
-		const rows = outcome.lines
-			.filter((line) => !line.startsWith('::'))
-			.join('\n')
-		appendFileSync(
-			summaryPath,
-			`### Regional health check\n\n\`\`\`\n${rows}\n\`\`\`\n`,
-		)
-	}
-	process.exit(outcome.exitCode)
-}
-
-if (isExecutedDirectly(import.meta.url)) {
-	await main()
 }

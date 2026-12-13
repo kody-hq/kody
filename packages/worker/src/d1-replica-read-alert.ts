@@ -402,7 +402,7 @@ export async function checkD1ReplicaReadsAndAlert(input: {
 			buildIdempotencyKey: (savedPackage) =>
 				`d1-replica-alert:${event.incident_key}:${event.observed_at}:${savedPackage.id}`,
 			actorTokenId: 'internal:d1-replica-read-alert-subscriptions',
-			// The kody org's @kody/kody-factory turns the event into a card.
+			// The kody-ops org's @kody-ops/kody-factory turns the event into a card.
 			additionalOwnerIds: firstPartyOrgIds(input.env),
 		})
 		delivered = responses.some(

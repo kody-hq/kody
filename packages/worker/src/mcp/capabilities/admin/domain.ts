@@ -38,6 +38,7 @@ import { adminOrgRestoreCapability } from './admin-org-restore.ts'
 import { adminPackageAppCustomHostnameRemoveCapability } from './admin-package-app-custom-hostname-remove.ts'
 import { adminCommunityListingLicenseBackfillCapability } from './admin-community-listing-license-backfill.ts'
 import { adminCommunityOrphanForksCleanupCapability } from './admin-community-orphan-forks-cleanup.ts'
+import { adminOrphanEntitySourcesCleanupCapability } from './admin-orphan-entity-sources-cleanup.ts'
 import { adminOrphanPackageStorageCleanupCapability } from './admin-orphan-package-storage-cleanup.ts'
 import { adminFeatureFlagDeleteStaleCapability } from './admin-feature-flag-delete-stale.ts'
 import { adminFeatureFlagListCapability } from './admin-feature-flag-list.ts'
@@ -152,6 +153,7 @@ import { adminPreBindingArtifactRebuildCapability } from './admin-pre-binding-ar
 import { adminListedPackageFetchBindingScanCapability } from './admin-listed-package-fetch-binding-scan.ts'
 import { adminCredentialAttributionLogReportCapability } from './admin-credential-attribution-log-report.ts'
 import { adminAppDbStorageReportCapability } from './admin-app-db-storage-report.ts'
+import { adminDrSealStatusCapability } from './admin-dr-seal-status.ts'
 import { adminListedPackageCredentialUseDetailCapability } from './admin-listed-package-credential-use-detail.ts'
 import { adminPackageAppCapabilityMigrationReportCapability } from './admin-package-app-capability-migration-report.ts'
 import { adminPackageCredentialSupplierReportCapability } from './admin-package-credential-supplier-report.ts'
@@ -288,6 +290,7 @@ export const adminDomain = defineDomain({
 		adminListedPackageFetchBindingScanCapability,
 		adminCredentialAttributionLogReportCapability,
 		adminAppDbStorageReportCapability,
+		adminDrSealStatusCapability,
 		adminListedPackageCredentialUseDetailCapability,
 		adminPublishedSourceSnapshotBackfillCapability,
 		adminCredentialNeedsBackfillCapability,
@@ -379,6 +382,7 @@ export const adminDomain = defineDomain({
 		adminCommunityActivityListCapability,
 		adminCommunityOrphanForksCleanupCapability,
 		adminCommunityListingLicenseBackfillCapability,
+		adminOrphanEntitySourcesCleanupCapability,
 		adminOrphanPackageStorageCleanupCapability,
 		adminOrgResourceTransferCapability,
 		adminPackageTransferCapability,

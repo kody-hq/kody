@@ -38,7 +38,7 @@ export function createSessionHandler(env: Env) {
 
 		const includeAccounts = new URL(request.url).searchParams.has('accounts')
 		const backgroundAccounts =
-			includeAccounts && (await browserAccountSwitchingEnabled(env))
+			includeAccounts && (await browserAccountSwitchingEnabled(env, request))
 				? (await loadBrowserAccountPicker(request, env)).rows
 						.filter((row) => row.status === 'ready')
 						.map((row) => row.username)

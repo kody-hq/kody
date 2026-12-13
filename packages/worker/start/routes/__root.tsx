@@ -32,7 +32,10 @@ import {
 	useRouterState,
 } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
-import { useResourceLifetime } from '../lib/primitives.ts'
+import {
+	useExternalInstanceSync,
+	useResourceLifetime,
+} from '../lib/primitives.ts'
 import { useSuspenseQuery, type QueryClient } from '@tanstack/react-query'
 import { readDocumentActor } from '../document-actor.ts'
 import {
@@ -62,10 +65,17 @@ import { Toaster } from '../components/toaster.tsx'
 import { YouTubeWatchOverlay } from '../components/youtube-watch-overlay.tsx'
 
 import { readDocumentFailure } from '#start/server/document-failure'
+import {
+	accountSwitchEventMetaName,
+	readDocumentAccountSwitchEvent,
+} from '#start/server/document-account-switch'
 import { documentForbiddenMessage } from '../document-failure.ts'
 import { SiteLink } from '../components/site-link.tsx'
 import { verifySession } from '#start/server/shell'
-import { listenForAccountChanges } from '../account-change.ts'
+import {
+	announceAccountSwitch,
+	listenForAccountChanges,
+} from '../account-change.ts'
 import { shellQuery, ensureShellQuery } from '../shell-query.ts'
 import { NOT_FOUND_DOCUMENT_TITLE } from '#universal/document-head.ts'
 import { SiteHeader } from '../components/site-header.tsx'
@@ -375,6 +385,11 @@ function LoadedAppLayout() {
 
 /** The document must render even when beforeLoad prevents every loader. */
 function DocumentShell({ children }: { children: ReactNode }) {
+	const accountSwitchEvent = readDocumentAccountSwitchEvent()
+	useExternalInstanceSync(
+		() => announceAccountSwitch(accountSwitchEvent),
+		[accountSwitchEvent],
+	)
 	const nonce = useRouter().options.ssr?.nonce
 	const homeDocument = useRouterState({
 		select: (state) =>
@@ -510,6 +525,12 @@ function DocumentShell({ children }: { children: ReactNode }) {
 					/>
 				) : null}
 				<meta name={documentActorMetaName} content={JSON.stringify(actorKey)} />
+				{accountSwitchEvent ? (
+					<meta
+						name={accountSwitchEventMetaName}
+						content={accountSwitchEvent}
+					/>
+				) : null}
 				<PageHead overrideHead={failureHead} />
 				<FathomTracker siteId={loaded?.fathomSiteId} />
 			</head>

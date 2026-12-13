@@ -1,3 +1,10 @@
+import { getLiveOrgMembership } from '#worker/orgs/org-members-list.ts'
+import {
+	loadPackageAppRunsAs,
+	createPackageAppVisitorPersonalRequest,
+	type PackageAppAuthorityScope,
+	type PackageAppVisitorGrantScope,
+} from '#worker/package-runtime/package-app-authority.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	reportedCallerHeader,
@@ -43,11 +50,6 @@ import {
 	billedOrgIdOf,
 	type RequestContext,
 } from '@kody-internal/shared/request-context.ts'
-import {
-	createPackageAppVisitorPersonalRequest,
-	type PackageAppAuthorityScope,
-	type PackageAppVisitorGrantScope,
-} from '#worker/package-runtime/package-app-authority.ts'
 import { consumeDailyEntitlement } from '#worker/entitlements/service.ts'
 import {
 	recordUsage,
@@ -202,7 +204,11 @@ async function applyPackageAppVisitTicketToGateway(input: {
 	idleTimeoutMs?: number
 }) {
 	const ticket = input.request.headers.get(packageAppVisitTicketHeaderName)
+	const previewScope = input.props.packageAppAuthority?.scope
+	const prodPreview = previewScope?.preview?.target === 'prod'
 	if (!ticket) {
+		if (prodPreview)
+			throw new Error('Prod preview authority requires an organization member.')
 		if (!input.props.visitAudience) return input
 		// A warm Dynamic Worker may keep the first visitor's gateway props.
 		// Ticketless package-app fetch is anonymous and must not inherit that
@@ -226,6 +232,24 @@ async function applyPackageAppVisitTicketToGateway(input: {
 		ticket,
 		audience,
 	})
+	if (prodPreview && previewScope) {
+		if (
+			!claims.visitor ||
+			claims.executorOnly ||
+			!(await getLiveOrgMembership(
+				input.env.APP_DB,
+				previewScope.orgId,
+				claims.visitor.userId,
+			))
+		)
+			throw new Error('Prod preview authority requires an organization member.')
+		const runsAs = await loadPackageAppRunsAs({
+			env: input.env,
+			scope: previewScope,
+		})
+		if (runsAs.status !== 'ready')
+			throw new Error('Prod preview authority is unavailable.')
+	}
 	const headers = new Headers(input.request.headers)
 	headers.delete(packageAppVisitTicketHeaderName)
 	if (!claims.visitor) {
@@ -262,6 +286,58 @@ async function applyPackageAppVisitTicketToGateway(input: {
 	}
 }
 
+export async function runKodyGatewayFetch(input: {
+	env: Env
+	props: FetchGatewayProps
+	request: Request
+	waitUntil?: (promise: Promise<unknown>) => void
+	changedIntrinsics?: ReadonlyArray<string> | null
+}): Promise<Response> {
+	try {
+		const { env, props, waitUntil, changedIntrinsics } = input
+		let request = input.request
+		const surface = props?.packageAppAuthority ? 'app' : 'hosted'
+		const boundPackageId = props?.boundPackageId?.trim() || null
+		const reportedCaller = resolveReportedCaller(
+			request.headers.get(reportedCallerHeader),
+			props?.reportedCallerModules,
+		)
+		if (request.headers.has(reportedCallerHeader)) {
+			const headers = new Headers(request.headers)
+			headers.delete(reportedCallerHeader)
+			request = new Request(request, { headers })
+		}
+		// Run code reaches this entrypoint. Only the per-package binding
+		// says which package's code is fetching.
+		const unboundCall: UnboundSandboxCall | null = boundPackageId
+			? null
+			: {
+					surface,
+					pattern: 'shared_fetch',
+					loadedPackageIds: props?.grantedSecretAuthorityPackageIds ?? null,
+				}
+		return withoutForgedGatewayErrorHeader(
+			await runAsSandboxCall(
+				unboundCall,
+				() =>
+					runWithReportedCaller(env, reportedCaller, () =>
+						executeGatewayFetch({
+							env,
+							props,
+							request,
+							waitUntil,
+						}),
+					),
+				boundPackageId && changedIntrinsics?.length
+					? { surface, packageId: boundPackageId, changedIntrinsics }
+					: null,
+			),
+		)
+	} catch (error) {
+		return gatewayErrorResponse(error)
+	}
+}
+
 export class KodyFetchGateway extends WorkerEntrypoint<Env, FetchGatewayProps> {
 	/** Refusals come back as a marked response; see `sandbox-rpc-outcome.ts`. */
 	async fetch(request: Request) {
@@ -283,48 +359,13 @@ export class KodyFetchGateway extends WorkerEntrypoint<Env, FetchGatewayProps> {
 		request: Request,
 		changedIntrinsics: ReadonlyArray<string> | null | undefined,
 	) {
-		try {
-			const props = this.ctx.props
-			const surface = props?.packageAppAuthority ? 'app' : 'hosted'
-			const boundPackageId = props?.boundPackageId?.trim() || null
-			const reportedCaller = resolveReportedCaller(
-				request.headers.get(reportedCallerHeader),
-				props?.reportedCallerModules,
-			)
-			if (request.headers.has(reportedCallerHeader)) {
-				const headers = new Headers(request.headers)
-				headers.delete(reportedCallerHeader)
-				request = new Request(request, { headers })
-			}
-			// Run code reaches this entrypoint. Only the per-package binding
-			// says which package's code is fetching.
-			const unboundCall: UnboundSandboxCall | null = boundPackageId
-				? null
-				: {
-						surface,
-						pattern: 'shared_fetch',
-						loadedPackageIds: props?.grantedSecretAuthorityPackageIds ?? null,
-					}
-			return withoutForgedGatewayErrorHeader(
-				await runAsSandboxCall(
-					unboundCall,
-					() =>
-						runWithReportedCaller(this.env, reportedCaller, () =>
-							executeGatewayFetch({
-								env: this.env,
-								props,
-								request,
-								waitUntil: (promise) => this.ctx.waitUntil(promise),
-							}),
-						),
-					boundPackageId && changedIntrinsics?.length
-						? { surface, packageId: boundPackageId, changedIntrinsics }
-						: null,
-				),
-			)
-		} catch (error) {
-			return gatewayErrorResponse(error)
-		}
+		return await runKodyGatewayFetch({
+			env: this.env,
+			props: this.ctx.props,
+			request,
+			waitUntil: (promise) => this.ctx.waitUntil(promise),
+			changedIntrinsics,
+		})
 	}
 }
 

@@ -13,14 +13,6 @@ const mockModule = vi.hoisted(() => ({
 	buildKodyAppBundle: vi.fn(),
 	buildKodyImportableModuleBundle: vi.fn(),
 	buildKodyModuleBundle: vi.fn(),
-	isPackageWasmModulesEnabledForOwner: vi.fn(
-		async (..._args: Array<unknown>) => false,
-	),
-}))
-
-vi.mock('#worker/package-runtime/package-wasm-flag.ts', () => ({
-	isPackageWasmModulesEnabledForOwner: (...args: Array<unknown>) =>
-		mockModule.isPackageWasmModulesEnabledForOwner(...args),
 }))
 
 vi.mock('#worker/worker-bundler-modules.ts', () => ({
@@ -118,7 +110,7 @@ function packageJson(
 
 async function runDeferred(
 	files: Map<string, string>,
-	env = {} as Env,
+	env: Env | null = {} as Env,
 	deferBundleCheckToRebuild = true,
 ) {
 	setupDefaultBundleMocks()
@@ -141,7 +133,7 @@ async function runDeferred(
 		},
 		manifestPath: 'package.json',
 		sourceRoot: '/',
-		env,
+		...(env ? { env } : {}),
 		baseUrl: 'https://kody.dev',
 		userId: ownerIdFromStored('user-123'),
 		phaseTimings,
@@ -343,33 +335,6 @@ test('full and deferred bundle checks reject runtime imports backed only by decl
 	expectNoBundleBuilds()
 })
 
-test('deferred bundle check refuses .wasm imports with the import site and a workaround', async () => {
-	const files = new Map<string, string>([
-		[
-			'package.json',
-			packageJson('deferred-wasm', {}, { '.': './src/index.ts' }),
-		],
-		...docs,
-		[
-			'src/index.ts',
-			"import add from './add.wasm'\nimport engine from 'kody:@kody/engine/engine.wasm'\nexport default async () => [add, engine, await import('./lazy.wasm')]\n",
-		],
-		['src/add.wasm', '\0asm\x01\0\0\0'],
-		['src/job.ts', 'export default async () => ({ ok: true })\n'],
-	])
-	const { result } = await runDeferred(files)
-	expect(result.ok).toBe(false)
-	const bundle = result.results.find((entry) => entry.kind === 'bundle')
-	expect(bundle).toMatchObject({ ok: false })
-	expect(bundle?.message).toContain('Cannot import "./add.wasm"')
-	expect(bundle?.message).toContain('not enabled for this package')
-	expect(bundle?.message).toContain('Imported from "src/index.ts"')
-	expect(bundle?.message).toContain('"./lazy.wasm" in "src/index.ts"')
-	expect(bundle?.message).not.toContain('kody:@kody/engine')
-	expect(bundle?.message).not.toContain('could not be resolved')
-	expectNoBundleBuilds()
-})
-
 test('deferred bundle check finds .wasm imports inside lazily imported modules', async () => {
 	const files = new Map<string, string>([
 		[
@@ -386,14 +351,16 @@ test('deferred bundle check finds .wasm imports inside lazily imported modules',
 		['src/job.ts', 'export default async () => ({ ok: true })\n'],
 	])
 	const { result } = await runDeferred(files)
-	const bundle = result.results.find((entry) => entry.kind === 'bundle')
-	expect(bundle).toMatchObject({ ok: false })
-	expect(bundle?.message).toContain('Imported from "src/lazy.ts"')
+	expect(result.results.find((entry) => entry.kind === 'bundle')).toEqual(
+		deferredBundle,
+	)
+	expect(
+		result.results.find((entry) => entry.kind === 'manifest')?.message,
+	).toContain('WebAssembly src/add.wasm: 8 bytes')
 	expectNoBundleBuilds()
 })
 
-test('deferred bundle check lets .wasm imports through when the owning org has package Wasm', async () => {
-	mockModule.isPackageWasmModulesEnabledForOwner.mockResolvedValueOnce(true)
+test('deferred bundle check accepts .wasm imports for any org', async () => {
 	const files = new Map<string, string>([
 		[
 			'package.json',
@@ -421,10 +388,6 @@ test('deferred bundle check lets .wasm imports through when the owning org has p
 			/^WebAssembly src\/add\.wasm: 8 bytes, sha256 [0-9a-f]{64}, repo file\. Imports: none\. Exports: none\. Provenance: no provenance declared\.$/,
 		),
 	])
-	expect(mockModule.isPackageWasmModulesEnabledForOwner).toHaveBeenCalledWith(
-		env.APP_DB,
-		'user-123',
-	)
 	expectNoBundleBuilds()
 })
 
@@ -432,7 +395,6 @@ test('packageCheck upload through createPublishSnapshotCheckWorkspace reports re
 	const { parsePackageCheckUpload } = await import('./package-check-upload.ts')
 	const { createPublishSnapshotCheckWorkspace } =
 		await import('./publish-work.ts')
-	mockModule.isPackageWasmModulesEnabledForOwner.mockResolvedValueOnce(true)
 	const rawWasm = new Uint8Array([
 		0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
 	])
@@ -500,7 +462,6 @@ test('Wasm labels show declared provenance, and a provenance-only entry must nam
 		wasm: Record<string, unknown>,
 		index = "import add from './add.wasm'\nexport default async () => add\n",
 	) => {
-		mockModule.isPackageWasmModulesEnabledForOwner.mockResolvedValueOnce(true)
 		const files = new Map<string, string>([
 			[
 				'package.json',
@@ -542,30 +503,54 @@ test('Wasm labels show declared provenance, and a provenance-only entry must nam
 	}
 })
 
-test('kody.wasm is refused when the owning org does not have package Wasm', async () => {
-	const files = new Map<string, string>([
+test('without an env, .wasm checks still label repo files and validate kody.wasm locally', async () => {
+	const ok = new Map<string, string>([
 		[
 			'package.json',
 			packageJson(
-				'deferred-wasm-external-off',
+				'wasm-no-context',
 				{ wasm: { './engine.wasm': wasmExternal } },
 				{ '.': './src/index.ts' },
 			),
 		],
 		...docs,
-		['src/index.ts', 'export default async () => 1\n'],
+		[
+			'src/index.ts',
+			"import add from './add.wasm'\nexport default async () => add\n",
+		],
+		['src/add.wasm', '\0asm\x01\0\0\0'],
 		['src/job.ts', 'export default async () => ({ ok: true })\n'],
 	])
-	const { result } = await runDeferred(files, { APP_DB: {} } as Env)
-	const bundle = result.results.find((entry) => entry.kind === 'bundle')
+	const { result } = await runDeferred(ok, null)
+	expect(result.results.find((entry) => entry.kind === 'bundle')).toEqual(
+		deferredBundle,
+	)
+	const manifestMessage = result.results.find(
+		(entry) => entry.kind === 'manifest',
+	)?.message
+	expect(manifestMessage).toContain('WebAssembly src/add.wasm: 8 bytes')
+	expect(manifestMessage).not.toContain('kody.wasm https://cdn.example.com')
+
+	const duplicate = new Map(ok)
+	duplicate.set(
+		'package.json',
+		packageJson(
+			'wasm-no-context-dup',
+			{ wasm: { './src/add.wasm': wasmExternal } },
+			{ '.': './src/index.ts' },
+		),
+	)
+	const { result: duplicateResult } = await runDeferred(duplicate, null)
+	const bundle = duplicateResult.results.find(
+		(entry) => entry.kind === 'bundle',
+	)
 	expect(bundle).toMatchObject({ ok: false })
 	expect(bundle?.message).toContain(
-		'kody.wasm needs WebAssembly support, which is in early access',
+		'kody.wasm "src/add.wasm" is also a file in the package',
 	)
 })
 
 test('kody.wasm refuses a path that is also a repo file before fetching', async () => {
-	mockModule.isPackageWasmModulesEnabledForOwner.mockResolvedValueOnce(true)
 	const files = new Map<string, string>([
 		[
 			'package.json',
@@ -592,7 +577,6 @@ test('kody.wasm refuses a path that is also a repo file before fetching', async 
 })
 
 test('kody.wasm counts every external toward the per-package limit', async () => {
-	mockModule.isPackageWasmModulesEnabledForOwner.mockResolvedValueOnce(true)
 	const externals = Object.fromEntries(
 		['a', 'b', 'c'].map((name) => [
 			`./src/${name}.wasm`,
@@ -634,12 +618,11 @@ test('kody.wasm counts every external toward the per-package limit', async () =>
 	const bundle = result.results.find((entry) => entry.kind === 'bundle')
 	expect(bundle).toMatchObject({ ok: false })
 	expect(bundle?.message).toContain(
-		`The package's WebAssembly is ${3 * 12 * 1024 * 1024} bytes, over the`,
+		`kody.wasm "src/c.wasm": the package's kody.wasm binaries total over the`,
 	)
 })
 
 async function runWasmTotalCase(input: { externalMatchesRepo: boolean }) {
-	mockModule.isPackageWasmModulesEnabledForOwner.mockResolvedValueOnce(true)
 	const mib = 1024 * 1024
 	// A 7 MiB repo binary plus three externals (7, 10 and 10 MiB). When the
 	// 7 MiB external is the repo binary, the package holds 27 MiB of distinct
@@ -831,7 +814,6 @@ test('large packages typecheck in chunks of isolates so one isolate never checks
 })
 
 test('deferred bundle check refuses a repo .wasm whose sha256 is on the denylist', async () => {
-	mockModule.isPackageWasmModulesEnabledForOwner.mockResolvedValueOnce(true)
 	const sha256 = await sha256Hex(
 		new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]).buffer,
 	)

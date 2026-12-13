@@ -16,6 +16,7 @@ import {
 	useMemo,
 	useId,
 	useState,
+	useSyncExternalStore,
 	type ReactNode,
 	type RefObject,
 } from 'react'
@@ -26,6 +27,7 @@ import {
 	InputRule,
 	getMarkRange,
 	type Editor,
+	type EditorOptions,
 } from '@tiptap/core'
 import {
 	EditorContent,
@@ -318,6 +320,9 @@ export function WorkspacePageEditor({
 		[content],
 	)
 	const editable = !!onChange
+	const onChangeRef = useRef(onChange)
+	onChangeRef.current = onChange
+	const emittedContent = useRef<string | undefined>(undefined)
 	const [focus, setFocus] = useState<{ id: string; end?: boolean } | null>(null)
 	const [picker, setPicker] = useState<PickerState | null>(null)
 	const [message, setMessage] = useState('')
@@ -372,7 +377,7 @@ export function WorkspacePageEditor({
 		characters: number
 	} | null>(null)
 	const followedBlockHash = useRef('')
-	const headings = workspacePageHeadings(blocks)
+	const headings = useMemo(() => workspacePageHeadings(blocks), [blocks])
 
 	const [collapsedSections, setCollapsedSections] = useState<
 		ReadonlySet<string>
@@ -400,13 +405,13 @@ export function WorkspacePageEditor({
 		[groups, collapsedSections],
 	)
 
-	function toggleSection(id: string) {
+	const toggleSection = useCallback((id: string) => {
 		setCollapsedSections((current) => {
 			const next = new Set(current)
 			if (!next.delete(id)) next.add(id)
 			return next
 		})
-	}
+	}, [])
 
 	const revealSection = useCallback(
 		(id: string) => {
@@ -435,8 +440,11 @@ export function WorkspacePageEditor({
 		draftAnchor,
 	}
 	const [commentRect, setCommentRect] = useState<DOMRect | null>(null)
-	const editor = useEditor({
-		extensions: [
+	// Stable editor options keep Tiptap from resetting view props on every render.
+	const pasteFiles = useRef(files)
+	pasteFiles.current = files
+	const extensions = useMemo(
+		() => [
 			...(embedded && editable ? [SingleSourceBlock] : []),
 			...(!collaboration && !embedded ? [WorkspaceBlockMovement] : []),
 			workspaceCommentMarks(() => discussions.current),
@@ -490,10 +498,14 @@ export function WorkspacePageEditor({
 					]
 				: []),
 		],
-		content: collaboration ? undefined : blocksToDocument(blocks),
-		immediatelyRender: false,
-		editable: !!onChange,
-		editorProps: {
+		[embedded, editable, collaboration],
+	)
+	const initialContent = useMemo(
+		() => (collaboration ? undefined : blocksToDocument(blocks)),
+		[collaboration, blocks],
+	)
+	const editorProps = useMemo(
+		(): EditorOptions['editorProps'] => ({
 			handleDrop: (_view, _event, _slice, moved) =>
 				Boolean(collaboration && moved),
 			handleDOMEvents: {
@@ -542,7 +554,7 @@ export function WorkspacePageEditor({
 				)
 					return false
 				const fileId = url.searchParams.get('file')
-				const file = files.find((item) => item.id === fileId)
+				const file = pasteFiles.current.find((item) => item.id === fileId)
 				const node = view.state.schema.nodes.workspaceFile
 				if (!file || !node) return false
 				const range = workbookRangeLinkSchema.safeParse(
@@ -584,14 +596,27 @@ export function WorkspacePageEditor({
 				role: 'textbox',
 				'aria-multiline': 'true',
 			},
-		},
+		}),
+		[collaboration, embedded],
+	)
+	const editor = useEditor({
+		extensions,
+		content: initialContent,
+		immediatelyRender: false,
+		editable: !!onChange,
+		editorProps,
 		onSelectionUpdate: ({ editor }) => {
 			const from = editor.state.selection.$from
 			const id = from.depth ? from.node(1).attrs.id : undefined
 			if (typeof id === 'string' && hiddenBlocks.has(id)) revealSection(id)
 		},
 		onUpdate: ({ editor }) => {
-			onChange?.(writeWorkspacePage(documentToBlocks(editor.state.doc)))
+			// A shared Page reaches the parent from the Yjs document, off the typing path.
+			if (!collaboration) {
+				const next = writeWorkspacePage(documentToBlocks(editor.state.doc))
+				emittedContent.current = next
+				onChangeRef.current?.(next)
+			}
 			const { $from, empty } = editor.state.selection
 			if (
 				!embedded &&
@@ -626,7 +651,7 @@ export function WorkspacePageEditor({
 				: ''
 		const text =
 			selectedText ||
-			blocks
+			currentBlocks()
 				.flatMap((block) => {
 					if ('text' in block) return [block.text]
 					if (block.kind === 'table')
@@ -887,10 +912,12 @@ export function WorkspacePageEditor({
 	}, [editor, editable])
 	useExternalInstanceSync(() => {
 		if (collaboration || !editor) return
+		if (content === emittedContent.current) return
 		const document = editor.schema.nodeFromJSON(blocksToDocument(blocks))
 		if (!editor.state.doc.eq(document))
 			editor.commands.setContent(document, { emitUpdate: false })
-	}, [editor, blocks, collaboration])
+		emittedContent.current = content
+	}, [editor, blocks, collaboration, content])
 	useExternalInstanceSync(() => {
 		if (!focus || !editor) return
 		editor.state.doc.forEach((node, pos) => {
@@ -926,11 +953,14 @@ export function WorkspacePageEditor({
 		})
 	}
 	function update(block: PageBlock) {
-		change(blocks.map((entry) => (entry.id === block.id ? block : entry)))
+		change(
+			currentBlocks().map((entry) => (entry.id === block.id ? block : entry)),
+		)
 	}
 
 	function choose(choice: BlockChoice) {
 		if (!picker) return
+		const blocks = currentBlocks()
 		const existing = blocks.find((block) => block.id === picker.id)
 		const id =
 			picker.mode === 'insert'
@@ -1009,8 +1039,42 @@ export function WorkspacePageEditor({
 		}
 		setPicker(null)
 	}
+	const editorContext = useMemo(
+		() => ({
+			renderFile,
+			embedded,
+			editable,
+			openPicker: setPicker,
+			headings,
+			loadLinkTitle,
+			collapsible,
+			collapsedSections,
+			hiddenBlocks,
+			toggleSection,
+		}),
+		[
+			renderFile,
+			embedded,
+			editable,
+			headings,
+			loadLinkTitle,
+			collapsible,
+			collapsedSections,
+			hiddenBlocks,
+			toggleSection,
+		],
+	)
+	/** Shared Page content reaches this editor after an idle delay; actions read the live document. */
+	function currentBlocks() {
+		if (!collaboration || !editor) return blocks
+		return (
+			readWorkspacePage(writeWorkspacePage(documentToBlocks(editor.state.doc)))
+				?.blocks ?? blocks
+		)
+	}
 	function actions(target: Element): Array<ContextAction> | undefined {
 		if (embedded) return
+		const blocks = currentBlocks()
 		const id = target.closest<HTMLElement>('[data-page-block-id]')?.dataset
 			.pageBlockId
 		const index = blocks.findIndex((block) => block.id === id)
@@ -1187,20 +1251,7 @@ export function WorkspacePageEditor({
 		return result
 	}
 	return (
-		<WorkspaceEditorContext.Provider
-			value={{
-				renderFile,
-				embedded,
-				editable: !!onChange,
-				openPicker: setPicker,
-				headings,
-				loadLinkTitle,
-				collapsible,
-				collapsedSections,
-				hiddenBlocks,
-				toggleSection,
-			}}
-		>
+		<WorkspaceEditorContext.Provider value={editorContext}>
 			<ContextMenuSurface
 				resolve={actions}
 				allowTextEditing={(target) =>
@@ -1459,7 +1510,7 @@ export function WorkspacePageEditor({
 							aria-label="Add block"
 							onClick={(event) =>
 								setPicker({
-									after: blocks.length - 1,
+									after: currentBlocks().length - 1,
 									mode: 'insert',
 									anchor: event.currentTarget.getBoundingClientRect(),
 									trigger: event.currentTarget,
@@ -2004,6 +2055,33 @@ function WorkspaceLinkBlock({
 	)
 }
 
+/**
+ * A block's top-level index. Block views no longer re-render on every
+ * keystroke, so a move or insert elsewhere must still refresh "Block N"
+ * labels; this re-renders a block only when its own index changes.
+ */
+function useBlockIndex(
+	editor: NodeViewProps['editor'],
+	getPos: NodeViewProps['getPos'],
+) {
+	const subscribe = useCallback(
+		(notify: () => void) => {
+			editor.on('transaction', notify)
+			return () => {
+				editor.off('transaction', notify)
+			}
+		},
+		[editor],
+	)
+	const read = () => {
+		const pos = getPos()
+		return typeof pos === 'number' && pos <= editor.state.doc.content.size
+			? editor.state.doc.resolve(pos).index()
+			: 0
+	}
+	return useSyncExternalStore(subscribe, read, read)
+}
+
 function WorkspaceBlockView({
 	node,
 	editor,
@@ -2012,9 +2090,7 @@ function WorkspaceBlockView({
 }: NodeViewProps) {
 	const { renderFile, editable, embedded, openPicker, headings, hiddenBlocks } =
 		useContext(WorkspaceEditorContext)
-	const pos = getPos()
-	const index =
-		typeof pos === 'number' ? editor.state.doc.resolve(pos).index() : 0
+	const index = useBlockIndex(editor, getPos)
 	const kind =
 		node.type.name === 'workspaceFile'
 			? 'file'
@@ -2603,7 +2679,11 @@ const documentCss: import('@emotion/react').CSSObject = {
 		borderLeft: '2px solid',
 		position: 'relative',
 		marginInline: '-1px',
-		pointerEvents: 'none',
+		'&::before': {
+			content: '""',
+			position: 'absolute',
+			inset: '0 -3px',
+		},
 	},
 	'& .collaboration-carets__selection': { opacity: 0.25 },
 	'& .workspace-block[hidden]': { display: 'none' },

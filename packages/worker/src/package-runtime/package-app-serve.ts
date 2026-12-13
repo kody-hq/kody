@@ -1,3 +1,4 @@
+import { isPackagePreviewRunnable } from '#worker/package-previews/prod-review.ts'
 import { packageAppVisitorNeedKeyPattern } from '#worker/package-registry/types.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type {
@@ -84,24 +85,34 @@ import { beginRunRecord, finishRunRecord } from '#worker/run-records/service.ts'
 import { getUsernameFormatValidationError } from '#worker/identity/username.ts'
 import {
 	loadInvokeManifestBySourceId,
+	loadInvokeManifestSource,
 	resolveSavedPackageForPackageAppSlug,
 } from '#worker/package-invocations/module-artifacts.ts'
 import type { PackageAppSlugLookup } from '#worker/package-invocations/invoke-contract-cache.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
+import { createMcpCallerContext } from '#mcp/context.ts'
+import type { loadPackagePreviewArtifact } from '#worker/package-previews/artifact.ts'
+import { getActivePackagePreview } from '#worker/package-previews/repo.ts'
 import { getPackageNameLeaf } from '#worker/package-registry/package-name.ts'
 import {
 	getPackageAppAnonymousRealtimeMode,
 	getPackageAppClientReadableCookieNames,
 	getPackageAppEntryPath,
 } from '#worker/package-registry/manifest.ts'
-import { loadServingPackageSourceBySourceId } from '#worker/package-registry/source.ts'
+import {
+	loadPackageManifestForSource,
+	loadServingPackageSourceBySourceId,
+} from '#worker/package-registry/source.ts'
 import { newRunCredentialClientBinding } from '#worker/credentials/credential-client-handle.ts'
 import {
 	loadPublishedCredentialNeeds,
 	PublishedCredentialNeedsMissingError,
 } from '#worker/credentials/credential-needs-closure.ts'
 import { savedCredentialNeeds } from '#worker/credentials/credential-needs.ts'
-import { isPackageCredentialSuppliersEnabled } from '#worker/credentials/credential-suppliers-flag.ts'
+import {
+	isPackageCredentialSuppliersEnabled,
+	type PackageCredentialSuppliersAdmissionFlag,
+} from '#worker/credentials/credential-suppliers-flag.ts'
 import {
 	CredentialClientError,
 	openCredentialClient,
@@ -115,8 +126,11 @@ import {
 	createPackageAppCallerContext,
 	prefetchPackageAppBuild,
 } from '#worker/package-runtime/package-app.ts'
-import { prefetchAnonymousPackageAppUsage } from './package-app-usage-breaker.ts'
-import { tracePackageAppPhase } from '#worker/package-runtime/package-app-tracing.ts'
+import { prefetchPackageAppUsage } from './package-app-usage-breaker.ts'
+import {
+	tracePackageAppPhase,
+	tracePackageAppRequestPhase,
+} from '#worker/package-runtime/package-app-tracing.ts'
 import {
 	parsePackageAppAssetRequestPath,
 	servePackageAppAssetRequest,
@@ -921,23 +935,60 @@ function recordPackageAppDispatchTiming(
 	response: Response,
 	startedAt: number,
 	endedAt: number,
+	loaderCallback?: { start?: number; end?: number },
 ) {
 	if (response.webSocket || response.status === 101) return
 	const value = response.headers.get(packageAppDispatchTimingHeader)
-	const match = value?.match(
+	const [dispatch, diagnostics, wrapperToUserFetch, wrapperPhases] =
+		value?.split(';', 4) ?? []
+	const match = dispatch?.match(
 		/^([01]),([0-9]{1,15}),([0-9]{0,15}),([0-9]{0,15})$/,
 	)
 	if (!match) return
 	const [, cold, childStartedAt, userModuleMs, handlerMs] = match
 	const dispatchMs = Math.max(0, endedAt - startedAt)
+	const isolateMs = Math.max(
+		0,
+		Math.min(dispatchMs, Number(childStartedAt) - startedAt),
+	)
 	timings.push({
 		name: 'appIsolate',
-		durationMs: Math.max(
-			0,
-			Math.min(dispatchMs, Number(childStartedAt) - startedAt),
-		),
+		durationMs: isolateMs,
 		desc: cold === '1' ? 'cold' : 'warm',
 	})
+	if (cold === '1') {
+		const callbackMs =
+			loaderCallback?.start !== undefined && loaderCallback.end !== undefined
+				? Math.max(
+						0,
+						Math.min(startedAt + isolateMs, loaderCallback.end) -
+							Math.max(startedAt, loaderCallback.start),
+					)
+				: 0
+		timings.push({
+			name: 'appPreEntry',
+			durationMs: isolateMs - callbackMs,
+			desc: 'unattributed',
+		})
+	}
+	if (wrapperToUserFetch && /^[0-9]{1,15}$/.test(wrapperToUserFetch)) {
+		timings.push({
+			name: 'appWrapperToUserFetch',
+			durationMs: Math.min(dispatchMs, Number(wrapperToUserFetch)),
+		})
+	}
+	const phases = wrapperPhases?.match(
+		/^([0-9]{0,15}),([0-9]{0,15}),([0-9]{0,15})$/,
+	)
+	if (phases) {
+		for (const [name, rawDuration] of [
+			['appRuntimeImport', phases[1]],
+			['appVisitStartRpc', phases[2]],
+			['appVisitStartResponseWait', phases[3]],
+		] as const) {
+			if (rawDuration) timings.push({ name, durationMs: Number(rawDuration) })
+		}
+	}
 	if (userModuleMs) {
 		timings.push({
 			name: 'appUserModule',
@@ -949,6 +1000,36 @@ function recordPackageAppDispatchTiming(
 			name: 'appHandler',
 			durationMs: Math.min(dispatchMs, Number(handlerMs)),
 		})
+	}
+	const measured = diagnostics?.match(
+		/^([0-9]{0,15}),([0-9]{0,15}),([0-9]{0,15}),([0-9]{0,15}),([0-9]{0,15})(?:,(hit|miss)?)?$/,
+	)
+	if (cold === '1' && !measured?.[1]) {
+		timings.push({
+			name: 'appModuleToFetch',
+			durationMs: 0,
+			desc: 'unavailable',
+			omitDuration: true,
+		})
+	}
+	if (measured) {
+		const [, evalToFetch, storageRpc, bridgeToDo, doRead, limiterRpc, lease] =
+			measured
+		for (const [name, rawDuration] of [
+			['appModuleToFetch', evalToFetch],
+			['appStorageRpc', storageRpc],
+			['appStorageBridgeToDo', bridgeToDo],
+			['appStorageDoRead', doRead],
+			['appLimiterRpc', limiterRpc],
+		] as const) {
+			if (rawDuration) {
+				timings.push({
+					name,
+					durationMs: Math.min(dispatchMs, Number(rawDuration)),
+					...(name === 'appLimiterRpc' && lease ? { desc: lease } : {}),
+				})
+			}
+		}
 	}
 }
 
@@ -1046,6 +1127,158 @@ type ServePackageAppRequestInput = Parameters<
 	typeof servePackageAppRequestWithId
 >[0]
 
+type PreviewDispatch = {
+	sealed: NonNullable<Awaited<ReturnType<typeof loadPackagePreviewArtifact>>>
+	savedPackage: Parameters<typeof buildPackageAppWorker>[0]['savedPackage']
+	anonymousShare?: boolean
+}
+
+async function servePreviewPackageApp(
+	input: ServePackageAppRequestInput,
+	{ sealed, savedPackage, anonymousShare }: PreviewDispatch,
+) {
+	const { env, request, packagePath, owner, visitor } = input
+	const { row, preview, sourceFiles } = sealed
+	const active = await getActivePackagePreview({ db: env.APP_DB, id: row.id })
+	if (
+		(!visitor && !anonymousShare) ||
+		!active ||
+		active.org_id !== owner.userId ||
+		!(await isPackagePreviewRunnable(env, active)) ||
+		active.artifact_digest !== preview.artifactDigest ||
+		active.source_commit !== savedPackage.publishedCommit ||
+		active.source_package_id !== savedPackage.id ||
+		active.source_id !== savedPackage.sourceId
+	) {
+		return new Response('Preview unavailable.', { status: 404 })
+	}
+	const url = new URL(request.url)
+	const prefix = await packageAppCookiePrefix(`preview:${row.id}`)
+	const baseUrl = getAppBaseUrl({ env })
+	const relativePath = parsePackageAppAssetRequestPath(packagePath.restPath)
+	let response: Response
+	if (relativePath !== null) {
+		response = await servePackageAppAssetRequest({
+			request,
+			env,
+			userId: owner.userId,
+			manifest: preview.manifest,
+			savedPackage,
+			loadSourceFiles: async () => sourceFiles,
+			sealedClient: { artifact: preview.client },
+			publicHistoryOnly: false,
+			publicImmutableAssets: false,
+			relativePath,
+			appBasePath: '',
+			hostedUrl: url.origin,
+		})
+	} else if (isWebSocketUpgradeRequest(request)) {
+		const realtime = parsePackageRealtimePath(packagePath.restPath)
+		if (anonymousShare || !realtime || !input.visitSession)
+			return new Response('Preview unavailable.', { status: 404 })
+		return withDeadline(
+			{
+				label: 'package_preview.realtime_connect',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				packageRealtimeSessionRpc({
+					env,
+					userId: owner.userId,
+					packageId: savedPackage.id,
+					kodyId: savedPackage.kodyId,
+					sourceId: savedPackage.sourceId,
+					baseUrl,
+					preview: {
+						id: preview.id,
+						artifactDigest: preview.artifactDigest,
+						origin: url.origin,
+					},
+				}).connect(
+					createPackageCodeRequest(request, url, { cookiePrefix: prefix }),
+					realtime.facet,
+					{
+						access: 'member',
+						visitor: input.visitor && {
+							userId: input.visitor.userId,
+							username: input.visitor.username,
+							role: input.visitor.role,
+							...(input.visitor.profile
+								? { profile: input.visitor.profile }
+								: {}),
+						},
+						visitSession: input.visitSession,
+					},
+				),
+		)
+	} else {
+		const worker = await buildPackageAppWorker({
+			env,
+			baseUrl,
+			userId: owner.userId,
+			savedPackage,
+			preview,
+			anonymousPreviewShare: anonymousShare,
+			runtime: {
+				callerContext:
+					!anonymousShare && preview.target === 'prod'
+						? await createPackageAppCallerContext({
+								baseUrl,
+								owner,
+								visitor: input.visitor,
+								packageId: savedPackage.id,
+							})
+						: createMcpCallerContext({
+								baseUrl,
+								executionOrigin: 'background',
+								source: { kind: 'package-app' },
+							}),
+				hostedOrigin: url.origin,
+				mount: 'custom-hostname',
+			},
+		})
+		const nonce = worker.visit.nonce
+		const codeRequest = createPackageCodeRequest(request, url, {
+			cookiePrefix: anonymousShare ? null : prefix,
+		})
+		try {
+			response = await withDeadline(
+				{ label: 'package_preview.fetch', timeoutMs: outboundTimeoutMs.http },
+				() =>
+					worker.stub.getEntrypoint(worker.entrypointName).fetch(
+						withPackageAppVisitTicket(
+							!anonymousShare && visitor
+								? withPackageAppVisitorHeader(codeRequest, {
+										visitor: {
+											userId: visitor.userId,
+											username: visitor.username,
+											role: visitor.role,
+										},
+										scopes: [],
+									})
+								: codeRequest,
+							anonymousShare ? null : worker.visit.ticket,
+						),
+					),
+			)
+		} catch (error) {
+			if (nonce) scheduleWorkerWaitUntil(endPackageAppVisit(env.APP_DB, nonce))
+			throw error
+		}
+		response = await endPackageAppVisitWithResponse(
+			response,
+			nonce ? () => endPackageAppVisit(env.APP_DB, nonce) : null,
+			request.method,
+		)
+	}
+	const filtered = filterPackageAppSetCookies(response, prefix).response
+	const result = new Response(filtered.body, filtered)
+	if (anonymousShare) result.headers.delete('Set-Cookie')
+	result.headers.set('Cache-Control', 'private, no-store')
+	result.headers.set('X-Robots-Tag', 'noindex')
+	return result
+}
+
 /**
  * Every served response carries `x-kody-request-id` (alongside
  * Server-Timing); a sampled request stores CPU and wall time under the same id.
@@ -1081,10 +1314,12 @@ async function servePackageAppRequestWithId(input: {
 	approvedPublishedCommit?: string | null
 	resolvedSlug?: PackageAppSlugLookup
 	resolvedManifestSource?: EntitySourceRow
+	admissionSupplierFlag?: PackageCredentialSuppliersAdmissionFlag
 	anonymousAssetRequest?: boolean
 	/** See `RuntimePackageAppServeInput.visitSession`. */
 	visitSession?: RuntimePackageAppVisitSession | null
 	packagePath: PackageAppPath
+	previewDispatch?: PreviewDispatch
 	dispatch?: PackageAppTrustedDispatch
 	/**
 	 * Optional bag started by host setup (owner lookup). Serve appends its own
@@ -1092,6 +1327,11 @@ async function servePackageAppRequestWithId(input: {
 	 */
 	serverTiming?: Array<ServerTimingEntry>
 }) {
+	if (input.previewDispatch) {
+		if (!hasLocalPackageAppRuntimeBridge())
+			return new Response('Preview unavailable.', { status: 404 })
+		return await servePreviewPackageApp(input, input.previewDispatch)
+	}
 	// Slim origin (production-worker / preview) does not export
 	// PackageAppRuntimeBridge (ADR 0034). HTTP package-app routes are already
 	// forwarded wholesale via isRuntimeWorkerOwnedRequest; this gate covers the
@@ -1124,6 +1364,7 @@ async function servePackageAppRequestWithId(input: {
 	}
 
 	const { request, env, owner, visitor, packagePath, dispatch } = input
+	const requestId = packageAppRequestIdFromRequest(request)
 	// Identity rides only on an otherwise anonymous request; a visitor already
 	// names the person.
 	const identity = visitor ? null : (input.identity ?? null)
@@ -1536,6 +1777,7 @@ async function servePackageAppRequestWithId(input: {
 
 	let forwardedRequest: Request
 	let entrypoint: { fetch(request: Request): Promise<Response> }
+	let loaderCallback: { start?: number; end?: number } | undefined
 	let servedPublishedCommit: string | null = null
 	let servedRepoId: string | null = null
 	let clientReadableCookieNames: ReadonlyArray<string> = []
@@ -1557,6 +1799,9 @@ async function servePackageAppRequestWithId(input: {
 					db: env.APP_DB,
 					orgId: owner.userId,
 					request,
+					...(input.admissionSupplierFlag && {
+						admissionFlag: input.admissionSupplierFlag,
+					}),
 				}),
 		)
 		// Settled below or abandoned on refusal; never an unhandled rejection.
@@ -1566,35 +1811,55 @@ async function servePackageAppRequestWithId(input: {
 			approvedPublishedCommit: anonymousCommit,
 		})
 		if (refusal) return attachPackageAppServerTiming(refusal, serverTiming)
-		const usageRead = anonymousCommit
-			? prefetchAnonymousPackageAppUsage(env, owner.userId)
-			: undefined
+		const sourceRead = loadInvokeManifestSource({
+			env,
+			userId: owner.userId,
+			sourceId: savedPackage.sourceId,
+			commit: anonymousCommit,
+			resolvedSource: input.resolvedManifestSource,
+		})
+		const startBuildRead = (publishedCommit: string | null) =>
+			publishedCommit
+				? prefetchPackageAppBuild({
+						env,
+						baseUrl,
+						userId: owner.userId,
+						savedPackage,
+						publishedCommit,
+						runtime: {
+							servingUsername: packagePath.username,
+							hostedOrigin: requestUrl.origin,
+							mount: packagePath.mount,
+						},
+					})
+				: undefined
 		const buildRead = anonymousCommit
-			? prefetchPackageAppBuild({
-					env,
-					baseUrl,
-					userId: owner.userId,
-					savedPackage,
-					publishedCommit: anonymousCommit,
-					runtime: {
-						servingUsername: packagePath.username,
-						hostedOrigin: requestUrl.origin,
-						mount: packagePath.mount,
-					},
-				})
-			: undefined
-		const [packageManifest, callerContext] = await Promise.all([
-			pushServerTiming(serverTiming, 'manifest', () =>
-				loadInvokeManifestBySourceId({
+			? Promise.resolve(startBuildRead(anonymousCommit))
+			: sourceRead.then((source) => startBuildRead(source.published_commit))
+		buildRead.catch(() => {}) // Observed by the build if admitted.
+		const manifestRead = pushServerTiming(serverTiming, 'manifest', async () =>
+			loadPackageManifestForSource({
+				env,
+				userId: owner.userId,
+				source: await sourceRead,
+			}),
+		)
+		const needsRead = sourceRead.then((source) =>
+			pushServerTiming(serverTiming, 'credentialNeeds', () =>
+				loadPublishedCredentialNeeds({
 					env,
 					userId: owner.userId,
 					sourceId: savedPackage.sourceId,
-					commit: anonymousCommit,
-					...(input.resolvedManifestSource && {
-						resolvedSource: input.resolvedManifestSource,
-					}),
+					source,
+					loadManifest: async () => (await manifestRead).manifest,
+					supplierSemanticsEnabled: true,
+					packageAppCache: true,
 				}),
 			),
+		)
+		needsRead.catch(() => {}) // Observed below for supplier checks or an anonymous visit.
+		const [packageManifest, { callerContext, usageRead }] = await Promise.all([
+			manifestRead,
 			pushServerTiming(serverTiming, 'billing', () =>
 				resolvePackageAppBilling({
 					db: env.APP_DB,
@@ -1602,15 +1867,20 @@ async function servePackageAppRequestWithId(input: {
 					visitor,
 					internetVisible: savedPackage.isInternetVisible,
 				}),
-			).then((billing) =>
-				createPackageAppCallerContext({
+			).then(async (billing) => ({
+				usageRead: prefetchPackageAppUsage(
+					env,
+					billing?.orgId ?? owner.userId,
+					visitor?.userId ?? null,
+				),
+				callerContext: await createPackageAppCallerContext({
 					baseUrl,
 					owner,
 					visitor,
 					packageId: savedPackage.id,
 					billing,
 				}),
-			),
+			})),
 		])
 		if (!getPackageAppEntryPath(packageManifest.manifest)) {
 			return attachPackageAppServerTiming(
@@ -1623,23 +1893,21 @@ async function servePackageAppRequestWithId(input: {
 		)
 		appDescription = packageManifest.manifest.kody.description
 		const suppliersEnabled = await suppliersEnabledPending
-		const visitorNeeds = suppliersEnabled
-			? savedCredentialNeeds(
-					await pushServerTiming(serverTiming, 'credentialNeeds', () =>
-						loadPublishedCredentialNeeds({
-							env,
-							userId: owner.userId,
-							sourceId: savedPackage.sourceId,
-							// Every visitor gets the needs of the commit they run.
-							source: packageManifest.source,
-							request: callerContext.request,
-						}),
-					),
-				)
+		const credentialNeeds =
+			suppliersEnabled || !visitor
+				? await needsRead.catch((error: unknown) => {
+						if (
+							!suppliersEnabled &&
+							error instanceof PublishedCredentialNeedsMissingError
+						)
+							return null
+						throw error
+					})
+				: []
+		const visitorNeeds = savedCredentialNeeds(credentialNeeds ?? [])
+		const executorNeeds = suppliersEnabled
+			? visitorNeeds.filter((need) => need.supplier === 'executor')
 			: []
-		const executorNeeds = visitorNeeds.filter(
-			(need) => need.supplier === 'executor',
-		)
 		const requiredExecutorNeeds = executorNeeds.filter(
 			(need) => need.required !== false,
 		)
@@ -1658,10 +1926,14 @@ async function servePackageAppRequestWithId(input: {
 					)
 				: null
 		if (executorGrant) {
-			await notePackageAppOauthGrantUse({
-				db: env.APP_DB,
-				grant: executorGrant,
-			})
+			scheduleWorkerWaitUntil(
+				notePackageAppOauthGrantUse({
+					db: env.APP_DB,
+					grant: executorGrant,
+				}).catch((error: unknown) => {
+					console.warn('package-app-grant-last-used-failed', error)
+				}),
+			)
 		}
 		const executorVisit =
 			identity && executorGrant
@@ -1780,10 +2052,13 @@ async function servePackageAppRequestWithId(input: {
 				{ key: need.key },
 			)
 		}
-		for (const need of requiredExecutorNeeds) {
-			try {
-				await openRequiredNeed(need, needVisitor)
-			} catch (error) {
+		const requiredResults = await Promise.allSettled(
+			requiredExecutorNeeds.map((need) => openRequiredNeed(need, needVisitor)),
+		)
+		for (const [index, need] of requiredExecutorNeeds.entries()) {
+			const result = requiredResults[index]
+			if (result?.status === 'rejected') {
+				const error: unknown = result.reason
 				if (!(error instanceof CredentialClientError)) throw error
 				if (dispatch?.agent) {
 					// When the need opens for the person alone, asking them again
@@ -1844,12 +2119,14 @@ async function servePackageAppRequestWithId(input: {
 		}
 		servedPublishedCommit = packageManifest.source.published_commit
 		servedRepoId = packageManifest.source.repo_id
+		const prefetchedBuild = await buildRead
 		const appWorker = await tracePackageAppPhase('kody.app.loader', () =>
 			buildPackageAppWorker({
 				env,
 				baseUrl,
 				userId: owner.userId,
 				surface: 'app_fetch',
+				requestId,
 				savedPackage: {
 					id: savedPackage.id,
 					kodyId: savedPackage.kodyId,
@@ -1864,7 +2141,7 @@ async function servePackageAppRequestWithId(input: {
 				loadSourceFiles,
 				pinnedCommit: anonymousCommit,
 				...(usageRead && { usageRead }),
-				...(buildRead && { buildRead }),
+				...(prefetchedBuild && { buildRead: prefetchedBuild }),
 				serverTiming,
 				runtime: {
 					callerContext,
@@ -1872,11 +2149,19 @@ async function servePackageAppRequestWithId(input: {
 					hostedOrigin: requestUrl.origin,
 					mount: packagePath.mount,
 					executorVisit,
+					openedCredentialClientCount: requiredResults.length,
+					needsAnonymousCredentialVisit:
+						credentialNeeds === null || credentialNeeds.length > 0,
 				},
 			}),
 		)
 		visitNonce = appWorker.visit.nonce
-		entrypoint = appWorker.stub.getEntrypoint(appWorker.entrypointName)
+		loaderCallback = appWorker.loaderCallback
+		entrypoint = tracePackageAppRequestPhase(
+			'kody.app.loader.get_entrypoint',
+			requestId,
+			() => appWorker.stub.getEntrypoint(appWorker.entrypointName),
+		)
 		const forwardedUrl = new URL(requestUrl)
 		forwardedUrl.pathname = forwardedPackageRestPath
 		forwardedRequest = applyTrustedPackageAppDispatch(
@@ -1895,7 +2180,7 @@ async function servePackageAppRequestWithId(input: {
 		)
 		forwardedRequest = withForwardedPackageAppRequestId(
 			forwardedRequest,
-			packageAppRequestIdFromRequest(request),
+			requestId,
 		)
 	} catch (error) {
 		endVisit()
@@ -1957,7 +2242,7 @@ async function servePackageAppRequestWithId(input: {
 		try {
 			const startedAt = Date.now()
 			fetched = await pushServerTiming(serverTiming, 'entrypoint', () =>
-				tracePackageAppPhase('kody.app.dispatch', () =>
+				tracePackageAppRequestPhase('kody.app.dispatch', requestId, () =>
 					entrypoint.fetch(forwardedRequest),
 				),
 			)
@@ -1966,6 +2251,7 @@ async function servePackageAppRequestWithId(input: {
 				fetched,
 				startedAt,
 				Date.now(),
+				loaderCallback,
 			)
 		} catch (error) {
 			endVisit()

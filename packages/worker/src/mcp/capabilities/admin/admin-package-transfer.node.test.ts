@@ -4,10 +4,10 @@ import { createMcpCallerContext } from '#mcp/context.ts'
 import { packageTransferDryRunIdPrefix } from '#worker/package-transfer/apply-workflow.ts'
 import { runPackageTransfer } from '#worker/package-transfer/run.ts'
 import { adminCredentialTransferCapability } from './admin-credential-transfer.ts'
-import { orgTransferMemoriesStayNote } from '#worker/org-transfer/report.ts'
 import {
 	adminPackageTransferCapability,
 	adminPackageTransferDryRunJobCapability,
+	verifyCompletedDryRunJob,
 } from './admin-package-transfer.ts'
 
 vi.mock('#worker/package-transfer/run.ts', () => ({
@@ -70,6 +70,27 @@ async function dryRunFixture() {
 	return { ctx, instanceId, poll, owned, result, get, create }
 }
 
+test.each([undefined, []])(
+	'credential transfer routes a package-only selection to package transfer (%j)',
+	async (credentialIds) => {
+		const { ctx } = await dryRunFixture()
+		await expect(
+			adminCredentialTransferCapability.handler(
+				{
+					fromOrgId: 'from-org',
+					toOrgId: 'to-org',
+					packageIds: ['package'],
+					mode: 'dry-run',
+					...(credentialIds === undefined ? {} : { credentialIds }),
+				},
+				ctx,
+			),
+		).rejects.toThrow(
+			'use adminPackageTransfer or adminPackageTransferDryRunJob',
+		)
+	},
+)
+
 test('dry-run polling requires current ownership of both orgs before exposing a completed report', async () => {
 	const { poll, owned, result } = await dryRunFixture()
 	expect(await poll()).toMatchObject({ status: 'complete', result })
@@ -78,6 +99,29 @@ test('dry-run polling requires current ownership of both orgs before exposing a 
 	owned.add('from-org')
 	owned.delete('to-org')
 	await expect(poll()).rejects.toThrow('The acting admin must own both orgs.')
+})
+
+test('apply rejects an older job marked complete with unfinished review evidence', async () => {
+	const { ctx, instanceId, get, result } = await dryRunFixture()
+	get.mockResolvedValueOnce({
+		status: async () => ({
+			status: 'complete',
+			output: {
+				...result,
+				plan: {
+					...result.plan,
+					sourceReferenceScan: { next_cursor: 'cursor' },
+				},
+			} as typeof result,
+		}),
+	})
+	await expect(
+		verifyCompletedDryRunJob(ctx.env, personIdFromStored('actor-1'), {
+			dryRunJobId: instanceId,
+			expectedFingerprint: 'reviewed',
+			enablements: 'leave',
+		}),
+	).rejects.toThrow('with complete scan evidence')
 })
 
 test('dry-run polling reports only missing instances as caller errors', async () => {
@@ -93,6 +137,27 @@ test('dry-run polling reports only missing instances as caller errors', async ()
 	)
 	get.mockRejectedValueOnce(providerFailure)
 	await expect(poll()).rejects.toBe(providerFailure)
+})
+
+test('dry-run jobs accept a Files-only selection without applying', async () => {
+	const { ctx, create } = await dryRunFixture()
+	await adminPackageTransferDryRunJobCapability.handler(
+		{
+			fromOrgId: 'from-org',
+			toOrgId: 'to-org',
+			files: 'all',
+		},
+		ctx,
+	)
+	expect(create).toHaveBeenCalledWith(
+		expect.objectContaining({
+			params: expect.objectContaining({
+				dryRun: true,
+				packageIds: [],
+				files: 'all',
+			}),
+		}),
+	)
 })
 
 test('async review carries leave mode and apply refuses a different mode', async () => {
@@ -162,64 +227,9 @@ test('the async dry-run job carries credentials for a combined plan', async () =
 	).rejects.toThrow('credentialUseCursor needs the credentialIds it scans for.')
 })
 
-test('credential transfer apply from a dry-run job passes its options into the plan check and workflow', async () => {
+test('credential transfer apply verifies the dry-run job and starts without running the heavy plan', async () => {
 	const { ctx, instanceId, create } = await dryRunFixture()
 	vi.mocked(runPackageTransfer).mockReset()
-	vi.mocked(runPackageTransfer).mockResolvedValue({
-		mode: 'dry-run',
-		outcome: 'planned',
-		applied: false,
-		fingerprint: 'reviewed',
-		summary: {
-			from: { id: 'from-org', slug: 'source' },
-			to: { id: 'to-org', slug: 'target' },
-			blockers: [],
-			warnings: [],
-			counts: {},
-			...Object.fromEntries(
-				[
-					'packages',
-					'repos',
-					'secrets',
-					'integrations',
-					'oauth_apps',
-					'mcp_servers',
-					'webhooks',
-					'enablements',
-					'jobs',
-					'storages',
-					'orphans',
-					'clashes',
-				].map((key) => [key, []]),
-			),
-			kept: {
-				memories: { count: 0, note: orgTransferMemoriesStayNote },
-			},
-			scope: {
-				transfer: 'packages',
-				package_ids: ['package'],
-				enablements_mode: 'leave',
-				enablements: [],
-				redirects_added: [],
-				redirects_restored: [],
-				redirects_ended: [],
-				package_secrets: [],
-				credentials: [],
-				app_hosts: [],
-				follows: [],
-				forks: 0,
-				webhooks_kept: [],
-			},
-		},
-		refusals: [],
-		failure: null,
-		backupKey: null,
-		storage: [],
-		leftovers: {},
-		postCommitWarnings: [],
-		mcpConnections: [],
-		timings: [],
-	} as unknown as Awaited<ReturnType<typeof runPackageTransfer>>)
 	const options = {
 		fromOrgId: 'from-org',
 		toOrgId: 'to-org',
@@ -254,9 +264,16 @@ test('credential transfer apply from a dry-run job passes its options into the p
 		'Apply needs the fingerprint of the completed dry-run job.',
 	)
 	expect(runPackageTransfer).not.toHaveBeenCalled()
-	expect(await apply()).toMatchObject({
+	const started = await apply()
+	expect(started).toEqual({
+		mode: 'apply',
 		outcome: 'started',
-		workflow: { status_capability: 'adminOrgTransferApplyStatus' },
+		applied: false,
+		fingerprint: 'reviewed',
+		workflow: {
+			instance_id: expect.any(String),
+			status_capability: 'adminOrgTransferApplyStatus',
+		},
 	})
 	const expected = {
 		packageIds: ['package'],
@@ -267,9 +284,7 @@ test('credential transfer apply from a dry-run job passes its options into the p
 		expectedFingerprint: 'reviewed',
 		dryRunJobId: instanceId,
 	}
-	expect(runPackageTransfer).toHaveBeenCalledWith(
-		expect.objectContaining({ ...expected, mode: 'dry-run', skipScans: true }),
-	)
+	expect(runPackageTransfer).not.toHaveBeenCalled()
 	expect(create).toHaveBeenCalledWith(
 		expect.objectContaining({ params: expect.objectContaining(expected) }),
 	)

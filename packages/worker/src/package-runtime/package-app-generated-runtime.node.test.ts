@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { expect, test, vi } from 'vitest'
 import { secretAuthorityArgName } from '#mcp/secrets/secret-authority.ts'
 import { packageAppCallerDisconnectGraceMs } from '#worker/package-runtime/package-app-diagnostics.ts'
+import { consoleWarn } from '#worker/test-support/console-spies.ts'
 
 const packageAppSourceText = await readFile(
 	new URL('./package-app.ts', import.meta.url),
@@ -92,35 +93,105 @@ function createRuntimeRunHelpersForTest() {
 	}
 }
 
+function createVisitWorkForTest(
+	ticket: string | null,
+	signal: (state: string) => Promise<unknown>,
+) {
+	const trackVisitWork = new Function(
+		'__kodyPackageBindingToken',
+		'__kodyTraceAppPhase',
+		`${extractGeneratedSource(
+			'function trackVisitWork(',
+			'// When the caller disconnects',
+		)}; return trackVisitWork;`,
+	)('binding-token', (_name: string, run: () => unknown) => run())
+	const waitUntilTasks: Array<Promise<unknown>> = []
+	const work = trackVisitWork(
+		{
+			packageRuntimeVisitWork: (
+				_token: string,
+				_ticket: string,
+				state: string,
+			) => signal(state),
+		},
+		{ waitUntil: (promise: Promise<unknown>) => waitUntilTasks.push(promise) },
+		ticket,
+	)
+	return { work, waitUntilTasks }
+}
+
+test.each([null, 'visit-ticket'])(
+	'no visit work RPC or waitUntil registration without accepted work (%s)',
+	async (ticket) => {
+		const signal = vi.fn(async () => {})
+		const { work, waitUntilTasks } = createVisitWorkForTest(ticket, signal)
+		if (!ticket) {
+			expect(() => work.ctx.waitUntil(Promise.resolve())).toThrow(
+				'Package app waitUntil requires an active visit.',
+			)
+		}
+		const response = await work.withResponse(new Response('body'))
+		expect(await response.text()).toBe('body')
+		expect(signal).not.toHaveBeenCalled()
+		expect(waitUntilTasks).toEqual([])
+	},
+)
+
+test('a bodyless response and settlement both wait for the started acknowledgment', async () => {
+	const started = Promise.withResolvers<void>()
+	const signal = vi.fn(async (state: string) => {
+		if (state === 'started') await started.promise
+	})
+	const { work, waitUntilTasks } = createVisitWorkForTest(
+		'visit-ticket',
+		signal,
+	)
+	work.ctx.waitUntil(Promise.resolve())
+	work.ctx.waitUntil(Promise.resolve())
+	const response = new Response(null, { status: 204 })
+	const completed = vi.fn()
+	const closing = work.withResponse(response).then(completed)
+	await Promise.resolve()
+	expect(completed).not.toHaveBeenCalled()
+	expect(signal.mock.calls).toEqual([['started']])
+	started.resolve()
+	await closing
+	expect(completed).toHaveBeenCalledWith(response)
+	await Promise.all(waitUntilTasks)
+	expect(signal.mock.calls).toEqual([['started'], ['settled']])
+})
+
+test('a failed started acknowledgment does not send settled', async () => {
+	consoleWarn.mockImplementation(() => {})
+	const signal = vi.fn(async () => {
+		throw new Error('visit expired')
+	})
+	const { work, waitUntilTasks } = createVisitWorkForTest(
+		'visit-ticket',
+		signal,
+	)
+	work.ctx.waitUntil(Promise.resolve())
+	await work.finish()
+	await Promise.all(waitUntilTasks)
+	expect(signal.mock.calls).toEqual([['started']])
+	expect(consoleWarn).toHaveBeenCalledWith(
+		'package-app-visit-work-start-failed',
+		expect.any(Error),
+	)
+})
+
 test.each(['response', 'error'] as const)(
 	'package visit work waits for handler waitUntil settlement after %s',
 	async (completion) => {
-		const trackVisitWork = new Function(
-			'__kodyPackageBindingToken',
-			`${extractGeneratedSource(
-				'async function trackVisitWork(',
-				'// When the caller disconnects',
-			)}; return trackVisitWork;`,
-		)('binding-token')
 		const signals: Array<string> = []
-		const waitUntilTasks: Array<Promise<unknown>> = []
-		const work = await trackVisitWork(
-			{
-				packageRuntimeVisitWork: async (
-					_token: string,
-					_ticket: string,
-					state: string,
-				) => void signals.push(state),
-			},
-			{
-				waitUntil: (promise: Promise<unknown>) => waitUntilTasks.push(promise),
-			},
+		const { work, waitUntilTasks } = createVisitWorkForTest(
 			'visit-ticket',
+			async (state) => void signals.push(state),
 		)
 		const background = Promise.withResolvers<void>()
 		work.ctx.waitUntil(background.promise)
 		if (completion === 'response') {
-			const response = work.withResponse(new Response('body'))
+			const response = await work.withResponse(new Response('body'))
 			await expect(response.text()).resolves.toBe('body')
 		} else {
 			work.finish()

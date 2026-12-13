@@ -36,7 +36,7 @@ Model concurrent requests, retries, alarms and Durable Object resets.
 9. Check recorded runs (one JSON line per step):
    `everystate conform -trace run.jsonl Spec.tla`.
 10. File one card per confirmed bug with trace and fix via
-    `kody:@kody/kody-factory/reports/post`. Ship one PR per theme; escalate
+    `kody:@kody-ops/kody-factory/reports/post`. Ship one PR per theme; escalate
     product decisions and high-risk fixes.
 
 Commit under `docs/models/`: README row with code, promise and result; spec

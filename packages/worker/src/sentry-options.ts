@@ -25,7 +25,7 @@ import {
 	isArtifactsOpaqueInternalRetryMessage,
 	isArtifactsRepoLookupTimeoutMessage,
 	isSourceRecoveryOpaqueInternalErrorMessage,
-} from './repo/source-safety-policy.ts'
+} from './repo/source-retry-messages.ts'
 import { isUserCodeError } from './user-code-error.ts'
 
 export { cloudflareOpaqueInternalErrorMessage } from './cloudflare-opaque-internal-error.ts'
@@ -61,6 +61,7 @@ const sensitiveFieldNames = new Set([
 
 /** Query-param names only; do not merge into `sensitiveFieldNames` (would over-redact status/error `code`). */
 const sensitiveQueryParamNames = new Set([
+	'authuser',
 	'ticket',
 	'token',
 	'access_token',

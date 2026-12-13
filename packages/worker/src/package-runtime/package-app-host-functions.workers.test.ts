@@ -1,6 +1,6 @@
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { setupServedPackageApp } from '#worker/test-support/served-package-app.ts'
 import { packageAppDispatchTimingHeader } from './package-app-diagnostics.ts'
 import { endPackageAppVisit } from './package-app-visit-ticket.ts'
@@ -27,13 +27,24 @@ export default {
 test('imported waitUntil keeps a completed response visit live until its work settles', async () => {
 	const t = await setupServedPackageApp({
 		appSource: `import { waitUntil } from 'cloudflare:workers'
-			const work = Promise.withResolvers()
+			let releaseWork = null
 			export default {
 				fetch(request) {
 					if (request.headers.has('x-test-release-work')) {
-						work.resolve()
+						releaseWork?.()
 					} else {
-						waitUntil(work.promise)
+						// Keep a live timer in this request's IoContext until the release
+						// request arrives so workerd does not abort waitUntil with
+						// "Promise will never complete."
+						waitUntil(
+							new Promise((resolve) => {
+								const fallback = setTimeout(resolve, 30_000)
+								releaseWork = () => {
+									clearTimeout(fallback)
+									resolve()
+								}
+							}),
+						)
 					}
 					return new Response(null, { status: 204 })
 				},
@@ -41,12 +52,19 @@ test('imported waitUntil keeps a completed response visit live until its work se
 	})
 	let nonce: string | null = null
 	const response = await t.fetchApp({
-		visitor: null,
+		visitor: {
+			userId: personIdFromStored(t.ownerId),
+			username: t.username,
+			role: 'owner',
+		},
 		onVisit: (value) => {
 			nonce = value
 		},
 	})
 	expect(response.status).toBe(204)
+	expect(
+		response.headers.get(packageAppDispatchTimingHeader)?.split(';')[3],
+	).toMatch(/^\d+,\d+,\d+$/)
 	expect(nonce).not.toBeNull()
 	const findVisit = () =>
 		env.APP_DB.prepare(
@@ -55,11 +73,7 @@ test('imported waitUntil keeps a completed response visit live until its work se
 			.bind(nonce)
 			.first()
 	try {
-		// Wait for the async waitUntil registration to mark work_pending before
-		// ending the response, otherwise endPackageAppVisit deletes the row.
-		await expect
-			.poll(findVisit, { timeout: 5000 })
-			.toEqual({ work_pending: 1, response_done: 0 })
+		expect(await findVisit()).toEqual({ work_pending: 1, response_done: 0 })
 		await endPackageAppVisit(env.APP_DB, nonce)
 		await expect
 			.poll(findVisit, { timeout: 5000 })
@@ -107,10 +121,45 @@ test('the Dynamic Worker reports its first fetch as cold and later fetches as wa
 	for (const cold of [1, 0]) {
 		const response = await t.fetchApp({ visitor: null })
 		expect(response.status).toBe(200)
-		expect(response.headers.get(packageAppDispatchTimingHeader)).toMatch(
-			new RegExp(`^${cold},\\d+,\\d+,\\d+$`),
-		)
+		expect(
+			response.headers.get(packageAppDispatchTimingHeader)?.split(';')[0],
+		).toMatch(new RegExp(`^${cold},\\d+,\\d+,\\d+$`))
+		expect(
+			response.headers.get(packageAppDispatchTimingHeader)?.split(';')[3],
+		).toMatch(cold ? /^\d+,,$/ : /^,,$/)
 		await expect(response.text()).resolves.toBe('streamed body')
+	}
+})
+
+test('the app child reports bound storage and limiter round trips without changing their results', async ({
+	onTestFinished,
+}) => {
+	const hour = 60 * 60 * 1000
+	const nextWindowMidpoint = (Math.floor(Date.now() / hour) + 1.5) * hour
+	vi.useFakeTimers({ toFake: ['Date'] })
+	vi.setSystemTime(nextWindowMidpoint)
+	onTestFinished(() => {
+		vi.useRealTimers()
+	})
+	const t = await setupServedPackageApp({
+		appSource: `import { kody, packageStorage } from 'kody:runtime'
+			export default {
+				async fetch() {
+					const value = await packageStorage().get('missing')
+					const result = await kody.appRateLimit({ key: 'visit', limit: 60, windowSeconds: 3600 })
+					return Response.json({ value, allowed: result.allowed })
+				},
+			}`,
+	})
+	for (const lease of ['miss', 'hit']) {
+		const response = await t.fetchApp({ visitor: null })
+		await expect(response.json()).resolves.toEqual({
+			value: null,
+			allowed: true,
+		})
+		expect(
+			response.headers.get(packageAppDispatchTimingHeader)?.split(';')[1],
+		).toMatch(new RegExp(`^\\d*,\\d+,\\d+,\\d+,\\d+,${lease}$`))
 	}
 })
 

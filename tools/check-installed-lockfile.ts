@@ -1,12 +1,10 @@
-import { execFile } from 'node:child_process'
 import { readdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
-import { promisify } from 'node:util'
+import { canApplyDependencyPatch } from './check-dependency-patch.ts'
 import { isExecutedDirectly } from './node-runtime.ts'
 
 const defaultPackageLockPath = 'package-lock.json'
 const defaultPatchesDir = 'patches'
-const execFileAsync = promisify(execFile)
 
 type LockPackage = {
 	version?: string
@@ -139,15 +137,14 @@ export async function findUnappliedPatches(
 
 async function isPatchAppliedInTree(patchPath: string) {
 	try {
-		await execFileAsync('git', ['apply', '--reverse', '--check', patchPath])
-		return true
+		return await canApplyDependencyPatch(patchPath, { reverse: true })
 	} catch {
 		return false
 	}
 }
 
 export function formatUnappliedPatchesError(unapplied: ReadonlyArray<string>) {
-	return `Installed dependencies are missing patch-package patches: ${unapplied.join(', ')}. Run \`npx patch-package\` (or \`npm ci\`).`
+	return `Installed dependencies are missing patch-package patches: ${unapplied.join(', ')}. Run \`npm install\` (or \`npm ci\`).`
 }
 
 export async function checkInstalledLockfile(

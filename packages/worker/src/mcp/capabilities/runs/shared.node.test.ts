@@ -78,7 +78,40 @@ test('runGet adds ranOn to execute runs in the execute response shape', () => {
 		attempts: skipped.attempts,
 		fellBackToCloud: true,
 	})
+})
+
+test.each(['job', 'subscription', 'webhook', 'workflow'] as const)(
+	'run history adds ranOn to %s records',
+	(surface) => {
+		const machine = { id: 'ec_box', name: 'build-box' }
+		const attempts = [{ target: machine.id, outcome: 'offline' }]
+		const cloud = {
+			kind: 'cloud',
+			id: 'cloud',
+			name: 'Kody cloud',
+			attempts: [],
+			fellBackToCloud: false,
+		}
+		expect(formatRunRecord(run({ surface })).metadata.ranOn).toEqual(cloud)
+		expect(
+			formatRunRecord(run({ surface, metadata: { executionContext: machine } }))
+				.metadata.ranOn,
+		).toEqual({
+			kind: 'context',
+			...machine,
+			attempts: [],
+			fellBackToCloud: false,
+		})
+		const executionContext = { ...machine, attempts, fellBackToCloud: true }
+		expect(
+			formatRunRecord(run({ surface, metadata: { executionContext } })).metadata
+				.ranOn,
+		).toEqual({ ...cloud, attempts, fellBackToCloud: true })
+	},
+)
+
+test('run history leaves package app metadata unchanged', () => {
 	expect(
-		formatRunRecord(run({ surface: 'job', metadata: {} })).metadata,
+		formatRunRecord(run({ surface: 'app_fetch', metadata: {} })).metadata,
 	).toEqual({})
 })

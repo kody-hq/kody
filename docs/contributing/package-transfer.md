@@ -156,10 +156,12 @@ source org. Like a GitHub repo transfer:
 - `old_org_source_reference` (warning): code in a package that stays names a
   moved package's `kody:` specifier, including a dynamic `import()`. The scan
   reads published code, so it cannot catch specifiers built at runtime. It is
-  paged (`packageTransferSourceScanBudget`): each dry run reads at most one
-  bounded batch of old-org bundles and returns
-  `source_reference_scan.next_cursor`. Pass it back as `sourceReferenceCursor`
-  to scan the next batch. The scan is advisory and not part of the fingerprint.
+  paged (`packageTransferSourceScanBudget`): synchronous dry runs read one
+  bounded batch and return `source_reference_scan.next_cursor`. Background dry
+  runs page automatically in durable steps. If a background scan cannot finish,
+  the job reports a refusal with an incomplete-scan reason. Pass the remaining
+  cursor as `sourceReferenceCursor` to continue. The scan is advisory and not
+  part of the fingerprint.
 - `event_edge_broken`: a subscriber and its emitter would end up in different
   orgs, or a platform-topic subscriber would leave a first-party org for one
   that is not. Move emitters with their subscribers, or use
@@ -296,16 +298,21 @@ manifest alone does not substitute for it.
 
 The
 [caller-scope reader](../../packages/worker/src/package-transfer/credential-caller-scopes.ts)
-builds credential pools for interactive callers (including token scopes),
-trigger identities, and ready app runs-as profiles. The
+builds credential pools for interactive sessions and their active API tokens,
+trigger identities, and ready app runs-as profiles. Interactive candidates come
+from active org members and active users reached by live user or team grants;
+the reader checks their live org bindings before computing pools. The
 [scanner](../../packages/worker/src/package-transfer/credential-use.ts) resolves
 each need across those pools, including package-scoped Keys and imported need
 aliases. A mapping that applies to one caller does not rule out auto-resolution
 for another.
 
-Scan pages can reuse caller pools from KV while their input digest matches. If
-reading inputs or computing pools fails, the scan defers packages that need
-those pools so another page can retry.
+Scan pages can reuse caller pools from KV while their input digest matches and
+the cache entry has not expired. On a cache miss with more than 16 callers,
+durable scans compute pools in checkpointed batches of 16. They recheck the
+input digest before using the result and recompute once if it changed. If a
+synchronous scan fails to read inputs or compute pools, it defers packages that
+need those pools so a later page can retry.
 
 ## Moving credentials
 

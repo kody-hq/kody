@@ -91,10 +91,16 @@ export type FeatureFlagDefinition = FeatureFlagLifecycle & {
 export const featureFlagDefinitions = [
 	{
 		key: 'browser-account-switching',
-		globalOnly: true,
 		removeWhen: 'Browser account switching is available to everyone.',
 		defaultEnabled: false,
 		description: 'Keep multiple signed-in accounts in the same web browser.',
+	},
+	{
+		key: 'authuser-links',
+		defaultEnabled: false,
+		removeWhen: 'Account-targeted browser links are available to everyone.',
+		description:
+			'Allow account-targeted web links to switch an existing browser session.',
 	},
 	{
 		key: 'run-worker-logs',
@@ -141,17 +147,6 @@ export const featureFlagDefinitions = [
 		// Intentionally no successMetric: this permanent flag exists to
 		// exercise the flag system itself (including the "no success metric"
 		// admin notice), not to move a product metric.
-	},
-	{
-		key: 'package-wasm-modules',
-		removeWhen:
-			'Direct WebAssembly imports in packages ship to every org; delete the flag and the publish gate.',
-		reviewBy: '2027-03-01',
-		defaultEnabled: false,
-		description:
-			'Lets packages owned by an org publish `.wasm` imports (server bundles). Enable per org with an org override on the owning org; readers in every Worker hydrate stored Wasm, so turning it off never strands a published package.',
-		// Intentionally no successMetric yet: the production probe decides
-		// whether the flag widens past the first org.
 	},
 	{
 		key: 'mcp-events-extension',
@@ -284,8 +279,6 @@ export const executionContextsFlagKey =
 	'execution-contexts' satisfies FeatureFlagKey
 
 export const publishOffloadFlagKey = 'publish-offload' satisfies FeatureFlagKey
-export const packageWasmModulesFlagKey =
-	'package-wasm-modules' satisfies FeatureFlagKey
 
 export const ciOidcExchangeFlagKey = 'ci-oidc-exchange' satisfies FeatureFlagKey
 

@@ -20,6 +20,40 @@ caller; [authorization](./authorization.md) covers what the caller may access.
 
 ## Browser app sessions
 
+### Account-targeted web links
+
+Main-origin document links can use `authuser` with a stable user ID or a current
+public username. Kody-generated machine notice emails and browser notifications
+use stable IDs. The
+[switch handler](../../../packages/worker/src/app/browser-account-switch.ts)
+compares the hint with the active session and looks for targets only in the
+[signed browser roster](../../../packages/worker/src/app/account-switch-cookies.ts).
+A missing or unusable match opens the clean destination normally, including the
+usual login redirect when required.
+
+The switch handler evaluates `browser-account-switching` and `authuser-links`
+for the current actor, or without an actor if there is no active user. With both
+flags enabled, an eligible top-level GET can promote a ready roster account
+before opening the destination. The
+[navigation resolver](../../../packages/worker/src/app/authuser-navigation.ts)
+attempts automatic switching under `/account` and `/@<slug>`, excluding `.git`
+paths and `approve` or `authorize` segments (including hyphenated variants). The
+new active account applies to the whole browser, not just the linked tab. The
+[navigation eligibility checks](../../../packages/worker/src/app/authuser-navigation.node.test.ts)
+exclude frames and requests marked as prefetch or prerender. The same checks
+require `Sec-Fetch-User: ?1` for `same-site`, `cross-site`, and `none` and
+reject an absent or unrecognized site value. A misleading link someone clicks
+can still switch between accounts already signed in on that browser. Fetch
+Metadata is not an authorization credential.
+
+Hinted requests bypass the anonymous document cache. The redirect removes the
+hint before rendering and sets `Referrer-Policy: no-referrer`. Kody omits the
+hint from application logging and redacts it in Sentry. Cloudflare's
+account-internal invocation logs retain the raw incoming URL by design. Anyone
+who sees a username link can see the username.
+
+### Session cookie
+
 Session cookie behavior is implemented in
 `packages/worker/src/app/auth-session.ts`.
 

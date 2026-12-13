@@ -5,6 +5,10 @@ import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { repoRelativeSourceFiles } from '#worker/repo/published-source-files.ts'
 import { deleteKvKeysByPrefix } from '#worker/kv-delete.ts'
 import {
+	createPromiseLruCacheByBinding,
+	packageArtifactCacheBudget,
+} from '#worker/package-registry/published-package-cache.ts'
+import {
 	hydrateWasmModuleRecords,
 	wasmModuleRecordsForTemplate,
 	writeWasmModuleRecord,
@@ -36,11 +40,17 @@ const sourceManifestSnapshotPrefix = 'source-manifest-snapshot'
 const bundleArtifactPrefix = 'bundle-artifact'
 const credentialNeedsVersion = 1
 const credentialNeedsPrefix = 'credential-needs'
+const packageAppCredentialNeedsCache = createPromiseLruCacheByBinding<unknown>({
+	ttlMs: 15_000,
+	byteBudget: packageArtifactCacheBudget,
+})
 const credentialStampVersion = 1
 const credentialStampPrefix = 'credential-stamp'
 const packageAppTemplateVersion = 1
 const packageAppTemplatePrefix = 'package-app-template'
 const packageAppClientPointerPrefix = 'package-app-client'
+// KV also caches misses; keep backfills and same-commit repairs from trailing for a day.
+const publishedCommitCacheTtlSeconds = 120
 // Bump when the credential-use scanner changes so stale answers are recomputed.
 /**
  * Authoring publish check / stamp-scanner semantics version. Bump when a
@@ -361,11 +371,10 @@ export async function writePublishedCredentialNeeds(input: {
 	publishedCommit: string
 	needs: unknown
 }) {
-	await putPublishedPayload(
-		getBundleArtifactsKv(input.env),
-		buildPublishedCredentialNeedsKvKey(input),
-		JSON.stringify(input.needs),
-	)
+	const kv = getBundleArtifactsKv(input.env)
+	const key = buildPublishedCredentialNeedsKvKey(input)
+	await putPublishedPayload(kv, key, JSON.stringify(input.needs))
+	packageAppCredentialNeedsCache.for(kv).delete(key)
 }
 
 /** The stored closure as written, or null when that publish stored none. */
@@ -373,11 +382,21 @@ export async function readPublishedCredentialNeeds(input: {
 	env: Env
 	sourceId: string
 	publishedCommit: string
+	packageAppCache?: boolean
 }): Promise<unknown> {
-	return await readPublishedPayloadJson(
-		getBundleArtifactsKv(input.env),
-		buildPublishedCredentialNeedsKvKey(input),
-	)
+	const kv = getBundleArtifactsKv(input.env)
+	const key = buildPublishedCredentialNeedsKvKey(input)
+	if (!input.packageAppCache) return await readPublishedPayloadJson(kv, key)
+	const cache = packageAppCredentialNeedsCache.for(kv)
+	const needs = await cache.getOrCreate({
+		cacheKey: key,
+		create: () =>
+			readPublishedPayloadJson(kv, key, {
+				cacheTtl: publishedCommitCacheTtlSeconds,
+			}),
+	})
+	if (needs === null) cache.delete(key)
+	return needs
 }
 
 /** A package's sealed credential stamp at one publish (issue #3836). */
@@ -693,7 +712,7 @@ export async function readPublishedSourceSnapshot(input: {
 	const stored = await readPublishedPayloadJson(
 		getBundleArtifactsKv(input.env),
 		key,
-		input.maxBytes,
+		{ maxBytes: input.maxBytes },
 	)
 	if (!stored || typeof stored !== 'object') return null
 	const snapshot = stored as PublishedSourceSnapshot
@@ -1017,6 +1036,7 @@ export async function readRawPackageAppWorkerTemplate(input: {
 	return await readPublishedPayloadJson(
 		getBundleArtifactsKv(input.env),
 		buildPackageAppWorkerTemplateKvKey(input),
+		{ cacheTtl: publishedCommitCacheTtlSeconds },
 	)
 }
 
@@ -1042,6 +1062,7 @@ export async function readPackageAppWorkerTemplate(input: {
 			? readPublishedPayloadJson(
 					kv,
 					buildPackageAppClientPointerKvKey(identity),
+					{ cacheTtl: publishedCommitCacheTtlSeconds },
 				)
 			: null,
 	])
