@@ -4,6 +4,7 @@ const { test } = require('node:test')
 const { mkdtempSync, rmSync, writeFileSync } = require('node:fs')
 const { tmpdir } = require('node:os')
 const { join } = require('node:path')
+const { setImmediate: nextTurn } = require('node:timers/promises')
 const { isDebInstall, startUpdates, finishQuit } = require('../updates.cjs')
 
 function setup({
@@ -131,17 +132,18 @@ test('an offline check retries on the next interval without interrupting the use
 			})
 		},
 	})
-	await fixture.updates.check()
+	await nextTurn()
 	assert.deepEqual(fixture.messages, [])
 	failed = false
 	fixture.tick()
-	await fixture.updates.check()
+	await nextTurn()
 	assert.equal(fixture.checks, 2)
+	assert.deepEqual(fixture.messages, [])
 })
 
 test('manual checks explain failures and current versions', async () => {
 	const fixture = setup()
-	await fixture.updates.check()
+	await nextTurn()
 	await fixture.updates.check()
 	assert.deepEqual(fixture.messages, ['Kody is up to date.'])
 	fixture.updater.checkForUpdates = async () => {
@@ -149,6 +151,40 @@ test('manual checks explain failures and current versions', async () => {
 	}
 	await fixture.updates.check()
 	assert.match(fixture.messages[1], /Could not check/)
+})
+
+test('manual clicks joining the startup check get one current-version result', async () => {
+	const startup = Promise.withResolvers()
+	const fixture = setup({ checkForUpdates: () => startup.promise })
+	await nextTurn()
+	const clicks = [fixture.updates.check(), fixture.updates.check()]
+	assert.deepEqual(fixture.messages, [])
+	startup.resolve({ isUpdateAvailable: false })
+	await Promise.all(clicks)
+	assert.equal(fixture.checks, 1)
+	assert.deepEqual(fixture.messages, ['Kody is up to date.'])
+
+	fixture.tick()
+	await nextTurn()
+	assert.equal(fixture.checks, 2)
+	assert.deepEqual(fixture.messages, ['Kody is up to date.'])
+})
+
+test('manual clicks joining a timed check get one failure result', async () => {
+	let timed
+	const fixture = setup({ checkForUpdates: () => timed?.promise })
+	await nextTurn()
+	timed = Promise.withResolvers()
+	fixture.tick()
+	await nextTurn()
+	const clicks = [fixture.updates.check(), fixture.updates.check()]
+	assert.deepEqual(fixture.messages, [])
+	timed.reject(new Error('Offline'))
+	await Promise.all(clicks)
+	assert.equal(fixture.checks, 2)
+	assert.deepEqual(fixture.messages, [
+		'Could not check for updates. Try again later.',
+	])
 })
 
 test('a downloaded update cannot install until the execution runner has stopped', async () => {
@@ -203,11 +239,11 @@ test('failed automatic downloads are handled and retried', async () => {
 			}),
 		}),
 	})
-	await fixture.updates.check()
+	await nextTurn()
 	assert.equal(downloads, 1)
 	assert.deepEqual(fixture.messages, [])
 	fixture.tick()
-	await fixture.updates.check()
+	await nextTurn()
 	assert.equal(downloads, 2)
 	assert.equal(fixture.updates.downloaded, false)
 })

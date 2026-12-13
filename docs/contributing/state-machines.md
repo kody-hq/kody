@@ -1869,13 +1869,15 @@ Final states: None
 stateDiagram-v2
     [*] --> idle
     idle --> checking: CHECK
+    checking --> checking: REQUEST_FEEDBACK
     checking --> idle: SETTLED
 ```
 
-| Event   | From     | To       | Guard |
-| ------- | -------- | -------- | ----- |
-| CHECK   | idle     | checking | —     |
-| SETTLED | checking | idle     | —     |
+| Event            | From     | To       | Guard |
+| ---------------- | -------- | -------- | ----- |
+| CHECK            | idle     | checking | —     |
+| REQUEST_FEEDBACK | checking | checking | —     |
+| SETTLED          | checking | idle     | —     |
 
 ## desktop.machine_operation
 
