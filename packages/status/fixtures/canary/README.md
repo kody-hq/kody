@@ -1,6 +1,6 @@
 # Package execution canary
 
-Publish this directory as the private `@kody/status-canary` package. Use a
+Publish this directory as the private `@kody-ops/status-canary` package. Use a
 dedicated non-human canary principal and grant it package execution access to
 this fixture and credential use only for the mapped canary key.
 

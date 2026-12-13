@@ -8,4 +8,4 @@ description: >
 Follow the [repo ship-pr skill](../../../../../.agents/skills/ship-pr/SKILL.md).
 For medium-risk changes, wait for AI review and address valid feedback before
 merging. After publishing, post the summary to the factory card with
-`kody:@kody/kody-factory/cards/report` as described in the repo skill.
+`kody:@kody-ops/kody-factory/cards/report` as described in the repo skill.

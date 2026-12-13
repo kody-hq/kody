@@ -2,7 +2,7 @@ import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
 import type { ProbeOutcome } from './status-types.ts'
 
 export const packageCanaryVerifyPath = '/__maintenance/package-canary-verify'
-const defaultCanaryExport = 'kody:@kody/status-canary/check'
+const defaultCanaryExport = 'kody:@kody-ops/status-canary/check'
 const noncePattern = /^[a-f0-9]{32}$/
 const executeTimeoutMs = 30_000
 const callbackGraceMs = 2_000

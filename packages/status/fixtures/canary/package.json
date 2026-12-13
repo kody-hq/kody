@@ -1,5 +1,5 @@
 {
-  "name": "@kody/status-canary",
+  "name": "@kody-ops/status-canary",
   "version": "0.0.1",
   "type": "module",
   "exports": {

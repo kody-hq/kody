@@ -1,15 +1,15 @@
 ---
 name: ship-pr
 description: >
-  Babysit a PR to done with the @kody/kody-factory ship-pr tick: tick the PR,
-  read the focused step, fix / reply / decide, and tick again until done (merge
-  or park, deploy, leftover friction, factory card report). Use when a pull
-  request needs to be shepherded to done.
+  Babysit a PR to done with the @kody-ops/kody-factory ship-pr tick: tick the
+  PR, read the focused step, fix / reply / decide, and tick again until done
+  (merge or park, deploy, leftover friction, factory card report). Use when a
+  pull request needs to be shepherded to done.
 ---
 
 ```bash
-npx @kodycodes/cli execute --local --org kody \
-  --code 'import run from "kody:@kody/kody-factory/ship-pr/tick"; export default (p) => run(p)' \
+npx @kodycodes/cli execute --local --org kody-ops \
+  --code 'import run from "kody:@kody-ops/kody-factory/ship-pr/tick"; export default (p) => run(p)' \
   --params '{
     "prUrl": "https://github.com/OWNER/REPO/pull/N",
     "risk": "medium",
@@ -17,28 +17,28 @@ npx @kodycodes/cli execute --local --org kody \
   }'
 ```
 
-If the CLI says `No login stored for org "kody"`, add a kody org login: on the
-kody org MCP connection call `cliCredentialBootstrap` and run the `cli_command`
-it returns (see
+If the CLI says `No login stored for org "kody-ops"`, add a kody-ops org login:
+on the kody-ops org MCP connection call `cliCredentialBootstrap` and run the
+`cli_command` it returns (see
 [prefer-local-cli-execute](../prefer-local-cli-execute/SKILL.md)), or run
-`npx @kodycodes/cli login --org kody`. That login becomes the default org, so
-pass `--org <your-org>` for packages in your personal org.
+`npx @kodycodes/cli login --org kody-ops`. That login becomes the default org,
+so pass `--org <your-org>` for packages in your personal org.
 
 Follow what it returns, re-ticking until `exit.done`. The PR also shows up as a
 card on the factory board, so anyone can see where it is.
 
 Run every follow-up tick suggests (`decide`, `reply-review`, `reply-comment`,
-`review-sort`, `merge`) from `kody:@kody/kody-factory/ship-pr/*` with
-`--org kody`. Decisions live in the package that recorded them, so a
+`review-sort`, `merge`) from `kody:@kody-ops/kody-factory/ship-pr/*` with
+`--org kody-ops`. Decisions live in the package that recorded them, so a
 `kody:@kentcdodds/ship-pr/decide` call is invisible to the factory tick and
 leaves it stuck. If the factory tick errors, the old
-`kody:@kentcdodds/ship-pr/*` (run without `--org kody`, same params) still
-works: run the loop there, and file friction on `@kody/kody-factory`.
+`kody:@kentcdodds/ship-pr/*` (run without `--org kody-ops`, same params) still
+works: run the loop there, and file friction on `@kody-ops/kody-factory`.
 
 For the report step, even when using the fallback, post the summary to the
-factory card with `kody:@kody/kody-factory/cards/report` via
-`npx @kodycodes/cli execute --org kody`. Set `summary` to the report text and
-`outcome` to the result (for example, `"shipped"` for a merged PR). `prUrl`
+factory card with `kody:@kody-ops/kody-factory/cards/report` via
+`npx @kodycodes/cli execute --org kody-ops`. Set `summary` to the report text
+and `outcome` to the result (for example, `"shipped"` for a merged PR). `prUrl`
 finds the card; pass `cardId` when known. If no card is linked, pass
 `create: {}` to file one quietly and post the report there. Do not post ship
 summaries to Discord.
