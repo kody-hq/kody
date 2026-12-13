@@ -10,31 +10,11 @@
 -- A later migration that rebuilds one of the detail tables (CREATE ... AS,
 -- DROP, RENAME) drops that table's triggers and must recreate them.
 
-DROP TABLE IF EXISTS __migration_assertions;
-CREATE TABLE __migration_assertions (
-	message TEXT NOT NULL CHECK (0)
-);
-
-INSERT INTO __migration_assertions (message)
-SELECT 'a credential row has no id before the credentials backfill; aborting.'
-WHERE EXISTS (SELECT 1 FROM secret_entries WHERE id IS NULL OR id = '')
-	OR EXISTS (SELECT 1 FROM user_integrations WHERE id IS NULL OR id = '')
-	OR EXISTS (SELECT 1 FROM secret_provider_bindings WHERE id IS NULL OR id = '')
-	OR EXISTS (SELECT 1 FROM mcp_server_settings WHERE id IS NULL OR id = '');
-
-INSERT INTO __migration_assertions (message)
-SELECT 'credential id ' || id || ' names more than one row; aborting.'
-FROM (
-	SELECT id FROM secret_entries
-	UNION ALL SELECT id FROM user_integrations
-	UNION ALL SELECT id FROM mcp_server_settings
-	UNION ALL SELECT id FROM secret_provider_bindings
-)
-GROUP BY id
-HAVING COUNT(*) > 1;
-
+-- The backfill aborts on bad source data through the table's own constraints:
+-- a missing or empty id fails NOT NULL or the CHECK, and an id that names rows
+-- in two detail tables fails the primary key.
 CREATE TABLE credentials (
-	id TEXT PRIMARY KEY NOT NULL,
+	id TEXT PRIMARY KEY NOT NULL CHECK (id != ''),
 	org_id TEXT NOT NULL,
 	kind TEXT NOT NULL
 		CHECK (kind IN ('secret', 'integration', 'mcp-server', 'vault')),
@@ -207,5 +187,3 @@ WHEN OLD.id IS NOT NULL
 BEGIN
 	DELETE FROM credentials WHERE id = OLD.id AND kind = 'vault';
 END;
-
-DROP TABLE __migration_assertions;
