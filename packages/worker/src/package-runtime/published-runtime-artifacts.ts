@@ -49,6 +49,8 @@ const credentialStampPrefix = 'credential-stamp'
 const packageAppTemplateVersion = 1
 const packageAppTemplatePrefix = 'package-app-template'
 const packageAppClientPointerPrefix = 'package-app-client'
+// KV also caches misses; keep backfills and same-commit repairs from trailing for a day.
+const publishedCommitCacheTtlSeconds = 120
 // Bump when the credential-use scanner changes so stale answers are recomputed.
 /**
  * Authoring publish check / stamp-scanner semantics version. Bump when a
@@ -384,10 +386,15 @@ export async function readPublishedCredentialNeeds(input: {
 }): Promise<unknown> {
 	const kv = getBundleArtifactsKv(input.env)
 	const key = buildPublishedCredentialNeedsKvKey(input)
-	const create = () => readPublishedPayloadJson(kv, key)
-	if (!input.packageAppCache) return await create()
+	if (!input.packageAppCache) return await readPublishedPayloadJson(kv, key)
 	const cache = packageAppCredentialNeedsCache.for(kv)
-	const needs = await cache.getOrCreate({ cacheKey: key, create })
+	const needs = await cache.getOrCreate({
+		cacheKey: key,
+		create: () =>
+			readPublishedPayloadJson(kv, key, {
+				cacheTtl: publishedCommitCacheTtlSeconds,
+			}),
+	})
 	if (needs === null) cache.delete(key)
 	return needs
 }
@@ -705,7 +712,7 @@ export async function readPublishedSourceSnapshot(input: {
 	const stored = await readPublishedPayloadJson(
 		getBundleArtifactsKv(input.env),
 		key,
-		input.maxBytes,
+		{ maxBytes: input.maxBytes },
 	)
 	if (!stored || typeof stored !== 'object') return null
 	const snapshot = stored as PublishedSourceSnapshot
@@ -1029,6 +1036,7 @@ export async function readRawPackageAppWorkerTemplate(input: {
 	return await readPublishedPayloadJson(
 		getBundleArtifactsKv(input.env),
 		buildPackageAppWorkerTemplateKvKey(input),
+		{ cacheTtl: publishedCommitCacheTtlSeconds },
 	)
 }
 
@@ -1054,6 +1062,7 @@ export async function readPackageAppWorkerTemplate(input: {
 			? readPublishedPayloadJson(
 					kv,
 					buildPackageAppClientPointerKvKey(identity),
+					{ cacheTtl: publishedCommitCacheTtlSeconds },
 				)
 			: null,
 	])

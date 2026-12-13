@@ -108,7 +108,6 @@ import {
 import {
 	createPackageAppSessionCookie,
 	readPackageAppSession,
-	hasPackageAppSessionCookie,
 } from '#app/package-app-session.ts'
 import {
 	type PackageAppPath,
@@ -597,16 +596,14 @@ function createPackageAppAdmissionRead(input: {
 	}
 }
 
-async function anonymousRoutingAdmission(input: {
+function routingAdmission(input: {
 	env: Env
-	request: Request
 	url: URL
 	packagePath: PackageAppPath
 }) {
 	if (
 		input.url.searchParams.has(packageAppHandoffQueryParam) ||
-		input.url.searchParams.has(packageAppOpenLinkQueryParam) ||
-		(await hasPackageAppSessionCookie(input.request, input.packagePath.kodyId))
+		input.url.searchParams.has(packageAppOpenLinkQueryParam)
 	)
 		return undefined
 	return createPackageAppAdmissionRead(input)
@@ -1955,9 +1952,8 @@ async function handleUserSubdomainRequest(input: {
 	// renamed leaf becomes one hop to `/{current}` instead of `/packages/old`
 	// → `/{old}` → `/{current}`.
 	// Remove when: production `PACKAGE_APP_LEGACY_HOSTS` is empty and legacy `/packages` mount and `/_kody/auth` hits stay at zero.
-	const admission = await anonymousRoutingAdmission({
+	const admission = routingAdmission({
 		env,
-		request,
 		url,
 		packagePath,
 	})
@@ -2168,9 +2164,8 @@ async function handleAppSubdomainRequest(input: {
 		username,
 		kodyId,
 	})
-	const admission = await anonymousRoutingAdmission({
+	const admission = routingAdmission({
 		env,
-		request,
 		url,
 		packagePath,
 	})
