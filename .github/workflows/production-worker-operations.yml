@@ -73,6 +73,10 @@ jobs:
           node-version: 26
           cache: npm
 
+      - name: Check StorageRunner transfer lock
+        run:
+          node tools/ci/production-merge-freeze.ts check-storage-runner-transfer
+
       - run: npm ci
 
       - name: Re-promote the last known-good tuple

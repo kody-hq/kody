@@ -2,11 +2,13 @@ import { spawnSync } from 'node:child_process'
 import { isExecutedDirectly } from '../node-runtime.ts'
 
 const freezeRef = 'refs/heads/deploy-state/merge-freeze'
+const storageRunnerTransferRef =
+	'refs/heads/deploy-state/storage-runner-transfer'
 
-function isFrozen() {
+function productionStateRefExists(refName: string) {
 	const remote = spawnSync(
 		'git',
-		['ls-remote', '--exit-code', 'origin', freezeRef],
+		['ls-remote', '--exit-code', 'origin', refName],
 		{
 			encoding: 'utf8',
 			stdio: ['ignore', 'pipe', 'inherit'],
@@ -17,16 +19,16 @@ function isFrozen() {
 	if (
 		remote.status !== 0 ||
 		!/^[0-9a-f]{40}$/.test(oid ?? '') ||
-		ref !== freezeRef
+		ref !== refName
 	) {
 		if (remote.stdout) process.stdout.write(remote.stdout)
-		throw new Error(`Could not read production state ref ${freezeRef}.`)
+		throw new Error(`Could not read production state ref ${refName}.`)
 	}
 	return true
 }
 
 export function freezeProductionMerges() {
-	if (isFrozen()) return
+	if (productionStateRefExists(freezeRef)) return
 	const result = spawnSync('git', ['push', 'origin', `HEAD:${freezeRef}`], {
 		stdio: 'inherit',
 	})
@@ -35,18 +37,30 @@ export function freezeProductionMerges() {
 	console.log('Set the repository merge freeze flag.')
 }
 
+export function assertNoStorageRunnerTransfer() {
+	if (productionStateRefExists(storageRunnerTransferRef))
+		throw new Error(
+			'Production topology changes are locked for a StorageRunner transfer.',
+		)
+}
+
 if (isExecutedDirectly(import.meta.url)) {
 	const operation = process.argv[2]
 	if (operation === 'check') {
-		if (isFrozen())
+		if (productionStateRefExists(freezeRef))
 			throw new Error(
 				'Production merges are frozen. See docs/contributing/rollback.md#production-freeze.',
 			)
+	} else if (operation === 'check-storage-runner-transfer') {
+		assertNoStorageRunnerTransfer()
 	} else if (
 		operation === 'set' &&
 		process.env.GITHUB_ACTIONS === 'true' &&
 		process.env.GITHUB_REF === 'refs/heads/main'
 	)
 		freezeProductionMerges()
-	else throw new Error('Expected check, or set from main-branch CI.')
+	else
+		throw new Error(
+			'Expected check, check-storage-runner-transfer, or set from main-branch CI.',
+		)
 }

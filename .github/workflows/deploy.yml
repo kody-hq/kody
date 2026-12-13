@@ -131,7 +131,7 @@ jobs:
           # Tip-of-main workflow ↔ checkout contract. Bump together with
           # DEPLOY_WORKFLOW_CONTRACT_VERSION in tools/ci/deploy-workflow-contract.ts
           # when this workflow gains a checkout-coupled requirement.
-          EXPECTED_DEPLOY_WORKFLOW_CONTRACT: '13'
+          EXPECTED_DEPLOY_WORKFLOW_CONTRACT: '14'
         run: |
           set -euo pipefail
           DEPLOY_SHA="$WORKFLOW_RUN_SHA"
@@ -281,6 +281,11 @@ jobs:
       - name: 🧊 Check production freeze
         if: steps.sha_guard.outputs.should_deploy == 'true'
         run: node tools/ci/production-merge-freeze.ts check
+
+      - name: Check StorageRunner transfer lock
+        if: steps.sha_guard.outputs.should_deploy == 'true'
+        run:
+          node tools/ci/production-merge-freeze.ts check-storage-runner-transfer
 
       # Cloudflare token split (#2010). CLOUDFLARE_API_TOKEN is the deploy token:
       # wrangler and tools/ci authenticate with it, and it is never uploaded to a

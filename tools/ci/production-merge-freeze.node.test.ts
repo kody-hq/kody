@@ -55,10 +55,24 @@ test('queue freeze lookup fails closed and uses the ref written by CI freeze', (
 		})
 		git('push', 'origin', ':refs/heads/deploy-state/merge-freeze')
 		expect(operation('check').status).toBe(0)
+		const transferRef = 'refs/heads/deploy-state/storage-runner-transfer'
+		expect(operation('check-storage-runner-transfer').status).toBe(0)
+		git('push', 'origin', `HEAD:${transferRef}`)
+		expect(operation('check-storage-runner-transfer')).toMatchObject({
+			status: 1,
+			stderr: expect.stringContaining('locked for a StorageRunner transfer'),
+		})
+		expect(operation('check').status).toBe(0)
+		git('push', 'origin', `:${transferRef}`)
+		expect(operation('check-storage-runner-transfer').status).toBe(0)
 		git('remote', 'set-url', 'origin', join(root, 'missing.git'))
 		expect(operation('check')).toMatchObject({
 			status: 1,
 			stderr: expect.stringContaining('Could not read production state ref'),
+		})
+		expect(operation('check-storage-runner-transfer')).toMatchObject({
+			status: 1,
+			stderr: expect.stringContaining(transferRef),
 		})
 	} finally {
 		rmSync(root, { force: true, recursive: true })
