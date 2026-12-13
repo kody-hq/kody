@@ -14,7 +14,11 @@ import { homedir } from 'node:os'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import { defaultApiUrl, defaultMcpUrl, isPairedApiUrl } from './defaults.js'
-import { KeychainTimeoutError, createKeyringEntry } from './keyring-entry.js'
+import {
+	KeychainTimeoutError,
+	createKeyringEntry,
+	keychainTimeoutMs,
+} from './keyring-entry.js'
 
 export { secretServiceKeyringOptions } from './keyring-entry.js'
 
@@ -321,8 +325,9 @@ export function resolveBackend(
 }
 
 const heldStoreLocks = new Map<string, number>()
-const storeLockStaleMs = 30_000
-const storeLockTimeoutMs = 20_000
+// A holder may sit in a Keychain approval dialog for keychainTimeoutMs().
+const storeLockWaitMs = () => keychainTimeoutMs() + 30_000
+const storeLockStaleMs = () => 2 * keychainTimeoutMs() + 60_000
 
 function sleepSync(ms: number) {
 	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
@@ -364,16 +369,21 @@ function withStoreLock<T>(lockPath: string | null, work: () => T): T {
 
 function acquireStoreLock(lockPath: string) {
 	mkdirSync(dirname(lockPath), { recursive: true, mode: 0o700 })
-	const deadline = Date.now() + storeLockTimeoutMs
+	const deadline = Date.now() + storeLockWaitMs()
 	for (;;) {
 		try {
-			closeSync(openSync(lockPath, 'wx', 0o600))
+			const fd = openSync(lockPath, 'wx', 0o600)
+			try {
+				writeFileSync(fd, String(process.pid))
+			} finally {
+				closeSync(fd)
+			}
 			return
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
 		}
 		try {
-			if (Date.now() - statSync(lockPath).mtimeMs > storeLockStaleMs) {
+			if (storeLockAbandoned(lockPath)) {
 				unlinkSync(lockPath)
 				continue
 			}
@@ -389,6 +399,19 @@ function acquireStoreLock(lockPath: string) {
 	}
 }
 
+/** The holder exited without releasing, or the lock is far older than any live update. */
+function storeLockAbandoned(lockPath: string): boolean {
+	if (Date.now() - statSync(lockPath).mtimeMs > storeLockStaleMs()) return true
+	const pid = Number(readFileSync(lockPath, 'utf8'))
+	if (!Number.isInteger(pid) || pid <= 0) return false
+	try {
+		process.kill(pid, 0)
+		return false
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === 'ESRCH'
+	}
+}
+
 /**
  * The raw value ordinary resolution (`loadAccountStoreForTarget`) reads for a
  * target: a parseable keyring value wins, else the file fallback.
@@ -399,15 +422,23 @@ function resolvedStoreValue(
 	mcpUrl: string,
 	apiUrl: string | undefined,
 ): string | null {
-	let raw: string | null = null
+	return readableStoreValue(store, mcpUrl, apiUrl) ?? file.get()
+}
+
+/** A keyring value ordinary resolution would use (present and parseable). */
+function readableStoreValue(
+	store: SecretBackend,
+	mcpUrl: string,
+	apiUrl: string | undefined,
+): string | null {
 	try {
-		raw = store.get()
+		const raw = store.get()
 		if (raw && readAccountStore({ ...store, get: () => raw }, mcpUrl, apiUrl))
 			return raw
 	} catch {
 		// unreadable keyring values fall through to the file, as loads do
 	}
-	return file.get()
+	return null
 }
 
 /**
@@ -435,21 +466,28 @@ function commitAccountStore(input: {
 				? 'Could not remove the stored login from the OS keyring. Unlock the keyring and retry kody logout.'
 				: 'Could not update the stored login in the OS keyring, and it still holds an older login that kody would use. Unlock the keyring and retry.',
 		)
+	const fileNotRemoved = (file: SecretBackend) =>
+		new Error(
+			`Could not remove the stored login from ${file.path ?? 'the credential file'}. Check its permissions and retry kody logout.`,
+		)
 	if (value === null) {
 		try {
 			store.delete()
 		} catch {
 			// verified below
 		}
-		if (store.kind !== 'keyring') return store
-		if (!canFallBack) {
-			if (store.get() !== null) throw conflict()
+		if (store.kind !== 'keyring') {
+			if (store.get() !== null) throw fileNotRemoved(store)
 			return store
 		}
-		const file = fileBackendFor(input.target, input.resolution)
-		file.delete()
-		if (resolvedStoreValue(store, file, input.mcpUrl, input.apiUrl) !== null)
+		// Keep the fallback file until the keyring login is really gone.
+		if (readableStoreValue(store, input.mcpUrl, input.apiUrl) !== null)
 			throw conflict()
+		if (canFallBack) {
+			const file = fileBackendFor(input.target, input.resolution)
+			file.delete()
+			if (file.get() !== null) throw fileNotRemoved(file)
+		}
 		return store
 	}
 	try {

@@ -275,3 +275,47 @@ for (let i = 0; i < 8; i++) {
 		[],
 	)
 })
+
+test('a refused keyring logout leaves the fallback file untouched', () => {
+	const { keyring, resolution } = setup()
+	keyring.rejectWrites = true
+	saveCredentials(
+		{ ...sample, org: 'other', accessToken: 'access-other' },
+		undefined,
+		resolution,
+		{ apiUrl },
+	)
+	const path = resolution.fileStorePath()
+	const fallback = createFileBackend(path).get()
+	assert.ok(fallback)
+	keyring.rejectWrites = false
+	keyring.value = fallback.replace('access-other', 'access-1')
+	keyring.rejectDeletes = true
+	assert.throws(
+		() =>
+			deleteCredentials(sample.mcpUrl, undefined, resolution, {
+				apiUrl,
+				org: 'other',
+			}),
+		/Could not remove the stored login from the OS keyring/,
+	)
+	assert.equal(createFileBackend(path).get(), fallback)
+})
+
+test('file logout fails when the credential file cannot be removed', () => {
+	const path = join(mkdtempSync(join(tmpdir(), 'kody-store-')), 'creds.json')
+	const file: SecretBackend = {
+		...createFileBackend(path),
+		delete: () => false,
+	}
+	const resolution = { createKeyring: () => file, fileStorePath: () => path }
+	saveCredentials(sample, file, resolution, { apiUrl })
+	assert.throws(
+		() => deleteCredentials(sample.mcpUrl, file, resolution, { apiUrl }),
+		/Could not remove the stored login from .*creds\.json/,
+	)
+	assert.equal(
+		loadCredentials(sample.mcpUrl, file, resolution, { apiUrl })?.accessToken,
+		'access-1',
+	)
+})
