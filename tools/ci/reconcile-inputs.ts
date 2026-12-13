@@ -8,7 +8,10 @@ import { spawnSync } from 'node:child_process'
 import { appendFile, readFile, writeFile } from 'node:fs/promises'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { isExecutedDirectly } from '../node-runtime.ts'
-import { inspectOriginProductionScriptState } from './origin-production-deploy-state.ts'
+import {
+	assertLegacyProductionStorageRunnerTopology,
+	inspectOriginProductionScriptState,
+} from './origin-production-deploy-state.ts'
 import { cloudflareApiRequest } from './resource-utils.ts'
 
 export function secretInputHash(
@@ -287,6 +290,11 @@ async function reconcileResources(
 				sealState(key, state.ref, JSON.stringify({ hash, config, reindex })),
 			)
 	} else {
+		if (lane === 'origin')
+			await assertLegacyProductionStorageRunnerTopology(
+				{ accountId, apiToken },
+				{ requireRuntimeOwner: true },
+			)
 		if (
 			lane === 'origin' &&
 			(

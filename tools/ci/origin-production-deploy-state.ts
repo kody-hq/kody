@@ -6,6 +6,7 @@ import { defaultDevEntryPath } from '../check-origin-production-exports.ts'
 export const productionOriginScriptName = 'kody-production'
 export const productionPlatformScriptName = 'kody-platform'
 export const productionRuntimeScriptName = 'kody-runtime'
+const productionAppStateScriptName = 'kody-app-state'
 
 export const platformOwnedClassNames = [
 	'MCP',
@@ -66,6 +67,7 @@ type OriginProductionDeployMode = 'fresh' | 'steady' | 'ambiguous'
 export type DurableObjectNamespaceOwnership = {
 	script: string
 	className: string
+	id?: string
 }
 
 export type OriginProductionScriptState = {
@@ -366,7 +368,8 @@ function readNamespaceOwnership(
 				: null
 	if (typeof script !== 'string' || script.length === 0) return null
 	if (!className || className.length === 0) return null
-	return { script, className }
+	const id = typeof record.id === 'string' && record.id ? record.id : undefined
+	return { script, className, ...(id ? { id } : {}) }
 }
 
 async function listCloudflareDurableObjectNamespaces(input: {
@@ -415,6 +418,45 @@ async function listCloudflareDurableObjectNamespaces(input: {
 	throw new Error(
 		'Cloudflare Durable Object namespace listing exceeded the page limit.',
 	)
+}
+
+export async function readProductionStorageRunnerNamespace(
+	client: Omit<
+		Parameters<typeof listCloudflareDurableObjectNamespaces>[0],
+		'onNamespacePage'
+	>,
+) {
+	const scripts = [
+		productionOriginScriptName,
+		productionPlatformScriptName,
+		productionRuntimeScriptName,
+		productionAppStateScriptName,
+	]
+	const owners = (await listCloudflareDurableObjectNamespaces(client)).filter(
+		({ script, className }) =>
+			className === 'StorageRunner' && scripts.includes(script),
+	)
+	if (owners.length > 1)
+		throw new Error(
+			'Production StorageRunner namespace ownership is ambiguous.',
+		)
+	return owners[0] ?? null
+}
+
+export async function assertLegacyProductionStorageRunnerTopology(
+	client: Parameters<typeof readProductionStorageRunnerNamespace>[0],
+	{ requireRuntimeOwner = false } = {},
+) {
+	const owner = await readProductionStorageRunnerNamespace(client)
+	if (
+		(owner &&
+			owner.script !== productionRuntimeScriptName &&
+			owner.script !== productionOriginScriptName) ||
+		(requireRuntimeOwner && owner?.script !== productionRuntimeScriptName)
+	)
+		throw new Error(
+			'Production StorageRunner topology is incompatible with this operation. Verify the namespace owner before deploying or rolling back.',
+		)
 }
 
 export async function inspectOriginProductionScriptState(input: {

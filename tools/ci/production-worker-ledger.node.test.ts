@@ -92,6 +92,11 @@ test('production operations require typed confirmation and repository maintain o
 	expect(workflow.indexOf('check-package-app-limiter')).toBeLessThan(
 		workflow.indexOf('production-resources.ts ensure'),
 	)
+	expect(workflow.indexOf('check-app-state-bootstrap')).toBeLessThan(
+		workflow.indexOf(
+			'wrangler deploy --config packages/runtime-worker/app-state-limiter.wrangler.jsonc',
+		),
+	)
 })
 
 test('approved bootstrap and migrations pass only option pairs to config generators', () => {

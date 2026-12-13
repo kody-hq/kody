@@ -7,6 +7,7 @@ import {
 	silenceExpectedConsoleErrors,
 } from '#worker/test-support/console-spies.ts'
 import {
+	assertLegacyProductionStorageRunnerTopology,
 	classifyOriginProductionScriptState,
 	inspectOriginProductionScriptState,
 	getCloudflareWorkerScriptExists,
@@ -21,6 +22,7 @@ import {
 	productionOriginBootstrapWorkflowName,
 	productionPlatformScriptName,
 	productionRuntimeScriptName,
+	readProductionStorageRunnerNamespace,
 	runtimeOwnedClassNames,
 	stripOriginBindingsForLocallyOwnedClasses,
 	stripOriginCrossScriptClassBindings,
@@ -70,6 +72,73 @@ const inspect = (
 	})
 const scriptNameOf = (binding: unknown) =>
 	(binding as { script_name?: string }).script_name
+
+function storageRunnerInventory(...scripts: Array<string>) {
+	return {
+		accountId: 'acct',
+		apiToken: 'token',
+		apiBaseUrl: 'https://cf.test',
+		fetcher: async () =>
+			namespacesResponse(
+				scripts.map((script) => ({
+					script,
+					class: 'StorageRunner',
+					id: 'existing-namespace',
+				})),
+			),
+	}
+}
+
+test('reads the production StorageRunner namespace independently of preview fleets', async () => {
+	await expect(
+		readProductionStorageRunnerNamespace(
+			storageRunnerInventory('kody-pr-1-runtime', productionRuntimeScriptName),
+		),
+	).resolves.toEqual({
+		script: productionRuntimeScriptName,
+		className: 'StorageRunner',
+		id: 'existing-namespace',
+	})
+})
+
+test('rejects legacy deployments after StorageRunner moves or has duplicate owners', async () => {
+	await expect(
+		assertLegacyProductionStorageRunnerTopology(
+			storageRunnerInventory('kody-app-state'),
+		),
+	).rejects.toThrow('topology is incompatible')
+	await expect(
+		assertLegacyProductionStorageRunnerTopology(
+			storageRunnerInventory(productionRuntimeScriptName, 'kody-app-state'),
+		),
+	).rejects.toThrow('ownership is ambiguous')
+	await expect(
+		assertLegacyProductionStorageRunnerTopology({
+			...storageRunnerInventory(),
+			fetcher: async () => Response.json({ success: true, result: {} }),
+		}),
+	).rejects.toThrow('malformed result')
+})
+
+test('allows an empty bootstrap inventory but requires a runtime owner for rollback', async () => {
+	await expect(
+		assertLegacyProductionStorageRunnerTopology(storageRunnerInventory()),
+	).resolves.toBeUndefined()
+	for (const scripts of [[], [productionOriginScriptName]]) {
+		await expect(
+			assertLegacyProductionStorageRunnerTopology(
+				storageRunnerInventory(...scripts),
+				{ requireRuntimeOwner: true },
+			),
+		).rejects.toThrow('topology is incompatible')
+	}
+	await expect(
+		assertLegacyProductionStorageRunnerTopology(
+			storageRunnerInventory(productionRuntimeScriptName),
+			{ requireRuntimeOwner: true },
+		),
+	).resolves.toBeUndefined()
+})
 
 test('classifies production fleet ownership into fresh, steady, or ambiguous deploy plans', () => {
 	const origin = productionOriginScriptName

@@ -33,6 +33,7 @@ import { applyVectorIndexLayout } from './vectorize-split-config.ts'
 import { defaultProductionEntryPath } from '../check-origin-production-exports.ts'
 import { isExecutedDirectly } from '../node-runtime.ts'
 import {
+	assertLegacyProductionStorageRunnerTopology,
 	inspectOriginProductionScriptState,
 	originBootstrapConfigPath,
 	planOriginProductionDeploy,
@@ -691,6 +692,16 @@ async function ensureProductionResources(options: CliOptions) {
 		wranglerConfigPath: options.wranglerConfigPath,
 		kvTitleOverride: options.kvTitleOverride,
 	})
+	const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim()
+	const apiToken = process.env.CLOUDFLARE_API_TOKEN?.trim()
+	const zoneId = process.env.CLOUDFLARE_ZONE_ID?.trim()
+	if (!options.dryRun) {
+		if (!accountId || !apiToken || !zoneId)
+			fail(
+				'Missing CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_ZONE_ID, or CLOUDFLARE_API_TOKEN for Queue provisioning.',
+			)
+		await assertLegacyProductionStorageRunnerTopology({ accountId, apiToken })
+	}
 	console.error(
 		`Ensuring production resources for worker: ${bindings.workerName} (D1: ${bindings.d1DatabaseName}, OAuth KV: ${bindings.oauthKvTitle}, Bundle KV: ${bindings.bundleArtifactsKvTitle}, Community R2: ${bindings.communityAssetsBucketName}, Email R2: ${bindings.emailBlobsBucketName}, Email Queue: ${bindings.emailDeliveryQueueName}, Email DLQ: ${bindings.emailDeliveryDeadLetterQueueName}, Artifacts Repo Events Queue: ${bindings.artifactsRepoEventsQueueName}, Artifacts Repo Events DLQ: ${bindings.artifactsRepoEventsDeadLetterQueueName}, Platform Feedback Queue: ${bindings.platformFeedbackDispatchQueueName}, Platform Feedback DLQ: ${bindings.platformFeedbackDispatchDeadLetterQueueName}, Community Activity Queue: ${bindings.communityActivityDispatchQueueName}, Community Activity DLQ: ${bindings.communityActivityDispatchDeadLetterQueueName}, Community Listing Published Queue: ${bindings.communityListingPublishedDispatchQueueName}, Community Listing Published DLQ: ${bindings.communityListingPublishedDispatchDeadLetterQueueName}, Package Events Queue: ${bindings.packageEventsDispatchQueueName}, Package Events DLQ: ${bindings.packageEventsDispatchDeadLetterQueueName}, Webhook Dispatch Queue: ${bindings.webhookDispatchQueueName}, Webhook Dispatch DLQ: ${bindings.webhookDispatchDeadLetterQueueName})`,
 	)
@@ -768,14 +779,6 @@ async function ensureProductionResources(options: CliOptions) {
 		name: bindings.communityAssetsBucketName,
 		dryRun: options.dryRun,
 	})
-	const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim()
-	const apiToken = process.env.CLOUDFLARE_API_TOKEN?.trim()
-	const zoneId = process.env.CLOUDFLARE_ZONE_ID?.trim()
-	if ((!accountId || !apiToken || !zoneId) && !options.dryRun) {
-		fail(
-			'Missing CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_ZONE_ID, or CLOUDFLARE_API_TOKEN for Queue provisioning.',
-		)
-	}
 	const queueClient = {
 		accountId: accountId ?? 'dry-run-account',
 		apiToken: apiToken ?? 'dry-run-token',

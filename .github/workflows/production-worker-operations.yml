@@ -82,6 +82,8 @@ jobs:
       - name: Bootstrap private package app state Worker
         if: inputs.operation == 'bootstrap-app-state'
         run: |
+          set -euo pipefail
+          node tools/ci/production-worker-ledger.ts check-app-state-bootstrap
           ./node_modules/.bin/wrangler deploy --config packages/runtime-worker/app-state-limiter.wrangler.jsonc
 
       - name: Generate reviewed production Worker configurations

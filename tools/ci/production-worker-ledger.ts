@@ -4,6 +4,7 @@ import path from 'node:path'
 import { setTimeout } from 'node:timers/promises'
 import { defaultKnownMigrationDirectories } from '../check-migrations.ts'
 import { isExecutedDirectly, resolveLocalBinary } from '../node-runtime.ts'
+import { assertLegacyProductionStorageRunnerTopology } from './origin-production-deploy-state.ts'
 import {
 	promoteWorkerVersion,
 	readLiveWorkerVersion,
@@ -188,11 +189,19 @@ async function checkLivePackageAppLimiter() {
 async function rollback() {
 	if (
 		process.env.PRODUCTION_WORKER_OPERATION !== 'rollback' ||
-		!process.env.CLOUDFLARE_API_TOKEN
+		!process.env.CLOUDFLARE_API_TOKEN ||
+		!process.env.CLOUDFLARE_ACCOUNT_ID
 	)
 		throw new Error(
 			'Rollback must run in the approved production Worker operations job.',
 		)
+	await assertLegacyProductionStorageRunnerTopology(
+		{
+			accountId: process.env.CLOUDFLARE_ACCOUNT_ID,
+			apiToken: process.env.CLOUDFLARE_API_TOKEN,
+		},
+		{ requireRuntimeOwner: true },
+	)
 	const tip = stateTip(ledgerRef)
 	if (!tip) throw new Error('No successful production tuple has been recorded.')
 	const inputs = productionWorkerInputs('approved-rollback')
@@ -247,8 +256,23 @@ if (isExecutedDirectly(import.meta.url)) {
 	else if (operation === 'rollback') await rollback()
 	else if (operation === 'check-package-app-limiter')
 		await checkLivePackageAppLimiter()
-	else
+	else if (operation === 'check-app-state-bootstrap') {
+		const {
+			PRODUCTION_WORKER_OPERATION,
+			CLOUDFLARE_ACCOUNT_ID: accountId,
+			CLOUDFLARE_API_TOKEN: apiToken,
+		} = process.env
+		if (
+			PRODUCTION_WORKER_OPERATION !== 'bootstrap-app-state' ||
+			!accountId ||
+			!apiToken
+		)
+			throw new Error(
+				'App State bootstrap preflight requires the approved production bootstrap job.',
+			)
+		await assertLegacyProductionStorageRunnerTopology({ accountId, apiToken })
+	} else
 		throw new Error(
-			'Expected production-worker-ledger.ts record, rollback, or check-package-app-limiter.',
+			'Expected production-worker-ledger.ts record, rollback, check-package-app-limiter, or check-app-state-bootstrap.',
 		)
 }
