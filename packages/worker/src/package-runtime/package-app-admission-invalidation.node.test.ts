@@ -143,12 +143,18 @@ function openDb() {
 }
 
 test('does not advertise D1 prepare when the underlying binding lacks it', () => {
-	const env = { APP_DB: {}, BUNDLE_ARTIFACTS_KV: { delete: vi.fn() } } as Env
+	const env = {
+		APP_DB: {},
+		BUNDLE_ARTIFACTS_KV: { delete: vi.fn() },
+	} as unknown as Env
 	expect(withPackageAppAdmissionWrites(env, vi.fn())).toBe(env)
 })
 
 test('does not wrap writes when the KV binding cannot delete snapshots', () => {
-	const env = { APP_DB: { prepare: vi.fn() }, BUNDLE_ARTIFACTS_KV: {} } as Env
+	const env = {
+		APP_DB: { prepare: vi.fn() },
+		BUNDLE_ARTIFACTS_KV: {},
+	} as unknown as Env
 	expect(withPackageAppAdmissionWrites(env, vi.fn())).toBe(env)
 })
 
