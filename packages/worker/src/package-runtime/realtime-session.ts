@@ -1,3 +1,4 @@
+import { isPackagePreviewRunnable } from '#worker/package-previews/prod-review.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { servingCommitForSource } from '#worker/repo/serving-commit.ts'
 import { DurableObject } from 'cloudflare:workers'
@@ -30,6 +31,7 @@ import {
 	isPackagePreviewStoragePurgeable,
 } from '#worker/package-previews/repo.ts'
 import { loadPreviewMember } from '#worker/package-previews/origin.ts'
+import { readOrgAccessEpoch } from '#worker/app/package-app-access-decision.ts'
 import type { PackagePreviewRuntimeIdentity } from '#worker/package-previews/runtime-identity.ts'
 import { resolveInternetVisibleApprovedCommit } from '#worker/app/package-app-internet-visible.ts'
 import { recordUsage } from '#worker/usage/record-usage.ts'
@@ -41,7 +43,10 @@ import {
 	loadPackageAppRunsAs,
 	PackageAppRunsAsUnavailableError,
 } from './package-app-authority.ts'
-import { buildPackageAppWorker } from './package-app.ts'
+import {
+	buildPackageAppWorker,
+	createPackageAppCallerContext,
+} from './package-app.ts'
 import { endPackageAppVisit } from './package-app-visit-ticket.ts'
 import { isWebSocketUpgradeRequest } from '#worker/package-runtime/websocket-upgrade.ts'
 import {
@@ -89,6 +94,12 @@ export const anonymousRealtimeLimits = {
  * cookie expiry exactly at expiry).
  */
 export const realtimeAccessRecheckMs = 60 * 1000
+/**
+ * How long one org `access_epoch` read gates deliveries to member sockets.
+ * Membership, role, team, and grant writes bump the epoch, so a removed
+ * member stops receiving within this window instead of at the next alarm.
+ */
+export const memberAccessEpochTtlMs = 1_000
 
 const sessionExpiredCloseReason = 'session-expired'
 const accessRevokedCloseReason = 'access-revoked'
@@ -121,6 +132,8 @@ type PackageRealtimeSocketAttachment = {
 	approvedCommit: string | null
 	/** Member sockets only: the session to re-authorize while it is open. */
 	visitSession?: RuntimePackageAppVisitSession | null
+	/** Member sockets only: org `access_epoch` access was last verified at. */
+	accessEpoch?: number
 }
 
 type PersistedPackageRealtimeSession = PackageRealtimeSocketAttachment & {
@@ -794,6 +807,15 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		anonymousRealtimeLimits.broadcastsPerSecond,
 	)
 	private connectsByIp = new Map<string, Array<number>>()
+	private accessEpochLookup: {
+		epoch: Promise<number | null>
+		expiresAt: number
+	} | null = null
+	// In-flight delivery-time member checks, shared per visit session and epoch.
+	private memberVisitChecks: {
+		epoch: number | null
+		checks: Map<string, Promise<PackageAppVisitSessionStatus | null>>
+	} | null = null
 	private publicAccessLookup: {
 		commit: Promise<string | null>
 		expiresAt: number
@@ -956,17 +978,27 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 	private previewPurged = false
 
 	private async initializeBinding(binding: PackageRealtimeBindingState) {
-		if (
-			binding.preview &&
-			(this.previewPurged ||
-				(!this.stateSnapshot.binding &&
-					(await isPackagePreviewStoragePurgeable({
-						db: this.env.APP_DB,
-						id: binding.preview.id,
-						orgId: binding.userId,
-					}))))
-		)
-			throw new Error('Preview unavailable.')
+		if (binding.preview) {
+			const row = await getActivePackagePreview({
+				db: this.env.APP_DB,
+				id: binding.preview.id,
+			})
+			if (
+				this.previewPurged ||
+				row?.org_id !== binding.userId ||
+				row.source_package_id !== binding.packageId ||
+				row.source_id !== binding.sourceId ||
+				!(await isPackagePreviewRunnable(this.env, row)) ||
+				row.artifact_digest !== binding.preview.artifactDigest
+			)
+				throw new Error('Preview unavailable.')
+			const current = this.stateSnapshot.binding?.preview
+			if (
+				current?.id === binding.preview.id &&
+				current.artifactDigest !== binding.preview.artifactDigest
+			)
+				await this.purgeSessionState()
+		}
 		if (!this.stateSnapshot.binding) {
 			this.stateSnapshot.binding = binding
 			await this.ctx.storage.put(bindingStorageKey, binding)
@@ -998,6 +1030,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 	private async getPackageAppWorker(
 		binding: PackageRealtimeBindingState,
 		requiredCommit: string | null,
+		visitor: PackageRealtimeVisitor | null,
 	) {
 		const cacheKey = await this.getResolvedPackageAppWorkerCacheKey(binding)
 		if (
@@ -1029,6 +1062,24 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		return await buildPackageAppWorker({
 			env: this.env,
 			...buildInput,
+			...(buildInput.preview?.target === 'prod' && {
+				runtime: {
+					...buildInput.runtime,
+					callerContext: await createPackageAppCallerContext({
+						baseUrl: binding.baseUrl,
+						owner: { userId: binding.userId, username: '', email: '' },
+						visitor: visitor
+							? await loadPreviewMember({
+									env: this.env,
+									orgId: binding.userId,
+									stableUserId: visitor.userId,
+									issuedAt: Date.now(),
+								})
+							: null,
+						packageId: binding.packageId,
+					}),
+				},
+			}),
 			surface: 'app_realtime',
 			waitUntil: (promise) => {
 				this.ctx.waitUntil(promise)
@@ -1181,6 +1232,9 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		) {
 			return { delivered: false, reason: 'payload_too_large' }
 		}
+		if ((await this.closeRevokedMembers([sessionId])).has(sessionId)) {
+			return { delivered: false, reason: 'session_not_connected' }
+		}
 		return await this.sendToSession(sessionId, message)
 	}
 
@@ -1194,12 +1248,16 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 			topic: input.topic,
 		})
 		const message = serializeOutboundMessage(input.data)
+		const revoked = await this.closeRevokedMembers(
+			sessions.map((output) => output.session_id),
+		)
 		// Decided once per broadcast: every public socket gets it or none do.
 		let publicAllowed: boolean | null = null
 		let deliveredCount = 0
 		let limitedCount = 0
 		const sessionIds: Array<string> = []
 		for (const output of sessions) {
+			if (revoked.has(output.session_id)) continue
 			const session = this.stateSnapshot.sessions[output.session_id]
 			if (session && isPublicAccess(session.access)) {
 				publicAllowed ??=
@@ -1240,6 +1298,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 			const appWorker = await this.getPackageAppWorker(
 				input.binding,
 				input.requiredCommit,
+				input.payload.visitor,
 			)
 			visitNonce = appWorker.visit.nonce
 			const entrypoint = appWorker.stub.getEntrypoint(
@@ -1392,6 +1451,8 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 			string,
 			Promise<PackageAppVisitSessionStatus | null>
 		>()
+		// Read before the checks so a live result is stamped no later than it.
+		let accessEpoch: Promise<number | null> | null = null
 		let publicCommit: Promise<
 			{ ok: true; value: string | null } | { ok: false }
 		> | null = null
@@ -1399,13 +1460,18 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 			const session = this.sessionForSocket(ws)
 			if (!session) continue
 			if (!isPublicAccess(session.access)) {
-				const closure = await this.memberAccessClosure(
+				accessEpoch ??= this.readAccessEpoch(binding, { fresh: true })
+				const epoch = await accessEpoch
+				const access = await this.memberAccessCheck(
 					binding,
 					session,
 					now,
 					visitChecks,
 				)
-				if (closure) closeSocket(ws, 1008, closure)
+				if (access.closure) closeSocket(ws, 1008, access.closure)
+				else if (access.verified && epoch !== null) {
+					this.stampAccessEpoch(ws, session, epoch)
+				}
 				continue
 			}
 			if (
@@ -1436,19 +1502,20 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 	}
 
 	/**
-	 * Why a member socket must close, or null while its visit session holds.
-	 * Sockets sharing a session share one check per alarm. A failed check
-	 * keeps the socket open until the next alarm.
+	 * Why a member socket must close (`closure`, null while its visit session
+	 * holds) and whether its access was verified. Sockets sharing a session
+	 * share one check in `checks`. A failed check keeps the socket open
+	 * unverified.
 	 */
-	private async memberAccessClosure(
+	private async memberAccessCheck(
 		binding: PackageRealtimeBindingState,
 		session: PersistedPackageRealtimeSession,
 		now: number,
 		checks: Map<string, Promise<PackageAppVisitSessionStatus | null>>,
-	) {
+	): Promise<{ closure: string | null; verified: boolean }> {
 		const visit = session.visitSession
 		if (!visit || visitSessionExpired(session, now)) {
-			return sessionExpiredCloseReason
+			return { closure: sessionExpiredCloseReason, verified: true }
 		}
 		const key = JSON.stringify(visit)
 		let check = checks.get(key)
@@ -1460,9 +1527,113 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 			checks.set(key, check)
 		}
 		const status = await check
-		if (status === 'expired') return sessionExpiredCloseReason
-		if (status === 'revoked') return accessRevokedCloseReason
-		return null
+		if (status === 'expired') {
+			return { closure: sessionExpiredCloseReason, verified: true }
+		}
+		if (status === 'revoked') {
+			return { closure: accessRevokedCloseReason, verified: true }
+		}
+		return { closure: null, verified: status === 'live' }
+	}
+
+	/**
+	 * The owner org's `access_epoch`, read at most once per
+	 * {@link memberAccessEpochTtlMs} unless `fresh`. Null once the org is gone.
+	 */
+	private readAccessEpoch(
+		binding: PackageRealtimeBindingState,
+		options?: { fresh?: boolean },
+	) {
+		const now = Date.now()
+		const cached = this.accessEpochLookup
+		if (!options?.fresh && cached && cached.expiresAt > now) {
+			return cached.epoch
+		}
+		const epoch = readOrgAccessEpoch(this.env.APP_DB, binding.userId).catch(
+			(error: unknown) => {
+				if (this.accessEpochLookup?.epoch === epoch) {
+					this.accessEpochLookup = null
+				}
+				console.warn('package-realtime-access-epoch-failed', error)
+				return null
+			},
+		)
+		this.accessEpochLookup = { epoch, expiresAt: now + memberAccessEpochTtlMs }
+		return epoch
+	}
+
+	/**
+	 * Close the member sockets among `sessionIds` that lost access, and
+	 * return their ids. A member is re-verified only when the org access
+	 * epoch moved since it was last verified (or it never was), with one
+	 * check per visit session, so steady deliveries cost one cached epoch
+	 * read. Public sessions pass through untouched.
+	 */
+	private async closeRevokedMembers(sessionIds: ReadonlyArray<string>) {
+		const revoked = new Set<string>()
+		const binding = this.stateSnapshot.binding
+		if (!binding) return revoked
+		const members: Array<PersistedPackageRealtimeSession> = []
+		for (const sessionId of sessionIds) {
+			const session = this.stateSnapshot.sessions[sessionId]
+			if (session && !isPublicAccess(session.access)) members.push(session)
+		}
+		if (members.length === 0) return revoked
+		const epoch = await this.readAccessEpoch(binding)
+		const stale = members.filter(
+			(session) => epoch === null || session.accessEpoch !== epoch,
+		)
+		if (stale.length === 0) return revoked
+		const now = Date.now()
+		if (this.memberVisitChecks?.epoch !== epoch) {
+			this.memberVisitChecks = { epoch, checks: new Map() }
+		}
+		const { checks } = this.memberVisitChecks
+		const used = new Map<
+			string,
+			Promise<PackageAppVisitSessionStatus | null> | undefined
+		>()
+		await Promise.all(
+			stale.map(async (session) => {
+				const key = JSON.stringify(session.visitSession)
+				const access = await this.memberAccessCheck(
+					binding,
+					session,
+					now,
+					checks,
+				)
+				used.set(key, checks.get(key))
+				const socket = this.getSocketBySessionId(session.id)
+				if (access.closure) {
+					revoked.add(session.id)
+					if (socket) closeSocket(socket, 1008, access.closure)
+				} else if (access.verified && epoch !== null && socket) {
+					this.stampAccessEpoch(socket, session, epoch)
+				}
+			}),
+		)
+		// Only in-flight checks are shared: a verified socket is stamped, and a
+		// failed check is retried on the next delivery.
+		for (const [key, check] of used) {
+			if (check && checks.get(key) === check) checks.delete(key)
+		}
+		return revoked
+	}
+
+	private stampAccessEpoch(
+		ws: WebSocket,
+		session: PersistedPackageRealtimeSession,
+		epoch: number,
+	) {
+		if (session.accessEpoch === epoch) return
+		session.accessEpoch = epoch
+		let attachment: PackageRealtimeSocketAttachment | null = null
+		try {
+			attachment = readSocketAttachment(ws.deserializeAttachment())
+		} catch {
+			// Local runtimes without attachments keep the in-memory stamp only.
+		}
+		if (attachment) this.stashSession(ws, { ...attachment, accessEpoch: epoch })
 	}
 
 	private async checkVisitSession(
@@ -1479,7 +1650,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 				row.org_id !== binding.userId ||
 				row.source_package_id !== binding.packageId ||
 				row.source_id !== binding.sourceId ||
-				row.target !== 'mock' ||
+				!(await isPackagePreviewRunnable(this.env, row)) ||
 				row.artifact_digest !== binding.preview.artifactDigest ||
 				session.expiresAt <= Date.now()
 			)
@@ -1806,6 +1977,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 			closeSocket(ws, 1008, sessionExpiredCloseReason)
 			return
 		}
+		if ((await this.closeRevokedMembers([sessionId])).has(sessionId)) return
 		if (isPublicAccess(session.access)) {
 			const refusal = await this.checkPublicInbound(
 				ws,

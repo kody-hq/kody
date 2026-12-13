@@ -1511,21 +1511,23 @@ test('a package-app request looks its package slug up once, hit or miss', async 
 		expect(await unknownForMember.text()).toContain(
 			'Saved package app not found.',
 		)
-		expect(readsFor('no-such-app')).toEqual({ live: 1, redirect: 1 })
+		expect(admissionReads).toBe(2)
+		expect(readsFor('no-such-app')).toEqual({ live: 0, redirect: 0 })
 
 		reads.length = 0
 		const renamed = await fetchAsMember('old-demo')
 		expect(renamed.status).toBe(308)
 		expect(renamed.headers.get('Location')).toBe(`/${privateApp.slug}/n`)
-		expect(readsFor('old-demo')).toEqual({ live: 1, redirect: 1 })
+		expect(admissionReads).toBe(3)
+		expect(readsFor('old-demo')).toEqual({ live: 0, redirect: 0 })
 
 		reads.length = 0
 		const hit = await fetchAsMember(privateApp.slug)
 		// The fixture has no published source, so serve answers 500.
 		expect(hit.status).toBe(500)
-		expect(readsFor(privateApp.slug).redirect).toBe(0)
+		expect(readsFor(privateApp.slug)).toEqual({ live: 0, redirect: 0 })
 		// At most one: the isolate's freshness cache may already hold the hit.
-		expect(readsFor(privateApp.slug).live).toBeLessThanOrEqual(1)
+		expect(admissionReads).toBeLessThanOrEqual(4)
 	} finally {
 		mutableEnv.APP_DB = realDb
 	}

@@ -1,12 +1,17 @@
 import { env, exports } from 'cloudflare:workers'
-import { runInDurableObject } from 'cloudflare:test'
-import { beforeEach, expect, test } from 'vitest'
+import {
+	applyD1Migrations,
+	runInDurableObject,
+	type D1Migration,
+} from 'cloudflare:test'
+import { beforeEach, expect, test, vi } from 'vitest'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RuntimePackageAppVisitSession } from '@kody-internal/shared/runtime-worker.ts'
 import { setAuthSessionSecret } from '#app/auth-session.ts'
 import { invalidatePackageAppOwnerCache } from '#app/package-app-owner.ts'
 import { readPackageAppSession } from '#app/package-app-session.ts'
 import { revokeApiToken } from '#worker/api-tokens/service.ts'
+import { reservePackagePreview } from '#worker/package-previews/repo.ts'
 import {
 	accessFixture,
 	packageAppSessionCookieFor,
@@ -15,6 +20,7 @@ import {
 } from '#worker/test-support/package-app-access-fixture.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import {
+	memberAccessEpochTtlMs,
 	packageRealtimeSessionRpc,
 	realtimeAccessRecheckMs,
 	type PackageRealtimeConnectOptions,
@@ -66,14 +72,17 @@ function bumpAccessEpoch() {
 		.run()
 }
 
-function createBinding(): {
+type TestBinding = {
 	env: Env
 	userId: ReturnType<typeof ownerIdFromStored>
 	packageId: string
 	kodyId: string
 	sourceId: string
 	baseUrl: string
-} {
+	preview?: { id: string; artifactDigest: string; origin: string }
+}
+
+function createBinding(): TestBinding {
 	return {
 		env,
 		userId: ownerIdFromStored(orgId),
@@ -84,16 +93,21 @@ function createBinding(): {
 	}
 }
 
-function getStub(binding: ReturnType<typeof createBinding>) {
+function getStub(binding: TestBinding) {
 	const namespace =
 		env.PACKAGE_REALTIME_SESSION as DurableObjectNamespace<PackageRealtimeSession>
 	return namespace.get(
-		namespace.idFromName(JSON.stringify([binding.userId, binding.packageId])),
+		namespace.idFromName(
+			JSON.stringify([
+				binding.userId,
+				binding.preview ? `preview:${binding.preview.id}` : binding.packageId,
+			]),
+		),
 	)
 }
 
 function inInstance(
-	binding: ReturnType<typeof createBinding>,
+	binding: TestBinding,
 	run: (instance: TestInstance, state: DurableObjectState) => Promise<void>,
 ) {
 	return runInDurableObject(getStub(binding), async (instance, state) => {
@@ -101,7 +115,7 @@ function inInstance(
 	})
 }
 
-async function prepare(binding: ReturnType<typeof createBinding>) {
+async function prepare(binding: TestBinding) {
 	await inInstance(binding, async (instance) => {
 		instance.resolveRealtimeHookResult = async () => []
 		instance.recordSessionUsage = () => undefined
@@ -123,7 +137,7 @@ function visitSessionFor(
 }
 
 async function connect(
-	binding: ReturnType<typeof createBinding>,
+	binding: TestBinding,
 	facet: string,
 	visitSession: RuntimePackageAppVisitSession | null,
 ) {
@@ -141,6 +155,10 @@ async function connect(
 	)
 	const socket = response.webSocket
 	socket?.accept()
+	const messages: Array<string> = []
+	socket?.addEventListener('message', (event) => {
+		messages.push(String(event.data))
+	})
 	let close: { code: number; reason: string } | null = null
 	const closed = new Promise<{ code: number; reason: string }>((resolve) => {
 		socket?.addEventListener('close', (event) => {
@@ -148,10 +166,10 @@ async function connect(
 			resolve(close)
 		})
 	})
-	return { response, socket, closed, isOpen: () => close === null }
+	return { response, socket, closed, messages, isOpen: () => close === null }
 }
 
-async function openFacets(binding: ReturnType<typeof createBinding>) {
+async function openFacets(binding: TestBinding) {
 	const { sessions } = await packageRealtimeSessionRpc(binding).listSessions()
 	return sessions.map((session) => session.facet).sort()
 }
@@ -193,6 +211,132 @@ test('removing a grant closes that member socket at the next recheck while the o
 	expect(owner.isOpen()).toBe(true)
 	expect(await openFacets(binding)).toEqual(['owner'])
 	owner.socket?.close(1000, 'done')
+})
+
+async function removeMember() {
+	const memberId = testStableUserIdFromEmail(accessFixture.people.member.email)
+	// The offboarding batch tombstones the membership and bumps the epoch.
+	await env.APP_DB.prepare(
+		`UPDATE org_memberships SET deleted_at = ? WHERE org_id = ? AND user_id = ?`,
+	)
+		.bind(new Date().toISOString(), orgId, memberId)
+		.run()
+	await bumpAccessEpoch()
+	invalidatePackageAppOwnerCache({ stableUserId: memberId })
+	// Past the cached epoch read: no alarm runs before the broadcast.
+	await new Promise((resolve) => setTimeout(resolve, memberAccessEpochTtlMs))
+}
+
+async function restoreMember() {
+	await env.APP_DB.prepare(
+		`UPDATE org_memberships SET deleted_at = NULL WHERE org_id = ?`,
+	)
+		.bind(orgId)
+		.run()
+}
+
+async function broadcastAcrossMemberRemoval(binding: TestBinding) {
+	await prepare(binding)
+	const member = await connect(binding, 'member', visitSessionFor('member'))
+	const owner = await connect(binding, 'owner', visitSessionFor('owner'))
+	expect(member.response.status).toBe(101)
+	const rpc = packageRealtimeSessionRpc(binding)
+	await expect(rpc.broadcast({ data: 'before' })).resolves.toMatchObject({
+		deliveredCount: 2,
+	})
+
+	try {
+		await removeMember()
+		await expect(rpc.broadcast({ data: 'after' })).resolves.toMatchObject({
+			deliveredCount: 1,
+		})
+		await expect(member.closed).resolves.toEqual({
+			code: 1008,
+			reason: 'access-revoked',
+		})
+		await expect(rpc.broadcast({ data: 'again' })).resolves.toMatchObject({
+			deliveredCount: 1,
+		})
+		await vi.waitFor(() =>
+			expect(owner.messages).toEqual(['before', 'after', 'again']),
+		)
+		expect(owner.isOpen()).toBe(true)
+		expect(await openFacets(binding)).toEqual(['owner'])
+		return member.messages
+	} finally {
+		owner.socket?.close(1000, 'done')
+		await restoreMember()
+	}
+}
+
+test('a member removed from the org stops receiving app broadcasts before the next recheck', async () => {
+	expect(await broadcastAcrossMemberRemoval(createBinding())).toEqual([
+		'before',
+	])
+})
+
+test('a member removed from the org stops receiving preview broadcasts before the next recheck', async () => {
+	const { TEST_MIGRATIONS } = env as Env & {
+		TEST_MIGRATIONS: Array<D1Migration>
+	}
+	await applyD1Migrations(
+		env.APP_DB,
+		TEST_MIGRATIONS.filter(({ name }) => name.includes('-package-preview')),
+	)
+	const id = crypto.randomUUID().replaceAll('-', '')
+	const binding = createBinding()
+	const preview = await reservePackagePreview({
+		db: env.APP_DB,
+		id,
+		orgId,
+		creatorUserId: testStableUserIdFromEmail(accessFixture.people.owner.email),
+		sourcePackageId: binding.packageId,
+		sourceId: binding.sourceId,
+		sourceCommit: 'a'.repeat(40),
+		target: 'mock',
+	})
+	expect(preview).not.toBeNull()
+	await env.APP_DB.prepare(
+		`UPDATE package_previews SET artifact_digest = 'digest' WHERE id = ?`,
+	)
+		.bind(id)
+		.run()
+	const received = await broadcastAcrossMemberRemoval({
+		...binding,
+		preview: {
+			id,
+			artifactDigest: 'digest',
+			origin: `https://${id}.previews.isolated.test`,
+		},
+	})
+	expect(received).toEqual(['before'])
+})
+
+test('a member removed from the org gets no direct emit before the next recheck', async () => {
+	const binding = createBinding()
+	await prepare(binding)
+	const member = await connect(binding, 'member', visitSessionFor('member'))
+	const rpc = packageRealtimeSessionRpc(binding)
+	const memberSessionId = (await rpc.listSessions()).sessions[0]?.session_id
+	expect(memberSessionId).toBeDefined()
+	await expect(rpc.emit(memberSessionId ?? '', 'hello')).resolves.toEqual({
+		delivered: true,
+	})
+
+	try {
+		await removeMember()
+		await expect(rpc.emit(memberSessionId ?? '', 'gone')).resolves.toEqual({
+			delivered: false,
+			reason: 'session_not_connected',
+		})
+		await expect(member.closed).resolves.toEqual({
+			code: 1008,
+			reason: 'access-revoked',
+		})
+		expect(member.messages).toEqual(['hello'])
+	} finally {
+		await restoreMember()
+	}
 })
 
 test('revoking the API token closes the socket an agent visit opened', async () => {

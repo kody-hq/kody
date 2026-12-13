@@ -77193,6 +77193,458 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type PackageUpdateOutput = {\n\tok: true\n\tpackage: {\n\tpackage_id: string\n\t/** Package name leaf (same value as `slug`). Kept as a compatibility alias; prefer `slug` or `name`. */\n\tkody_id: string\n\t/** Package name leaf (the path segment after the scope). Same value as `kody_id`. */\n\tslug: string\n\tname: string\n\tdescription: string\n\ttags: Array<string>\n\thas_app: boolean\n\thidden: boolean\n\t/** Repo visibility / forkable. Public means default-branch HEAD is world-readable and forkable and the package appears on /community. Private is owner-only. Independent of internet_visible. */\n\tvisibility: \"public\" | \"private\"\n\t/** When true, the hosted package app may be served on the public internet after capability approval. Independent of visibility/forkable. Defaults false. */\n\tinternet_visible: boolean\n\t/** Owner opt-in for app packages: when true, browser visitors to the package page (/@owner/leaf) are sent to the hosted app with a temporary redirect. People who can manage the package still see the page, and ?stay shows it to anyone allowed to see it. For a private package whose app is internet-visible, logged-out visitors are redirected to the app without seeing package details. Agents and API, MCP, and CLI reads are unaffected. Requires an app (package.json kody.app). Defaults false. */\n\tredirect_page_to_app: boolean\n\t/** When set, the default branch is protected. Push a topic branch and open a merge request for the owner to merge on the website. Agents need package:publish to lock via packageUpdate (`changes.locked: true`). Unlocking is website-only. Do not abbreviate commit values. */\n\tlocked_at: string | null\n\tsource_id: string\n\tcreated_at: string\n\tupdated_at: string\n}\n\t/** Present when internet_visible was requested and is waiting on owner Approve (went_public). One Approve on that page records the capability set and turns internet-visible on. */\n\tapproval_url?: string\n\t/** True when other package changes applied but internet-visible is waiting on owner Approve. */\n\tinternet_visible_pending?: boolean\n\t/** Present when internet-visible is pending and the published version has no security audit. Do this before handing the owner approval_url: audit, then record with packageSecurityAuditRecord. */\n\tsecurity_audit?: {\n\tnext_step: string\n\toperation: \"packageSecurityAuditRecord\"\n\thttp_route: string\n\t/** Exact values for packageSecurityAuditRecord. Add summary, criteria (a grade for every rubric criterion in audit_prompt), and optional metadata; the server computes the verdict. */\n\targs: {\n\tpackage_id: string\n\tpublished_commit: string\n\tfingerprint: string\n}\n\t/** What to review and how to record it, as the owner would ask. */\n\taudit_prompt: string\n}\n\t/** Present when internet_visible was turned on without owner Approve because the package declares no credential or capability. The package cannot use any credential while public this way. */\n\tself_published?: true\n\t/** Why internet_visible waits on owner Approve instead of self-publishing: the capability set has credentials or storage to approve, a package in the tree is unpublished, a dependency republished since this package's publish (stale_dependencies: publish this package again), the tree declares credentials, the tree declares other capabilities, the current published commit + fingerprint has no security audit (not_audited) or one whose computed verdict is fix_first or do_not_approve (audit_not_passed), or the caller may not publish this package. For not_audited: audit, record graded criteria that compute verdict pass with packageSecurityAuditRecord; that re-evaluates the pending request. */\n\tself_publish_blocker?: \"unpublished\" | \"stale_dependencies\" | \"declares_credentials\" | \"declares_capabilities\" | \"not_audited\" | \"audit_not_passed\" | \"not_permitted\"\n\t/** Structured reasons for self_publish_blocker: which capability (storage, mounts, jobs, webhooks, credentials, etc.), and for text-detected storage which file and line matched. */\n\tself_publish_blocker_reasons?: Array<{\n\tkind: \"unpublished\"\n\tsourceId: string\n} | {\n\tkind: \"stale_dependencies\"\n\tsourceId: string\n\tpinnedCommit: string\n\tlivePublishedCommit: string | null\n} | {\n\tkind: \"credential_entry\"\n\tcredentialId?: string\n\tname?: string\n\tvia: Array<string>\n} | {\n\tkind: \"storage_entry\"\n\tstorageId: string\n\tvia: Array<string>\n\tassumed?: true\n\tmatches?: Array<{\n\tpath: string\n\tline: number\n\tcolumn: number\n\tpattern: \"packageStorage\" | \"readOnlyPackageStorage\" | \"storageQuery\" | \"storageExport\" | \"kodyBracket\" | \"bracketKey\"\n\taccess: \"read\" | \"write\"\n\tsnippet: string\n}>\n} | {\n\tkind: \"profile_grant_entry\"\n\tpermissions: Array<string>\n} | {\n\tkind: \"realtime_entry\"\n\tanonymousRealtime: \"receive\" | \"two-way\"\n} | {\n\tkind: \"manifest_field\"\n\tfield: \"secretMounts\" | \"secretProvider\" | \"subscriptions\" | \"emits\" | \"jobs\" | \"webhooks\"\n\tsourceId: string\n} | {\n\tkind: \"credential_needs\"\n\tsourceId: string\n\tneedCount: number\n\texecutorNeedCount?: number\n} | {\n\tkind: \"not_audited\"\n} | {\n\tkind: \"audit_not_passed\"\n\tverdict: \"fix_first\" | \"do_not_approve\"\n} | {\n\tkind: \"not_permitted\"\n}>\n\t/** Readable one-or-two sentence explanation of self_publish_blocker, including the approval URL when present. */\n\tself_publish_blocker_message?: string\n\t/** Present when self-publish applied but its approval failed; internet_visible waits on owner Approve at approval_url instead. */\n\tself_publish_error?: string\n\t/** Present when this call locks the package. Reports the protected-main migration result and merge request when pending commits were found. */\n\tprotected_main_migration?: {\n\toutcome: string\n\tdefault_branch?: string\n\tdefault_branch_head?: string | null\n\tpending_branch?: string\n\tpending_commit?: string\n\trequest_id?: string\n\trequest_url?: string\n\tbackup_key?: string\n\ttokens_checked?: number\n\ttokens_revoked?: number\n\ttokens_would_revoke?: number\n\terror?: string\n}\n}"
 				},
 				{
+					"name": "packagePreviewStorageInspect",
+					"domain": "packages",
+					"description": "List buckets for one hosted package preview, or inspect one page of KV entries from a bucket it owns. Does not read live package storage.",
+					"keywords": [
+						"preview",
+						"storage",
+						"inspect",
+						"seed",
+						"kv"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"id": {
+								"type": "string",
+								"pattern": "^[a-f0-9]{32}$"
+							},
+							"bucket": {
+								"type": "string",
+								"maxLength": 1024
+							},
+							"after": {
+								"type": "string",
+								"maxLength": 2048
+							}
+						},
+						"required": [
+							"id"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"preview_id": {
+								"type": "string"
+							},
+							"artifact_digest": {
+								"type": "string"
+							},
+							"buckets": {
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
+							},
+							"bucket": {
+								"type": "string"
+							},
+							"entries": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"key": {
+											"type": "string"
+										},
+										"value": {}
+									},
+									"required": [
+										"key",
+										"value"
+									],
+									"additionalProperties": false
+								}
+							},
+							"estimatedBytes": {
+								"type": "number"
+							},
+							"truncated": {
+								"type": "boolean"
+							},
+							"nextStartAfter": {
+								"type": [
+									"string",
+									"null"
+								]
+							},
+							"pageSize": {
+								"type": "number"
+							}
+						},
+						"required": [
+							"preview_id",
+							"artifact_digest"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type PackagePreviewStorageInspectInput = {\n\tid: string\n\tbucket?: string\n\tafter?: string\n}",
+					"outputTypeDefinition": "type PackagePreviewStorageInspectOutput = {\n\tpreview_id: string\n\tartifact_digest: string\n\tbuckets?: Array<string>\n\tbucket?: string\n\tentries?: Array<{\n\tkey: string\n\tvalue: unknown\n}>\n\testimatedBytes?: number\n\ttruncated?: boolean\n\tnextStartAfter?: string | null\n\tpageSize?: number\n}"
+				},
+				{
+					"name": "packagePreviewFetch",
+					"domain": "packages",
+					"description": "Make a request to the sealed app for one hosted preview. Returns redirects without following them.",
+					"keywords": [
+						"preview",
+						"fetch",
+						"http",
+						"test"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": true,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"id": {
+								"type": "string",
+								"pattern": "^[a-f0-9]{32}$"
+							},
+							"path": {
+								"type": "string",
+								"maxLength": 4096
+							},
+							"method": {
+								"default": "GET",
+								"type": "string",
+								"enum": [
+									"GET",
+									"HEAD",
+									"POST",
+									"PUT",
+									"PATCH",
+									"DELETE",
+									"OPTIONS"
+								]
+							},
+							"body": {
+								"type": "string",
+								"maxLength": 102400
+							},
+							"headers": {
+								"type": "object",
+								"propertyNames": {
+									"type": "string"
+								},
+								"additionalProperties": {
+									"type": "string"
+								}
+							}
+						},
+						"required": [
+							"id",
+							"path"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"status": {
+								"type": "integer",
+								"minimum": -9007199254740991,
+								"maximum": 9007199254740991
+							},
+							"headers": {
+								"type": "object",
+								"propertyNames": {
+									"type": "string"
+								},
+								"additionalProperties": {
+									"type": "string"
+								}
+							},
+							"body": {
+								"type": "string"
+							},
+							"body_encoding": {
+								"type": "string",
+								"enum": [
+									"text",
+									"base64"
+								]
+							},
+							"truncated": {
+								"type": "boolean"
+							},
+							"url": {
+								"type": "string"
+							}
+						},
+						"required": [
+							"status",
+							"headers",
+							"body",
+							"body_encoding",
+							"truncated",
+							"url"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type PackagePreviewFetchInput = {\n\tid: string\n\tpath: string\n\tmethod?: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\" | \"OPTIONS\"\n\tbody?: string\n\theaders?: Record<string, string>\n}",
+					"outputTypeDefinition": "type PackagePreviewFetchOutput = {\n\tstatus: number\n\theaders: Record<string, string>\n\tbody: string\n\tbody_encoding: \"text\" | \"base64\"\n\ttruncated: boolean\n\turl: string\n}"
+				},
+				{
+					"name": "packagePreviewDispatch",
+					"domain": "packages",
+					"description": "Invoke a sealed preview export or manually dispatch a job, webhook, or event to isolated preview storage.",
+					"keywords": [
+						"preview",
+						"invoke",
+						"seed",
+						"job",
+						"webhook",
+						"emit"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": true,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"id": {
+								"type": "string",
+								"pattern": "^[a-f0-9]{32}$"
+							},
+							"surface": {
+								"type": "string",
+								"enum": [
+									"invoke",
+									"job",
+									"webhook",
+									"emit"
+								]
+							},
+							"name": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 512
+							},
+							"body": {
+								"type": "string",
+								"maxLength": 102400
+							},
+							"dryRun": {
+								"type": "boolean"
+							},
+							"noWait": {
+								"type": "boolean"
+							}
+						},
+						"required": [
+							"id",
+							"surface",
+							"name"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"anyOf": [
+							{
+								"type": "object",
+								"properties": {
+									"status": {
+										"type": "string",
+										"const": "dry_run"
+									},
+									"handler": {
+										"type": "string"
+									},
+									"artifact_digest": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"status",
+									"handler",
+									"artifact_digest"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"status": {
+										"type": "string",
+										"const": "accepted"
+									},
+									"run_id": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"status",
+									"run_id"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"status": {
+										"type": "string",
+										"enum": [
+											"success",
+											"error"
+										]
+									},
+									"run_id": {
+										"type": "string"
+									},
+									"result": {}
+								},
+								"required": [
+									"status",
+									"run_id"
+								],
+								"additionalProperties": false
+							}
+						]
+					},
+					"inputTypeDefinition": "type PackagePreviewDispatchInput = {\n\tid: string\n\tsurface: \"invoke\" | \"job\" | \"webhook\" | \"emit\"\n\tname: string\n\tbody?: string\n\tdryRun?: boolean\n\tnoWait?: boolean\n}",
+					"outputTypeDefinition": "type PackagePreviewDispatchOutput = {\n\tstatus: \"dry_run\"\n\thandler: string\n\tartifact_digest: string\n} | {\n\tstatus: \"accepted\"\n\trun_id: string\n} | {\n\tstatus: \"success\" | \"error\"\n\trun_id: string\n\tresult?: unknown\n}"
+				},
+				{
+					"name": "packagePreviewLogs",
+					"domain": "packages",
+					"description": "Read recent completed run logs for one hosted package preview.",
+					"keywords": [
+						"preview",
+						"logs",
+						"run"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"id": {
+								"type": "string",
+								"pattern": "^[a-f0-9]{32}$"
+							},
+							"after": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							}
+						},
+						"required": [
+							"id"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"runs": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"sequence": {
+											"type": "integer",
+											"minimum": -9007199254740991,
+											"maximum": 9007199254740991
+										},
+										"run_id": {
+											"type": "string"
+										},
+										"artifact_digest": {
+											"type": "string"
+										},
+										"surface": {
+											"type": "string"
+										},
+										"status": {
+											"type": "string",
+											"enum": [
+												"success",
+												"error"
+											]
+										},
+										"finished_at": {
+											"type": "string"
+										},
+										"logs": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"level": {
+														"type": "string"
+													},
+													"message": {
+														"type": "string"
+													}
+												},
+												"required": [
+													"level",
+													"message"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"sequence",
+										"run_id",
+										"artifact_digest",
+										"surface",
+										"status",
+										"finished_at",
+										"logs"
+									],
+									"additionalProperties": false
+								}
+							},
+							"next_after": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							}
+						},
+						"required": [
+							"runs",
+							"next_after"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type PackagePreviewLogsInput = {\n\tid: string\n\tafter?: number\n}",
+					"outputTypeDefinition": "type PackagePreviewLogsOutput = {\n\truns: Array<{\n\tsequence: number\n\trun_id: string\n\tartifact_digest: string\n\tsurface: string\n\tstatus: \"success\" | \"error\"\n\tfinished_at: string\n\tlogs: Array<{\n\tlevel: string\n\tmessage: string\n}>\n}>\n\tnext_after: number\n}"
+				},
+				{
 					"name": "packagePublishExternalPush",
 					"domain": "packages",
 					"description": "Publish pushed Artifacts HEAD after packageGetGitRemote clone/edit/push. Non-fast-forward requires explicit destructive overwrite confirmation and a verified restorable backup. Bundle validation runs during artifact rebuild; failure returns checks_failed. The durable call returns dispatched with workflow_id; poll packageRunResult({ workflow_id }) to terminal status for the full result. Calls dedupe by caller and complete semantic input (including force/overwrite); active and published runs dedupe, but retrying a terminal failure starts a new workflow. checks_failed, not_fast_forward, locked, approval_required and held_for_approval end errored with last_error. locked and approval_required block before publish; held_for_approval builds but keeps serving_commit live until the owner approves held_commit at approval_url (ADR 0069). already_published means HEAD matched the pre-request tip; missing or stale checker stamps still rerun checks and set checks_rerun. If the tip moved, even on durable retry, status is published and previous_commit is the original tip. Success or hold reports any hosted_app_url and bounded dependent metadata; inspect stale kody:@ snapshots or republish dependents yourself. See packageRunResult and the result schema for artifacts_rebuilt and phase_timings.",

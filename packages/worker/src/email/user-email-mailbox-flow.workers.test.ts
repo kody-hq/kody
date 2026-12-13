@@ -192,9 +192,10 @@ export default async function main(input = {}) {
 
 function bundleArtifactsKv(bundleKv: Map<string, string>) {
 	return {
-		async get(key: string, type?: string) {
+		async get(key: string, options?: string | { type?: string }) {
 			const value = bundleKv.get(key) ?? null
 			if (value == null) return null
+			const type = typeof options === 'string' ? options : options?.type
 			if (type === 'json') return JSON.parse(value) as unknown
 			return value
 		},

@@ -17,6 +17,7 @@ import {
 	getWorkerSentryOptions,
 } from './sentry-options.ts'
 import { runWithDynamicWorkerEvaluationBudget } from '#worker/dynamic-worker-evaluation-budget.ts'
+import { toApiError } from '#worker/open-api/errors.ts'
 
 async function fetchRuntimeWorkerRequest(
 	request: Request,
@@ -73,6 +74,62 @@ class RuntimeWorkerServiceEntrypoint
 {
 	async fetch(request: Request): Promise<Response> {
 		return fetchRuntimeWorkerRequest(request, this.env, this.ctx)
+	}
+
+	async fetchPackagePreview(
+		input: Parameters<RuntimeWorkerServiceContract['fetchPackagePreview']>[0],
+	): ReturnType<RuntimeWorkerServiceContract['fetchPackagePreview']> {
+		try {
+			const { fetchPackagePreviewOnRuntime } =
+				await import('#worker/package-previews/fetch.ts')
+			const response = await runWithDynamicWorkerEvaluationBudget(() =>
+				runWithDeferredWork(
+					(promise) => this.ctx.waitUntil(promise),
+					() => fetchPackagePreviewOnRuntime(this.env, input),
+				),
+			)
+			return { response }
+		} catch (error) {
+			const apiError = toApiError(error, { operation: 'packagePreviewFetch' })
+			if (apiError.status === 500) throw error
+			return {
+				error: {
+					status: apiError.status,
+					headers: apiError.headers,
+					...apiError.toBody().error,
+				},
+			}
+		}
+	}
+
+	async dispatchPackagePreview(
+		input: Parameters<
+			RuntimeWorkerServiceContract['dispatchPackagePreview']
+		>[0],
+	): ReturnType<RuntimeWorkerServiceContract['dispatchPackagePreview']> {
+		try {
+			const { dispatchPackagePreviewOnRuntime } =
+				await import('#worker/package-previews/dispatch.ts')
+			const result = await runWithDynamicWorkerEvaluationBudget(() =>
+				runWithDeferredWork(
+					(promise) => this.ctx.waitUntil(promise),
+					() => dispatchPackagePreviewOnRuntime(this.env, input),
+				),
+			)
+			return { result }
+		} catch (error) {
+			const apiError = toApiError(error, {
+				operation: 'packagePreviewDispatch',
+			})
+			if (apiError.status === 500) throw error
+			return {
+				error: {
+					status: apiError.status,
+					headers: apiError.headers,
+					...apiError.toBody().error,
+				},
+			}
+		}
 	}
 
 	async servePackageApp(input: RuntimePackageAppServeInput): Promise<Response> {

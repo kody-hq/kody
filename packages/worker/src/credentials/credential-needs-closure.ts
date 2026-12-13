@@ -114,6 +114,7 @@ type PublishedNeedsInput = {
 	supplierSemanticsEnabled?: boolean
 	packageAppCache?: boolean
 	manifest?: AuthoredPackageJson
+	loadManifest?: () => Promise<AuthoredPackageJson>
 	request?: object | null
 }
 
@@ -189,18 +190,20 @@ async function loadStoredNeedsForSource(
 		publishedCommit,
 		supplierSemanticsEnabled,
 		packageAppCache: input.packageAppCache,
-		loadManifest: () =>
-			input.manifest
-				? Promise.resolve(input.manifest)
-				: loadPublishedEntityManifest({ ...input, source, readOnly })
-						.then(({ manifest }) => manifest)
-						.catch((error: unknown) => {
-							reportHandledError(
-								'published-credential-needs-webhook-manifest',
-								error,
-							)
-							return null
-						}),
+		loadManifest:
+			input.loadManifest ??
+			(() =>
+				input.manifest
+					? Promise.resolve(input.manifest)
+					: loadPublishedEntityManifest({ ...input, source, readOnly })
+							.then(({ manifest }) => manifest)
+							.catch((error: unknown) => {
+								reportHandledError(
+									'published-credential-needs-webhook-manifest',
+									error,
+								)
+								return null
+							})),
 	})
 	return needs
 }

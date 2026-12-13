@@ -45,6 +45,7 @@ export const packageTransferCredentialUseBudget = {
 } as const
 
 export const workflowCredentialUsePageSize = 8
+export const applyCredentialDigestPageSize = 4
 export const workflowCredentialUseBudget = {
 	...packageTransferCredentialUseBudget,
 	concurrency: 2,
@@ -202,7 +203,7 @@ class CredentialScanMetadataDeadline extends Error {}
  * Bump when the scanner's logic changes: every cached result keyed under the
  * old version stops matching.
  */
-export const credentialUseScannerVersion = 17
+export const credentialUseScannerVersion = 18
 const credentialUseCacheTtlSeconds = 86_400
 
 async function sha256Hex(text: string) {
@@ -514,6 +515,10 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 	)
 	const laterDependencySourceIds = new Set<string>()
 	for (const dependency of dependencyKeys.values()) {
+		if (input.digestsOnly) {
+			leadDependencySourceIds.add(dependency.sourceId)
+			continue
+		}
 		if (!leadDependencySourceIds.has(dependency.sourceId)) {
 			laterDependencySourceIds.add(dependency.sourceId)
 		}
@@ -614,21 +619,26 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 			.filter((row) => row.artifact_kind === 'importable-module')
 			.map((row) => `${row.source_id}\u0000${row.published_commit}`),
 	)
-	const dependencyKvKeys = new Map<string, Array<string>>()
-	const servingKvKeys = new Map<string, Array<string>>()
+	const artifactsByDependency = new Map<string, Array<DependencyArtifact>>()
 	for (const row of dependencyArtifacts) {
 		const key = `${row.source_id}\u0000${row.published_commit}`
 		if (row.artifact_kind !== 'importable-module' && importable.has(key))
 			continue
-		if (dependencyServing.get(row.source_id) === row.published_commit) {
-			const list = servingKvKeys.get(row.source_id) ?? []
-			list.push(row.kv_key)
-			servingKvKeys.set(row.source_id, list)
-		}
-		if (!dependencyKeys.has(key)) continue
-		const list = dependencyKvKeys.get(key) ?? []
-		list.push(row.kv_key)
-		dependencyKvKeys.set(key, list)
+		const list = artifactsByDependency.get(key) ?? []
+		list.push(row)
+		artifactsByDependency.set(key, list)
+	}
+	const artifactsForDependency = ({
+		sourceId,
+		publishedCommit,
+	}: Dependency) => {
+		const serving = dependencyServing.get(sourceId)
+		return (
+			artifactsByDependency.get(`${sourceId}\u0000${publishedCommit}`) ??
+			(serving === undefined
+				? undefined
+				: artifactsByDependency.get(`${sourceId}\u0000${serving}`))
+		)
 	}
 
 	const byName = new Map<string, Array<UsableCredential>>()
@@ -703,12 +713,6 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 
 	// A bundle or needs closure rewritten in place moves these stamps.
 	const sourceStamp = new Map(sources.map((row) => [row.id, row.updated_at]))
-	const artifactStamp = new Map(
-		[...artifacts, ...dependencyArtifacts].map((row) => [
-			row.kv_key,
-			[row.bundle_sha256, row.updated_at],
-		]),
-	)
 	const credentialsDigest = input.credentials
 		.map((c) => [c.id, c.name, c.kind, c.provider, c.hosts, c.scope, c.expired])
 		.toSorted((a, b) => String(a[0]).localeCompare(String(b[0])))
@@ -759,12 +763,11 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 								dependency.name,
 								dependency.sourceId,
 								dependency.publishedCommit,
-								(
-									dependencyKvKeys.get(
-										`${dependency.sourceId}\u0000${dependency.publishedCommit}`,
-									) ?? servingKvKeys.get(dependency.sourceId)
-								)?.map((kvKey) => [kvKey, artifactStamp.get(kvKey) ?? null]) ??
-									null,
+								artifactsForDependency(dependency)?.map((row) => [
+									row.kv_key,
+									row.bundle_sha256,
+									row.updated_at,
+								]) ?? null,
 							]),
 				mappings: (mappingsByPackage.get(pkg.id) ?? []).map((row) => [
 					row.need_key,
@@ -1026,16 +1029,13 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 			const bundles: Array<{ kvKey: string; via: string | null }> =
 				ownArtifacts.map((row) => ({ kvKey: row.kv_key, via: null }))
 			for (const dependency of dependencies ?? []) {
-				const kvKeys =
-					dependencyKvKeys.get(
-						`${dependency.sourceId}\u0000${dependency.publishedCommit}`,
-					) ?? servingKvKeys.get(dependency.sourceId)
-				if (!kvKeys || kvKeys.length === 0) {
+				const imported = artifactsForDependency(dependency)
+				if (!imported || imported.length === 0) {
 					unknown.push(`no bundle for ${dependency.name}`)
 					continue
 				}
-				for (const kvKey of kvKeys) {
-					bundles.push({ kvKey, via: dependency.name })
+				for (const row of imported) {
+					bundles.push({ kvKey: row.kv_key, via: dependency.name })
 				}
 			}
 			let bundlesRead = 0
