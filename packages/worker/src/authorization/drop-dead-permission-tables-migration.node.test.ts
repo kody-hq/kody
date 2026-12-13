@@ -91,6 +91,17 @@ test('retiring the permission cutover soft-deletes duplicate live grants and inv
 		null,
 		'third',
 	)
+	db.exec(`
+		INSERT INTO grant_permissions (grant_id, permission) VALUES
+			('manual', 'secret:use'),
+			('backfilled', 'secret:use'),
+			('backfilled', 'secret:read_local'),
+			('old-deleted', 'secret:delete'),
+			('other-org', 'secret:write'),
+			('newer', 'secret:write'),
+			('older-tied', 'secret:read_local'),
+			('older-first-id', 'secret:use');
+	`)
 
 	db.exec(readFileSync(new URL(migration, directory), 'utf8'))
 
@@ -104,6 +115,22 @@ test('retiring the permission cutover soft-deletes duplicate live grants and inv
 		{ id: 'manual', updated_at: newest },
 		{ id: 'older-first-id', updated_at: oldest },
 		{ id: 'other-org', updated_at: oldest },
+	])
+	expect(
+		db
+			.prepare(
+				`SELECT gp.grant_id, gp.permission
+				 FROM grant_permissions gp JOIN grants g ON g.id = gp.grant_id
+				 WHERE g.deleted_at IS NULL ORDER BY gp.grant_id, gp.permission`,
+			)
+			.all(),
+	).toEqual([
+		{ grant_id: 'manual', permission: 'secret:read_local' },
+		{ grant_id: 'manual', permission: 'secret:use' },
+		{ grant_id: 'older-first-id', permission: 'secret:read_local' },
+		{ grant_id: 'older-first-id', permission: 'secret:use' },
+		{ grant_id: 'older-first-id', permission: 'secret:write' },
+		{ grant_id: 'other-org', permission: 'secret:write' },
 	])
 	const isoTimestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u
 	const deletedAt = db

@@ -9,6 +9,20 @@ WHERE deleted_at IS NULL AND id IN (
 	HAVING COUNT(*) > 1
 );
 
+WITH grant_survivors AS (
+	SELECT id, FIRST_VALUE(id) OVER (
+		PARTITION BY org_id, resource_type, resource_id, subject_type, subject_id
+		ORDER BY (backfill_source IS NOT NULL), created_at, id
+	) AS survivor_id
+	FROM grants
+	WHERE deleted_at IS NULL
+)
+INSERT OR IGNORE INTO grant_permissions (grant_id, permission)
+SELECT survivor.survivor_id, gp.permission
+FROM grant_survivors AS survivor
+JOIN grant_permissions AS gp ON gp.grant_id = survivor.id
+WHERE survivor.id <> survivor.survivor_id;
+
 WITH ranked_grants AS (
 	SELECT id, ROW_NUMBER() OVER (
 		PARTITION BY org_id, resource_type, resource_id, subject_type, subject_id
