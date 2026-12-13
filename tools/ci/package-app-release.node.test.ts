@@ -69,6 +69,14 @@ test('keeps compute private and forwards existing state ownership from the front
 	const runtime = {
 		routes: [{ pattern: '*.example.test' }],
 		migrations: [{ tag: 'v1' }],
+		workflows: [
+			{
+				binding: 'DYNAMIC_CALLABLE_WORKFLOWS',
+				name: 'runtime-workflow',
+				class_name: 'DynamicCallableWorkflow',
+				limits: {},
+			},
+		],
 		services: [{ binding: 'JOBS', service: 'jobs' }],
 		kv_namespaces: [
 			{ binding: 'BUNDLE_ARTIFACTS_KV', id: 'kv' },
@@ -92,6 +100,14 @@ test('keeps compute private and forwards existing state ownership from the front
 	)
 	expect(front).not.toHaveProperty('routes')
 	expect(front).not.toHaveProperty('migrations')
+	expect(front.workflows).toEqual([
+		{
+			binding: 'DYNAMIC_CALLABLE_WORKFLOWS',
+			name: 'runtime-workflow',
+			class_name: 'DynamicCallableWorkflow',
+			script_name: 'runtime',
+		},
+	])
 	expect(front.workers_dev).toBe(false)
 	expect(front.services).toEqual([
 		...runtime.services,
