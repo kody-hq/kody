@@ -100,55 +100,34 @@ test('stream fill JSON-escapes values', async () => {
 	await fill.done
 })
 
-test('stream fill refuses percent-encoded placeholders outside form bodies', async () => {
-	const fill = createPlaceholderFillStream({
-		source: chunkedStream(['%7B%7Bsecret%3Atoken%7D%7D']),
-		format: 'text',
-		replacements: new Map(),
-		resolve: async () => [],
-	})
-	await expect(readAll(fill.stream)).rejects.toBeInstanceOf(
-		EncodedPlaceholderError,
-	)
-})
-
-test('stream fill accepts percent-encoded placeholders in form bodies', async () => {
-	const replacements = new Map([['{{secret:token}}', 'a b']])
-	const fill = createPlaceholderFillStream({
-		source: chunkedStream(['q=%7B%7Bsecret%3Atoken%7D%7D']),
-		format: 'form',
-		replacements,
-		allowPercentEncoded: true,
-		resolve: async () => [],
-	})
-	expect(decode(await readAll(fill.stream))).toBe('q=a+b')
-	await fill.done
-})
-
-test('stream fill joins a percent-encoded form placeholder split across chunks', async () => {
-	const replacements = new Map([['{{secret:token}}', 'ok']])
-	const fill = createPlaceholderFillStream({
-		source: chunkedStream(['q=%7B%7Bsec', 'ret%3Atoken%7D%7D']),
-		format: 'form',
-		replacements,
-		allowPercentEncoded: true,
-		resolve: async () => [],
-	})
-	expect(decode(await readAll(fill.stream))).toBe('q=ok')
-	await fill.done
-})
-
-test('stream fill refuses percent-encoded placeholders split across text chunks', async () => {
-	const fill = createPlaceholderFillStream({
-		source: chunkedStream(['%7B%7Bsec', 'ret%3Atoken%7D%7D']),
-		format: 'text',
-		replacements: new Map(),
-		resolve: async () => [],
-	})
-	await expect(readAll(fill.stream)).rejects.toBeInstanceOf(
-		EncodedPlaceholderError,
-	)
-})
+test.each([
+	{ chunks: ['%7B%7Bsecret%3Atoken%7D%7D'] },
+	{ chunks: ['%7B%7Bsec', 'ret%3Atoken%7D%7D'] },
+])(
+	'only form bodies can fill percent-encoded placeholders in $chunks',
+	async ({ chunks }) => {
+		const text = createPlaceholderFillStream({
+			source: chunkedStream(chunks),
+			format: 'text',
+			replacements: new Map(),
+			resolve: async () => [],
+		})
+		await expect(readAll(text.stream)).rejects.toBeInstanceOf(
+			EncodedPlaceholderError,
+		)
+		const form = createPlaceholderFillStream({
+			source: chunkedStream(
+				chunks.map((chunk, index) => (index === 0 ? 'q=' + chunk : chunk)),
+			),
+			format: 'form',
+			replacements: new Map([['{{secret:token}}', 'a b']]),
+			allowPercentEncoded: true,
+			resolve: async () => [],
+		})
+		expect(decode(await readAll(form.stream))).toBe('q=a+b')
+		await form.done
+	},
+)
 
 test('stream fill refuses base64 placeholders in form bodies', async () => {
 	const opener = btoa('{{secret:')
@@ -191,86 +170,53 @@ test('stream fill settles done when the consumer cancels', async () => {
 	await expect(fill.done).resolves.toBeUndefined()
 })
 
-test('stream fill leaves nested placeholders in values literal (single pass)', async () => {
-	const replacements = new Map([
-		['{{secret:token}}', '{{secret:apiKey}}'],
-		['{{secret:apiKey}}', 'api-key-value'],
-	])
-	const fill = createPlaceholderFillStream({
-		source: chunkedStream(['Bearer {{secret:token}}']),
+test.each([
+	{
+		chunks: ['Bearer {{secret:token}}'],
+		value: '{{secret:apiKey}}',
+		expected: 'Bearer {{secret:apiKey}}',
 		format: 'text',
-		replacements,
-		resolve: async () => [],
-	})
-	expect(decode(await readAll(fill.stream))).toBe('Bearer {{secret:apiKey}}')
-	await fill.done
-})
-
-test('stream fill fills a later top-level placeholder without expanding nested text from a prior value', async () => {
-	const replacements = new Map([
-		['{{secret:token}}', '{{secret:apiKey}}'],
-		['{{secret:apiKey}}', 'api-key-value'],
-	])
-	const fill = createPlaceholderFillStream({
-		source: chunkedStream(['{{secret:token}}', ' and {{secret:apiKey}}']),
+	},
+	{
+		chunks: ['{{secret:token}}', ' and {{secret:apiKey}}'],
+		value: '{{secret:apiKey}}',
+		expected: '{{secret:apiKey}} and api-key-value',
 		format: 'text',
-		replacements,
-		resolve: async () => [],
-	})
-	expect(decode(await readAll(fill.stream))).toBe(
-		'{{secret:apiKey}} and api-key-value',
-	)
-	await fill.done
-})
-
-test('stream fill does not fill a placeholder formed by a secret value plus the next chunk', async () => {
-	const replacements = new Map([
-		['{{secret:token}}', 'prefix-{{secret:api'],
-		['{{secret:apiKey}}', 'api-key-value'],
-	])
-	const fill = createPlaceholderFillStream({
-		source: chunkedStream(['{{secret:token}}', 'Key}} suffix']),
+	},
+	{
+		chunks: ['{{secret:token}}', 'Key}} suffix'],
+		value: 'prefix-{{secret:api',
+		expected: 'prefix-{{secret:apiKey}} suffix',
 		format: 'text',
-		replacements,
-		resolve: async () => [],
-	})
-	expect(decode(await readAll(fill.stream))).toBe(
-		'prefix-{{secret:apiKey}} suffix',
-	)
-	await fill.done
-})
-
-test('stream fill does not fill when a value opener prefix recombines with the next chunk', async () => {
-	const replacements = new Map([
-		['{{secret:token}}', '{{secre'],
-		['{{secret:apiKey}}', 'api-key-value'],
-	])
-	const fill = createPlaceholderFillStream({
-		source: chunkedStream(['A={{secret:token}}', 't:apiKey}}']),
+	},
+	{
+		chunks: ['A={{secret:token}}', 't:apiKey}}'],
+		value: '{{secre',
+		expected: 'A={{secret:apiKey}}',
 		format: 'text',
-		replacements,
-		resolve: async () => [],
-	})
-	expect(decode(await readAll(fill.stream))).toBe('A={{secret:apiKey}}')
-	await fill.done
-})
-
-test('stream fill JSON path keeps nested placeholders in values literal across chunks', async () => {
-	const replacements = new Map([
-		['{{secret:token}}', 'say "{{secret:apiKey}}"'],
-		['{{secret:apiKey}}', 'api-key-value'],
-	])
-	const fill = createPlaceholderFillStream({
-		source: chunkedStream(['{"a":"', '{{secret:token}}', '"}']),
+	},
+	{
+		chunks: ['{"a":"', '{{secret:token}}', '"}'],
+		value: 'say "{{secret:apiKey}}"',
+		expected: '{"a":"say \\"{{secret:apiKey}}\\""}',
 		format: 'json',
-		replacements,
-		resolve: async () => [],
-	})
-	expect(decode(await readAll(fill.stream))).toBe(
-		'{"a":"say \\"{{secret:apiKey}}\\""}',
-	)
-	await fill.done
-})
+	},
+] as const)(
+	'stream fill only expands source placeholders in $format chunks $chunks',
+	async ({ chunks, value, expected, format }) => {
+		const fill = createPlaceholderFillStream({
+			source: chunkedStream(chunks),
+			format,
+			replacements: new Map([
+				['{{secret:token}}', value],
+				['{{secret:apiKey}}', 'api-key-value'],
+			]),
+			resolve: async () => [],
+		})
+		expect(decode(await readAll(fill.stream))).toBe(expected)
+		await fill.done
+	},
+)
 
 test('stream fill multipart keeps nested placeholders in part values literal', async () => {
 	const boundary = '----bound'

@@ -3,10 +3,6 @@ import { build } from 'esbuild'
 import { resolve } from 'node:path'
 import { readFileSync } from 'node:fs'
 const styles = readFileSync('packages/worker/public/styles.css', 'utf8')
-import {
-	fileViewerKind,
-	detectFileMediaType,
-} from '../packages/worker/universal/file-viewers.ts'
 let app: string, worker: string
 const data = {
 	name: 'Launch',
@@ -72,14 +68,6 @@ test.beforeEach(async ({ page }) => {
 							},
 		)
 	})
-})
-test('JSON detection handles extensions and vendor types', () => {
-	expect(fileViewerKind('Launch', 'application/vnd.kody.page+json')).toBeNull()
-	expect(fileViewerKind('data.json', 'text/plain')).toBe('json')
-	expect(fileViewerKind('response', 'application/problem+json')).toBe('json')
-	expect(detectFileMediaType('data.JSON', 'application/octet-stream')).toBe(
-		'application/json',
-	)
 })
 test('large JSON uses virtual source and batched, keyboard accessible tree rows', async ({
 	page,

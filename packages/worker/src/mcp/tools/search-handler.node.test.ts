@@ -16,6 +16,8 @@ import type * as PackageRepo from '#worker/package-registry/repo.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import type * as SearchRateLimit from '#worker/search-rate-limit.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
+import { expectMcpToolStructuredContent } from '#worker/test-support/mcp-tool-output-validation.ts'
+import { searchToolOutputSchema } from './search-tool-definition.ts'
 import type * as MemoryToolContext from './memory-tool-context.ts'
 import type * as OnboardingNotice from './search-onboarding-notice.ts'
 import {
@@ -314,7 +316,15 @@ async function getSearchHandler(
 	expect(registerTool).toHaveBeenCalledTimes(1)
 	const [name, , handler] = registerTool.mock.calls[0] ?? []
 	expect(name).toBe('search')
-	return handler as SearchHandler
+	const search = handler as SearchHandler
+	return async (input: Parameters<SearchHandler>[0]) => {
+		const response = await search(input)
+		expectMcpToolStructuredContent(
+			searchToolOutputSchema,
+			response.structuredContent,
+		)
+		return response
+	}
 }
 
 const textOf = (response: SearchResponse) =>
@@ -727,8 +737,15 @@ test('search tool batches entity detail with per-ref isolation and preserves sin
 		),
 	)
 
+	for (const entry of batchSuccess.structuredContent.result as Array<unknown>) {
+		expect(entry).not.toHaveProperty('relatedOperations')
+	}
 	const partialFailure = await handler({
-		entity: ['capability:mcp:widgets:createwidget', 'capability:missing_thing'],
+		entity: [
+			'capability:mcp:widgets:createwidget',
+			'capability:missing_thing',
+			'guide:package_authoring#missing-heading',
+		],
 		conversationId: 'conv-batch-partial',
 	})
 	expect(partialFailure.isError).toBeUndefined()
@@ -741,6 +758,10 @@ test('search tool batches entity detail with per-ref isolation and preserves sin
 		expect.objectContaining({
 			entityRef: 'capability:missing_thing',
 			error: expect.stringMatching(/not found/i),
+		}),
+		expect.objectContaining({
+			entityRef: 'guide:package_authoring#missing-heading',
+			error: expect.any(String),
 		}),
 	])
 
@@ -1011,6 +1032,16 @@ test('integration entity detail enriches related packages without bloating ranke
 		],
 	})
 
+	expect(detail.structuredContent.result).toMatchObject({
+		clientId: 'github-client-id-value',
+	})
+	expect(detail.structuredContent.result).not.toHaveProperty(
+		'accessTokenSecretName',
+	)
+	expect(detail.structuredContent.result).not.toHaveProperty(
+		'clientSecretSecretName',
+	)
+	expect(textOf(detail)).toContain('listing-github')
 	// A same-provider user package wins over community listings.
 	mockModule.searchCommunityListings.mockClear()
 	mockModule.listSavedPackagesByUserId.mockResolvedValue([
@@ -1025,6 +1056,7 @@ test('integration entity detail enriches related packages without bloating ranke
 		conversationId: 'conv-integration-user-pkg',
 	})
 	expect(mockModule.searchCommunityListings).not.toHaveBeenCalled()
+	expect(textOf(userPackageDetail)).toContain('package:github')
 	expect(userPackageDetail.structuredContent.result).toMatchObject({
 		type: 'integration',
 		relatedPackageSuggestions: [
@@ -1229,6 +1261,7 @@ test('search tool domain param: browse, reject unknown, scope ranked results, an
 				id: 'meta',
 				capabilityCount: 1,
 				sampleCapabilities: ['search_docs'],
+				usage: expect.stringContaining('domain: "meta"'),
 			},
 		],
 	})
@@ -1274,6 +1307,9 @@ test('search tool batch sends repeated guide metadata once so requested sections
 	const guides = (
 		response.structuredContent as { guides?: Record<string, unknown> }
 	).guides
+	expect(JSON.stringify({ result, guides }).length).toBeLessThanOrEqual(
+		maxChars,
+	)
 	const errors = result.map((entry) => entry['error'])
 	const guideMetadata = guides?.['guide:execution_contexts']
 	if (

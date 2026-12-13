@@ -150,7 +150,6 @@ import { adminCredentialAllowedPackagesWouldBlockReportCapability } from './admi
 import { adminCredentialAllowedPackagesGrandfatherCapability } from './admin-credential-allowed-packages-grandfather.ts'
 import { adminCreatorAccessBackfillCapability } from './admin-creator-access-backfill.ts'
 import { adminPreBindingArtifactRebuildCapability } from './admin-pre-binding-artifact-rebuild.ts'
-import { adminListedPackageFetchBindingScanCapability } from './admin-listed-package-fetch-binding-scan.ts'
 import { adminCredentialAttributionLogReportCapability } from './admin-credential-attribution-log-report.ts'
 import { adminAppDbStorageReportCapability } from './admin-app-db-storage-report.ts'
 import { adminDrSealStatusCapability } from './admin-dr-seal-status.ts'
@@ -287,7 +286,6 @@ export const adminDomain = defineDomain({
 		adminPublishFinalizeResumeCapability,
 		adminAdoptPackageFinalizationCapability,
 		adminPreBindingArtifactRebuildCapability,
-		adminListedPackageFetchBindingScanCapability,
 		adminCredentialAttributionLogReportCapability,
 		adminAppDbStorageReportCapability,
 		adminDrSealStatusCapability,

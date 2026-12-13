@@ -100,80 +100,32 @@ test('repoReadFile focuses # line and heading anchors and rejects missing ones',
 	expect((missingLine as Error).message).toMatch(/past the end/)
 })
 
-test('repoReadFile rewraps a folder path as a caller error (KODY-CA)', async () => {
+test('repoReadFile maps direct, nested and shell directory errors to caller failures and leaves storage failures visible', async () => {
 	const directoryMessage =
 		'repo session read target "src" is a directory. Pass a file path (for example src/index.ts), or use repoTree to list the folder.'
-	mocks.repoSessionRpc.mockReturnValue({
-		readFile: vi.fn(async () => {
-			throw new Error(directoryMessage)
-		}),
-	})
-
-	const error = await repoReadFileCapability
-		.handler({ session_id: 'session-1', path: 'src' }, createContext())
-		.then(
-			() => null,
-			(caught: unknown) => caught,
+	const readFile = vi.fn()
+	mocks.repoSessionRpc.mockReturnValue({ readFile })
+	const read = () =>
+		repoReadFileCapability.handler(
+			{ session_id: 'session-1', path: 'src' },
+			createContext(),
 		)
-	expect(error).toBeInstanceOf(McpCallerError)
-	expect((error as Error).message).toBe(directoryMessage)
-})
-
-test('repoReadFile rewraps a nested directory-target cause as a caller error', async () => {
-	const directoryMessage =
-		'repo session read target "src" is a directory. Pass a file path (for example src/index.ts), or use repoTree to list the folder.'
-	mocks.repoSessionRpc.mockReturnValue({
-		readFile: vi.fn(async () => {
-			throw new Error('Repo session read failed.', {
-				cause: new Error(directoryMessage),
-			})
+	async function expectDirectoryError(error: Error) {
+		readFile.mockRejectedValueOnce(error)
+		const result = read()
+		await expect(result).rejects.toBeInstanceOf(McpCallerError)
+		await expect(result).rejects.toThrow(directoryMessage)
+	}
+	await expectDirectoryError(new Error(directoryMessage))
+	await expectDirectoryError(
+		new Error('Repo session read failed.', {
+			cause: new Error(directoryMessage),
 		}),
-	})
-
-	const error = await repoReadFileCapability
-		.handler({ session_id: 'session-1', path: 'src' }, createContext())
-		.then(
-			() => null,
-			(caught: unknown) => caught,
-		)
-	expect(error).toBeInstanceOf(McpCallerError)
-	expect((error as Error).message).toBe(directoryMessage)
-})
-
-test('repoReadFile maps a raw shell EISDIR to the directory-target caller error', async () => {
-	mocks.repoSessionRpc.mockReturnValue({
-		readFile: vi.fn(async () => {
-			throw new Error('EISDIR: /session/src is a directory')
-		}),
-	})
-
-	const error = await repoReadFileCapability
-		.handler({ session_id: 'session-1', path: 'src' }, createContext())
-		.then(
-			() => null,
-			(caught: unknown) => caught,
-		)
-	expect(error).toBeInstanceOf(McpCallerError)
-	expect((error as Error).message).toBe(
-		'repo session read target "src" is a directory. Pass a file path (for example src/index.ts), or use repoTree to list the folder.',
 	)
-})
-
-test('repoReadFile leaves other read failures platform-visible', async () => {
-	mocks.repoSessionRpc.mockReturnValue({
-		readFile: vi.fn(async () => {
-			throw new Error('SQLITE_BUSY: database is locked')
-		}),
-	})
-
-	const error = await repoReadFileCapability
-		.handler({ session_id: 'session-1', path: 'src/index.ts' }, createContext())
-		.then(
-			() => null,
-			(caught: unknown) => caught,
-		)
-	expect(error).toBeInstanceOf(Error)
-	expect(error).not.toBeInstanceOf(McpCallerError)
+	await expectDirectoryError(new Error('EISDIR: /session/src is a directory'))
+	const busy = new Error('SQLITE_BUSY: database is locked')
+	readFile.mockRejectedValueOnce(busy)
+	await expect(read()).rejects.toBe(busy)
 })
 
 test('repoReadFile still returns the file when skill-read analytics fail', async () => {

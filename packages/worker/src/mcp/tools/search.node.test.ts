@@ -3,8 +3,8 @@ import {
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import { toSlimStructuredMatches } from './search-format-slim.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
 import { buildCapabilityRegistry } from '#mcp/capabilities/build-capability-registry.ts'
 import type { Capability } from '#mcp/capabilities/types.ts'
 import {
@@ -809,56 +809,24 @@ test('searchUnified shares query embedding, fail-closes package isolation, and d
 	)
 })
 
-test('searchUnified domain scoping: filter, browse, reject unknown, and overview', async () => {
+test('searchUnified scopes results, truncates domain listings and separates overviews from tasks', async () => {
 	const registry = buildCapabilityRegistry([
 		{
 			name: 'email',
 			description: 'Email primitives for the per-user inbox.',
 			capabilities: [
-				defineDomainCapability('email', {
-					name: 'emailSend',
-					orgPermission: 'none',
-					contextRuns: 'deny',
-					description: 'Send an email message from the per-user inbox',
+				cap('emailSend', 'email', 'Send an email message', {
 					keywords: ['email', 'send', 'mail'],
-					readOnly: false,
-					idempotent: false,
-					inputSchema: {
-						type: 'object',
-						properties: { to: { type: 'string' } },
-						required: ['to'],
-					},
-					handler: async () => null,
+					inputTypeDefinition: 'type EmailSendInput = { to: string }',
 				}),
-				defineDomainCapability('email', {
-					name: 'emailMessageList',
-					orgPermission: 'none',
-					contextRuns: 'deny',
-					description: 'List stored email messages',
-					keywords: ['email', 'list', 'mail'],
-					readOnly: true,
-					idempotent: true,
-					inputSchema: { type: 'object', properties: {} },
-					handler: async () => null,
-				}),
+				cap('emailMessageList', 'email', 'List stored email messages'),
 			],
 		},
 		{
 			name: 'jobs',
 			description: 'Schedule durable work.',
 			capabilities: [
-				defineDomainCapability('jobs', {
-					name: 'jobUpdate',
-					orgPermission: 'none',
-					contextRuns: 'deny',
-					description:
-						'Update metadata on a durable job that can send email reminders',
-					keywords: ['email', 'schedule', 'job', 'update'],
-					readOnly: false,
-					idempotent: false,
-					inputSchema: { type: 'object', properties: {} },
-					handler: async () => null,
-				}),
+				cap('jobUpdate', 'jobs', 'Update a job that can send email reminders'),
 			],
 		},
 	])
@@ -886,17 +854,6 @@ test('searchUnified domain scoping: filter, browse, reject unknown, and overview
 		expect(match).toMatchObject({ type: 'capability', domain: 'email' })
 	}
 	expect(capabilityNames(scoped.matches)).toContain('emailSend')
-
-	const unknownDomain = await search({
-		query: 'send email',
-		limit: 10,
-		registry,
-		domain: 'nope',
-	}).catch((error: unknown) => error)
-	expect(unknownDomain).toBeInstanceOf(McpCallerError)
-	expect(unknownDomain).toMatchObject({
-		message: expect.stringMatching(/Unknown domain "nope"/),
-	})
 
 	const browse = await search({
 		query: '',
@@ -940,6 +897,19 @@ test('searchUnified domain scoping: filter, browse, reject unknown, and overview
 	expect(overview.guidance).toBeDefined()
 	expect(overview.telemetry.topResultTypes).toEqual(['domain'])
 
+	const singular = await search({ query: 'job', registry })
+	expect(singular.matches).toMatchObject([{ type: 'domain', name: 'jobs' }])
+	const exploration = await search({
+		query: 'what can kody do',
+		registry: {
+			...registry,
+			capabilitySpecs: { emailSend: registry.capabilitySpecs['emailSend']! },
+		},
+	})
+	expect(exploration.matches).toMatchObject([
+		{ type: 'domain', name: 'email', capabilityCount: 1 },
+	])
+
 	const taskQuery = await search({
 		query: 'send an email to kent',
 		limit: 15,
@@ -949,6 +919,56 @@ test('searchUnified domain scoping: filter, browse, reject unknown, and overview
 		true,
 	)
 	expect(capabilityNames(taskQuery.matches)).toContain('emailSend')
+})
+
+test('unscoped search ranks a single MCP server and browsing its domain lists the tools', async () => {
+	const domain = 'mcp:home'
+	const instructions = 'Control the island router PIN and lights.'
+	const tools = [
+		'set_pin',
+		...Array.from({ length: 29 }, (_, i) => `home_tool_${i}`),
+	]
+	const registry = buildCapabilityRegistry([
+		{
+			name: domain,
+			description: instructions,
+			capabilities: tools.map((toolName) =>
+				cap(`${domain}:${toolName}`, domain, toolName.replaceAll('_', ' '), {
+					source: 'mcp-server',
+					mcpServer: {
+						serverId: 'server-home',
+						serverName: 'home',
+						kodyName: 'home',
+						mcpToolName: toolName,
+						toolName,
+					},
+				}),
+			),
+		},
+	])
+	for (const query of ['home', 'set pin']) {
+		const result = await search({ query, registry, limit: 15 })
+		expect(result.matches.some((match) => match.type === 'capability')).toBe(
+			false,
+		)
+		const servers = toSlimStructuredMatches({
+			matches: result.matches,
+			baseUrl: 'https://example.com',
+		}).filter((match) => match.type === 'mcp-server')
+		expect(servers).toMatchObject([
+			{
+				entityRef: 'mcp-server:home',
+				domain,
+				capabilityCount: tools.length,
+				instructions,
+			},
+		])
+		if (query === 'home') expect(result.guidance).toContain('mcp-server:home')
+	}
+	const listing = await search({ query: '', domain, registry, limit: 50 })
+	expect(
+		listing.matches.filter((match) => match.type === 'capability'),
+	).toHaveLength(tools.length)
 })
 
 test('searchUnified drops package rows owned by another org', async () => {

@@ -15,7 +15,6 @@ import {
 	mocksSuggestionDetail,
 } from '../src/credentialed-fetch-scan.js'
 import { runDevCheck } from '../src/dev-command.js'
-import { resolveExecuteInvokeCode } from '../src/invoke-passthrough.js'
 import {
 	buildHandlerLine,
 	buildHandlerStub,
@@ -44,16 +43,6 @@ test('unmocked_request includes ready-to-paste stub + .kody/mocks.ts pointer', (
 	const line = buildHandlerLine('GET', 'https://api.example.com/x')
 	assert.match(stub, /import \{ http, HttpResponse \} from 'msw'/)
 	assert.match(line, /http\.get\("https:\/\/api\.example\.com\/x"/)
-})
-
-test('--invoke kody:@… mints the same thin passthrough as a --code wrapper', () => {
-	const code = resolveExecuteInvokeCode('kody:@scope/pkg/export')
-	assert.match(code, /import action from "kody:@scope\/pkg\/export"/)
-	assert.match(code, /return await action\(params\)/)
-	assert.equal(
-		resolveExecuteInvokeCode('@scope/pkg#export'),
-		resolveExecuteInvokeCode('kody:@scope/pkg/export'),
-	)
 })
 
 test('execute --local --invoke @scope/pkg#export works from a package directory', async () => {

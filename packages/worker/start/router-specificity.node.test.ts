@@ -44,27 +44,33 @@ test('native static nested endpoints beat dynamic siblings', () => {
 		expect(match(path)).toMatchObject({ path: expected, exact: true })
 	}
 })
-test('native suffix parameters strip Markdown and image extensions', () => {
-	expect(match('/blog/hello-world.md')).toMatchObject({
-		path: '/blog/{$slug}.md',
-		params: { slug: 'hello-world' },
-		exact: true,
-	})
-	expect(match('/docs/how-kody-works.md')).toMatchObject({
-		path: '/docs/{$slug}.md',
-		params: { slug: 'how-kody-works' },
-		exact: true,
-	})
-	expect(match('/og/pricing.png')).toMatchObject({
-		path: '/og/{$page}.png',
-		params: { page: 'pricing' },
-		exact: true,
-	})
-	expect(match('/profiles/ada/avatar/abcdef.jpg')).toMatchObject({
-		path: '/profiles/$username/avatar/$file',
-		params: { username: 'ada', file: 'abcdef.jpg' },
-		exact: true,
-	})
+test.each([
+	['/blog/hello-world.md', '/blog/{$slug}.md', { slug: 'hello-world' }],
+	['/docs/how-kody-works.md', '/docs/{$slug}.md', { slug: 'how-kody-works' }],
+	['/og/pricing.png', '/og/{$page}.png', { page: 'pricing' }],
+	[
+		'/profiles/ada/avatar/abcdef.jpg',
+		'/profiles/$username/avatar/$file',
+		{ username: 'ada', file: 'abcdef.jpg' },
+	],
+	['/@ada/-/secrets', '/@{$orgSlug}/-/secrets', { orgSlug: 'ada' }],
+	[
+		'/@ada/package',
+		'/@{$username}/$kodyId',
+		{ username: 'ada', kodyId: 'package' },
+	],
+	[
+		'/@ada/package/files/src/index.ts',
+		'/@{$username}/$kodyId/files/$',
+		{ _splat: 'src/index.ts' },
+	],
+	[
+		'/@acme/-/approvals/bundle-123',
+		'/@{$orgSlug}/-/approvals/$bundleId',
+		{ orgSlug: 'acme', bundleId: 'bundle-123' },
+	],
+] as const)('matches %s as %s', (url, path, params) => {
+	expect(match(url)).toMatchObject({ path, params, exact: true })
 })
 test('raw and asset splats accept both their root and nested file paths', () => {
 	for (const [root, pattern] of [
@@ -80,29 +86,4 @@ test('raw and asset splats accept both their root and nested file paths', () => 
 			exact: true,
 		})
 	}
-})
-test('organization management paths do not consume public package paths', () => {
-	expect(match('/@ada/-/secrets')).toMatchObject({
-		path: '/@{$orgSlug}/-/secrets',
-		params: { orgSlug: 'ada' },
-		exact: true,
-	})
-	expect(match('/@ada/package')).toMatchObject({
-		path: '/@{$username}/$kodyId',
-		params: { username: 'ada', kodyId: 'package' },
-		exact: true,
-	})
-	expect(match('/@ada/package/files/src/index.ts')).toMatchObject({
-		path: '/@{$username}/$kodyId/files/$',
-		params: { _splat: 'src/index.ts' },
-		exact: true,
-	})
-})
-
-test('approval bundles bind the organization and bundle independently of public package paths', () => {
-	expect(match('/@acme/-/approvals/bundle-123')).toMatchObject({
-		path: '/@{$orgSlug}/-/approvals/$bundleId',
-		params: { orgSlug: 'acme', bundleId: 'bundle-123' },
-		exact: true,
-	})
 })

@@ -29,16 +29,9 @@ test('flips the remote Page name below the caret when there is no space above', 
 	).toEqual({ ...label, left: 18, top: 25 })
 })
 
-test('stacked names clear the full labeled line, including its leading', () => {
-	const line = { left: 40, top: 40, bottom: 78 }
-	const first = placePageCaretLabel(line, label, viewport, [])
-	const second = placePageCaretLabel(line, label, viewport, [first])
-	expect(first.top + first.height).toBeLessThanOrEqual(line.top)
-	expect(second.top).toBeGreaterThanOrEqual(line.bottom)
-})
-
 test('separates nearby remote Page names without moving a name in a different column', () => {
-	const caret = { left: 40, top: 70, bottom: 85 }
+	// Include the line's leading in the space the stacked names must clear.
+	const caret = { left: 40, top: 70, bottom: 108 }
 	const first = placePageCaretLabel(caret, label, viewport, [])
 	const second = placePageCaretLabel(caret, label, viewport, [first])
 	const third = placePageCaretLabel(caret, label, viewport, [first, second])
@@ -48,7 +41,7 @@ test('separates nearby remote Page names without moving a name in a different co
 		third,
 	])
 	expect([first.top, second.top, third.top, fourth.top]).toEqual([
-		50, 85, 28, 107,
+		50, 108, 28, 130,
 	])
 	expect(
 		placePageCaretLabel({ ...caret, left: 200 }, label, viewport, [

@@ -36,15 +36,12 @@ function migratedDb() {
 	return createD1FromSqlite(sqlite)
 }
 
-test('a legacy credential narrows to headers plus opted-in parts', () => {
+test('intersects stored placement with opt-ins and defaults legacy credentials to headers', () => {
 	expect(effectiveFillPlacement(null, none)).toEqual({ headers: true })
 	expect(effectiveFillPlacement(null, { ...none, query: true })).toEqual({
 		headers: true,
 		query: true,
 	})
-})
-
-test('query, path, and body need both the stored part and an opt-in', () => {
 	expect(
 		effectiveFillPlacement({ headers: ['X-Api-Key'], body: true }, none),
 	).toEqual({ headers: ['X-Api-Key'] })

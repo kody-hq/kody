@@ -196,7 +196,7 @@ test('dev asset paths are decoded and never escape the assets dir', () => {
 	assert.equal(inferDevAssetContentType('LICENSE'), 'application/octet-stream')
 })
 
-test('loadPackageManifest reads kody.dev and the object form of kody.app.client', async () => {
+test('loadPackageManifest reads kody.dev and object forms of app client and assets', async () => {
 	const root = await mkdtemp(join(tmpdir(), 'kody-dev-manifest-'))
 	try {
 		await writeFile(
@@ -208,13 +208,14 @@ test('loadPackageManifest reads kody.dev and the object form of kody.app.client'
 					app: {
 						entry: './app/entry.ts',
 						client: { entry: './app/client.ts', externals: ['preact'] },
-						assets: './public',
+						assets: { directory: './public', immutable: ['chunks'] },
 					},
 					dev: { prebuild: ' node gen.mjs ', ignore: ['public/generated'] },
 				},
 			}),
 		)
 		const manifest = await loadPackageManifest(root)
+		assert.equal(manifest.app?.assets, './public')
 		assert.equal(manifest.app?.client, './app/client.ts')
 		assert.deepEqual(manifest.app?.clientExternals, ['preact'])
 		assert.deepEqual(manifest.dev, {

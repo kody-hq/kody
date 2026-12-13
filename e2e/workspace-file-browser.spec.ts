@@ -71,6 +71,11 @@ test('columns show direct children, retain ancestors, and preview a selected fil
 	page,
 }) => {
 	await page.goto('https://browser.test/')
+	const empty = page.getByRole('region', {
+		name: 'No file selected',
+		exact: true,
+	})
+	await expect(empty).toContainText('Pick a file or create one.')
 	const root = page.getByRole('navigation', {
 		name: 'Workspace root',
 		exact: true,
@@ -90,28 +95,11 @@ test('columns show direct children, retain ancestors, and preview a selected fil
 	await expect(
 		page.getByRole('region', { name: 'Preview Mark.png', exact: true }),
 	).toContainText('Preview content: Mark.png')
+	await expect(empty).toHaveCount(0)
 	await root.getByRole('link', { name: 'Notes.txt', exact: true }).click()
 	await expect(
 		page.getByRole('navigation', { name: 'Brand', exact: true }),
 	).toHaveCount(0)
-	await expect(
-		page.getByRole('region', { name: 'Preview Notes.txt', exact: true }),
-	).toBeVisible()
-})
-test('the preview pane shows the empty prompt until a file is selected', async ({
-	page,
-}) => {
-	await page.goto('https://browser.test/')
-	const empty = page.getByRole('region', {
-		name: 'No file selected',
-		exact: true,
-	})
-	await expect(empty).toContainText('Pick a file or create one.')
-	await page
-		.getByRole('navigation', { name: 'Workspace root', exact: true })
-		.getByRole('link', { name: 'Notes.txt', exact: true })
-		.click()
-	await expect(empty).toHaveCount(0)
 	await expect(
 		page.getByRole('region', { name: 'Preview Notes.txt', exact: true }),
 	).toContainText('Preview content: Notes.txt')
@@ -153,11 +141,17 @@ test('column keyboard navigation moves focus and selection without leaving the b
 		root.getByRole('link', { name: 'Assets', exact: true }),
 	).toBeFocused()
 	await page.keyboard.press('ArrowRight')
+	const brand = page
+		.getByRole('navigation', { name: 'Assets', exact: true })
+		.getByRole('link', { name: 'Brand', exact: true })
+	await expect(brand).toBeFocused()
+	await expect(brand).toHaveAttribute('aria-current', 'true')
 	await expect(
 		page
-			.getByRole('navigation', { name: 'Assets', exact: true })
-			.getByRole('link', { name: 'Brand', exact: true }),
-	).toBeFocused()
+			.getByRole('navigation', { name: 'Brand', exact: true })
+			.getByRole('link', { name: 'Mark.png', exact: true }),
+	).toBeVisible()
+	await expect(brand).toHaveCSS('outline-style', 'none')
 	await page.keyboard.press('ArrowLeft')
 	await expect(
 		root.getByRole('link', { name: 'Assets', exact: true }),
@@ -211,28 +205,6 @@ test('TanStack view shortcuts are scoped to the browser and ignore text inputs',
 	).toHaveAttribute('aria-pressed', 'true')
 })
 
-test('one right arrow selects the next column and displays its children', async ({
-	page,
-}) => {
-	await page.goto('https://browser.test/')
-	const root = page.getByRole('navigation', {
-		name: 'Workspace root',
-		exact: true,
-	})
-	await root.getByRole('link', { name: 'Assets', exact: true }).focus()
-	await page.keyboard.press('ArrowRight')
-	const brand = page
-		.getByRole('navigation', { name: 'Assets', exact: true })
-		.getByRole('link', { name: 'Brand', exact: true })
-	await expect(brand).toBeFocused()
-	await expect(brand).toHaveAttribute('aria-current', 'true')
-	await expect(
-		page
-			.getByRole('navigation', { name: 'Brand', exact: true })
-			.getByRole('link', { name: 'Mark.png', exact: true }),
-	).toBeVisible()
-	await expect(brand).toHaveCSS('outline-style', 'none')
-})
 test('empty folders have previews and a blank column selects its parent', async ({
 	page,
 }) => {

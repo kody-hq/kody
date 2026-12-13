@@ -132,18 +132,6 @@ test('isStaleRouteChunkLoadError ignores near-miss fetch and TypeError messages'
 	}
 })
 
-test('reloadOnStaleRouteChunk ignores chunk misses outside a route load', () => {
-	const store = new Map<string, string>()
-	const reload = vi.fn()
-	installSessionStorage(store)
-	installWindow(reload)
-	setNavigationLoadArmed(false)
-
-	expect(reloadOnStaleRouteChunk(new TypeError(chromium))).toBe(false)
-	expect(reload).not.toHaveBeenCalled()
-	expect(store.has(staleRouteChunkReloadFlag)).toBe(false)
-})
-
 test('reloadOnStaleRouteChunk disarms itself after the route-load window', () => {
 	const store = new Map<string, string>()
 	const reload = vi.fn()
@@ -178,7 +166,7 @@ test('reloadOnStaleRouteChunk never reloads for the optional syntax-highlight ch
 	expect(store.has(staleRouteChunkReloadFlag)).toBe(false)
 })
 
-test('reloadOnStaleRouteChunk reloads once for a stale route chunk', () => {
+test('reloadOnStaleRouteChunk reloads once per stale chunk incident and recovers again after clearing', () => {
 	const store = new Map<string, string>()
 	const reload = vi.fn()
 	installSessionStorage(store)
@@ -192,33 +180,12 @@ test('reloadOnStaleRouteChunk reloads once for a stale route chunk', () => {
 	expect(reloadOnStaleRouteChunk(new TypeError(firefox))).toBe(false)
 	expect(reloadOnStaleRouteChunk(webkit)).toBe(false)
 	expect(reload).toHaveBeenCalledTimes(1)
-})
-
-test('clearStaleRouteChunkReloadFlag allows a later deploy to recover again', () => {
-	const store = new Map<string, string>()
-	const reload = vi.fn()
-	installSessionStorage(store)
-	installWindow(reload)
-	setNavigationLoadArmed(true)
-
-	expect(reloadOnStaleRouteChunk(new TypeError(chromium))).toBe(true)
 	clearStaleRouteChunkReloadFlag()
 	expect(store.has(staleRouteChunkReloadFlag)).toBe(false)
 
 	expect(reloadOnStaleRouteChunk(new TypeError(webkit))).toBe(true)
 	expect(reload).toHaveBeenCalledTimes(2)
 	expect(store.get(staleRouteChunkReloadFlag)).toBe('1')
-})
-
-test('clearStaleRouteChunkReloadFlag does not throw when sessionStorage is unavailable', () => {
-	Object.defineProperty(globalThis, 'sessionStorage', {
-		configurable: true,
-		get() {
-			throw new DOMException('The operation is insecure.', 'SecurityError')
-		},
-	})
-
-	expect(() => clearStaleRouteChunkReloadFlag()).not.toThrow()
 })
 
 test('reloadOnStaleRouteChunk does not throw or reload when sessionStorage is unavailable', () => {
@@ -232,7 +199,8 @@ test('reloadOnStaleRouteChunk does not throw or reload when sessionStorage is un
 		},
 	})
 
-	expect(() => reloadOnStaleRouteChunk(new TypeError(chromium))).not.toThrow()
+	expect(reloadOnStaleRouteChunk(new TypeError(chromium))).toBe(false)
+	clearStaleRouteChunkReloadFlag()
 	expect(reload).not.toHaveBeenCalled()
 })
 

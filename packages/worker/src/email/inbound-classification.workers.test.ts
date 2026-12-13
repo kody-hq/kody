@@ -12,181 +12,109 @@ const dmarcPass = 'mx.cloudflare.net; spf=pass; dkim=pass; dmarc=pass'
 const bothSpfDkimFailNoDmarc =
 	'mx.cloudflare.net; spf=fail smtp.mailfrom=example.net; dkim=fail header.d=example.net; dmarc=none'
 
-test('failed DMARC auto-quarantines when no allow rule matches', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
-	const userId = ownerIdFromStored(`class-dmarc-${crypto.randomUUID()}`)
+const accepted = { classification: 'accepted', classificationReason: null }
+const failedAuth = {
+	classification: 'quarantined',
+	classificationReason: failedSenderAuthenticationReason,
+}
 
+test.each([
+	{
+		reason: 'failed DMARC',
+		address: 'stranger@example.net',
+		authResults: dmarcFail,
+		expected: failedAuth,
+	},
+	{
+		reason: 'SPF and DKIM both fail without a DMARC policy',
+		address: 'stranger@example.net',
+		authResults: bothSpfDkimFailNoDmarc,
+		expected: failedAuth,
+	},
+	{
+		reason: 'missing auth results',
+		address: 'friend@example.net',
+		authResults: null,
+		expected: accepted,
+	},
+])(
+	'without a sender rule, $reason yields $expected.classification',
+	async ({ address, authResults, expected }) => {
+		await ensureEmailTestSchema(env.APP_DB)
+		await expect(
+			resolveInboundEmailClassification({
+				db: env.APP_DB,
+				userId: ownerIdFromStored(`class-${crypto.randomUUID()}`),
+				fromAddress: address,
+				envelopeFrom: address,
+				authResults,
+			}),
+		).resolves.toEqual(expected)
+	},
+)
+
+const allowFriend = {
+	kind: 'address',
+	value: 'friend@example.net',
+	effect: 'allow',
+} as const
+
+test.each([
+	{
+		reason: 'address allow overrides failed authentication',
+		rule: allowFriend,
+		from: 'friend@example.net',
+		authResults: dmarcFail,
+		expected: accepted,
+	},
+	{
+		reason: 'domain allow overrides failed authentication',
+		rule: { kind: 'domain', value: 'trusted.example', effect: 'allow' },
+		from: 'news@trusted.example',
+		authResults: dmarcFail,
+		expected: accepted,
+	},
+	{
+		reason: 'address allow accepts authenticated mail',
+		rule: allowFriend,
+		from: 'friend@example.net',
+		authResults: dmarcPass,
+		expected: accepted,
+	},
+	{
+		reason: 'address block quarantines authenticated mail',
+		rule: { kind: 'address', value: 'blocked@spam.example', effect: 'block' },
+		from: 'blocked@spam.example',
+		authResults: dmarcPass,
+		expected: {
+			classification: 'quarantined',
+			classificationReason: 'Sender matched block rule blocked@spam.example.',
+		},
+	},
+	{
+		reason:
+			'allow rules match RFC5322 From even when the envelope sender is allowed',
+		rule: {
+			kind: 'address',
+			value: 'allowed@attacker.example',
+			effect: 'allow',
+		},
+		from: 'victim@bank.example',
+		envelope: 'allowed@attacker.example',
+		authResults: bothSpfDkimFailNoDmarc,
+		expected: failedAuth,
+	},
+] as const)('$reason', async (fixture) => {
+	await ensureEmailTestSchema(env.APP_DB)
+	const userId = ownerIdFromStored(`class-rule-${crypto.randomUUID()}`)
+	await upsertEmailSenderRule({ db: env.APP_DB, userId, ...fixture.rule })
 	await expect(
 		resolveInboundEmailClassification({
 			db: env.APP_DB,
 			userId,
-			fromAddress: 'stranger@example.net',
-			envelopeFrom: 'stranger@example.net',
-			authResults: dmarcFail,
+			fromAddress: fixture.from,
+			envelopeFrom: fixture.envelope ?? fixture.from,
+			authResults: fixture.authResults,
 		}),
-	).resolves.toEqual({
-		classification: 'quarantined',
-		classificationReason: failedSenderAuthenticationReason,
-	})
-})
-
-test('SPF and DKIM both failing with no DMARC policy auto-quarantines', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
-	const userId = ownerIdFromStored(`class-spf-dkim-${crypto.randomUUID()}`)
-
-	await expect(
-		resolveInboundEmailClassification({
-			db: env.APP_DB,
-			userId,
-			fromAddress: 'stranger@example.net',
-			envelopeFrom: 'stranger@example.net',
-			authResults: bothSpfDkimFailNoDmarc,
-		}),
-	).resolves.toEqual({
-		classification: 'quarantined',
-		classificationReason: failedSenderAuthenticationReason,
-	})
-})
-
-test('missing auth results fail open as accepted', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
-	const userId = ownerIdFromStored(`class-missing-${crypto.randomUUID()}`)
-
-	await expect(
-		resolveInboundEmailClassification({
-			db: env.APP_DB,
-			userId,
-			fromAddress: 'friend@example.net',
-			envelopeFrom: 'friend@example.net',
-			authResults: null,
-		}),
-	).resolves.toEqual({
-		classification: 'accepted',
-		classificationReason: null,
-	})
-})
-
-test('allow address rule overrides auto-quarantine for failed auth', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
-	const userId = ownerIdFromStored(`class-spoof-addr-${crypto.randomUUID()}`)
-	await upsertEmailSenderRule({
-		db: env.APP_DB,
-		userId,
-		kind: 'address',
-		value: 'friend@example.net',
-		effect: 'allow',
-	})
-
-	await expect(
-		resolveInboundEmailClassification({
-			db: env.APP_DB,
-			userId,
-			fromAddress: 'friend@example.net',
-			envelopeFrom: 'friend@example.net',
-			authResults: dmarcFail,
-		}),
-	).resolves.toEqual({
-		classification: 'accepted',
-		classificationReason: null,
-	})
-})
-
-test('allow domain rule overrides auto-quarantine for failed auth', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
-	const userId = ownerIdFromStored(`class-spoof-dom-${crypto.randomUUID()}`)
-	await upsertEmailSenderRule({
-		db: env.APP_DB,
-		userId,
-		kind: 'domain',
-		value: 'trusted.example',
-		effect: 'allow',
-	})
-
-	await expect(
-		resolveInboundEmailClassification({
-			db: env.APP_DB,
-			userId,
-			fromAddress: 'news@trusted.example',
-			envelopeFrom: 'news@trusted.example',
-			authResults: dmarcFail,
-		}),
-	).resolves.toEqual({
-		classification: 'accepted',
-		classificationReason: null,
-	})
-})
-
-test('authenticated sender matching an allow rule is accepted', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
-	const userId = ownerIdFromStored(`class-auth-allow-${crypto.randomUUID()}`)
-	await upsertEmailSenderRule({
-		db: env.APP_DB,
-		userId,
-		kind: 'address',
-		value: 'friend@example.net',
-		effect: 'allow',
-	})
-
-	await expect(
-		resolveInboundEmailClassification({
-			db: env.APP_DB,
-			userId,
-			fromAddress: 'friend@example.net',
-			envelopeFrom: 'friend@example.net',
-			authResults: dmarcPass,
-		}),
-	).resolves.toEqual({
-		classification: 'accepted',
-		classificationReason: null,
-	})
-})
-
-test('block rule quarantines authenticated mail', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
-	const userId = ownerIdFromStored(`class-block-${crypto.randomUUID()}`)
-	await upsertEmailSenderRule({
-		db: env.APP_DB,
-		userId,
-		kind: 'address',
-		value: 'blocked@spam.example',
-		effect: 'block',
-	})
-
-	await expect(
-		resolveInboundEmailClassification({
-			db: env.APP_DB,
-			userId,
-			fromAddress: 'blocked@spam.example',
-			envelopeFrom: 'blocked@spam.example',
-			authResults: dmarcPass,
-		}),
-	).resolves.toEqual({
-		classification: 'quarantined',
-		classificationReason: 'Sender matched block rule blocked@spam.example.',
-	})
-})
-
-test('allow rule matches RFC5322 From, not a different envelope sender', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
-	const userId = ownerIdFromStored(`class-from-match-${crypto.randomUUID()}`)
-	await upsertEmailSenderRule({
-		db: env.APP_DB,
-		userId,
-		kind: 'address',
-		value: 'allowed@attacker.example',
-		effect: 'allow',
-	})
-
-	await expect(
-		resolveInboundEmailClassification({
-			db: env.APP_DB,
-			userId,
-			fromAddress: 'victim@bank.example',
-			envelopeFrom: 'allowed@attacker.example',
-			authResults: bothSpfDkimFailNoDmarc,
-		}),
-	).resolves.toEqual({
-		classification: 'quarantined',
-		classificationReason: failedSenderAuthenticationReason,
-	})
+	).resolves.toEqual(fixture.expected)
 })

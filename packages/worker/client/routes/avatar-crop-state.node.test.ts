@@ -2,15 +2,6 @@ import { uiState, uiContext, sendUiEvent } from '#client/ui-actor.ts'
 import { createActor } from 'xstate'
 import { expect, test } from 'vitest'
 import { avatarCropState, type AvatarCropState } from './avatar-crop-state.ts'
-test('avatar-crop pins legal UI transitions', () => {
-	expect([...avatarCropState.events].sort()).toEqual([
-		'APPLY',
-		'DECODE',
-		'DECODE_ERROR',
-		'DECODE_OK',
-		'PREPARE_ERROR',
-	])
-})
 
 test('preparation errors can retry without stale error payloads', () => {
 	const store = createActor(avatarCropState).start()

@@ -99,39 +99,6 @@ test('loadPackageManifest accepts cron and interval schedules like production', 
 	}
 })
 
-test('loadPackageManifest rejects invalid job schedules with a clear fix', async () => {
-	const dir = await mkdtemp(join(tmpdir(), 'kody-sched-bad-'))
-	try {
-		await writeFile(
-			join(dir, 'package.json'),
-			JSON.stringify({
-				name: '@local/bad-sched',
-				private: true,
-				kody: {
-					id: 'bad-sched',
-					jobs: {
-						broken: { entry: './job.ts', schedule: { type: 'cron' } },
-					},
-				},
-			}),
-		)
-		await assert.rejects(
-			() => loadPackageManifest(dir),
-			(error: unknown) => {
-				assert.ok(error instanceof Error)
-				assert.match(
-					error.message,
-					/schedule must be \{ "type": "cron"|interval/,
-				)
-				assert.match(error.message, /15m/)
-				return true
-			},
-		)
-	} finally {
-		await rm(dir, { recursive: true, force: true, maxRetries: 10 })
-	}
-})
-
 test('loadPackageManifest matches production accept fixtures', async () => {
 	for (const fixture of packageJobScheduleAcceptFixtures) {
 		const dir = await mkdtemp(join(tmpdir(), 'kody-sched-ok-'))

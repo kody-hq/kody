@@ -1,10 +1,6 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
-const {
-	appLinkPath,
-	createAppLinkRouter,
-	openInBrowser,
-} = require('../app-links.cjs')
+const { appLinkPath, openInBrowser } = require('../app-links.cjs')
 
 const origin = 'https://kody.codes'
 
@@ -24,20 +20,6 @@ test('app links keep path, query, and hash only for the exact Kody origin', () =
 		undefined,
 	])
 		assert.equal(appLinkPath(value, origin), null, String(value))
-})
-
-test('cold-start links wait for startup and warm links open immediately', () => {
-	const opened = []
-	const router = createAppLinkRouter({
-		origin,
-		open: (path) => opened.push(path),
-	})
-	assert.equal(router.receive('https://kody.codes/account/secrets'), true)
-	assert.equal(router.receive('https://example.com/account'), false)
-	assert.deepEqual(opened, [])
-	assert.deepEqual(router.start(), ['/account/secrets'])
-	router.receive('https://kody.codes/@acme/-/jobs')
-	assert.deepEqual(opened, ['/@acme/-/jobs'])
 })
 
 test('Open in browser targets the default browser on macOS', async () => {

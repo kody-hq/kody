@@ -46,6 +46,12 @@ test('only supported passive formats render inline', () => {
 	)
 })
 test('format detection keeps excluded formats out and recognizes browser MIME fallbacks', () => {
+	expect(fileViewerKind('Launch', 'application/vnd.kody.page+json')).toBeNull()
+	expect(fileViewerKind('data.json', 'text/plain')).toBe('json')
+	expect(fileViewerKind('response', 'application/problem+json')).toBe('json')
+	expect(detectFileMediaType('data.JSON', 'application/octet-stream')).toBe(
+		'application/json',
+	)
 	expect(fileViewerKind('report.DOCX', 'application/octet-stream')).toBe('docx')
 	expect(
 		fileViewerKind(

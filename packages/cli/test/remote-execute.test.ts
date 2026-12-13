@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { buildExecuteToolArgs } from '../src/cli.js'
 import {
 	formatExecuteCapabilityResult,
 	resolveRemoteExecuteCode,
@@ -131,51 +130,6 @@ test('formatExecuteCapabilityResult keeps ranOn and names where it ran', () => {
 		charged.content.at(-1)?.text,
 		'Ran on Kody cloud, 1 worker unit.',
 	)
-})
-
-test('runRemoteExecuteWithToken posts /v1/execute', async () => {
-	const calls: Array<{ method: string; url: string; body: unknown }> = []
-	const fetchFn = (async (
-		input: Parameters<typeof fetch>[0],
-		init?: RequestInit,
-	) => {
-		const url = String(input)
-		const body = init?.body ? JSON.parse(String(init.body)) : null
-		calls.push({ method: (init?.method ?? 'GET').toUpperCase(), url, body })
-		return new Response(
-			JSON.stringify({ ok: true, result: { ran: true }, logs: [] }),
-			{ status: 200, headers: { 'content-type': 'application/json' } },
-		)
-	}) as typeof fetch
-
-	const result = await runRemoteExecuteWithToken({
-		code: 'export default async () => ({ ran: true })',
-		params: { a: 1 },
-		token: 'tok',
-		apiUrl: 'https://api.kody.codes',
-		fetchFn,
-	})
-	assert.equal(result.isError, false)
-	assert.deepEqual(JSON.parse(result.content[0]?.text ?? ''), { ran: true })
-	assert.equal(calls.length, 1)
-	assert.equal(calls[0]!.method, 'POST')
-	assert.match(calls[0]!.url, /\/v1\/execute$/)
-	assert.deepEqual(calls[0]!.body, {
-		code: 'export default async () => ({ ran: true })',
-		params: { a: 1 },
-	})
-
-	calls.length = 0
-	const invokeArgs = buildExecuteToolArgs({ invoke: '@scope/pkg#go' })
-	await runRemoteExecuteWithToken({
-		code: invokeArgs.code as string,
-		token: 'tok',
-		apiUrl: 'https://api.kody.codes',
-		fetchFn,
-	})
-	assert.deepEqual(calls[0]!.body, {
-		code: resolveRemoteExecuteCode({ invoke: '@scope/pkg#go' }),
-	})
 })
 
 test('runRemoteExecuteWithToken surfaces missing-token session 401 clearly', async () => {

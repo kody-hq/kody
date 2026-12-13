@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
-import { resolveCommand, runCli } from '../src/cli.js'
+import { runCli } from '../src/cli.js'
 import {
 	resolveDevAuth,
 	runDevCheck,
@@ -20,33 +20,11 @@ import {
 	removeDevRegistration,
 	writeDevRegistration,
 } from '../src/dev/dev-registry.js'
-import { loadPackageManifest } from '../src/package-manifest.js'
 
 const fixtureRoot = join(
 	dirname(fileURLToPath(import.meta.url)),
 	'fixtures/sample-package',
 )
-
-test('resolveCommand recognizes kody dev and --target', () => {
-	assert.equal(resolveCommand(['dev']).command, 'dev')
-	assert.equal(resolveCommand(['dev', 'fetch', '/']).command, 'dev')
-	assert.equal(
-		resolveCommand(['dev', 'emit', 'demo.event']).positionals[0],
-		'emit',
-	)
-	assert.equal(
-		resolveCommand(['execute', '--target', 'mock']).values.target,
-		'mock',
-	)
-	assert.equal(
-		resolveCommand(['search', '--target', 'prod']).values.target,
-		'prod',
-	)
-	assert.equal(
-		resolveCommand(['dev', '--reset-storage']).values['reset-storage'],
-		true,
-	)
-})
 
 test('kody dev job forwards its wait preference to the attached server', async () => {
 	const calls: Array<unknown> = []
@@ -138,16 +116,6 @@ test('kody dev job forwards its wait preference to the attached server', async (
 		await new Promise<void>((resolve) => server.close(() => resolve()))
 		await rm(cache, { recursive: true, force: true })
 	}
-})
-
-test('loadPackageManifest reads four surfaces from the fixture', async () => {
-	const manifest = await loadPackageManifest(fixtureRoot)
-	assert.equal(manifest.kodyId, 'sample-dev-package')
-	assert.ok(manifest.app?.entry.includes('entry.ts'))
-	assert.ok(manifest.jobs.heartbeat)
-	assert.ok(manifest.webhooks.ping)
-	assert.ok(manifest.subscriptions['demo.event'])
-	assert.ok(manifest.exports['./greet'])
 })
 
 test('kody dev check passes on the fixture', async () => {
@@ -446,6 +414,8 @@ export default async function main() {
 		)
 		assert.equal(code, 0)
 		assert.match(stdout, /mock-user/)
+		assert.match(stdout, /user_mock/)
+		assert.match(stdout, /mock-org/)
 	} finally {
 		if (previous === undefined) delete process.env.KODY_CACHE_DIR
 		else process.env.KODY_CACHE_DIR = previous

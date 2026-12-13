@@ -4,38 +4,26 @@ import {
 	readApiErrorMessage,
 } from './account-profile-save.ts'
 
-test('a failed save shows the server reason without success chrome', () => {
-	expect(
-		interpretAccountProfileSave({
-			profileFieldsChanged: true,
-			responseOk: false,
-			payload: { ok: false, error: 'Bio is too long.' },
-		}),
-	).toEqual({ status: 'error', message: 'Bio is too long.' })
-	expect(
-		interpretAccountProfileSave({
-			profileFieldsChanged: true,
-			responseOk: true,
-			payload: null,
-		}),
-	).toEqual({ status: 'error', message: 'Unable to save profile.' })
-})
-
-test('a save with no changed fields is a no-op and a changed one reports saved', () => {
-	expect(
-		interpretAccountProfileSave({
-			profileFieldsChanged: false,
-			responseOk: true,
-			payload: { ok: true },
-		}),
-	).toEqual({ status: 'noop' })
-	expect(
-		interpretAccountProfileSave({
-			profileFieldsChanged: true,
-			responseOk: true,
-			payload: { ok: true },
-		}),
-	).toEqual({ status: 'saved', message: 'Profile saved.' })
+test('distinguishes failed, unchanged and saved profile submissions', () => {
+	for (const [profileFieldsChanged, responseOk, payload, expected] of [
+		[
+			true,
+			false,
+			{ ok: false, error: 'Bio is too long.' },
+			{ status: 'error', message: 'Bio is too long.' },
+		],
+		[true, true, null, { status: 'error', message: 'Unable to save profile.' }],
+		[false, true, { ok: true }, { status: 'noop' }],
+		[true, true, { ok: true }, { status: 'saved', message: 'Profile saved.' }],
+	] as const) {
+		expect(
+			interpretAccountProfileSave({
+				profileFieldsChanged,
+				responseOk,
+				payload,
+			}),
+		).toEqual(expected)
+	}
 })
 
 test('readApiErrorMessage accepts string or nested envelope errors', () => {

@@ -41,9 +41,7 @@ export class CommunityInstallLostEnvelopeError extends Error {
  * `Cannot read properties of undefined (reading 'ok')` after the fork row
  * already exists.
  */
-export function readCommunityInstallResult(
-	result: unknown,
-): CommunityInstallOutcome {
+function readCommunityInstallResult(result: unknown): CommunityInstallOutcome {
 	const payload =
 		result && typeof result === 'object'
 			? (result as CommunityInstallApiPayload)
