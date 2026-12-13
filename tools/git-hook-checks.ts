@@ -595,7 +595,6 @@ export async function runGitHookChecks(input: {
 				? withoutMainlinePaths({ git, stdin: input.stdin ?? null, paths, log })
 				: paths
 		if (plan.runUnitTests) scripts.push(...nativeHookTestScripts(testPaths))
-		const vitestPaths = testPaths?.filter((path) => !nativeTestWorkspace(path))
 		if (scripts.includes('knip')) {
 			const skipKnip = shouldSkipProvenanceCheck({
 				git,
@@ -621,8 +620,8 @@ export async function runGitHookChecks(input: {
 			}
 		}
 		const globalTestPaths =
-			scripts.includes('test:push') && vitestPaths
-				? vitestPaths.filter(isGlobalHookTestPath)
+			scripts.includes('test:push') && testPaths
+				? testPaths.filter(isGlobalHookTestPath)
 				: []
 		if (globalTestPaths.length > 0) {
 			log(
@@ -631,14 +630,14 @@ export async function runGitHookChecks(input: {
 		}
 		if (
 			scripts.includes('test:push') &&
-			vitestPaths &&
+			testPaths &&
 			globalTestPaths.length === 0
 		) {
 			const listed = listPushedPaths(git, input.stdin ?? null, true)
 			const nonDeleted =
 				listed.paths === null
 					? null
-					: listed.paths.filter((path) => vitestPaths.includes(path))
+					: listed.paths.filter((path) => testPaths.includes(path))
 			if (nonDeleted !== null) {
 				relatedPaths = relatedHookTestPaths(nonDeleted)
 				if (
