@@ -1,47 +1,33 @@
-import { readFile } from 'node:fs/promises'
+import './package-app-worker/test-globals.ts'
 import { expect, test, vi } from 'vitest'
 import { secretAuthorityArgName } from '#mcp/secrets/secret-authority.ts'
 import { packageAppCallerDisconnectGraceMs } from '#worker/package-runtime/package-app-diagnostics.ts'
+import { loadPackageAppWorkerSource } from '#worker/package-app-worker-source-load.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
-
-const packageAppSourceText = await readFile(
-	new URL('./package-app.ts', import.meta.url),
-	'utf8',
-)
-
-function extractGeneratedSource(startMarker: string, endMarker: string) {
-	const start = packageAppSourceText.indexOf(startMarker)
-	const end = packageAppSourceText.indexOf(endMarker, start)
-	if (start < 0 || end < 0) {
-		throw new Error(`${startMarker} source was not found.`)
-	}
-	return packageAppSourceText
-		.slice(start, end)
-		.replaceAll('\\\\', '\\')
-		.replaceAll('\\`', '`')
-		.replaceAll('\\${', '${')
-}
-
-const kodyProxySource = extractGeneratedSource(
-	'function createKodyProxy(runtimeBridge, mcpServerNamesOrLoader, identity = null) {',
-	'\nfunction createRealtimeProxy',
-)
-const identityOnlyAnswerSource = extractGeneratedSource(
-	'function __kodyIdentityOnlyAnswer(identity, name) {',
-	'\nlet __kodyCapturedRuntimeBridge',
-)
+import { type SettledBridge } from './package-app-worker/bridge.ts'
+import {
+	createKodyProxy,
+	type KodyProxyBridge,
+} from './package-app-worker/kody-proxy.ts'
+import {
+	finishRuntimeRun,
+	serveThroughCallerDisconnect,
+	startRuntimeRun,
+	trackVisitWork,
+} from './package-app-worker/run-records.ts'
+import { createWorkflowsProxy } from './package-app-worker/runtime.ts'
+import { type IdentityOnlyVisitor } from './package-app-worker/visit.ts'
 
 function createKodyProxyForTest(
 	runtimeBridge: unknown,
 	mcpServerNames: Array<string> | (() => Promise<Array<string>>) = [],
 	identity: unknown = null,
 ) {
-	return new Function(
-		'runtimeBridge',
-		'mcpServerNamesOrLoader',
-		'identity',
-		`function __kodyCurrentVisitTicket() { return null; }\nfunction __kodyTicketNamesVisitor() { return false; }\n${identityOnlyAnswerSource}\n${kodyProxySource}; return createKodyProxy(runtimeBridge, mcpServerNamesOrLoader, identity);`,
-	)(runtimeBridge, mcpServerNames, identity) as Record<string, unknown>
+	return createKodyProxy(
+		runtimeBridge as KodyProxyBridge,
+		mcpServerNames,
+		identity as IdentityOnlyVisitor | null,
+	) as unknown as Record<string, unknown>
 }
 
 /** Workerd-style: [[OwnPropertyKeys]] then GOPD.value (not plain Get). */
@@ -51,60 +37,19 @@ function getViaOwnKeysThenGopd(target: object, name: string): unknown {
 }
 
 function createWorkflowsProxyForTest(runtimeBridge: unknown) {
-	return new Function(
-		'runtimeBridge',
-		`function __kodyCurrentVisitTicket() { return null; }\n${extractGeneratedSource(
-			'function createWorkflowsProxy(runtimeBridge) {',
-			'\nfunction createAuthenticatedFetchHelper',
-		)}; return createWorkflowsProxy(runtimeBridge);`,
-	)(runtimeBridge) as { create(input: unknown): Promise<unknown> }
+	return createWorkflowsProxy(runtimeBridge as SettledBridge) as {
+		create(input: unknown): Promise<unknown>
+	}
 }
 
 function createRuntimeRunHelpersForTest() {
-	return new Function(
-		`${extractGeneratedSource(
-			'async function startRuntimeRun(runtimeBridge, input) {',
-			'\nfunction resolveRealtimeHandler',
-		)}; return { startRuntimeRun, finishRuntimeRun, serveThroughCallerDisconnect };`,
-	)() as {
-		serveThroughCallerDisconnect: (
-			executionCtx: { waitUntil: (promise: Promise<unknown>) => void },
-			request: { signal?: AbortSignal },
-			input: {
-				graceMs: number
-				handle: () => Promise<unknown>
-				onDisconnect: (elapsedMs: number) => void
-				onGraceExpired: () => void
-			},
-		) => Promise<unknown>
-		startRuntimeRun: (
-			runtimeBridge: {
-				packageRuntimeRunStart: (input: unknown) => Promise<unknown>
-			},
-			input: unknown,
-		) => Promise<unknown>
-		finishRuntimeRun: (
-			runtimeBridge: {
-				packageRuntimeRunFinish: (input: unknown) => Promise<unknown>
-			},
-			executionCtx: { waitUntil: (promise: Promise<unknown>) => void },
-			input: Record<string, unknown>,
-		) => void
-	}
+	return { startRuntimeRun, finishRuntimeRun, serveThroughCallerDisconnect }
 }
 
 function createVisitWorkForTest(
 	ticket: string | null,
 	signal: (state: string) => Promise<unknown>,
 ) {
-	const trackVisitWork = new Function(
-		'__kodyPackageBindingToken',
-		'__kodyTraceAppPhase',
-		`${extractGeneratedSource(
-			'function trackVisitWork(',
-			'// When the caller disconnects',
-		)}; return trackVisitWork;`,
-	)('binding-token', (_name: string, run: () => unknown) => run())
 	const waitUntilTasks: Array<Promise<unknown>> = []
 	const work = trackVisitWork(
 		{
@@ -113,7 +58,7 @@ function createVisitWorkForTest(
 				_ticket: string,
 				state: string,
 			) => signal(state),
-		},
+		} as unknown as SettledBridge,
 		{ waitUntil: (promise: Promise<unknown>) => waitUntilTasks.push(promise) },
 		ticket,
 	)
@@ -335,7 +280,9 @@ test('package app kody.mcp supports calls, advertises connected servers, and ded
 	>
 
 	// GHSA-5fv3: the run proxy never stamps package authority into args.
-	expect(kodyProxySource).not.toContain('__kodySecretAuthorityPackageId')
+	expect(await loadPackageAppWorkerSource()).not.toContain(
+		'__kodySecretAuthorityPackageId',
+	)
 
 	const withoutNames = createKodyProxyForTest(runtimeBridge)
 	await expect(
