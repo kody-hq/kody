@@ -705,9 +705,10 @@ test('0013 does not declare plain strings passed to unrelated helpers', async ()
 	})
 })
 
-test('0013 does not declare a literal an unrelated object holds in a field of the same name', async () => {
-	const result = await transform(
-		[
+test.each([
+	{
+		scenario: 'unrelated object field',
+		source: [
 			"import { createAuthenticatedFetch } from 'kody:runtime'",
 			"const DEFAULT = 'google'",
 			'function describe(name) {',
@@ -724,13 +725,11 @@ test('0013 does not declare a literal an unrelated object holds in a field of th
 			'	return await createAuthenticatedFetch(account.integrationName)',
 			'}',
 		].join('\n'),
-	)
-	expect(Object.keys(declaredSlots(result))).toEqual(['google'])
-})
-
-test('0013 reads a shared helper only through the call it traces', async () => {
-	const result = await transform(
-		[
+		expected: ['google'],
+	},
+	{
+		scenario: 'shared helper calls',
+		source: [
 			"import { secretHeaders } from 'kody:runtime'",
 			'function requireString(value, label) {',
 			'	const trimmed = String(value).trim()',
@@ -744,13 +743,11 @@ test('0013 reads a shared helper only through the call it traces', async () => {
 			'	return secretHeaders.basic({ usernameSecret: secretName, passwordSecret: secretName })',
 			'}',
 		].join('\n'),
-	)
-	expect(Object.keys(declaredSlots(result))).toEqual(['zendeskApiToken'])
-})
-
-test('0013 keeps same-named variables in separate blocks apart', async () => {
-	const result = await transform(
-		[
+		expected: ['zendeskApiToken'],
+	},
+	{
+		scenario: 'block scope',
+		source: [
 			"import { createAuthenticatedFetch } from 'kody:runtime'",
 			'export async function run(input = {}) {',
 			"	if (input.debug) { const name = 'not-a-credential'; console.log(name) }",
@@ -760,33 +757,30 @@ test('0013 keeps same-named variables in separate blocks apart', async () => {
 			'	}',
 			'}',
 		].join('\n'),
-	)
-	expect(Object.keys(declaredSlots(result))).toEqual(['slack'])
-})
-
-test('0013 reads a helper default only for a call that leaves the argument out', async () => {
-	const passed = await transform(
-		[
+		expected: ['slack'],
+	},
+	{
+		scenario: 'explicit argument',
+		source: [
 			"import { createAuthenticatedFetch } from 'kody:runtime'",
 			"function pick(name = 'fallback') { return name }",
 			"export async function run() { return await createAuthenticatedFetch(pick('slack')) }",
 		].join('\n'),
-	)
-	expect(Object.keys(declaredSlots(passed))).toEqual(['slack'])
-	const omitted = await transform(
-		[
+		expected: ['slack'],
+	},
+	{
+		scenario: 'omitted argument',
+		source: [
 			"import { createAuthenticatedFetch } from 'kody:runtime'",
 			"function pick(name = 'slack') { return name }",
 			"export const other = pick('other')",
 			'export async function run() { return await createAuthenticatedFetch(pick()) }',
 		].join('\n'),
-	)
-	expect(Object.keys(declaredSlots(omitted))).toEqual(['slack'])
-})
-
-test('0013 keeps a helper default for an argument that can be undefined, and reads arguments before a spread', async () => {
-	const result = await transform(
-		[
+		expected: ['slack'],
+	},
+	{
+		scenario: 'undefined and spread arguments',
+		source: [
 			"import { createAuthenticatedFetch } from 'kody:runtime'",
 			"function pick(name = 'slack', ...rest) { return name }",
 			'export async function run(input) {',
@@ -794,6 +788,12 @@ test('0013 keeps a helper default for an argument that can be undefined, and rea
 			'	return await createAuthenticatedFetch(pick(undefined))',
 			'}',
 		].join('\n'),
-	)
-	expect(Object.keys(declaredSlots(result)).sort()).toEqual(['github', 'slack'])
-})
+		expected: ['github', 'slack'],
+	},
+])(
+	'0013 declares only names reaching a credential use ($scenario)',
+	async ({ source, expected }) => {
+		const result = await transform(source)
+		expect(Object.keys(declaredSlots(result)).sort()).toEqual(expected)
+	},
+)
