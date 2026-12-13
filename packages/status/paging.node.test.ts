@@ -85,7 +85,7 @@ test('durably deduplicates, isolates channel failure and caps retries without re
 	warn.mockRestore()
 })
 
-test('recovery bypasses the cap only for channels that paged the opening, even after pruning', async () => {
+test('recovery bypasses the cap for delivered openings even after pruning', async () => {
 	const { sql } = outboxDb()
 	const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
 	const outbox = new OpsOutbox(sql)
@@ -116,6 +116,74 @@ test('recovery bypasses the cap only for channels that paged the opening, even a
 		sql.exec('SELECT id FROM ops_pages WHERE id = ?', page.id).toArray(),
 	).toEqual([])
 	warn.mockRestore()
+})
+
+test.each([false, true])(
+	'recovery replaces an undelivered opening with one summary at the cap (opening attempted: %s)',
+	async (attempted) => {
+		const { sql } = outboxDb()
+		const outbox = new OpsOutbox(sql)
+		outbox.initialize()
+		const recovery: OpsPage = {
+			...page,
+			id: 'recovery',
+			kind: 'incident_resolved',
+			openedPageId: page.id,
+			title: 'Resolved: App',
+			body: 'The app has recovered.',
+			severity: 'info',
+		}
+		outbox.enqueue(page, now, 1, ['email', 'discord'])
+		if (attempted) {
+			await outbox.drain(now, async (channel) =>
+				channel === 'email' ? 'retry' : 'delivered',
+			)
+		}
+
+		outbox.enqueue(recovery, now + 1, 1, ['email', 'discord'])
+		outbox.enqueue(recovery, now + 1, 1, ['email', 'discord'])
+		const deliver = vi.fn(async () => 'delivered' as const)
+		await outbox.drain(now + 1, deliver)
+		await outbox.drain(now + 180_000, deliver)
+		expect(deliver).toHaveBeenCalledTimes(2)
+		expect(deliver).toHaveBeenCalledWith('discord', recovery)
+		expect(deliver).toHaveBeenCalledWith('email', recovery)
+		expect(
+			sql
+				.exec(
+					'SELECT channel, state FROM ops_pages WHERE id = ? ORDER BY channel',
+					page.id,
+				)
+				.toArray(),
+		).toEqual([
+			{ channel: 'discord', state: attempted ? 'closed' : 'cancelled' },
+			{ channel: 'email', state: 'cancelled' },
+		])
+	},
+)
+
+test('an opening that fails in flight after recovery cannot queue another attempt', async () => {
+	const { sql } = outboxDb()
+	const outbox = new OpsOutbox(sql)
+	outbox.initialize()
+	outbox.enqueue(page, now, 1, ['email'])
+	const result = Promise.withResolvers<'retry'>()
+	const deliverOpening = vi.fn(() => result.promise)
+	const opening = outbox.drain(now, deliverOpening)
+	expect(deliverOpening).toHaveBeenCalledWith('email', page)
+
+	const recovery: OpsPage = {
+		...page,
+		id: 'recovery',
+		kind: 'incident_resolved',
+		openedPageId: page.id,
+	}
+	outbox.enqueue(recovery, now + 1, 1, ['email'])
+	result.resolve('retry')
+	await opening
+	const deliver = vi.fn(async () => 'delivered' as const)
+	await outbox.drain(now + 180_000, deliver)
+	expect(deliver.mock.calls).toEqual([['email', recovery]])
 })
 
 test('Discord and email send to providers directly, and mentions cannot page extra people', async () => {
