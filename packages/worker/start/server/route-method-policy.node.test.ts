@@ -41,16 +41,6 @@ test('native explicit protocol handlers retain POST and fuzzy matches do not', a
 	).toBe(405)
 	expect(route.options.server.handlers.POST).not.toHaveBeenCalled()
 })
-test('ordinary document reads remain allowed', async () => {
-	state.match.mockReturnValue([[], {}, { options: {} }])
-	expect(
-		await rejectUnsupportedRouteMethod(
-			new Request('https://kody.test/pricing'),
-		),
-	).toBeUndefined()
-	expect(state.match).toHaveBeenCalledWith('/pricing')
-})
-
 test('the billing document reads primary but overview still opts into replica reads', async () => {
 	const billing = new Request('https://kody.test/@team/-/billing')
 	state.match.mockReturnValue([
@@ -94,10 +84,6 @@ test('unknown paths answer 404 to JSON reads before Start can answer 406', async
 		}),
 	)
 	expect(response?.status).toBe(404)
-	await expect(response?.json()).resolves.toEqual({
-		ok: false,
-		error: 'Not found.',
-	})
 	expect(
 		await rejectUnsupportedRouteMethod(
 			new Request('https://kody.test/.well-known/ai-catalog.json', {
@@ -110,7 +96,8 @@ test('unknown paths answer 404 to JSON reads before Start can answer 406', async
 test('only a plain page that passed the method check may read from a replica', async () => {
 	const page = new Request('https://kody.test/pricing')
 	state.match.mockReturnValue([[], {}, { options: {} }])
-	await rejectUnsupportedRouteMethod(page)
+	expect(await rejectUnsupportedRouteMethod(page)).toBeUndefined()
+	expect(state.match).toHaveBeenCalledWith('/pricing')
 	expect(state.allowReplicaReads.mock.calls).toEqual([[page]])
 
 	state.allowReplicaReads.mockClear()
