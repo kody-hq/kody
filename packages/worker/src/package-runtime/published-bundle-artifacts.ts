@@ -189,7 +189,7 @@ export async function loadPublishedPackageAppWorkerTemplate(
 	},
 ) {
 	// Both payloads are pinned to the same serving commit. Read their index
-	// rows in one owner-scoped snapshot, only if there's a template to verify.
+	// rows in one owner-scoped snapshot alongside the payload reads.
 	const app = {
 		sourceId: input.sourceId,
 		artifactKind: 'app',
@@ -203,14 +203,12 @@ export async function loadPublishedPackageAppWorkerTemplate(
 				entryPoint: normalizeEntryPoint(input.clientEntry),
 			}
 		: null
-	let index:
-		| ReturnType<typeof listPublishedBundleArtifactsByIdentities>
-		| undefined
+	const index = listPublishedBundleArtifactsByIdentities(input.env.APP_DB, {
+		userId: input.userId,
+		identities: client ? [app, client] : [app],
+	})
+	index.catch(() => {}) // A missing template still falls back without the index.
 	async function indexed(identity: PublishedBundleArtifactIdentity) {
-		index ??= listPublishedBundleArtifactsByIdentities(input.env.APP_DB, {
-			userId: input.userId,
-			identities: client ? [app, client] : [app],
-		})
 		return (await index).get(publishedBundleArtifactIdentityKey(identity))
 	}
 	const parts = await readPackageAppWorkerTemplate({

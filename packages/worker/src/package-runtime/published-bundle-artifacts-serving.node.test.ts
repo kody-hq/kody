@@ -24,6 +24,7 @@ import {
 } from './published-bundle-artifacts.ts'
 import {
 	readPublishedBundleArtifact,
+	readRawPackageAppWorkerTemplate,
 	writePublishedBundleArtifact,
 	writePublishedSourceSnapshot,
 } from './published-runtime-artifacts.ts'
@@ -383,7 +384,7 @@ test('a cold app and its client share one owner-scoped index read and retain dig
 			...(await bundleFor(kind)()),
 		})
 	}
-	const template = (owner: string) =>
+	const template = (owner: string, rawApp?: Promise<unknown>) =>
 		loadPublishedPackageAppWorkerTemplate({
 			env,
 			userId: owner,
@@ -391,10 +392,24 @@ test('a cold app and its client share one owner-scoped index read and retain dig
 			publishedCommit: 'commit-1',
 			appEntry: 'app.ts',
 			clientEntry: 'app-client.ts',
+			...(rawApp && { rawApp }),
 		})
 	const prepare = vi.spyOn(env.APP_DB, 'prepare')
 	try {
-		const parts = await template(userId)
+		const raw = Promise.withResolvers<unknown>()
+		const pending = template(userId, raw.promise)
+		const indexStarted = prepare.mock.calls.some(([sql]) =>
+			sql.includes('FROM published_bundle_artifacts'),
+		)
+		raw.resolve(
+			readRawPackageAppWorkerTemplate({
+				env,
+				sourceId,
+				publishedCommit: 'commit-1',
+			}),
+		)
+		const parts = await pending
+		expect(indexStarted).toBe(true)
 		expect(parts.app?.mainModule).toBe('dist/entry.js')
 		expect(parts.client?.mainModule).toBe('dist/entry.js')
 		expect(

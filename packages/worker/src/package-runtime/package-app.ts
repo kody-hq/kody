@@ -5444,7 +5444,10 @@ function startPackageAppBuildReads(input: {
 type PackageAppBuildRead = {
 	cacheKey: string
 	reads: ReturnType<typeof startPackageAppBuildReads>
-	rawTemplate?: Promise<unknown>
+	publishedTemplate?: Promise<
+		| Awaited<ReturnType<typeof readPublishedPackageAppWorkerTemplate>>
+		| undefined
+	>
 }
 
 /** Start request-independent package-app build reads before manifest work. */
@@ -5454,6 +5457,8 @@ export function prefetchPackageAppBuild(input: {
 	userId: OwnerId
 	savedPackage: { id: string; kodyId: string; name: string; sourceId: string }
 	publishedCommit: string
+	manifest: Promise<{ manifest: AuthoredPackageJson; source: EntitySourceRow }>
+	serverTiming?: Array<ServerTimingEntry>
 	runtime: {
 		servingUsername: string
 		hostedOrigin: string
@@ -5485,15 +5490,33 @@ export function prefetchPackageAppBuild(input: {
 			publishedCommit: input.publishedCommit,
 		},
 	})
-	const rawTemplate = hasPublishedRuntimeArtifacts(input.env)
-		? readRawPackageAppWorkerTemplate({
-				env: input.env,
-				sourceId: input.savedPackage.sourceId,
-				publishedCommit: input.publishedCommit,
-			})
-		: undefined
-	rawTemplate?.catch(() => {}) // Observed by the template reader if admitted.
-	return { cacheKey, reads, ...(rawTemplate && { rawTemplate }) }
+	if (!hasPublishedRuntimeArtifacts(input.env)) return { cacheKey, reads }
+	const rawApp = readRawPackageAppWorkerTemplate({
+		env: input.env,
+		sourceId: input.savedPackage.sourceId,
+		publishedCommit: input.publishedCommit,
+	})
+	rawApp.catch(() => {}) // Observed by the indexed template reader.
+	const publishedTemplate = input.manifest.then(({ manifest, source }) => {
+		if (
+			source.user_id !== input.userId ||
+			source.id !== input.savedPackage.sourceId ||
+			source.published_commit !== input.publishedCommit
+		) {
+			return undefined
+		}
+		return loadPackageAppTemplate({
+			...input,
+			manifest,
+			savedPackage: {
+				sourceId: source.id,
+				publishedCommit: source.published_commit,
+			},
+			rawApp,
+		})
+	})
+	publishedTemplate.catch(() => {}) // Observed by the build if admitted.
+	return { cacheKey, reads, publishedTemplate }
 }
 
 async function buildPackageAppWorkerOptionsUncached(
@@ -5568,19 +5591,14 @@ async function buildPackageAppWorkerOptionsUncached(
 					appBasePath: publicContext.appBasePath,
 				})
 	rootLocation.catch(() => {}) // Awaited after hydration to preserve error order.
+	const prefetchedTemplate = input.preview
+		? undefined
+		: await prefetch?.publishedTemplate
 	const published = input.preview
 		? null
-		: await pushServerTiming(input.serverTiming, 'appTemplate', () =>
-				tracePackageAppPhase('kody.app.published_template', () =>
-					readPublishedPackageAppWorkerTemplate({
-						env: input.env,
-						userId: input.userId,
-						manifest,
-						savedPackage: input.savedPackage,
-						...(prefetch?.rawTemplate && { rawApp: prefetch.rawTemplate }),
-					}),
-				),
-			)
+		: prefetchedTemplate === undefined
+			? await loadPackageAppTemplate({ ...input, manifest })
+			: prefetchedTemplate
 	const [bundled, clientArtifact, capabilityAllowance] = await Promise.all([
 		input.preview?.bundle ??
 			published?.bundled ??
@@ -5868,6 +5886,18 @@ async function withPackageAppWaitUntilModule(
 			`export * from 'cloudflare:workers'; export { __kodyPackageAppWaitUntil as waitUntil } from ${entry};`
 	}
 	return out
+}
+
+function loadPackageAppTemplate(
+	input: Parameters<typeof readPublishedPackageAppWorkerTemplate>[0] & {
+		serverTiming?: Array<ServerTimingEntry>
+	},
+) {
+	return pushServerTiming(input.serverTiming, 'appTemplate', () =>
+		tracePackageAppPhase('kody.app.published_template', () =>
+			readPublishedPackageAppWorkerTemplate(input),
+		),
+	)
 }
 
 /**
