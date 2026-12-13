@@ -113,6 +113,7 @@ async function hydratePublishedBundleArtifactRow(input: {
 	artifactName: string | null
 	entryPoint: string
 	commit?: string | null
+	diagnostics?: Pick<Console, 'warn' | 'info'>
 }): Promise<LoadedPublishedBundleArtifact> {
 	// The identity row tracks the newest saved build. A runtime reader pinned
 	// to an older serving commit reads that commit's payload instead: payloads
@@ -134,6 +135,7 @@ async function hydratePublishedBundleArtifactRow(input: {
 	const artifact = await readPublishedBundleArtifact({
 		env: input.env,
 		kvKey: row.kvKey,
+		diagnostics: input.diagnostics,
 		verify: async (artifact) =>
 			matchesPublishedBundleArtifactIdentity({
 				artifact,
@@ -232,6 +234,7 @@ export async function loadPublishedPackageAppWorkerTemplate(
 				kind: 'app-client',
 				artifactName: null,
 				entryPoint: client.entryPoint,
+				diagnostics: input.diagnostics,
 			})
 			return artifact?.mainModule === pointer.mainModule
 		},

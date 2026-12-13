@@ -75,6 +75,7 @@ function moduleSourceHasLocalExecuteGatewayFetchBinding(source: string) {
  */
 export async function collectTopLevelFetchCollisionNames(
 	source: string,
+	diagnostics?: Pick<Console, 'info'>,
 ): Promise<Set<string> | null> {
 	if (!source.trim()) return new Set()
 	try {
@@ -140,7 +141,11 @@ export async function collectTopLevelFetchCollisionNames(
 		}
 		return names
 	} catch (error) {
-		reportHandledError('collect-top-level-fetch-collision-names-parse', error)
+		reportHandledError(
+			'collect-top-level-fetch-collision-names-parse',
+			error,
+			diagnostics,
+		)
 		return null
 	}
 }
@@ -164,8 +169,9 @@ export function sourceMayReadFetchThroughGlobalObject(source: string) {
 export async function rewriteGlobalObjectFetchReads(
 	source: string,
 	replacement: string,
+	diagnostics?: Pick<Console, 'info'>,
 ): Promise<string> {
-	const found = await collectGlobalObjectFetchReads(source)
+	const found = await collectGlobalObjectFetchReads(source, diagnostics)
 	if (!found) return source
 	let next = source
 	for (const read of found.reads.sort((a, b) => b.start - a.start)) {
@@ -178,17 +184,30 @@ export async function rewriteGlobalObjectFetchReads(
  * True when the source has a read of `fetch` off the global object that
  * {@link rewriteGlobalObjectFetchReads} would replace.
  */
-export async function sourceReadsFetchThroughGlobalObject(source: string) {
-	return ((await collectGlobalObjectFetchReads(source))?.reads.length ?? 0) > 0
+export async function sourceReadsFetchThroughGlobalObject(
+	source: string,
+	diagnostics?: Pick<Console, 'info'>,
+) {
+	return (
+		((await collectGlobalObjectFetchReads(source, diagnostics))?.reads.length ??
+			0) > 0
+	)
 }
 
-async function collectGlobalObjectFetchReads(source: string) {
+async function collectGlobalObjectFetchReads(
+	source: string,
+	diagnostics?: Pick<Console, 'info'>,
+) {
 	if (!sourceMayReadFetchThroughGlobalObject(source)) return null
 	let parsed: ModuleAstNode
 	try {
 		parsed = (await parseModuleSource(source)) as unknown as ModuleAstNode
 	} catch (error) {
-		reportHandledError('collect-global-object-fetch-reads-parse', error)
+		reportHandledError(
+			'collect-global-object-fetch-reads-parse',
+			error,
+			diagnostics,
+		)
 		return null
 	}
 	const bindings = resolveModuleBindings(parsed)
