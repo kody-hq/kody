@@ -539,7 +539,20 @@ class RepoSessionBase extends DurableObject<Env> {
 		const { PackageServingUpdateQueue } =
 			await import('./package-serving-update.ts')
 		this.packageServingUpdateQueue ??= new PackageServingUpdateQueue()
-		return await this.packageServingUpdateQueue.run(this.env, update)
+		const result = await this.packageServingUpdateQueue.run(this.env, update)
+		if (update.kind === 'advance' && result.advanced && result.packageId) {
+			const { packageId } = result
+			this.ctx.waitUntil(
+				import('#worker/package-runtime/package-app-prewarm.ts')
+					.then(({ prewarmPublishedPackageApp }) =>
+						prewarmPublishedPackageApp({ env: this.env, ...update, packageId }),
+					)
+					.catch((error: unknown) => {
+						reportHandledError('package-app-prewarm', error)
+					}),
+			)
+		}
+		return result
 	}
 
 	readonly workspace = new Workspace({

@@ -1312,6 +1312,7 @@ async function servePackageAppRequestWithId(input: {
 	consentPrincipal?: RuntimePackageAppIdentity | null
 	/** See `RuntimePackageAppServeInput.approvedPublishedCommit`. */
 	approvedPublishedCommit?: string | null
+	prewarmCommit?: string
 	resolvedSlug?: PackageAppSlugLookup
 	resolvedManifestSource?: EntitySourceRow
 	admissionSupplierFlag?: PackageCredentialSuppliersAdmissionFlag
@@ -1339,6 +1340,7 @@ async function servePackageAppRequestWithId(input: {
 	// One contract: local bridge, or RUNTIME_WORKER RPC — never construct here
 	// without either.
 	if (!hasLocalPackageAppRuntimeBridge()) {
+		if (input.prewarmCommit) return new Response(null, { status: 404 })
 		const runtime = getRuntimeWorkerService(input.env)
 		if (!runtime) {
 			return createPackageAppErrorResponse({
@@ -1890,6 +1892,14 @@ async function servePackageAppRequestWithId(input: {
 				serverTiming,
 			)
 		}
+		if (
+			input.prewarmCommit &&
+			(anonymousCommit !== input.prewarmCommit ||
+				packageManifest.source.published_commit !== input.prewarmCommit ||
+				packageManifest.manifest.kody.app?.prewarm !== true)
+		) {
+			return new Response(null, { status: 404 })
+		}
 		clientReadableCookieNames = getPackageAppClientReadableCookieNames(
 			packageManifest.manifest,
 		)
@@ -2153,11 +2163,22 @@ async function servePackageAppRequestWithId(input: {
 					executorVisit,
 					openedCredentialClientCount: requiredResults.length,
 					needsAnonymousCredentialVisit:
-						credentialNeeds === null || credentialNeeds.length > 0,
+						!input.prewarmCommit &&
+						(credentialNeeds === null || credentialNeeds.length > 0),
 					deferAnonymousTicket: true,
 				},
 			}),
 		)
+		if (input.prewarmCommit) {
+			const worker = appWorker.stub.getEntrypoint(
+				appWorker.entrypointName,
+			) as unknown as { prewarm(): Promise<void> }
+			await worker.prewarm()
+			return new Response(null, {
+				status: 204,
+				headers: { 'Cache-Control': 'no-store' },
+			})
+		}
 		visitNonce = appWorker.visit.nonce
 		lazyVisit = appWorker.visit
 		loaderCallback = appWorker.loaderCallback

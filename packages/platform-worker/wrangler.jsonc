@@ -483,6 +483,7 @@
 			],
 			"vars": {
 				"SENTRY_ENVIRONMENT": "production",
+				"PACKAGE_APP_BASE_URL": "https://kody.run",
 				"SENTRY_TRACES_SAMPLE_RATE": 0,
 				"ARTIFACTS_NAMESPACE": "production",
 			},

@@ -297,6 +297,7 @@ async function serveHelloWorld(input?: {
 	mount?: 'username-path' | 'user-subdomain'
 	externalVisitor?: { db: D1Database }
 	env?: Partial<Env>
+	prewarmCommit?: string
 	/** Serve as an internet-visible outsider instead of the owner. */
 	outsider?: {
 		identity?: {
@@ -379,6 +380,7 @@ async function serveHelloWorld(input?: {
 			mount,
 		},
 		dispatch: input?.dispatch,
+		prewarmCommit: input?.prewarmCommit,
 	})
 }
 
@@ -1018,6 +1020,48 @@ test('package-app serve dispatches cold and warm requests', async () => {
 	expect(await warm.text()).toBe('ok')
 	expect(mockModule.buildPackageAppWorker).toHaveBeenCalledTimes(1)
 })
+
+test('prewarming starts only the wrapper of the opted-in serving revision', async () => {
+	const kodyId = 'prewarm-opted-in-app'
+	seedFixture({ kodyId, app: { entry: './src/app.ts', prewarm: true } })
+	const authoredFetch = vi.fn()
+	const prewarm = vi.fn(async () => {})
+	mockModule.buildPackageAppWorker.mockResolvedValue({
+		entrypointName: 'PackageAppWorker',
+		visit: { ticket: null, nonce: null },
+		stub: { getEntrypoint: () => ({ fetch: authoredFetch, prewarm }) },
+	})
+	const response = await serveHelloWorld({
+		kodyId,
+		init: { method: 'HEAD' },
+		outsider: {},
+		prewarmCommit: 'commit-1',
+	})
+	expect(response.status).toBe(204)
+	expect(prewarm).toHaveBeenCalledTimes(1)
+	expect(authoredFetch).not.toHaveBeenCalled()
+})
+
+test.each([
+	[undefined, 'commit-1'],
+	[false, 'commit-1'],
+	[true, 'superseded-commit'],
+] as const)(
+	'prewarming %s for %s never builds an ineligible revision',
+	async (prewarm, commit) => {
+		const kodyId = `prewarm-ineligible-${String(prewarm)}`
+		seedFixture({ kodyId, app: { entry: './src/app.ts', prewarm } })
+		mockModule.buildPackageAppWorker.mockClear()
+		const response = await serveHelloWorld({
+			kodyId,
+			init: { method: 'HEAD' },
+			outsider: {},
+			prewarmCommit: commit,
+		})
+		expect(response.status).toBe(404)
+		expect(mockModule.buildPackageAppWorker).not.toHaveBeenCalled()
+	},
+)
 
 test('websocket upgrade responses skip Server-Timing and keep the paired socket', async () => {
 	seedFixture()

@@ -112,6 +112,7 @@ async function ensureSchema() {
 
 export async function setupServedPackageApp(input: {
 	appSource: string
+	prewarm?: boolean
 	capabilities?: Array<string>
 	credentials?: Record<string, unknown>
 	visitorNeeds?: Array<unknown>
@@ -222,6 +223,7 @@ export async function setupServedPackageApp(input: {
 				...(input.credentials ? { credentials: input.credentials } : {}),
 				app: {
 					entry: 'src/app.ts',
+					prewarm: input.prewarm,
 					capabilities: input.capabilities,
 					...(input.visitorNeeds ? { visitorNeeds: input.visitorNeeds } : {}),
 				},

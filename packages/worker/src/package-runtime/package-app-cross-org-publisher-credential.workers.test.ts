@@ -22,6 +22,12 @@ import {
 	grantPackageAppProfile,
 } from '#worker/test-support/package-app-publisher-profile.ts'
 import { setupServedPackageApp } from '#worker/test-support/served-package-app.ts'
+import { fetchRuntimeWorkerRequest } from '#worker/package-app-http.ts'
+import {
+	createPackageAppPrewarmHeader,
+	packageAppPrewarmHeader,
+	packageAppPrewarmPath,
+} from './package-app-prewarm-protocol.ts'
 
 /**
  * A signed-in person outside the publishing team org opens an approved
@@ -50,6 +56,59 @@ beforeAll(async () => {
 })
 
 const stubHost = 'publisher-stub.example.test'
+
+test('a signed prewarm starts the real Loader isolate, not the authored fetch handler', async () => {
+	const t = await setupServedPackageApp({
+		prewarm: true,
+		appSource:
+			'export default { fetch() { return new Response(null, { status: 418 }) } }',
+	})
+	const commit = t.savedPackage.publishedCommit
+	const now = new Date().toISOString()
+	await env.APP_DB.prepare(
+		'UPDATE entity_sources SET serving_commit = ? WHERE id = ?',
+	)
+		.bind(commit, t.savedPackage.sourceId)
+		.run()
+	const approve = () =>
+		insertPackageCapabilityApproval(env.APP_DB, {
+			id: `approval-${t.packageId}`,
+			package_id: t.packageId,
+			owner_user_id: t.appOwnerId,
+			published_commit: commit,
+			fingerprint: `fingerprint-${t.packageId}`,
+			capability_set_json: '[]',
+			dependency_snapshot_json: '{}',
+			approved_by_user_id: t.ownerId,
+			approved_at: now,
+		})
+	const origin = `https://${t.savedPackage.kodyId}--${t.appSlug}.packages.isolated.test`
+	const url = `${origin}${packageAppPrewarmPath}`
+	const header = await createPackageAppPrewarmHeader({
+		secret: env.COOKIE_SECRET,
+		url,
+		packageId: t.packageId,
+		commit,
+	})
+	const call = (url: string, headers?: HeadersInit) =>
+		fetchRuntimeWorkerRequest(
+			new Request(url, { method: 'HEAD', headers }),
+			env,
+			{ waitUntil: (work) => void work },
+		)
+	expect(
+		(await call(url, { [packageAppPrewarmHeader]: 'forged' })).status,
+	).toBe(404)
+	expect((await call(url, { [packageAppPrewarmHeader]: header })).status).toBe(
+		404,
+	)
+	await approve()
+	expect((await call(url, { [packageAppPrewarmHeader]: header })).status).toBe(
+		204,
+	)
+	expect((await call(origin)).status).toBe(418)
+})
+
 const publisherSecret = 'synthetic-publisher-token-value'
 const visitorSecret = 'synthetic-visitor-token-value'
 

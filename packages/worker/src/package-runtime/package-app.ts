@@ -1807,6 +1807,8 @@ function tagPackageAppRuntimeRun(response, runtimeRunId) {
 }
 
 export class ${packageAppEntrypointName} extends WorkerEntrypoint {
+	prewarm() {}
+
 	async fetch(request) {
 		const startedAt = __kodyTimingNow();
 		__kodyTraceAppPhase('kody.app.wrapper_entry', (span) => {

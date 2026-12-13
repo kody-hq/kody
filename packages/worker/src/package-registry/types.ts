@@ -174,6 +174,7 @@ const packageAppAssetsPathSchema = z.string().transform((path, ctx) => {
 })
 
 export const packageAppDefinitionSchema = z.object({
+	prewarm: z.boolean().optional(),
 	/**
 	 * Server entry bundled for the package-app isolate. The default export
 	 * is a fetch handler (a function, `{ fetch }`, or a named `fetch`
