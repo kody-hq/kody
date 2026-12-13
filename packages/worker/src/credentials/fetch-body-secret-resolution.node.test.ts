@@ -21,67 +21,74 @@ export async function post(userReport: string) {
 	expect(lines(source)).toEqual([3])
 })
 
-test('uses the last body and headers properties when keys are duplicated', () => {
-	expect(
-		lines(`
+test('reports the lines of requests that may resolve secrets in user input', () => {
+	for (const [source, expected] of [
+		// uses the last body and headers properties when keys are duplicated
+		[
+			`
 			fetch(url, {
 				body: userText,
 				body: 'fixed',
 			})
-		`),
-	).toEqual([])
-	expect(
-		lines(`
+		`,
+			[],
+		],
+		[
+			`
 			fetch(url, {
 				headers: {},
 				headers: { 'x-kody-secret-resolution': 'headers-only' },
 				body: userText,
 			})
-		`),
-	).toEqual([])
-	expect(
-		lines(`
+		`,
+			[],
+		],
+		[
+			`
 			fetch(url, {
 				body: 'fixed',
 				body: userText,
 			})
-		`),
-	).toEqual([2])
-})
-
-test('skips author-written bodies and explicit resolution modes', () => {
-	expect(
-		lines(`
+		`,
+			[2],
+		],
+		// skips author-written bodies and explicit resolution modes
+		[
+			`
 			fetch(url, {
 				body: JSON.stringify({ tags: ['a', 'b'] }),
 			})
-		`),
-	).toEqual([])
-	expect(
-		lines(`
+		`,
+			[],
+		],
+		[
+			`
 			fetch(url, {
 				body: new URLSearchParams([['a', 'b']]),
 			})
-		`),
-	).toEqual([])
-	expect(
-		lines(`
+		`,
+			[],
+		],
+		[
+			`
 			fetch(url, {
 				body: JSON.stringify(['a'].concat(userText)),
 			})
-		`),
-	).toEqual([2])
-	expect(
-		lines(`
+		`,
+			[2],
+		],
+		[
+			`
 			fetch('https://api.example.com/oauth/token', {
 				method: 'POST',
 				headers: { Authorization: 'Bearer {{secret:github}}' },
 				body: JSON.stringify({ grant_type: 'client_credentials' }),
 			})
-		`),
-	).toEqual([])
-	expect(
-		lines(`
+		`,
+			[],
+		],
+		[
+			`
 			fetch('https://api.example.com/issues', {
 				method: 'POST',
 				headers: {
@@ -90,62 +97,68 @@ test('skips author-written bodies and explicit resolution modes', () => {
 				},
 				body: JSON.stringify({ body: userReport }),
 			})
-		`),
-	).toEqual([])
-	expect(
-		lines(`
+		`,
+			[],
+		],
+		[
+			`
 			fetch(url, {
 				headers: { 'X-Kody-Secret-Resolution': "off" },
 				body: message,
 			})
-		`),
-	).toEqual([])
-	expect(
-		lines(`
+		`,
+			[],
+		],
+		[
+			`
 			fetch(url, {
 				headers: { 'x-kody-secret-resolution': mode },
 				body: message,
 			})
-		`),
-	).toEqual([])
-	expect(
-		lines(`
+		`,
+			[],
+		],
+		[
+			`
 			fetch(url, {
 				headers: { 'x-kody-secret-resolution': 'ON' },
 				body: userText,
 			})
-		`),
-	).toEqual([2])
-	expect(
-		lines(`
+		`,
+			[2],
+		],
+		[
+			`
 			fetch(url, {
 				headers: { 'x-kody-secret-resolution': ' ON ' },
 				body: userText,
 			})
-		`),
-	).toEqual([2])
-	expect(lines(`fetch(url, init)`)).toEqual([])
-	expect(lines(`fetch(url)`)).toEqual([])
-})
-
-test('warns when headers come from a variable, helper, or spread', () => {
-	expect(
-		lines(`
+		`,
+			[2],
+		],
+		[`fetch(url, init)`, []],
+		[`fetch(url)`, []],
+		// warns when headers come from a variable, helper, or spread
+		[
+			`
 			fetch(url, { headers, body: message })
-		`),
-	).toEqual([2])
-	expect(
-		lines(`
+		`,
+			[2],
+		],
+		[
+			`
 			fetch(url, { headers: buildHeaders(), body: message })
-		`),
-	).toEqual([2])
-	expect(
-		lines(`
+		`,
+			[2],
+		],
+		[
+			`
 			fetch(url, { headers: { ...headers }, body: message })
-		`),
-	).toEqual([2])
-	expect(
-		lines(`
+		`,
+			[2],
+		],
+		[
+			`
 			fetch(url, {
 				headers: {
 					Authorization: 'Bearer {{secret:github}}',
@@ -153,8 +166,205 @@ test('warns when headers come from a variable, helper, or spread', () => {
 				},
 				body: message,
 			})
-		`),
-	).toEqual([2])
+		`,
+			[2],
+		],
+		// follows a const with spread headers but warns if init may override it
+		[
+			`
+			const headers = { ...base.headers, 'x-kody-secret-resolution': 'headers-only' }
+			fetch(url, { ...init, body, headers: headers })
+		`,
+			[],
+		],
+		[
+			`
+			const headers = { ...base, 'x-kody-secret-resolution': 'headers-only' }
+			fetch(url, { body, headers, ...init })
+		`,
+			[3],
+		],
+		// warns when a const init or exported const with spread headers may be mutated
+		[
+			`
+			const init = { body, headers: { ...base, 'x-kody-secret-resolution': 'headers-only' } }
+			init.headers = {}
+			fetch(url, init)
+		`,
+			[4],
+		],
+		[
+			`
+			export const headers = { ...base, 'x-kody-secret-resolution': 'headers-only' }
+			export const send = (body) => fetch(url, { body, headers })
+		`,
+			[3],
+		],
+		[
+			`
+			export default {
+				async fetch(request: Request) {
+					return new Response('ok')
+				},
+			}
+		`,
+			[],
+		],
+		[
+			`
+			// fetch(url, { body: message })
+			const sample = "fetch(url, { body: message })"
+			function fetch(req: Request) {
+				return req
+			}
+			export const ready = true
+		`,
+			[],
+		],
+		// warns for shorthand bodies, templates, and new Request
+		[`fetch(url, { body })`, [1]],
+		['fetch(url, { body: `note ${text}` })', [1]],
+		['fetch(url, { body: `plain` })', []],
+		[
+			`
+			const request = new Request(url, { method: 'POST', body: issueBody })
+			await fetch(request)
+		`,
+			[2],
+		],
+		[
+			`
+			client.fetch(url, { body: payload })
+		`,
+			[2],
+		],
+		// follows a const headers or init object bound once in the module
+		[
+			`
+			const ROUTER_HEADERS = {
+				Authorization: 'Bearer {{secret:router}}',
+				'Content-Type': 'application/json',
+				'x-kody-secret-resolution': 'headers-only',
+			} as const
+			export async function send(url: string, body: string) {
+				await fetch(url, { method: 'POST', headers: ROUTER_HEADERS, body })
+				await fetch(url, { method: 'PUT', headers: ROUTER_HEADERS, body })
+			}
+		`,
+			[],
+		],
+		[
+			`
+			const headers: Record<string, string> = {
+				'x-kody-secret-resolution': 'headers-only',
+			}
+			fetch(url, { headers, body: message })
+		`,
+			[],
+		],
+		[
+			`
+			const init = {
+				method: 'POST',
+				headers: { 'x-kody-secret-resolution': 'headers-only' },
+				body: message,
+			}
+			fetch(url, init)
+		`,
+			[],
+		],
+		// still warns when a const headers or init object leaves resolution on
+		[
+			`
+			const headers = { Authorization: 'Bearer {{secret:router}}' }
+			fetch(url, { headers, body: message })
+		`,
+			[3],
+		],
+		[
+			`
+			const init = { method: 'POST', body: message }
+			fetch(url, init)
+		`,
+			[3],
+		],
+		[
+			`
+			function quiet() {
+				const headers = { 'x-kody-secret-resolution': 'headers-only' }
+				return headers
+			}
+			fetch(url, { headers, body: message })
+		`,
+			[6],
+		],
+		[
+			`
+			const headers = { 'x-kody-secret-resolution': 'headers-only' }
+			function send(headers: Record<string, string>) {
+				const headers2 = headers
+			}
+			let init = { body: message }
+			function post() {
+				const headers = { Authorization: 'Bearer {{secret:router}}' }
+				fetch(url, { headers, body: message })
+			}
+		`,
+			[9],
+		],
+		// skips a fetch inside a browser script string after a regex literal
+		[
+			`
+			const escapeTicks = (text: string) => text.replace(/\`/g, '\\\\x60')
+			const escapeQuotes = (text: string) => text.replace(/'/g, '&#39;')
+			const SCRIPT = \`<script>
+				await fetch(record.url, { method: 'POST', body: new URLSearchParams(record.fields) })
+			</script>\`
+		`,
+			[],
+		],
+		[
+			`
+			fetch(url, { body: message.replace(/[)'"]/g, '') })
+			const ratio = total / count / 2
+			fetch(url, { body: draft })
+		`,
+			[2, 4],
+		],
+		// reads a const with a multiline type and fetches after JSX closing tags
+		[
+			`
+			const headers: {
+				'x-kody-secret-resolution': string
+			} = { 'x-kody-secret-resolution': 'headers-only' }
+			fetch(url, { headers, body: message })
+		`,
+			[],
+		],
+		[
+			`
+			const view = <p>Sent</p>; fetch(url, { body: message }); const b = <b>/</b>
+			const ratio = total /* per item */ / count; fetch(url, { body: draft }) / 1
+		`,
+			[2, 3],
+		],
+		[
+			`
+			const init = { method: 'POST', body: message }
+			export const send = ready ? fetch(url, init) : undefined
+		`,
+			[3],
+		],
+		[
+			`
+			const tick = /* serves public/* */ /\`/
+			fetch(url, { body: message })
+		`,
+			[3],
+		],
+	] as const) {
+		expect.soft(lines(source), source).toEqual(expected)
+	}
 })
 
 test.each([
@@ -182,21 +392,6 @@ test.each([
 		)
 	},
 )
-
-test('follows a const with spread headers but warns if init may override it', () => {
-	expect(
-		lines(`
-			const headers = { ...base.headers, 'x-kody-secret-resolution': 'headers-only' }
-			fetch(url, { ...init, body, headers: headers })
-		`),
-	).toEqual([])
-	expect(
-		lines(`
-			const headers = { ...base, 'x-kody-secret-resolution': 'headers-only' }
-			fetch(url, { body, headers, ...init })
-		`),
-	).toEqual([3])
-})
 
 test.each([
 	[' as const', []],
@@ -236,154 +431,6 @@ test.each([
 	).toEqual([4])
 })
 
-test('warns when a const init or exported const with spread headers may be mutated', () => {
-	expect(
-		lines(`
-			const init = { body, headers: { ...base, 'x-kody-secret-resolution': 'headers-only' } }
-			init.headers = {}
-			fetch(url, init)
-		`),
-	).toEqual([4])
-	expect(
-		lines(`
-			export const headers = { ...base, 'x-kody-secret-resolution': 'headers-only' }
-			export const send = (body) => fetch(url, { body, headers })
-		`),
-	).toEqual([3])
-})
-
-test('ignores an async fetch method on a package app entry', () => {
-	expect(
-		lines(`
-			export default {
-				async fetch(request: Request) {
-					return new Response('ok')
-				},
-			}
-		`),
-	).toEqual([])
-})
-
-test('ignores comments, strings, and function declarations', () => {
-	expect(
-		lines(`
-			// fetch(url, { body: message })
-			const sample = "fetch(url, { body: message })"
-			function fetch(req: Request) {
-				return req
-			}
-			export const ready = true
-		`),
-	).toEqual([])
-})
-
-test('warns for shorthand bodies, templates, and new Request', () => {
-	expect(lines(`fetch(url, { body })`)).toEqual([1])
-	expect(lines('fetch(url, { body: `note ${text}` })')).toEqual([1])
-	expect(lines('fetch(url, { body: `plain` })')).toEqual([])
-	expect(
-		lines(`
-			const request = new Request(url, { method: 'POST', body: issueBody })
-			await fetch(request)
-		`),
-	).toEqual([2])
-	expect(
-		lines(`
-			client.fetch(url, { body: payload })
-		`),
-	).toEqual([2])
-})
-
-test('follows a const headers or init object bound once in the module', () => {
-	expect(
-		lines(`
-			const ROUTER_HEADERS = {
-				Authorization: 'Bearer {{secret:router}}',
-				'Content-Type': 'application/json',
-				'x-kody-secret-resolution': 'headers-only',
-			} as const
-			export async function send(url: string, body: string) {
-				await fetch(url, { method: 'POST', headers: ROUTER_HEADERS, body })
-				await fetch(url, { method: 'PUT', headers: ROUTER_HEADERS, body })
-			}
-		`),
-	).toEqual([])
-	expect(
-		lines(`
-			const headers: Record<string, string> = {
-				'x-kody-secret-resolution': 'headers-only',
-			}
-			fetch(url, { headers, body: message })
-		`),
-	).toEqual([])
-	expect(
-		lines(`
-			const init = {
-				method: 'POST',
-				headers: { 'x-kody-secret-resolution': 'headers-only' },
-				body: message,
-			}
-			fetch(url, init)
-		`),
-	).toEqual([])
-})
-
-test('still warns when a const headers or init object leaves resolution on', () => {
-	expect(
-		lines(`
-			const headers = { Authorization: 'Bearer {{secret:router}}' }
-			fetch(url, { headers, body: message })
-		`),
-	).toEqual([3])
-	expect(
-		lines(`
-			const init = { method: 'POST', body: message }
-			fetch(url, init)
-		`),
-	).toEqual([3])
-	expect(
-		lines(`
-			function quiet() {
-				const headers = { 'x-kody-secret-resolution': 'headers-only' }
-				return headers
-			}
-			fetch(url, { headers, body: message })
-		`),
-	).toEqual([6])
-	expect(
-		lines(`
-			const headers = { 'x-kody-secret-resolution': 'headers-only' }
-			function send(headers: Record<string, string>) {
-				const headers2 = headers
-			}
-			let init = { body: message }
-			function post() {
-				const headers = { Authorization: 'Bearer {{secret:router}}' }
-				fetch(url, { headers, body: message })
-			}
-		`),
-	).toEqual([9])
-})
-
-test('skips a fetch inside a browser script string after a regex literal', () => {
-	expect(
-		lines(`
-			const escapeTicks = (text: string) => text.replace(/\`/g, '\\\\x60')
-			const escapeQuotes = (text: string) => text.replace(/'/g, '&#39;')
-			const SCRIPT = \`<script>
-				await fetch(record.url, { method: 'POST', body: new URLSearchParams(record.fields) })
-			</script>\`
-		`),
-	).toEqual([])
-	expect(
-		lines(`
-			fetch(url, { body: message.replace(/[)'"]/g, '') })
-			const ratio = total / count / 2
-			fetch(url, { body: draft })
-		`),
-	).toEqual([2, 4])
-})
-
 test('a parameter or destructured name shadows a module const', () => {
 	const quiet = `const headers = { 'x-kody-secret-resolution': 'headers-only' }`
 	expect(
@@ -406,41 +453,6 @@ test('a parameter or destructured name shadows a module const', () => {
 			}
 		`),
 	).toEqual([4])
-})
-
-test('reads a const with a multiline type and fetches after JSX closing tags', () => {
-	expect(
-		lines(`
-			const headers: {
-				'x-kody-secret-resolution': string
-			} = { 'x-kody-secret-resolution': 'headers-only' }
-			fetch(url, { headers, body: message })
-		`),
-	).toEqual([])
-	expect(
-		lines(`
-			const view = <p>Sent</p>; fetch(url, { body: message }); const b = <b>/</b>
-			const ratio = total /* per item */ / count; fetch(url, { body: draft }) / 1
-		`),
-	).toEqual([2, 3])
-})
-
-test('a ternary fetch still resolves its const init', () => {
-	expect(
-		lines(`
-			const init = { method: 'POST', body: message }
-			export const send = ready ? fetch(url, init) : undefined
-		`),
-	).toEqual([3])
-})
-
-test('a glob in a comment before a regex does not hide later fetches', () => {
-	expect(
-		lines(`
-			const tick = /* serves public/* */ /\`/
-			fetch(url, { body: message })
-		`),
-	).toEqual([3])
 })
 
 test('deeply nested template calls scan in linear time', () => {

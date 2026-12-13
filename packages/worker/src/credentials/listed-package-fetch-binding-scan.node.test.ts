@@ -13,44 +13,70 @@ const clean = {
 	undefinedGlobalReads: 0,
 }
 
-test('reports reads of fetch through the global object that the on-load bind covers', async () => {
-	expect(await scan(`export const a = () => globalThis.fetch(url)`)).toEqual({
-		...clean,
-		globalReads: true,
-	})
-	expect(await scan(`export const a = () => self.fetch(url)`)).toEqual({
-		...clean,
-		globalReads: true,
-	})
-})
-
-test('a read next to other uses of the global object is still covered by the on-load bind', async () => {
-	expect(
-		await scan(
+test('distinguishes global fetch reads from local bindings and non-fetch uses', async () => {
+	for (const [source, expected] of [
+		// reports reads of fetch through the global object that the on-load bind covers
+		[
+			`export const a = () => globalThis.fetch(url)`,
+			{ ...clean, globalReads: true },
+		],
+		[`export const a = () => self.fetch(url)`, { ...clean, globalReads: true }],
+		[
 			`const f = globalThis.fetch.bind(globalThis); export const a = () => f(url)`,
-		),
-	).toEqual({ ...clean, globalReads: true })
-})
-
-test('a plain fetch call or a write is not a read through the global object', async () => {
-	expect(
-		await scan(
-			`globalThis.fetch = polyfill; export const a = () => fetch(url)`,
-		),
-	).toEqual(clean)
-})
-
-test('a fetch option on an injected object is not a read through the global object, even next to uses of the global object', async () => {
-	expect(
-		await scan(`
+			{ ...clean, globalReads: true },
+		],
+		[`globalThis.fetch = polyfill; export const a = () => fetch(url)`, clean],
+		[
+			`
 			const g = typeof globalThis !== 'undefined' ? globalThis : self
 			const timers = { set: g.setTimeout }
 			export function create(deps, options, client) {
 				return (deps.fetch ?? options.fetch ?? client.fetch ?? fetch)(url)
 			}
 			export class Router { handle(r) { return this.fetch(r) } }
-		`),
-	).toEqual(clean)
+		`,
+			clean,
+		],
+		[
+			`
+			export function a(self) { return self.fetch(url) }
+			export class Client {
+				run() { const self = this; return () => self.fetch(url) }
+			}
+			register(globalThis)
+			export const b = (deps) => deps.fetch(url)
+		`,
+			clean,
+		],
+		[
+			`
+			function first() { const e = globalThis; return e.setTimeout }
+			export function second(e) { return e.fetch(url) }
+		`,
+			clean,
+		],
+		[
+			`
+			const key = '__state'
+			const marker = Symbol.for('marker')
+			const seen = globalThis[marker]
+			const state =
+				globalThis[key] ?? globalThis[Symbol.for('state')] ?? globalThis['__kv_' + id]
+			export const a = () => fetch(url, state)
+		`,
+			clean,
+		],
+		[
+			`export const a = (k) => window.fetch(url, window[k])`,
+			{ ...clean, undefinedGlobalReads: 1 },
+		],
+		[
+			`export const a = () => globalThis.fetch(url) }}} (`,
+			{ ...clean, globalReads: true, notParsed: true },
+		],
+	] as const) {
+		expect.soft(await scan(source), source).toEqual(expected)
+	}
 })
 
 test.each([
@@ -156,28 +182,6 @@ test.each([
 	},
 )
 
-test('a local or parameter named like the global object is not the global object', async () => {
-	expect(
-		await scan(`
-			export function a(self) { return self.fetch(url) }
-			export class Client {
-				run() { const self = this; return () => self.fetch(url) }
-			}
-			register(globalThis)
-			export const b = (deps) => deps.fetch(url)
-		`),
-	).toEqual(clean)
-})
-
-test('a name is only an alias where it refers to the aliased variable', async () => {
-	expect(
-		await scan(`
-			function first() { const e = globalThis; return e.setTimeout }
-			export function second(e) { return e.fetch(url) }
-		`),
-	).toEqual(clean)
-})
-
 test('a global object passed to a function in the module is followed into it', async () => {
 	const scanned = await scan(`
 		const helpers = { load(scope, url) { return scope.fetch(url) } }
@@ -186,32 +190,4 @@ test('a global object passed to a function in the module is followed into it', a
 	expect(scanned.unboundShapes.join('\n')).toContain('scope')
 	expect(scanned.unboundShapes.join('\n')).toContain('fetch')
 	expect(scanned.unresolvedShapes).toEqual([])
-})
-
-test('a computed read with a symbol or a known other key is resolved', async () => {
-	expect(
-		await scan(`
-			const key = '__state'
-			const marker = Symbol.for('marker')
-			const seen = globalThis[marker]
-			const state =
-				globalThis[key] ?? globalThis[Symbol.for('state')] ?? globalThis['__kv_' + id]
-			export const a = () => fetch(url, state)
-		`),
-	).toEqual(clean)
-})
-
-test('window.fetch and global.fetch are reported apart', async () => {
-	expect(
-		await scan(`export const a = (k) => window.fetch(url, window[k])`),
-	).toEqual({
-		...clean,
-		undefinedGlobalReads: 1,
-	})
-})
-
-test('a module that cannot be parsed is reported, not counted as free of such reads', async () => {
-	expect(
-		await scan(`export const a = () => globalThis.fetch(url) }}} (`),
-	).toEqual({ ...clean, globalReads: true, notParsed: true })
 })
