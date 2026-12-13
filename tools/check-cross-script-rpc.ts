@@ -112,18 +112,14 @@ function collectRpcTypes(program: ts.Program, root: string) {
 	const types = new Map<string, Array<string>>()
 	const seen = new Set<ts.Type>()
 
-	function visitSymbol(symbol: ts.Symbol | undefined) {
-		if (!symbol) return
-		if (symbol.flags & ts.SymbolFlags.Alias) {
-			symbol = checker.getAliasedSymbol(symbol)
-		}
-		const declarations = symbol.declarations?.filter(
-			(node) =>
-				ts.isTypeAliasDeclaration(node) || ts.isInterfaceDeclaration(node),
-		)
-		const first = declarations?.[0]
-		if (!first || !declarations) return
-		const file = first.getSourceFile()
+	function resolveSymbol(symbol: ts.Symbol | undefined) {
+		return symbol && symbol.flags & ts.SymbolFlags.Alias
+			? checker.getAliasedSymbol(symbol)
+			: symbol
+	}
+
+	function projectSymbolKey(symbol: ts.Symbol, declaration: ts.Declaration) {
+		const file = declaration.getSourceFile()
 		const relativePath = path
 			.relative(root, file.fileName)
 			.split(path.sep)
@@ -135,7 +131,19 @@ function collectRpcTypes(program: ts.Program, root: string) {
 		) {
 			return
 		}
-		const key = `${relativePath}:${checker.getFullyQualifiedName(symbol).replace(/^"[^"]+"\./, '')}`
+		return `${relativePath}:${checker.getFullyQualifiedName(symbol).replace(/^"[^"]+"\./, '')}`
+	}
+
+	function visitSymbol(symbol: ts.Symbol | undefined) {
+		symbol = resolveSymbol(symbol)
+		const declarations = symbol?.declarations?.filter(
+			(node) =>
+				ts.isTypeAliasDeclaration(node) || ts.isInterfaceDeclaration(node),
+		)
+		const first = declarations?.[0]
+		if (!symbol || !first || !declarations) return
+		const key = projectSymbolKey(symbol, first)
+		if (!key) return
 		if (types.has(key)) return
 		types.set(
 			key,
@@ -147,11 +155,38 @@ function collectRpcTypes(program: ts.Program, root: string) {
 			ts.forEachChild(declaration, visitNode)
 	}
 
+	function valueQueryKey(name: ts.EntityName): string | undefined {
+		const symbol = resolveSymbol(checker.getSymbolAtLocation(name))
+		const declaration = symbol?.valueDeclaration
+		const key = symbol && declaration && projectSymbolKey(symbol, declaration)
+		if (key) return key
+		if (ts.isQualifiedName(name)) {
+			const parent = valueQueryKey(name.left)
+			if (parent) return `${parent}.${name.right.text}`
+		}
+	}
+
 	function visitNode(node: ts.Node) {
 		if (ts.isTypeReferenceNode(node)) {
 			visitSymbol(checker.getSymbolAtLocation(node.typeName))
 		} else if (ts.isExpressionWithTypeArguments(node)) {
 			visitSymbol(checker.getSymbolAtLocation(node.expression))
+		} else if (ts.isTypeQueryNode(node)) {
+			const name = valueQueryKey(node.exprName)
+			if (name) {
+				const key = `typeof ${name}`
+				if (!types.has(key)) {
+					const type = checker.getTypeAtLocation(node)
+					types.set(key, [
+						checker.typeToString(
+							type,
+							node,
+							ts.TypeFormatFlags.NoTruncation | ts.TypeFormatFlags.InTypeAlias,
+						),
+					])
+					visitType(type)
+				}
+			}
 		}
 		ts.forEachChild(node, visitNode)
 	}
@@ -180,6 +215,11 @@ function collectRpcTypes(program: ts.Program, root: string) {
 
 	return {
 		visitSignature(signature: ts.Signature) {
+			const declaration = signature.getDeclaration()
+			if (declaration?.type) visitNode(declaration.type)
+			for (const parameter of declaration?.parameters ?? []) {
+				if (parameter.type) visitNode(parameter.type)
+			}
 			signature
 				.getParameters()
 				.forEach((parameter) => visitType(checker.getTypeOfSymbol(parameter)))
