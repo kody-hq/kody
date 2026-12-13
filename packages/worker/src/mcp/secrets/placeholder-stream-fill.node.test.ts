@@ -100,55 +100,34 @@ test('stream fill JSON-escapes values', async () => {
 	await fill.done
 })
 
-test('stream fill refuses percent-encoded placeholders outside form bodies', async () => {
-	const fill = createPlaceholderFillStream({
-		source: chunkedStream(['%7B%7Bsecret%3Atoken%7D%7D']),
-		format: 'text',
-		replacements: new Map(),
-		resolve: async () => [],
-	})
-	await expect(readAll(fill.stream)).rejects.toBeInstanceOf(
-		EncodedPlaceholderError,
-	)
-})
-
-test('stream fill accepts percent-encoded placeholders in form bodies', async () => {
-	const replacements = new Map([['{{secret:token}}', 'a b']])
-	const fill = createPlaceholderFillStream({
-		source: chunkedStream(['q=%7B%7Bsecret%3Atoken%7D%7D']),
-		format: 'form',
-		replacements,
-		allowPercentEncoded: true,
-		resolve: async () => [],
-	})
-	expect(decode(await readAll(fill.stream))).toBe('q=a+b')
-	await fill.done
-})
-
-test('stream fill joins a percent-encoded form placeholder split across chunks', async () => {
-	const replacements = new Map([['{{secret:token}}', 'ok']])
-	const fill = createPlaceholderFillStream({
-		source: chunkedStream(['q=%7B%7Bsec', 'ret%3Atoken%7D%7D']),
-		format: 'form',
-		replacements,
-		allowPercentEncoded: true,
-		resolve: async () => [],
-	})
-	expect(decode(await readAll(fill.stream))).toBe('q=ok')
-	await fill.done
-})
-
-test('stream fill refuses percent-encoded placeholders split across text chunks', async () => {
-	const fill = createPlaceholderFillStream({
-		source: chunkedStream(['%7B%7Bsec', 'ret%3Atoken%7D%7D']),
-		format: 'text',
-		replacements: new Map(),
-		resolve: async () => [],
-	})
-	await expect(readAll(fill.stream)).rejects.toBeInstanceOf(
-		EncodedPlaceholderError,
-	)
-})
+test.each([
+	{ chunks: ['%7B%7Bsecret%3Atoken%7D%7D'] },
+	{ chunks: ['%7B%7Bsec', 'ret%3Atoken%7D%7D'] },
+])(
+	'only form bodies can fill percent-encoded placeholders in $chunks',
+	async ({ chunks }) => {
+		const text = createPlaceholderFillStream({
+			source: chunkedStream(chunks),
+			format: 'text',
+			replacements: new Map(),
+			resolve: async () => [],
+		})
+		await expect(readAll(text.stream)).rejects.toBeInstanceOf(
+			EncodedPlaceholderError,
+		)
+		const form = createPlaceholderFillStream({
+			source: chunkedStream(
+				chunks.map((chunk, index) => (index === 0 ? 'q=' + chunk : chunk)),
+			),
+			format: 'form',
+			replacements: new Map([['{{secret:token}}', 'a b']]),
+			allowPercentEncoded: true,
+			resolve: async () => [],
+		})
+		expect(decode(await readAll(form.stream))).toBe('q=a+b')
+		await form.done
+	},
+)
 
 test('stream fill refuses base64 placeholders in form bodies', async () => {
 	const opener = btoa('{{secret:')
