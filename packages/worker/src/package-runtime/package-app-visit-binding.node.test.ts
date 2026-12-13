@@ -12,6 +12,7 @@ import { PackageAppRuntimeBridge } from './package-app.ts'
 import type * as PackageAppAuthority from './package-app-authority.ts'
 import {
 	createPackageAppRequestVisit,
+	endPackageAppVisit,
 	mintPackageAppVisitTicket,
 } from './package-app-visit-ticket.ts'
 
@@ -180,6 +181,73 @@ test('plain credential(key) on an executor need is refused before any credential
 	expect(seenBindings).toEqual([])
 })
 
+test.each(['member', 'former-member'])(
+	'prod preview work requires live membership (%s)',
+	async (username) => {
+		const visitAudience = {
+			host: 'https://example.com',
+			packageId: 'package-1',
+			kodyId: 'example',
+			sourceId: 'source-1',
+			publishedCommit: 'commit-1',
+		}
+		const orgId = ownerIdFromStored('org-preview')
+		const userId = personIdFromStored(username)
+		if (username === 'member') {
+			sqlite
+				.prepare(
+					`INSERT INTO org_memberships (org_id, user_id, role, created_at)
+			 VALUES (?, ?, 'member', ?)`,
+				)
+				.run(orgId, userId, new Date().toISOString())
+		}
+		const bindingToken = 'binding-token-for-test'
+		const { ticket, nonce } = await mintPackageAppVisitTicket({
+			env: visitEnv,
+			visitor: {
+				userId,
+				username,
+				role: 'member',
+			},
+			owner: { userId: orgId, orgSlug: 'org', email: '', displayName: 'Org' },
+			audience: visitAudience,
+			credentialClientBinding: 'run:preview',
+		})
+		const bridge = new PackageAppRuntimeBridge(
+			{
+				props: {
+					userId: orgId,
+					visitAudience,
+					packageBindingToken: bindingToken,
+					preview: { target: 'prod' },
+				},
+				waitUntil() {},
+			} as never,
+			visitEnv,
+		)
+		const readVisit = sqlite.prepare(
+			'SELECT work_pending FROM package_app_visits WHERE nonce = ?',
+		)
+		const started = bridge.packageRuntimeVisitWork(
+			bindingToken,
+			ticket,
+			'started',
+		)
+		if (username === 'member') {
+			await expect(started).resolves.toEqual({ ok: true })
+			expect(readVisit.get(nonce)).toEqual({ work_pending: 1 })
+			await bridge.packageRuntimeVisitWork(bindingToken, ticket, 'settled')
+		} else {
+			await expect(started).rejects.toThrow(
+				'Prod preview authority requires an organization member.',
+			)
+		}
+		expect(readVisit.get(nonce)).toEqual({ work_pending: 0 })
+		await endPackageAppVisit(visitEnv.APP_DB, nonce)
+		expect(readVisit.get(nonce)).toBeUndefined()
+	},
+)
+
 test('an executor-only ticket answers identity only and acts as no visitor elsewhere', async () => {
 	resetIsolateState()
 	const visitAudience = {
@@ -282,6 +350,7 @@ test('an anonymous request carries its own binding across RPC instances and stay
 			owner,
 			audience: visitAudience,
 			request: null,
+			requireAnonymousTicket: true,
 		})
 	const first = await visit()
 	const second = await visit()
@@ -366,7 +435,11 @@ test('a ticketless call still fails closed with no binding instead of reusing pr
 				baseUrl: 'https://example.com',
 				userId: ownerIdFromStored('org-1'),
 				orgSlug: 'example',
-				visitor: null,
+				visitor: {
+					userId: 'frozen-visitor',
+					username: 'frozen',
+					role: 'owner',
+				},
 				packageId: 'package-1',
 				kodyId: 'rooms',
 				sourceId: 'source-1',
@@ -392,9 +465,19 @@ test('a ticketless call still fails closed with no binding instead of reusing pr
 		bridge as unknown as { publishedCredentialSupplier: () => Promise<null> },
 		'publishedCredentialSupplier',
 	).mockResolvedValue(null)
-	await bridge.credentialClientCall({
-		name: credentialClientToolNames.open,
-		args: { key: 'webhook' },
-	})
-	expect(seenBindings).toEqual([''])
+	const context = await (
+		bridge as unknown as {
+			createCallerContext: (storageId: null, ticket: null) => Promise<unknown>
+		}
+	).createCallerContext(null, null)
+	expect(context).toMatchObject({ user: null, request: null })
+	for (const name of [
+		credentialClientToolNames.open,
+		credentialClientToolNames.sign,
+	]) {
+		await expect(
+			bridge.credentialClientCall({ name, args: { key: 'webhook' } }),
+		).rejects.toThrow('Package app credentials require an active visit.')
+	}
+	expect(seenBindings).toEqual([])
 })

@@ -52,7 +52,11 @@ test('imported waitUntil keeps a completed response visit live until its work se
 	})
 	let nonce: string | null = null
 	const response = await t.fetchApp({
-		visitor: null,
+		visitor: {
+			userId: personIdFromStored(t.ownerId),
+			username: t.username,
+			role: 'owner',
+		},
 		onVisit: (value) => {
 			nonce = value
 		},
@@ -66,11 +70,7 @@ test('imported waitUntil keeps a completed response visit live until its work se
 			.bind(nonce)
 			.first()
 	try {
-		// Wait for the async waitUntil registration to mark work_pending before
-		// ending the response, otherwise endPackageAppVisit deletes the row.
-		await expect
-			.poll(findVisit, { timeout: 5000 })
-			.toEqual({ work_pending: 1, response_done: 0 })
+		expect(await findVisit()).toEqual({ work_pending: 1, response_done: 0 })
 		await endPackageAppVisit(env.APP_DB, nonce)
 		await expect
 			.poll(findVisit, { timeout: 5000 })

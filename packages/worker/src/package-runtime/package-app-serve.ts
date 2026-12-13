@@ -1830,7 +1830,7 @@ async function servePackageAppRequestWithId(input: {
 				}),
 			),
 		)
-		needsRead.catch(() => {}) // Only observed if supplier semantics are enabled.
+		needsRead.catch(() => {}) // Observed below for supplier checks or an anonymous visit.
 		const [packageManifest, { callerContext, usageRead }] = await Promise.all([
 			manifestRead,
 			pushServerTiming(serverTiming, 'billing', () =>
@@ -1866,12 +1866,21 @@ async function servePackageAppRequestWithId(input: {
 		)
 		appDescription = packageManifest.manifest.kody.description
 		const suppliersEnabled = await suppliersEnabledPending
-		const visitorNeeds = suppliersEnabled
-			? savedCredentialNeeds(await needsRead)
+		const credentialNeeds =
+			suppliersEnabled || !visitor
+				? await needsRead.catch((error: unknown) => {
+						if (
+							!suppliersEnabled &&
+							error instanceof PublishedCredentialNeedsMissingError
+						)
+							return null
+						throw error
+					})
+				: []
+		const visitorNeeds = savedCredentialNeeds(credentialNeeds ?? [])
+		const executorNeeds = suppliersEnabled
+			? visitorNeeds.filter((need) => need.supplier === 'executor')
 			: []
-		const executorNeeds = visitorNeeds.filter(
-			(need) => need.supplier === 'executor',
-		)
 		const requiredExecutorNeeds = executorNeeds.filter(
 			(need) => need.required !== false,
 		)
@@ -1890,10 +1899,14 @@ async function servePackageAppRequestWithId(input: {
 					)
 				: null
 		if (executorGrant) {
-			await notePackageAppOauthGrantUse({
-				db: env.APP_DB,
-				grant: executorGrant,
-			})
+			scheduleWorkerWaitUntil(
+				notePackageAppOauthGrantUse({
+					db: env.APP_DB,
+					grant: executorGrant,
+				}).catch((error: unknown) => {
+					console.warn('package-app-grant-last-used-failed', error)
+				}),
+			)
 		}
 		const executorVisit =
 			identity && executorGrant
@@ -2108,6 +2121,9 @@ async function servePackageAppRequestWithId(input: {
 					hostedOrigin: requestUrl.origin,
 					mount: packagePath.mount,
 					executorVisit,
+					openedCredentialClientCount: requiredResults.length,
+					needsAnonymousCredentialVisit:
+						credentialNeeds === null || credentialNeeds.length > 0,
 				},
 			}),
 		)

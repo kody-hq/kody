@@ -11,7 +11,6 @@ import {
 	browserAccountSwitchingEnabled,
 	withBrowserAccountAdd,
 } from '#app/browser-account-switch.ts'
-import { checkPublicFormProtection } from '#app/public-form-protection.ts'
 import {
 	oauthLoginErrorMessages,
 	type OauthLoginErrorCode,
@@ -73,16 +72,6 @@ async function beginWebsiteOAuth({
 		: normalizeRedirectTo(url.searchParams.get('redirectTo'))
 	setAuthSessionSecret(env.COOKIE_SECRET)
 	const session = (await readLiveAuthSession(request, env)).parsed?.session
-
-	if ((!session || adding) && !guestClaim) {
-		const protection = await checkPublicFormProtection({
-			env,
-			request,
-			body: typeof body === 'object' && body !== null ? body : {},
-		})
-		if (!protection.ok)
-			return authOperationResult({ ok: false, error: protection.error }, 400)
-	}
 
 	function startError(code: OauthLoginErrorCode) {
 		return authOperationResult(

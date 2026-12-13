@@ -20,6 +20,10 @@ import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import { loadServingPackageSourceBySourceId } from '#worker/package-registry/source.ts'
 import { packageRealtimeSessionDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
 import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
+import {
+	loadPublishedCredentialNeeds,
+	PublishedCredentialNeedsMissingError,
+} from '#worker/credentials/credential-needs-closure.ts'
 import { loadPackagePreviewArtifact } from '#worker/package-previews/artifact.ts'
 import {
 	getActivePackagePreview,
@@ -616,6 +620,23 @@ export async function resolvePackageAppWorkerBuildInput(input: {
 		input.env.APP_DB,
 		input.binding.userId,
 	)
+	const needsAnonymousCredentialVisit =
+		!personalOrg &&
+		(await loadPublishedCredentialNeeds({
+			env: input.env,
+			userId: input.binding.userId,
+			sourceId: savedPackage.sourceId,
+			source: packageSource.source,
+			manifest: packageSource.manifest,
+			supplierSemanticsEnabled: false,
+			packageAppCache: true,
+		}).then(
+			(needs) => needs.length > 0,
+			(error: unknown) => {
+				if (error instanceof PublishedCredentialNeedsMissingError) return true
+				throw error
+			},
+		))
 	const callerContext = createMcpCallerContext({
 		baseUrl: input.binding.baseUrl,
 		executionOrigin: 'background',
@@ -658,9 +679,11 @@ export async function resolvePackageAppWorkerBuildInput(input: {
 			manifestPath: packageSource.source.manifest_path,
 			sourceRoot: packageSource.source.source_root,
 		},
+		manifest: packageSource.manifest,
 		sourceFiles: packageSource.files,
 		runtime: {
 			callerContext,
+			needsAnonymousCredentialVisit,
 			// With no visitor the visit has no org of its own, so name the
 			// owning org for what the hook reads about its publisher.
 			...(personalOrg || !runsAs.request.org.slug

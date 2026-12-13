@@ -1,5 +1,11 @@
 import { deletedAccountAddMessage } from './account-switching.ts'
 
+export function isHumanCheckError(message: unknown) {
+	return (
+		typeof message === 'string' && /human (?:check|verification)/i.test(message)
+	)
+}
+
 /**
  * `?formError=` codes the server-rendered `/login` and `/verify` forms show
  * after a plain HTML form POST (ADR 0094). Codes, not server text, travel in

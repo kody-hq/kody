@@ -441,7 +441,11 @@ export function OAuthAuthorizeRoute({
 			? readPublicFormProtection(new FormData(form), form)
 			: emptyPublicFormProtection()
 	}
-	function signInError(controller: AbortController, text: string | null) {
+	function signInError(
+		controller: AbortController,
+		text: string | null,
+		resetChallenge = true,
+	) {
 		const current = getInteraction()
 		if (
 			!mounted.current ||
@@ -451,7 +455,7 @@ export function OAuthAuthorizeRoute({
 		)
 			return
 		if (text) {
-			resetTurnstileWidgets()
+			if (resetChallenge) resetTurnstileWidgets()
 			transition({
 				...({
 					type: 'RESPONSE_ERROR',
@@ -487,13 +491,10 @@ export function OAuthAuthorizeRoute({
 		const redirectTo = readOAuthResumeTarget()
 		try {
 			if (provider) {
-				const error = await startSocialSignIn(
-					provider,
-					redirectTo,
-					protection(),
-					controller.signal,
-				)
-				if (error) signInError(controller, error)
+				const error = await startSocialSignIn(provider, redirectTo, {
+					signal: controller.signal,
+				})
+				if (error) signInError(controller, error, false)
 				return
 			}
 			const options = await webauthnAuthenticationOptions({ data: {} })
@@ -534,7 +535,7 @@ export function OAuthAuthorizeRoute({
 			)
 		} catch {
 			if (!controller.signal.aborted)
-				signInError(controller, 'Network error. Please try again.')
+				signInError(controller, 'Network error. Please try again.', !provider)
 		}
 	}
 	function readOAuthResumeTarget() {

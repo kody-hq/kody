@@ -291,7 +291,9 @@ function createPackageAppTestEnv() {
 	}
 	const all = async () => ({ results: [] })
 	const appDb = {
-		prepare: () => ({ bind: () => ({ first: async () => null, all }) }),
+		prepare: () => ({
+			bind: () => ({ first: async () => null, all, run: async () => ({}) }),
+		}),
 		batch: async () => [],
 	}
 	const bundleArtifactsKv = { get: async () => null }
@@ -463,15 +465,32 @@ function createPackageAppRuntimeBridgeForTest(input?: {
 	return { bridge, waitUntilTasks }
 }
 
-test('anonymous worker preparation loads the cold template while the visit is registering', async () => {
+test('anonymous worker preparation loads the cold template while the credential visit is registering', async () => {
 	const { env, loader } = createPackageAppTestEnv()
 	const registration = Promise.withResolvers<void>()
-	const registered = vi
-		.spyOn(env.APP_DB, 'batch')
-		.mockImplementation(async () => {
-			await registration.promise
-			return []
-		})
+	const register = vi.fn(async () => {
+		await registration.promise
+	})
+	const prepare = env.APP_DB.prepare.bind(env.APP_DB)
+	vi.spyOn(env.APP_DB, 'prepare').mockImplementation((sql) => {
+		const statement = prepare(sql)
+		if (sql.startsWith('INSERT INTO package_app_visits')) {
+			const bind = statement.bind.bind(statement)
+			vi.spyOn(statement, 'bind').mockImplementation((...args) => {
+				const bound = bind(...args)
+				vi.spyOn(bound, 'run').mockImplementation(async () => {
+					await register()
+					return {} as D1Result
+				})
+				return bound
+			})
+		}
+		return statement
+	})
+	vi.spyOn(env.APP_DB, 'batch').mockImplementation(async () => {
+		await register()
+		return []
+	})
 	const template = vi.mocked(
 		packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity,
 	)
@@ -482,12 +501,13 @@ test('anonymous worker preparation loads the cold template while the visit is re
 				servingUsername: 'kody',
 				hostedOrigin: 'https://kody.example.com',
 				callerContext: { user: null, request: null },
+				needsAnonymousCredentialVisit: true,
 			} as BuildInput['runtime'],
 		}),
 	)
 	try {
 		await vi.waitFor(() => {
-			expect(registered).toHaveBeenCalledTimes(1)
+			expect(register).toHaveBeenCalledTimes(1)
 			expect(template).toHaveBeenCalledTimes(1)
 		})
 		expect(loader.get).not.toHaveBeenCalled()
