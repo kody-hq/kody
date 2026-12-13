@@ -191,6 +191,26 @@ test('stages the reviewed working-tree bytes without replacing files outside the
 	expect(mocks.git.remove).not.toHaveBeenCalled()
 })
 
+test('does not apply a stale checkout snapshot over newer main files', async () => {
+	mocks.listArtifactServerRefs.mockResolvedValue([
+		{ ref: 'refs/heads/old', oid: 'old' },
+	])
+	mocks.git.isDescendent.mockResolvedValue(false)
+	expect(
+		await stagePackagePreviewCommit({
+			env,
+			repoId: 'repo',
+			branch: 'kody/preview/id/digest',
+			sourceRoot: '/',
+			baseCommit: 'new-main',
+			sourceCommit: 'old',
+			files: { 'index.ts': 'old snapshot' },
+		}),
+	).toBeNull()
+	expect(mocks.filesystem.writeFileBytes).not.toHaveBeenCalled()
+	expect(mocks.git.push).not.toHaveBeenCalled()
+})
+
 test('writes an independent root commit from the pinned revision without publishing', async () => {
 	mocks.resolveExistingArtifactSourceRepo.mockResolvedValueOnce({
 		info: vi

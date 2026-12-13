@@ -344,6 +344,10 @@ export async function runPreviewPromotion(
 			branch,
 			files: sourceFiles,
 		})
+		if (!commit)
+			throw conflict(
+				'This preview snapshot is not based on the recorded Git main. Update your checkout and create a new preview to promote.',
+			)
 	}
 	if (!commit)
 		throw new Error('The saved preview promotion candidate is missing.')

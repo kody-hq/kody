@@ -113,6 +113,8 @@ export async function stagePackagePreviewCommit(input: {
 				commit = input.sourceCommit
 		}
 	}
+	if (commit === input.baseCommit && input.sourceCommit !== input.baseCommit)
+		return null
 	if (commit === input.baseCommit && !(await matches(commit))) {
 		const existing = await git.listFiles({ fs, dir })
 		const next = Object.fromEntries(
