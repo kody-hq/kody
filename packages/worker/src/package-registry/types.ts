@@ -509,7 +509,7 @@ const packageSubscriptionDefinitionSchema = z.object({
 /** RFC 9110 token characters for HTTP field names. */
 const httpFieldNamePattern = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
 
-export const webhookSignedPayloadSchema = z.enum(webhookSignedPayloadValues)
+const webhookSignedPayloadSchema = z.enum(webhookSignedPayloadValues)
 
 const webhookTimestampFormatValues = [
 	'unix-seconds',
@@ -519,7 +519,7 @@ const webhookTimestampFormatValues = [
 ] as const
 type WebhookTimestampFormat = (typeof webhookTimestampFormatValues)[number]
 
-export const webhookFormFieldsValues = ['received', 'dedupe'] as const
+const webhookFormFieldsValues = ['received', 'dedupe'] as const
 export type WebhookFormFields = (typeof webhookFormFieldsValues)[number]
 
 export const webhookVerificationPublicSchema = z
