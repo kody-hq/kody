@@ -117,3 +117,25 @@ test('refuses to replay a schema into storage that already has tables', () => {
 		}),
 	).toThrow('Target storage already has SQL tables.')
 })
+
+test('promotes a large staged table under a page cap that cannot fit two copies', () => {
+	const sourceDb = new DatabaseSync(':memory:')
+	const targetDb = new DatabaseSync(':memory:')
+	targetDb.exec('PRAGMA page_size = 1024; PRAGMA max_page_count = 80')
+	sourceDb.exec(`
+		CREATE TABLE notes (body TEXT);
+		WITH RECURSIVE n(i) AS (VALUES (1) UNION ALL SELECT i + 1 FROM n WHERE i < 120)
+		INSERT INTO notes SELECT printf('%0450d', i) FROM n;
+	`)
+
+	copyAll(createExec(sourceDb), targetDb, 8)
+
+	expect(
+		targetDb.prepare('SELECT rowid, body FROM notes ORDER BY rowid').all(),
+	).toEqual(
+		sourceDb.prepare('SELECT rowid, body FROM notes ORDER BY rowid').all(),
+	)
+	expect(
+		readStorageSqlSchema(createExec(targetDb)).map(({ name }) => name),
+	).toEqual(['notes'])
+})

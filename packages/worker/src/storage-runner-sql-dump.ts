@@ -47,6 +47,7 @@ const schemaObjectOrder: Record<StorageSqlSchemaObject['type'], number> = {
 }
 
 const maxRowsPageSize = 500
+const promotionBatchSize = 8
 
 function quoteIdentifier(name: string) {
 	return `"${name.replaceAll('"', '""')}"`
@@ -230,10 +231,22 @@ export function finishStorageSqlImport(
 	}
 	for (const { table, stagingTable, columns } of input.tables) {
 		const staged = quoteIdentifier(stagingTable)
-		exec(
-			`INSERT INTO ${quoteIdentifier(table)} (${columns.map(quoteIdentifier).join(', ')})
-			 SELECT ${stagedColumns(columns)} FROM ${staged}`,
-		)
+		const insert = `INSERT INTO ${quoteIdentifier(table)} (${columns.map(quoteIdentifier).join(', ')})
+			 SELECT ${stagedColumns(columns)} FROM ${staged}`
+		// Reuse freed pages instead of holding two complete copies of a large table.
+		for (;;) {
+			const [batch] = exec(
+				`SELECT rowid FROM ${staged} ORDER BY rowid LIMIT 1 OFFSET ?`,
+				promotionBatchSize - 1,
+			).toArray()
+			if (!batch) {
+				exec(insert)
+				break
+			}
+			const through = batch.rowid ?? null
+			exec(`${insert} WHERE rowid <= ?`, through)
+			exec(`DELETE FROM ${staged} WHERE rowid <= ?`, through)
+		}
 		exec(`DROP TABLE ${staged}`)
 	}
 	const [violation] = exec(
