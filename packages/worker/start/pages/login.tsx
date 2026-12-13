@@ -131,6 +131,7 @@ export function LoginPage({
 	const message = 'message' in flow ? flow.message : null
 	// The `formError` query from a plain HTML post stays until the next edit.
 	const [formErrorDismissed, setFormErrorDismissed] = useState(false)
+	const [providerError, setProviderError] = useState<string | null>(null)
 	const [signupUsername, setSignupUsername] = useState('')
 	const [signupEmail, setSignupEmail] = useState('')
 	const usernameAvailability = useUsernameAvailability(
@@ -199,6 +200,7 @@ export function LoginPage({
 			})
 			setRequiresRestart(false)
 			setFormErrorDismissed(true)
+			setProviderError(null)
 			sendFormEvent({ type: 'RESET', data: {} })
 		} catch {
 			setRestartError(
@@ -373,28 +375,25 @@ export function LoginPage({
 	async function handleProviderSignIn(providerId: string) {
 		if (requiresRestart) return
 		if (!sendFormEvent({ type: 'SUBMIT', data: {} })) return
+		setProviderError(null)
+		function reportProviderError(errorMessage: string) {
+			if (!sendFormEvent({ type: 'CANCEL', data: {} })) return
+			if (isAdding) setRequiresRestart(true)
+			setProviderError(errorMessage)
+		}
 		try {
-			const authForm = document.querySelector<HTMLFormElement>(
-				'form[data-public-auth-form]',
-			)
-			const protection = authForm
-				? readPublicFormProtection(new FormData(authForm), authForm)
-				: emptyPublicFormProtection()
-			const errorMessage = await startSocialSignIn(
-				providerId,
-				redirectTo,
-				protection,
-				lifecycle.current?.signal,
-				isAdding,
-				addIndex,
-			)
+			const errorMessage = await startSocialSignIn(providerId, redirectTo, {
+				signal: lifecycle.current?.signal,
+				addAccount: isAdding,
+				reauthIndex: addIndex,
+			})
 			if (errorMessage) {
-				setSubmitError(errorMessage)
+				reportProviderError(errorMessage)
 			}
 			// On success the browser is navigating to the provider; leave the
 			// submitting state in place.
 		} catch {
-			setSubmitError('Network error. Please try again.')
+			reportProviderError('Network error. Please try again.')
 		}
 	}
 
@@ -522,17 +521,23 @@ export function LoginPage({
 			description={description}
 			visitor={isSignup ? 'new' : 'returning'}
 		>
-			{oauthErrorMessage && !isAdding ? (
+			{providerError ? (
+				<p aria-live="polite" data-tone="error" css={formMessageCss}>
+					{providerError}
+				</p>
+			) : oauthErrorMessage ? (
 				<>
 					<p aria-live="polite" data-tone="error" css={formMessageCss}>
 						{oauthErrorMessage}
 					</p>
-					<ErrorAgentPromptButton
-						prompt={buildOauthLoginErrorAgentPrompt({
-							errorCode: searchParams.get('oauthError') ?? 'provider-error',
-							errorMessage: oauthErrorMessage,
-						})}
-					/>
+					{!isAdding ? (
+						<ErrorAgentPromptButton
+							prompt={buildOauthLoginErrorAgentPrompt({
+								errorCode: searchParams.get('oauthError') ?? 'provider-error',
+								errorMessage: oauthErrorMessage,
+							})}
+						/>
+					) : null}
 				</>
 			) : null}
 
@@ -545,17 +550,8 @@ export function LoginPage({
 			<AuthForm
 				handleId={handleId}
 				turnstileSiteKey={turnstileSiteKey}
-				status={
-					restartError || formErrorMessage || (isAdding && oauthErrorMessage)
-						? 'error'
-						: status
-				}
-				message={
-					restartError ??
-					message ??
-					formErrorMessage ??
-					(isAdding ? oauthErrorMessage : null)
-				}
+				status={restartError || formErrorMessage ? 'error' : status}
+				message={restartError ?? message ?? formErrorMessage}
 				reserveMessage={isAdding}
 				isSubmitting={isSubmitting}
 				requiresRestart={requiresRestart}

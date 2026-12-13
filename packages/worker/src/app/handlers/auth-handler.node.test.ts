@@ -834,6 +834,21 @@ test('signup rolls back when the verification email cannot be sent', async () =>
 	)
 })
 
+test('password sign-in requires a Turnstile token when configured', async () => {
+	const context = createAuthTestContext({ sentryEnvironment: 'production' })
+	const response = await context.request({
+		email: 'user@example.com',
+		password: 'password123',
+		mode: 'login',
+	})
+
+	expect(response.status).toBe(400)
+	expect(await response.json()).toEqual({
+		error: 'Please complete the human verification challenge.',
+	})
+	expect(response.headers.get('Set-Cookie')).toBeNull()
+})
+
 test('production signup fails closed when no verification email sender is configured', async () => {
 	consoleError.mockImplementation(() => {})
 	const context = createAuthTestContext({ sentryEnvironment: 'production' })

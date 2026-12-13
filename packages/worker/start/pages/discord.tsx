@@ -5,16 +5,9 @@ import { ErrorAgentPromptButton } from '../components/error-agent-prompt-button.
 import { buildErrorAgentPrompt } from '#universal/error-agent-prompt.ts'
 import { usePageInvalidation } from '../page-invalidation.ts'
 import type { CSSObject } from '@emotion/react'
-import { useCallback, useState } from 'react'
+import { useState } from 'react'
 import { useSocialSignIn } from '../social-sign-in.ts'
 import { syncDiscordMemberRole } from '#start/server/account-mutations'
-import {
-	emptyPublicFormProtection,
-	readPublicFormProtection,
-	renderTurnstileWidgets,
-	resetTurnstileWidgets,
-	turnstileWidgetClassName,
-} from '#client/public-form-protection.ts'
 import { getOauthLoginErrorMessage } from '#universal/oauth-login-errors.ts'
 import type { DiscordPageLoaderData } from '#universal/loader-data.ts'
 import { routes } from '#universal/routes.ts'
@@ -27,9 +20,6 @@ import {
 	pageTitleCss,
 	stackedPageCss,
 } from '#universal/styles/style-primitives.ts'
-import { honeypotFieldName } from '#universal/public-form-protection.ts'
-import { passwordManagerIgnoreProps } from '#client/password-manager-ignore.ts'
-import { Input } from '../components/input.tsx'
 
 const discordPath = routes.discord.href()
 
@@ -105,34 +95,15 @@ export function DiscordPage({
 	const [actionMessage, setActionMessage] = useState<DiscordPageMessage | null>(
 		null,
 	)
-	const turnstileSiteKey = page.turnstileSiteKey
-	const renderTurnstile = useCallback(
-		(node: HTMLDivElement | null) => {
-			if (node) void renderTurnstileWidgets(turnstileSiteKey)
-		},
-		[turnstileSiteKey],
-	)
 
 	async function handleConnectDiscord() {
 		setBusy(true)
 		setActionMessage(null)
 		try {
-			const connectForm = document.querySelector<HTMLFormElement>(
-				'form[data-discord-connect-form]',
-			)
-			const protection =
-				page?.signedIn || !connectForm
-					? emptyPublicFormProtection()
-					: readPublicFormProtection(new FormData(connectForm), connectForm)
-			const errorMessage = await startSocialSignIn(
-				'discord',
-				discordPath,
-				protection,
-			)
+			const errorMessage = await startSocialSignIn('discord', discordPath)
 			if (errorMessage) {
 				setActionMessage({ text: errorMessage, tone: 'error' })
 				setBusy(false)
-				resetTurnstileWidgets()
 			}
 		} catch {
 			setActionMessage({
@@ -140,7 +111,6 @@ export function DiscordPage({
 				tone: 'error',
 			})
 			setBusy(false)
-			resetTurnstileWidgets()
 		}
 	}
 
@@ -264,49 +234,7 @@ export function DiscordPage({
 						Discord login is not configured on this deployment yet.
 					</p>
 				) : null}
-				{showConnect && page && !page.signedIn ? (
-					<form
-						method="post"
-						data-discord-connect-form
-						css={connectFormCss}
-						onSubmit={(event) => {
-							event.preventDefault()
-							void handleConnectDiscord()
-						}}
-					>
-						<Input
-							type="text"
-							name={honeypotFieldName}
-							tabIndex={-1}
-							aria-hidden="true"
-							readOnly
-							{...passwordManagerIgnoreProps}
-							css={{
-								position: 'absolute',
-								left: '-10000px',
-								width: '1px',
-								height: '1px',
-								overflow: 'hidden',
-							}}
-						/>
-						{turnstileSiteKey ? (
-							<div
-								ref={renderTurnstile}
-								className={turnstileWidgetClassName}
-							></div>
-						) : null}
-						<Button
-							type="submit"
-							disabled={busy}
-							variant="primary"
-							size="md"
-							css={connectButtonCss}
-						>
-							Connect Discord
-						</Button>
-					</form>
-				) : null}
-				{showConnect && page?.signedIn ? (
+				{showConnect ? (
 					<Button
 						type="button"
 						disabled={busy}
@@ -338,12 +266,6 @@ const titleCss: CSSObject = {
 
 const connectButtonCss: CSSObject = {
 	justifySelf: 'start' as const,
-}
-
-const connectFormCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.sm,
-	justifyItems: 'start' as const,
 }
 
 function renderDiscordIcon(size: string) {
