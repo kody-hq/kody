@@ -11,6 +11,7 @@ import {
 	readPackageAppWorkerTemplate,
 	readPublishedBundleArtifact,
 	readPublishedCredentialNeeds,
+	readPublishedSourceManifestSnapshot,
 	readRawPackageAppWorkerTemplate,
 	writePublishedBundleArtifact,
 	writePublishedCredentialNeeds,
@@ -32,6 +33,10 @@ test('package-app credential needs reuse the commit lookup and see same-commit r
 	await expect(readPublishedCredentialNeeds(input)).resolves.toEqual(original)
 	await expect(readPublishedCredentialNeeds(input)).resolves.toEqual(original)
 	expect(get).toHaveBeenCalledTimes(1)
+	expect(get).toHaveBeenCalledWith(expect.stringContaining('commit-1'), {
+		type: 'json',
+		cacheTtl: 120,
+	})
 	await expect(
 		readPublishedCredentialNeeds({ ...input, publishedCommit: 'commit-2' }),
 	).resolves.toBeNull()
@@ -267,9 +272,10 @@ function fakeKvEnv() {
 		async put(key: string, value: string) {
 			store.set(key, value)
 		},
-		async get(key: string, type?: string) {
+		async get(key: string, options?: string | KVNamespaceGetOptions<'json'>) {
 			const value = store.get(key)
 			if (value === undefined) return null
+			const type = typeof options === 'string' ? options : options?.type
 			return type === 'json' ? JSON.parse(value) : value
 		},
 		async delete(key: string) {
@@ -460,6 +466,50 @@ test('a same-commit snapshot repair drops the template so cold builds fall back'
 			clientEntry: 'src/client.ts',
 		}),
 	).resolves.toEqual({ app: null, client: undefined })
+})
+
+test('manifest reads do not pin the old value across a same-commit repair', async () => {
+	const { kv } = createMemoryKvNamespace()
+	const get = vi.fn(kv.get)
+	const env = { BUNDLE_ARTIFACTS_KV: { ...kv, get } } as unknown as Env
+	const source = {
+		id: 'source-app',
+		published_commit: 'commit-2',
+		manifest_path: 'package.json',
+		source_root: '/',
+		repo_id: 'repo-1',
+		entity_kind: 'package',
+		entity_id: 'pkg-app',
+	} as unknown as EntitySourceRow
+	const read = () =>
+		readPublishedSourceManifestSnapshot({
+			env,
+			sourceId: source.id,
+			publishedCommit: source.published_commit,
+		})
+	const repairedManifest = JSON.stringify({ exports: { '.': './index.ts' } })
+	await writePublishedSourceSnapshot({
+		env,
+		source,
+		files: { 'package.json': '{}' },
+	})
+	await expect(read()).resolves.toMatchObject({ manifestContent: '{}' })
+	await writePublishedSourceSnapshot({
+		env,
+		source,
+		files: {
+			'package.json': repairedManifest,
+			'index.ts': 'export default () => null',
+		},
+		invalidateExistingArtifacts: true,
+	})
+	await expect(read()).resolves.toMatchObject({
+		manifestContent: repairedManifest,
+	})
+	expect(get.mock.calls).toEqual([
+		[expect.stringContaining('commit-2'), 'json'],
+		[expect.stringContaining('commit-2'), 'json'],
+	])
 })
 
 const linkedDependencyPrefix = `.__kody_linked__/artifacts/${'ab'.repeat(48)}/cd12`

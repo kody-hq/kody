@@ -9,11 +9,14 @@ import {
 	transfer,
 } from '#worker/test-support/credential-transfer.ts'
 import { expect, test, vi } from 'vitest'
+import { d1DbOverloadedResourceWindowMessage } from '#worker/d1-retry.ts'
+import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
 import {
 	createCredentialSourceUsagePass,
 	scanCredentialSourceUsage,
 } from '#worker/package-transfer/credentials.ts'
 import {
+	applyCredentialDigestPageSize,
 	workflowCredentialUseBudget,
 	workflowCredentialUsePageSize,
 } from './credential-use.ts'
@@ -230,7 +233,7 @@ test('wide and one-package digest pages agree even when an unrelated artifact sh
 		unknown: [],
 		blockers: [],
 	})
-	const digestPages = async () => {
+	const digestPages = async (maxPackages: number) => {
 		const pass = createCredentialSourceUsagePass(input.env, src)
 		const digests = new Map<string, string>()
 		let cursor: string | null = null
@@ -238,25 +241,29 @@ test('wide and one-package digest pages agree even when an unrelated artifact sh
 			const page = await scanCredentialSourceUsage({
 				...input,
 				cursor,
-				maxPackages: 1,
+				maxPackages,
 				digestsOnly: true,
 				pass,
 				callerScopePaging: { mode: 'reuse' },
 			})
-			expect(page.scanned).toBe(1)
+			expect(page.scanned).toBeGreaterThan(0)
+			expect(page.scanned).toBeLessThanOrEqual(maxPackages)
 			for (const [id, digest] of page.digests) digests.set(id, digest)
 			cursor = page.next_cursor
 		} while (cursor !== null)
 		return digests
 	}
-	expect(await digestPages()).toEqual(new Map(wide.digests))
+	expect(await digestPages(1)).toEqual(new Map(wide.digests))
+	expect(await digestPages(applyCredentialDigestPageSize)).toEqual(
+		new Map(wide.digests),
+	)
 	sqlite
 		.prepare(
 			`UPDATE published_bundle_artifacts SET bundle_sha256 = 'fixture-new-hash'
 		 WHERE source_id = 'src-gamma'`,
 		)
 		.run()
-	const changed = await digestPages()
+	const changed = await digestPages(applyCredentialDigestPageSize)
 	expect(
 		new Set(
 			wide.digests
@@ -265,6 +272,186 @@ test('wide and one-package digest pages agree even when an unrelated artifact sh
 		),
 	).toEqual(new Set([pkgB, pkgC]))
 })
+
+test.each([false, true])(
+	'under-lease digest page retries D1 overload (persistent: %s)',
+	async (persistent) => {
+		const { sqlite, db, credentialId } = await seedCredential()
+		for (let i = 0; i < applyCredentialDigestPageSize; i++)
+			addPackage(sqlite, `fixture-${i}`, 'export default () => 1')
+		const planned = await transfer({
+			db,
+			from: src,
+			to: dst,
+			credentialIds: [credentialId],
+			mode: 'dry-run',
+		})
+		expect(planned.refusals).toEqual([])
+		let page = 0
+		let reads = 0
+		const overloaded = `D1_ERROR: ${d1DbOverloadedResourceWindowMessage}.`
+		const observedDb = new Proxy(db, {
+			get(target, key) {
+				if (key === 'prepare')
+					return (sql: string) => {
+						const statement = target.prepare(sql)
+						if (
+							page !== 2 ||
+							!sql.includes('source_id AS sourceId FROM saved_packages')
+						)
+							return statement
+						return {
+							bind: (...values: Array<unknown>) => ({
+								all: async () => {
+									reads++
+									if (persistent || reads === 1) throw new Error(overloaded)
+									return statement.bind(...values).all()
+								},
+							}),
+						}
+					}
+				const value = Reflect.get(target, key)
+				return typeof value === 'function' ? value.bind(target) : value
+			},
+		})
+		const info = vi.spyOn(console, 'info').mockImplementation((message) => {
+			if (typeof message !== 'string') return
+			if (
+				message.includes('"phase":"under-lease credential digest page start"')
+			)
+				page++
+			if (
+				message.includes(
+					'"phase":"under-lease credential digest scan complete"',
+				)
+			)
+				page = 0
+		})
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+		try {
+			const result = await startWorkflow({
+				db,
+				env: testEnv(observedDb),
+				credentialId,
+				expectedFingerprint: planned.fingerprint,
+				step: fakeStep().step,
+			})
+			if (persistent) {
+				expect(reads).toBe(6)
+				expect(result).toMatchObject({
+					applied: false,
+					outcome: 'refused',
+					backup_key: null,
+					refusals: [
+						expect.objectContaining({ code: 'credential_use_unscanned' }),
+					],
+				})
+				expect(warn).toHaveBeenCalledWith(
+					JSON.stringify({
+						message: 'org transfer credential scan D1 retry exhausted',
+						phase: 'under-lease credential digest page',
+						page: 2,
+						error: overloaded,
+						kind: 'overloaded',
+					}),
+				)
+			} else {
+				expect(reads).toBe(2)
+				expect(result).toMatchObject({ applied: true })
+			}
+			const owner = sqlite
+				.prepare(
+					`SELECT b.user_id FROM secret_entries e JOIN secret_buckets b ON b.id = e.bucket_id WHERE e.id = ?`,
+				)
+				.get(credentialId)
+			expect(owner).toEqual({ user_id: persistent ? src : dst })
+		} finally {
+			info.mockRestore()
+			warn.mockRestore()
+		}
+	},
+	30_000,
+)
+
+test.each([false, true])(
+	'before-commit D1 overload does not retry past its deadline (in-flight at expiry: %s)',
+	async (inFlightAtExpiry) => {
+		const { sqlite, db, credentialId } = await seedCredential()
+		const planned = await transfer({
+			db,
+			from: src,
+			to: dst,
+			credentialIds: [credentialId],
+			mode: 'dry-run',
+		})
+		expect(planned.refusals).toEqual([])
+		const started = Promise.withResolvers<void>()
+		const finishRead = Promise.withResolvers<void>()
+		let beforeCommit = false
+		let reads = 0
+		const observedDb = new Proxy(db, {
+			get(target, key) {
+				if (key === 'prepare')
+					return (sql: string) => {
+						if (
+							sql.includes(
+								'staying package source changed during credential transfer',
+							)
+						)
+							beforeCommit = true
+						if (!beforeCommit || !sql.includes('b.binding_key AS package_id'))
+							return target.prepare(sql)
+						return {
+							bind: () => ({
+								all: async () => {
+									if (++reads === 1) {
+										started.resolve()
+										await finishRead.promise
+									}
+									throw new Error(
+										`D1_ERROR: ${d1DbOverloadedResourceWindowMessage}.`,
+									)
+								},
+							}),
+						}
+					}
+				const value = Reflect.get(target, key)
+				return typeof value === 'function' ? value.bind(target) : value
+			},
+		})
+		vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+		try {
+			const pending = startWorkflow({
+				db: observedDb,
+				credentialId,
+				expectedFingerprint: planned.fingerprint,
+				step: fakeStep().step,
+			})
+			await Promise.race([started.promise, pending])
+			expect(reads).toBe(1)
+			await vi.advanceTimersByTimeAsync(outboundTimeoutMs.d1 - 100)
+			if (!inFlightAtExpiry) finishRead.resolve()
+			await vi.advanceTimersByTimeAsync(100)
+			expect(await pending).toMatchObject({
+				applied: false,
+				outcome: 'refused',
+				backup_key: expect.any(String),
+				refusals: [
+					expect.objectContaining({ code: 'credential_use_unscanned' }),
+				],
+			})
+			finishRead.resolve()
+			await vi.advanceTimersByTimeAsync(1_000)
+			expect(reads).toBe(1)
+			expect(
+				sqlite.prepare('SELECT COUNT(*) AS count FROM package_transfers').get(),
+			).toEqual({ count: 0 })
+		} finally {
+			finishRead.resolve()
+			vi.useRealTimers()
+		}
+	},
+)
 
 test('later package dependency metadata budget exhaustion still lets the lead package advance the cursor', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()

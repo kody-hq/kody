@@ -523,6 +523,7 @@ test('package realtime session closes open sockets without running hooks once th
 		}
 		loadSessionId: (ws: WebSocket) => string | null
 		getPackageAppWorker: () => Promise<never>
+		closeRevokedMembers: () => Promise<Set<string>>
 		closeAllSockets: (code: number, reason: string) => void
 		handleWebSocketMessage: (ws: WebSocket, message: string) => Promise<void>
 		fetch: (request: Request) => Promise<Response>
@@ -546,6 +547,9 @@ test('package realtime session closes open sockets without running hooks once th
 				},
 			}
 			anyInstance.loadSessionId = () => 'session-1'
+			// The fixture member has no membership row: keep it past the member
+			// recheck so the frame reaches the owner suspension check.
+			anyInstance.closeRevokedMembers = async () => new Set()
 			anyInstance.getPackageAppWorker = async () => {
 				hookWorkerRequested = true
 				throw new Error('Suspended accounts must not reach package hooks.')

@@ -159,13 +159,16 @@ caches come in two tiers with different correctness arguments (see
   `package-app-client:v1:{sourceId}:{commit}` (the client module name) when it
   writes those bundles (`writePublishedBundleArtifact`). A cold worker build
   reads both in one parallel KV round trip instead of two D1 identity rows plus
-  two bundle reads. Keys are per commit, so they are never a staleness source.
-  Runtime-module refresh, dynamic `kody:@…` imports, the mount, binding token,
-  and visitor stay per build, so dependency and platform updates still reach the
-  app. Packages published before templates (or a pre-binding bundle) miss and
-  fall back to the identity-row path. A same-commit snapshot repair
-  (`invalidateExistingArtifacts`) deletes both keys until the rebuild rewrites
-  them.
+  two bundle reads. Template, client pointer, and app-serving credential-needs
+  reads request a **120 s** KV edge cache. The keys are per commit; the bound
+  matters for cached misses and same-commit repairs. Manifest snapshots do not
+  request an extended TTL: publish repair can rewrite the same key before
+  listing build targets. Runtime-module refresh, dynamic `kody:@…` imports, the
+  mount, binding token, and visitor stay per build, so dependency and platform
+  updates still reach the app. Packages published before templates (or a
+  pre-binding bundle) miss and fall back to the identity-row path. A same-commit
+  snapshot repair (`invalidateExistingArtifacts`) deletes both keys until the
+  rebuild rewrites them.
 - **Package-app owner row** — per-`stableUserId` user snapshot for
   `resolvePackageAppOwnerByStableUserId`, TTL **15 s** (same clock as invoke
   freshness). Each request still re-applies suspend, deletion-fence, and
@@ -173,12 +176,18 @@ caches come in two tiers with different correctness arguments (see
   writes invalidate eagerly (admin suspend/unsuspend, deletion fence, password
   stamp, username/email change, user hard-delete). Cache misses (unknown user)
   are never retained.
+- **Runtime D1 metadata** — package-app admission reads from primary because the
+  same query checks public visibility and selects the approved serving commit. A
+  replica could return pre-revocation data after local invalidation. The build
+  metadata (capability allowances, read-only storage IDs, and root location) is
+  retained in the **5 min** build cache, not the **15 s** metadata cache.
+  Package-app runtime does not opt these reads into replicas.
 
 Rules for touching these paths: publish and rebuild flows must keep using the
 uncached row/manifest loaders (`loadPackageManifestBySourceId`,
 `loadPackageSourceBySourceId`) so a rebuild can never run against a stale
 `published_commit`; package-app HTTP serve must keep using the cached invoke
-loaders (`resolveSavedPackage`, `loadInvokeManifestBySourceId`); every cache key
+loaders (`resolveSavedPackage`, `loadInvokeManifestSource`); every cache key
 must start with the owning `userId` (per user isolation is inviolable); and new
 caches on invocation paths need an explicit staleness bound documented here.
 

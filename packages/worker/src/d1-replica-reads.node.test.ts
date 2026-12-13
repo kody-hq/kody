@@ -1,4 +1,5 @@
 import { expect, test, vi } from 'vitest'
+import { readPackageAppAdmission } from '#app/package-app-admission.ts'
 import {
 	allowReplicaReads,
 	beginD1ReplicaReads,
@@ -102,6 +103,26 @@ test('a GET the route did not opt in reads the primary', async () => {
 	await visit(env, 'SELECT role', { page: false })
 	expect(sessions).toEqual([])
 	expect(served).toEqual(['primary:SELECT role', 'primary:SELECT role'])
+})
+
+test('package-app admission stays on primary even in a replica-enabled request', async () => {
+	const { env, served, sessions } = await setup(on)
+	const request = new Request('https://kody.codes/@jane')
+	await runWithRequestContext(request, async () => {
+		beginD1ReplicaReads(request, env)
+		allowReplicaReads(request)
+		await env.APP_DB.prepare('SELECT role').first()
+		await readPackageAppAdmission({
+			db: env.APP_DB,
+			handle: 'jane',
+			slug: 'app',
+		})
+	})
+	expect(sessions).toEqual(['first-unconstrained'])
+	expect(served).toEqual([
+		'replica:SELECT role',
+		expect.stringMatching(/^primary:WITH owner AS /),
+	])
 })
 
 test('a mutation never reads a replica, so a stale grant cannot authorize it', async () => {

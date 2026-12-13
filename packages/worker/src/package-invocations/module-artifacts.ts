@@ -168,14 +168,14 @@ export async function resolveSavedPackageBySpecifier(input: {
  * fresh. Package-app HTTP serve is an invocation hot path and uses this
  * loader; do not switch it back to the uncached source-row read.
  */
-export async function loadInvokeManifestBySourceId(input: {
+export async function loadInvokeManifestSource(input: {
 	env: Env
 	userId: string
 	sourceId: string
 	/** Load this published commit instead of the serving one. */
 	commit?: string | null
 	resolvedSource?: EntitySourceRow
-}): Promise<LoadedPackageManifest> {
+}): Promise<EntitySourceRow> {
 	const source =
 		input.resolvedSource ??
 		(await loadSourceRowWithFreshnessCache({
@@ -188,12 +188,18 @@ export async function loadInvokeManifestBySourceId(input: {
 					sourceId: input.sourceId,
 				}),
 		}))
+	return input.commit
+		? toPinnedSourceView(source, input.commit)
+		: toServingSourceView(source)
+}
+
+export async function loadInvokeManifestBySourceId(
+	input: Parameters<typeof loadInvokeManifestSource>[0],
+): Promise<LoadedPackageManifest> {
 	return await loadPackageManifestForSource({
 		env: input.env,
 		userId: input.userId,
-		source: input.commit
-			? toPinnedSourceView(source, input.commit)
-			: toServingSourceView(source),
+		source: await loadInvokeManifestSource(input),
 	})
 }
 

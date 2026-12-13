@@ -1467,9 +1467,20 @@ test('buildPackageAppWorker mints request-bound loopback bindings on every loade
 	)
 	packageAppRuntimeMock.packageAppRuntimeBridge.mockClear()
 	const buildInput = makeBuildInput(env, 'per-request-bindings')
+	const serverTiming: Array<{ name: string; durationMs: number }> = []
 
 	await buildPackageAppWorker(buildInput)
-	await buildPackageAppWorker(buildInput)
+	await buildPackageAppWorker({ ...buildInput, serverTiming })
+	const timed = () => serverTiming.map(({ name }) => name)
+	expect(timed()).toEqual(
+		expect.arrayContaining([
+			'appLoaderVisit',
+			'appLoaderContext',
+			'appLoaderWasmPolicy',
+			'appLoaderTemplate',
+		]),
+	)
+	expect(timed()).not.toContain('appLoaderCallback')
 
 	// Building (and reusing) the cached options mints nothing by itself.
 	expect(packageAppRuntimeMock.packageAppRuntimeBridge).not.toHaveBeenCalled()
@@ -1498,6 +1509,9 @@ test('buildPackageAppWorker mints request-bound loopback bindings on every loade
 	expect(secondId).toBe(firstId)
 	const first = firstFactory()
 	const second = secondFactory()
+	expect(timed()).toEqual(
+		expect.arrayContaining(['appLoaderCallback', 'appLoaderBindingFactory']),
+	)
 	expect(packageAppRuntimeMock.packageAppRuntimeBridge).toHaveBeenCalledTimes(2)
 	// A fresh binding object per load. Credential binding is per request so
 	// the cached template cannot reuse the first request's run binding.
