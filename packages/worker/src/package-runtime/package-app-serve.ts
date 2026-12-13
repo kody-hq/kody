@@ -109,7 +109,10 @@ import {
 	PublishedCredentialNeedsMissingError,
 } from '#worker/credentials/credential-needs-closure.ts'
 import { savedCredentialNeeds } from '#worker/credentials/credential-needs.ts'
-import { isPackageCredentialSuppliersEnabled } from '#worker/credentials/credential-suppliers-flag.ts'
+import {
+	isPackageCredentialSuppliersEnabled,
+	type PackageCredentialSuppliersAdmissionFlag,
+} from '#worker/credentials/credential-suppliers-flag.ts'
 import {
 	CredentialClientError,
 	openCredentialClient,
@@ -1292,6 +1295,7 @@ async function servePackageAppRequestWithId(input: {
 	approvedPublishedCommit?: string | null
 	resolvedSlug?: PackageAppSlugLookup
 	resolvedManifestSource?: EntitySourceRow
+	admissionSupplierFlag?: PackageCredentialSuppliersAdmissionFlag
 	anonymousAssetRequest?: boolean
 	/** See `RuntimePackageAppServeInput.visitSession`. */
 	visitSession?: RuntimePackageAppVisitSession | null
@@ -1775,6 +1779,9 @@ async function servePackageAppRequestWithId(input: {
 					db: env.APP_DB,
 					orgId: owner.userId,
 					request,
+					...(input.admissionSupplierFlag && {
+						admissionFlag: input.admissionSupplierFlag,
+					}),
 				}),
 		)
 		// Settled below or abandoned on refusal; never an unhandled rejection.

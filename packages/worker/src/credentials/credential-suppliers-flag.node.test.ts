@@ -1,32 +1,35 @@
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
-
-const mocks = vi.hoisted(() => ({
-	isFeatureEnabled: vi.fn(),
-	isMissingFeatureFlagsTable: vi.fn(),
-}))
-
-vi.mock('#worker/feature-flags/service.ts', () => ({
-	evaluateFeatureFlag: async (...args: Array<unknown>) => ({
-		enabled: await mocks.isFeatureEnabled(...args),
-		source: 'global',
-	}),
-	isMissingFeatureFlagsTable: mocks.isMissingFeatureFlagsTable,
-}))
-
-const {
+import {
 	isPackageCredentialSuppliersEnabled,
+	packageCredentialSuppliersFlagCacheVersion,
 	packageCredentialSuppliersFlagTtlMs,
-} = await import('./credential-suppliers-flag.ts')
+} from './credential-suppliers-flag.ts'
+
+const readFlag = vi.fn<() => Promise<boolean>>()
+
+function flagRow(enabled: boolean, id: number | null = 42) {
+	return JSON.stringify({
+		owner_id: id,
+		experiments_opt_in: 0,
+		user_enabled: null,
+		org_enabled: null,
+		global_enabled: enabled ? 1 : 0,
+		rollout_percent: null,
+		audience: 'everyone',
+	})
+}
 
 function dbForOwner(id: number | null) {
 	return {
 		prepare: (sql: string) => ({
-			bind: (orgId: string) => ({
+			bind: (orgId: string, key: string) => ({
 				first: async () => {
 					expect(sql).toContain('FROM org_memberships')
+					expect(sql).toContain('ORDER BY u.id LIMIT 1')
 					expect(orgId).toBe('org-fixture')
-					return id === null ? null : { id }
+					expect(key).toBe('package-credential-suppliers')
+					return { flag: flagRow(await readFlag(), id) }
 				},
 			}),
 		}),
@@ -36,8 +39,7 @@ function dbForOwner(id: number | null) {
 beforeEach(() => {
 	vi.useRealTimers()
 	resetIsolateState()
-	mocks.isFeatureEnabled.mockReset().mockResolvedValue(true)
-	mocks.isMissingFeatureFlagsTable.mockReset().mockReturnValue(false)
+	readFlag.mockReset().mockResolvedValue(true)
 })
 
 test('evaluates the supplier flag for the publisher owner numeric user id once per request', async () => {
@@ -59,20 +61,14 @@ test('evaluates the supplier flag for the publisher owner numeric user id once p
 		}),
 	).resolves.toBe(true)
 
-	expect(mocks.isFeatureEnabled).toHaveBeenCalledTimes(1)
-	expect(mocks.isFeatureEnabled).toHaveBeenCalledWith(
-		db,
-		'package-credential-suppliers',
-		42,
-		{ orgId: 'org-fixture' },
-	)
+	expect(readFlag).toHaveBeenCalledTimes(1)
 })
 
 test('concurrent evaluations for the same org share one in-flight lookup', async () => {
 	const request = new Request('https://app.example.test/concurrent')
 	const db = dbForOwner(42)
 	let resolveFlag: (value: boolean) => void = () => undefined
-	mocks.isFeatureEnabled.mockImplementationOnce(
+	readFlag.mockImplementationOnce(
 		() =>
 			new Promise<boolean>((resolve) => {
 				resolveFlag = resolve
@@ -97,18 +93,15 @@ test('concurrent evaluations for the same org share one in-flight lookup', async
 		}),
 	])
 	await Promise.resolve()
-	expect(mocks.isFeatureEnabled).toHaveBeenCalledTimes(1)
+	expect(readFlag).toHaveBeenCalledTimes(1)
 	resolveFlag(true)
 	await expect(pending).resolves.toEqual([true, true, true])
-	expect(mocks.isFeatureEnabled).toHaveBeenCalledTimes(1)
+	expect(readFlag).toHaveBeenCalledTimes(1)
 })
 
 test('a missing feature flags table keeps supplier behavior disabled', async () => {
 	const db = dbForOwner(42)
-	mocks.isFeatureEnabled.mockRejectedValue(
-		new Error('no such table: feature_flags'),
-	)
-	mocks.isMissingFeatureFlagsTable.mockReturnValue(true)
+	readFlag.mockRejectedValue(new Error('no such table: feature_flags'))
 
 	await expect(
 		isPackageCredentialSuppliersEnabled({
@@ -129,24 +122,87 @@ test('reuses one org answer across requests until the TTL expires', async () => 
 		})
 
 	await expect(evaluate()).resolves.toBe(true)
-	mocks.isFeatureEnabled.mockResolvedValue(false)
+	readFlag.mockResolvedValue(false)
 	await expect(evaluate()).resolves.toBe(true)
-	expect(mocks.isFeatureEnabled).toHaveBeenCalledTimes(1)
+	expect(readFlag).toHaveBeenCalledTimes(1)
 
 	vi.advanceTimersByTime(packageCredentialSuppliersFlagTtlMs + 1)
 	await expect(evaluate()).resolves.toBe(false)
-	expect(mocks.isFeatureEnabled).toHaveBeenCalledTimes(2)
+	expect(readFlag).toHaveBeenCalledTimes(2)
 	vi.useRealTimers()
 })
 
 test('does not cache a failed evaluation across requests', async () => {
 	const db = dbForOwner(42)
-	mocks.isFeatureEnabled.mockRejectedValueOnce(new Error('d1 down'))
+	readFlag.mockRejectedValueOnce(new Error('d1 down'))
 	await expect(
 		isPackageCredentialSuppliersEnabled({ db, orgId: 'org-fixture' }),
 	).rejects.toThrow('d1 down')
 	await expect(
 		isPackageCredentialSuppliersEnabled({ db, orgId: 'org-fixture' }),
 	).resolves.toBe(true)
-	expect(mocks.isFeatureEnabled).toHaveBeenCalledTimes(2)
+	expect(readFlag).toHaveBeenCalledTimes(2)
+})
+
+test('an admission snapshot only seeds its owner’s flag through the original read expiry', async () => {
+	vi.useFakeTimers()
+	const db = dbForOwner(42)
+	const orgId = 'org-fixture'
+	const admissionFlag = {
+		orgId,
+		startedAt: Date.now(),
+		cacheVersion: packageCredentialSuppliersFlagCacheVersion(),
+		value: flagRow(false),
+	}
+	vi.advanceTimersByTime(packageCredentialSuppliersFlagTtlMs - 1)
+	await expect(
+		isPackageCredentialSuppliersEnabled({ db, orgId, admissionFlag }),
+	).resolves.toBe(false)
+	await expect(
+		isPackageCredentialSuppliersEnabled({ db, orgId }),
+	).resolves.toBe(false)
+	expect(readFlag).not.toHaveBeenCalled()
+	vi.advanceTimersByTime(1)
+	await expect(
+		isPackageCredentialSuppliersEnabled({ db, orgId, admissionFlag }),
+	).resolves.toBe(true)
+	expect(readFlag).toHaveBeenCalledTimes(1)
+})
+
+test('an admission snapshot belonging to another org does not supply the flag', async () => {
+	await expect(
+		isPackageCredentialSuppliersEnabled({
+			db: dbForOwner(42),
+			orgId: 'org-fixture',
+			admissionFlag: {
+				orgId: 'different-org',
+				startedAt: Date.now(),
+				cacheVersion: packageCredentialSuppliersFlagCacheVersion(),
+				value: flagRow(false),
+			},
+		}),
+	).resolves.toBe(true)
+	expect(readFlag).toHaveBeenCalledTimes(1)
+})
+
+test('an admission snapshot does not take precedence over a newer supplier read', async () => {
+	const db = dbForOwner(42)
+	const orgId = 'org-fixture'
+	const admissionFlag = {
+		orgId,
+		startedAt: Date.now(),
+		cacheVersion: packageCredentialSuppliersFlagCacheVersion(),
+		value: flagRow(true),
+	}
+	const next = Promise.withResolvers<boolean>()
+	readFlag.mockReturnValueOnce(next.promise)
+	const newer = isPackageCredentialSuppliersEnabled({ db, orgId })
+	const admitted = isPackageCredentialSuppliersEnabled({
+		db,
+		orgId,
+		admissionFlag,
+	})
+	next.resolve(false)
+	await expect(Promise.all([newer, admitted])).resolves.toEqual([false, false])
+	expect(readFlag).toHaveBeenCalledTimes(1)
 })

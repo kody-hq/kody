@@ -59,31 +59,8 @@ vi.mock('#worker/package-runtime/published-runtime-artifacts.ts', () => ({
 
 const now = '2026-10-26T21:43:00.000Z'
 
-function isExperimentsOptInLookup(query: string) {
-	const normalized = query.replace(/\s+/g, ' ').trim().toLowerCase()
-	return (
-		normalized.includes('select experiments_opt_in from users') &&
-		normalized.includes('where id = ?')
-	)
-}
-
-function isSupplierFlagOwnerLookup(query: string) {
-	const normalized = query.replace(/\s+/g, ' ').trim().toLowerCase()
-	return (
-		normalized.includes('from org_memberships') &&
-		normalized.includes("m.role = 'owner'") &&
-		normalized.includes('m.org_id = ?')
-	)
-}
-
 function isPackageCredentialSuppliersFlagLookup(query: string) {
-	const normalized = query.replace(/\s+/g, ' ').trim().toLowerCase()
-	return (
-		(normalized.includes('from feature_flags') &&
-			normalized.includes('where key = ?')) ||
-		(normalized.includes('from feature_flag_user_overrides') &&
-			normalized.includes('where flag_key = ?'))
-	)
+	return query.includes('WITH flag_input')
 }
 
 function isEntitySourceByIdLookup(query: string) {
@@ -293,11 +270,10 @@ test('loadCredentialDetail evaluates suppliers flag once across packages (KODY-B
 
 	expect(detail.usage).toHaveLength(5)
 	expect(detail.usage.every((row) => row.fit === 'auto')).toBe(true)
-	expect(t.queries.filter(isSupplierFlagOwnerLookup)).toHaveLength(1)
-	expect(t.queries.filter(isExperimentsOptInLookup)).toHaveLength(1)
-	// Override + global row for the one flag evaluation (not once per package).
-	expect(t.queries.filter(isPackageCredentialSuppliersFlagLookup)).toHaveLength(
-		2,
+	const supplierReads = t.queries.filter(isPackageCredentialSuppliersFlagLookup)
+	expect(supplierReads).toHaveLength(1)
+	expect(supplierReads[0]).toMatch(
+		/flag_owner\.experiments_opt_in.*FROM org_memberships.*feature_flags.*feature_flag_user_overrides.*feature_flag_org_overrides/,
 	)
 })
 

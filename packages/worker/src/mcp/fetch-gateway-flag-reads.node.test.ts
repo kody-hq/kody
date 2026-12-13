@@ -169,7 +169,9 @@ async function setup() {
 	}
 	const takeFlagReads = () => {
 		const reads = queries.filter((query) =>
-			/FROM feature_flag|FROM org_memberships m INNER JOIN users u/.test(query),
+			/FROM feature_flag|FROM org_memberships m\s+(?:INNER )?JOIN users u/.test(
+				query,
+			),
 		)
 		queries.length = 0
 		return reads
@@ -186,10 +188,6 @@ test('fetches in one execution read each flag and org owner once; a new executio
 	expect(firstFetch.map((query) => query.match(/FROM (\w+)/)?.[1])).toEqual([
 		'feature_flags',
 		'org_memberships',
-		// Supplier flag: owner lookup, then one batch (global, user, org).
-		'feature_flags',
-		'feature_flag_user_overrides',
-		'feature_flag_org_overrides',
 	])
 	await t.fetchInExecution('execution-1')
 	await t.fetchInExecution('execution-1')

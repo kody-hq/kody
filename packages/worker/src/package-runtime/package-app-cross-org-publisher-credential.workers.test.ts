@@ -16,6 +16,7 @@ import {
 } from '#worker/package-runtime/package-app-authority.ts'
 import { insertPackageCapabilityApproval } from '#worker/package-capabilities/capability-approvals-repo.ts'
 import { createMswWorkerServer } from '#worker/test-support/msw-worker-server.ts'
+import { createCountingD1 } from '#worker/test-support/counting-d1.ts'
 import {
 	credentialGrant,
 	grantPackageAppProfile,
@@ -283,8 +284,19 @@ test(
 	async () => {
 		const s = await setup({ credentials: publisherNeed })
 		await s.grantSignIn('profile')
-		const { response, text } = await s.open()
+		const originalDb = env.APP_DB
+		const mutableEnv = env as unknown as { APP_DB: D1Database }
+		const counting = createCountingD1(originalDb)
+		mutableEnv.APP_DB = counting.db
+		const { response, text } = await s.open().finally(() => {
+			mutableEnv.APP_DB = originalDb
+		})
 		expect(response.status).toBe(200)
+		expect(
+			counting.statements.filter((sql) =>
+				sql.includes('LEFT JOIN feature_flags global_flag'),
+			),
+		).toEqual([expect.stringMatching(/^WITH owner AS .* AS supplier_flag/)])
 		expect(JSON.parse(text)).toMatchObject({
 			handle: {
 				scope: 'org',
