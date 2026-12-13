@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
@@ -170,4 +171,55 @@ test('a grant left live on a missing package never binds the collaborator', asyn
 		listed: ['ada'],
 		organizations: ['ada'],
 	})
+})
+
+test('a grant held by a package as its subject is revoked when the package is deleted', async () => {
+	const { db, ownerId, packageId } = await seed()
+	await db
+		.prepare(
+			`INSERT INTO grants (
+				id, org_id, resource_type, resource_id, subject_type, subject_id,
+				preset, created_by_user_id, created_at, updated_at
+			) VALUES ('grant-pkg', ?1, 'credential', 'cred-1', 'package', ?2,
+				'use', ?1, ?3, ?3)`,
+		)
+		.bind(ownerId, packageId, now)
+		.run()
+
+	await deleteSavedPackage(db, {
+		userId: ownerIdFromStored(ownerId),
+		packageId,
+	})
+
+	const grant = await db
+		.prepare(`SELECT deleted_at FROM grants WHERE id = 'grant-pkg'`)
+		.first<{ deleted_at: string | null }>()
+	expect(grant?.deleted_at).toEqual(expect.any(String))
+})
+
+test('the package-subject migration keeps every existing grant row', () => {
+	const sqlite = new DatabaseSync(':memory:')
+	applyAllMigrations(sqlite, migrationsDirectory, {
+		before: '0423-grants-package-subject.sql',
+	})
+	sqlite.exec(`
+		INSERT INTO grants (
+			id, org_id, resource_type, resource_id, subject_type, subject_id,
+			preset, created_by_user_id, created_at, updated_at, backfill_source
+		) VALUES
+			('g1', 'org-a', 'credential', 'cred-1', 'user', 'person-1', 'use',
+				'person-1', '${now}', '${now}', NULL),
+			('g2', 'org-a', 'package', 'pkg-1', 'org', 'org-a', 'read',
+				'person-1', '${now}', '${now}', 'backfill-1');
+	`)
+	const read = () =>
+		sqlite.prepare(`SELECT * FROM grants ORDER BY id`).all() as Array<unknown>
+	const before = read()
+	sqlite.exec(
+		readFileSync(
+			new URL('0423-grants-package-subject.sql', migrationsDirectory),
+			'utf8',
+		),
+	)
+	expect(read()).toEqual(before)
 })
