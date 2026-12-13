@@ -8,17 +8,25 @@ const admissionWrite = new RegExp(
 	'i',
 )
 const wrappers = new WeakMap<D1Database, WeakMap<KVNamespace, D1Database>>()
+const installedWrappers = new WeakSet<D1Database>()
 
 export function withPackageAppAdmissionWrites(
 	env: Env,
 	waitUntil?: (promise: Promise<unknown>) => void,
 ): Env {
 	const { APP_DB: db, BUNDLE_ARTIFACTS_KV: kv } = env
-	if (!db || typeof db.prepare !== 'function' || !kv) return env
+	if (
+		!db ||
+		typeof db.prepare !== 'function' ||
+		!kv ||
+		typeof kv.delete !== 'function' ||
+		installedWrappers.has(db)
+	)
+		return env
 	let byKv = wrappers.get(db)
 	if (!waitUntil) {
 		const wrapped = byKv?.get(kv)
-		if (wrapped) return { ...env, APP_DB: wrapped }
+		if (wrapped) return withWrappedDatabase(env, wrapped)
 	}
 	const originals = new WeakMap<
 		D1PreparedStatement,
@@ -92,19 +100,23 @@ export function withPackageAppAdmissionWrites(
 			}
 		},
 	}
+	installedWrappers.add(wrapped)
 	if (!waitUntil) {
 		if (!byKv) wrappers.set(db, (byKv = new WeakMap()))
 		byKv.set(kv, wrapped)
 	}
-	return { ...env, APP_DB: wrapped }
+	return withWrappedDatabase(env, wrapped)
 }
 
-const installed = new WeakSet<Env>()
+function withWrappedDatabase(env: Env, db: D1Database): Env {
+	return Object.create(Object.getPrototypeOf(env), {
+		...Object.getOwnPropertyDescriptors(env),
+		APP_DB: { value: db, writable: true, enumerable: true, configurable: true },
+	}) as Env
+}
 
-export function installPackageAppAdmissionWrites(env: Env | undefined) {
-	if (!env || installed.has(env)) return
+export function installPackageAppAdmissionWrites(env: Env): Env {
 	const wrapped = withPackageAppAdmissionWrites(env)
-	if (wrapped === env) return
-	env.APP_DB = wrapped.APP_DB
-	installed.add(env)
+	if (wrapped === env) return env
+	return Reflect.set(env, 'APP_DB', wrapped.APP_DB) ? env : wrapped
 }

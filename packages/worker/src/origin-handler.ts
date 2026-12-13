@@ -958,8 +958,8 @@ function createProviderOwnedPathExceptionResponse(
 }
 
 const workerHandler = {
-	async fetch(request: Request, env: Env, ctx: ExecutionContext) {
-		installPackageAppAdmissionWrites(env)
+	async fetch(request: Request, bindings: Env, ctx: ExecutionContext) {
+		const env = installPackageAppAdmissionWrites(bindings)
 		return runWithDeferredWork(
 			(work) => ctx.waitUntil(work),
 			() =>

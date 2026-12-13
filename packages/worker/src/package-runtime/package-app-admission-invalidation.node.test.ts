@@ -4,7 +4,10 @@ import { expect, test, vi } from 'vitest'
 import { packageCredentialSuppliersFlagKey } from '#universal/feature-flags/registry.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
-import { withPackageAppAdmissionWrites } from './package-app-admission-writes.ts'
+import {
+	installPackageAppAdmissionWrites,
+	withPackageAppAdmissionWrites,
+} from './package-app-admission-writes.ts'
 import {
 	flushPackageAppAdmissionInvalidations,
 	registerPackageAppAdmissionSnapshot,
@@ -140,8 +143,24 @@ function openDb() {
 }
 
 test('does not advertise D1 prepare when the underlying binding lacks it', () => {
-	const env = { APP_DB: {}, BUNDLE_ARTIFACTS_KV: {} } as Env
+	const env = { APP_DB: {}, BUNDLE_ARTIFACTS_KV: { delete: vi.fn() } } as Env
 	expect(withPackageAppAdmissionWrites(env, vi.fn())).toBe(env)
+})
+
+test('does not wrap writes when the KV binding cannot delete snapshots', () => {
+	const env = { APP_DB: { prepare: vi.fn() }, BUNDLE_ARTIFACTS_KV: {} } as Env
+	expect(withPackageAppAdmissionWrites(env, vi.fn())).toBe(env)
+})
+
+test('wraps a read-only D1 binding without dropping other bindings', () => {
+	const base = { BUNDLE_ARTIFACTS_KV: { delete: vi.fn() } }
+	const db = { prepare: vi.fn() }
+	const env = Object.create(base, { APP_DB: { value: db } }) as Env
+	const wrapped = installPackageAppAdmissionWrites(env)
+	expect(env.APP_DB).toBe(db)
+	expect(wrapped.APP_DB).not.toBe(db)
+	expect(wrapped.BUNDLE_ARTIFACTS_KV).toBe(base.BUNDLE_ARTIFACTS_KV)
+	expect(installPackageAppAdmissionWrites(wrapped)).toBe(wrapped)
 })
 
 test('there is nothing to purge before the invalidation migration', async () => {
