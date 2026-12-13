@@ -33,6 +33,7 @@ import { reportInfraHiccup } from '#worker/infra-hiccup-sentry.ts'
 import type {
 	StorageSqlRowsPage,
 	StorageSqlSchemaObject,
+	StorageSqlStagedTable,
 	StorageSqlValue as DumpSqlValue,
 } from '#worker/storage-runner-sql-dump.ts'
 import {
@@ -232,15 +233,13 @@ export type StorageRunnerTransferStub = {
 		cursor: number | null
 		pageSize?: number
 	}) => Promise<StorageSqlRowsPage>
-	importSqlSchema: (payload: {
+	stageSqlRows: (
+		payload: StorageSqlStagedTable & { rows: Array<Array<DumpSqlValue>> },
+	) => Promise<{ ok: true }>
+	finishSqlImport: (payload: {
 		objects: Array<StorageSqlSchemaObject>
-		phase: 'tables' | 'finish'
+		tables: Array<StorageSqlStagedTable>
 	}) => Promise<{ ok: true }>
-	importSqlRows: (payload: {
-		table: string
-		columns: Array<string>
-		rows: Array<Array<DumpSqlValue>>
-	}) => Promise<{ written: number }>
 	countSqlRows: () => Promise<Record<string, number>>
 	freezeForTransfer: (payload: { ttlMs: number }) => Promise<{ ok: true }>
 	unfreezeForTransfer: () => Promise<{ ok: true }>

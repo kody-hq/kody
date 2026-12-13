@@ -3,6 +3,7 @@ import {
 	storageRunnerTransferStub,
 	type StorageRunnerTransferStub,
 } from '#worker/storage-runner.ts'
+import type { StorageSqlStagedTable } from '#worker/storage-runner-sql-dump.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
@@ -119,15 +120,11 @@ export async function copyOwnerStorage(input: {
 		() => source.exportSqlSchema(),
 	)
 	if (schema.length > 0) {
-		await withDeadline(
-			{
-				label: 'target.import_sql_schema',
-				timeoutMs: outboundTimeoutMs.durableObjectLongWork,
-			},
-			() => target.importSqlSchema({ objects: schema, phase: 'tables' }),
-		)
+		const stagingPrefix = `kody_sql_transfer_${crypto.randomUUID()}_`
+		const tables: Array<StorageSqlStagedTable> = []
 		for (const object of schema) {
 			if (object.type !== 'table') continue
+			let staged: StorageSqlStagedTable | undefined
 			let cursor: number | null = null
 			do {
 				const page = await withDeadline(
@@ -143,15 +140,32 @@ export async function copyOwnerStorage(input: {
 						}),
 				)
 				if (page.rows.length > 0) {
+					if (!staged) {
+						staged = {
+							table: object.name,
+							stagingTable: `${stagingPrefix}${tables.length}`,
+							columns: page.columns,
+						}
+						tables.push(staged)
+					} else if (
+						staged.columns.length !== page.columns.length ||
+						staged.columns.some(
+							(column, index) => column !== page.columns[index],
+						)
+					) {
+						throw new Error(
+							`Storage SQL columns changed during copy of ${object.name}.`,
+						)
+					}
+					const stagedTable = staged
 					await withDeadline(
 						{
-							label: 'target.import_sql_rows',
+							label: 'target.stage_sql_rows',
 							timeoutMs: outboundTimeoutMs.durableObjectLongWork,
 						},
 						() =>
-							target.importSqlRows({
-								table: object.name,
-								columns: page.columns,
+							target.stageSqlRows({
+								...stagedTable,
 								rows: page.rows,
 							}),
 					)
@@ -161,10 +175,10 @@ export async function copyOwnerStorage(input: {
 		}
 		await withDeadline(
 			{
-				label: 'target.import_sql_schema',
+				label: 'target.finish_sql_import',
 				timeoutMs: outboundTimeoutMs.durableObjectLongWork,
 			},
-			() => target.importSqlSchema({ objects: schema, phase: 'finish' }),
+			() => target.finishSqlImport({ objects: schema, tables }),
 		)
 	}
 

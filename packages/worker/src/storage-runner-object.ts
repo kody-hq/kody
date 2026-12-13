@@ -20,13 +20,14 @@ import {
 } from '#worker/package-previews/runtime-identity.ts'
 import {
 	countStorageSqlRows,
+	finishStorageSqlImport,
 	readStorageSqlRowsPage,
 	readStorageSqlSchema,
-	writeStorageSqlRows,
-	writeStorageSqlSchema,
+	stageStorageSqlRows,
 	type StorageSqlExec,
 	type StorageSqlRowsPage,
 	type StorageSqlSchemaObject,
+	type StorageSqlStagedTable,
 	type StorageSqlValue as DumpSqlValue,
 } from '#worker/storage-runner-sql-dump.ts'
 import {
@@ -884,29 +885,28 @@ class StorageRunnerBase extends DurableObject<Env> {
 		})
 	}
 
-	async importSqlSchema(input: {
-		objects: Array<StorageSqlSchemaObject>
-		phase: 'tables' | 'finish'
-	}): Promise<{ ok: true }> {
+	async stageSqlRows(
+		input: StorageSqlStagedTable & {
+			rows: Array<Array<DumpSqlValue>>
+		},
+	): Promise<{ ok: true }> {
 		return this.#withAdmission(async () => {
 			this.ctx.storage.transactionSync(() =>
-				writeStorageSqlSchema(this.#sqlExec, input),
+				stageStorageSqlRows(this.#sqlExec, input),
 			)
 			return { ok: true }
 		})
 	}
 
-	async importSqlRows(input: {
-		table: string
-		columns: Array<string>
-		rows: Array<Array<DumpSqlValue>>
-	}): Promise<{ written: number }> {
+	async finishSqlImport(input: {
+		objects: Array<StorageSqlSchemaObject>
+		tables: Array<StorageSqlStagedTable>
+	}): Promise<{ ok: true }> {
 		return this.#withAdmission(async () => {
-			return {
-				written: this.ctx.storage.transactionSync(() =>
-					writeStorageSqlRows(this.#sqlExec, input),
-				),
-			}
+			this.ctx.storage.transactionSync(() =>
+				finishStorageSqlImport(this.#sqlExec, input),
+			)
+			return { ok: true }
 		})
 	}
 
