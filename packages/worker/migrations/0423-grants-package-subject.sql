@@ -1,13 +1,15 @@
--- `grants.subject_type` gains 'package', so "this package may use this
--- credential" can be a grant row like every other Use (Kent, 2026-12-13). The
--- package-list columns and `secret_provider_grants` still decide package
--- access today; nothing writes or reads a package-subject grant yet.
+-- A package can be a grant subject, so "this package may use this credential"
+-- can be a grant row like every other Use (Kent, 2026-12-13). The package-list
+-- columns and `secret_provider_grants` still decide package access today;
+-- nothing writes or reads a package-subject grant yet.
 --
--- SQLite cannot alter a CHECK, so this rebuilds the table the way 0276 did.
--- Ids, rows and columns are unchanged and grant_permissions is untouched. No
--- access_epoch bump: no grant row changes and none uses the new type yet.
+-- SQLite cannot alter a CHECK, so this rebuilds the table the way 0276 did, and
+-- stops enumerating `subject_type` in the schema so a later subject needs no
+-- rebuild; the Worker validates the type on every write. Ids, rows and columns
+-- are unchanged and grant_permissions is untouched. No access_epoch bump: no
+-- grant row changes.
 --
--- One-way: an older Worker keeps working against the wider CHECK, but a
+-- One-way: an older Worker keeps working against the wider table, but a
 -- rollback cannot narrow it again. Fix forward.
 CREATE TABLE __migration_assertions (message TEXT NOT NULL CHECK (0));
 
@@ -32,9 +34,7 @@ CREATE TABLE grants_next (
 		)
 	),
 	resource_id TEXT NOT NULL,
-	subject_type TEXT NOT NULL CHECK (
-		subject_type IN ('user', 'team', 'org', 'profile', 'package')
-	),
+	subject_type TEXT NOT NULL,
 	subject_id TEXT NOT NULL,
 	preset TEXT CHECK (preset IN ('read', 'use', 'contribute', 'manage')),
 	created_by_user_id TEXT NOT NULL,
