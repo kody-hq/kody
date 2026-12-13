@@ -3439,9 +3439,6 @@
 		"typeof packages/shared/src/request-context.ts:orgRoles": [
 			"readonly [\"owner\", \"admin\", \"member\", \"billing\"]"
 		],
-		"typeof packages/shared/src/state-machine.ts:__type.values": [
-			"readonly (\"error\" | \"running\" | \"success\")[]"
-		],
 		"typeof packages/worker/src/authorization/authorize.ts:AuthorizationError": [
 			"typeof AuthorizationError"
 		],
@@ -3450,6 +3447,9 @@
 		],
 		"typeof packages/worker/src/credentials/credential-needs.ts:credentialNeedSchema": [
 			"z.ZodObject<{ key: z.ZodString; kind: z.ZodOptional<z.ZodEnum<{ secret: \"secret\"; mcp: \"mcp\"; url: \"url\"; oauth: \"oauth\"; login: \"login\"; signing: \"signing\"; \"secret-provider\": \"secret-provider\"; }>>; provider: z.ZodString; package: z.ZodOptional<z.ZodString>; description: z.ZodString; multiple: z.ZodBoolean; prefix: z.ZodOptional<z.ZodLiteral<true>>; ownerCredentialForVisitors: z.ZodOptional<z.ZodLiteral<true>>; supplier: z.ZodOptional<z.ZodEnum<{ publisher: \"publisher\"; executor: \"executor\"; }>>; required: z.ZodOptional<z.ZodBoolean>; from: z.ZodOptional<z.ZodString>; }, z.core.$strip>"
+		],
+		"typeof packages/worker/src/email/email-processing-state.ts:emailProcessingState.values": [
+			"readonly (\"failed\" | \"stored\" | \"sent\")[]"
 		],
 		"typeof packages/worker/src/email/inbound-delivery-state.ts:inboundDeliveryState": [
 			"import(\"xstate\").StateMachine<import(\"xstate\").MachineContext, import(\"xstate\").InferEvents<{ readonly CLAIM_STORAGE: import(\"xstate\").TypeSchema<{}>; readonly CLAIM_CLEANUP: import(\"xstate\").TypeSchema<{}>; readonly REJECT: import(\"xstate\").TypeSchema<{}>; readonly RELEASE_LEASE: import(\"xstate\").TypeSchema<{}>; readonly RECEIVE: import(\"xstate\").TypeSchema<{}>; readonly COMPLETE_CLEANUP: import(\"xstate\").TypeSchema<{}>; }>, { [x: string]: import(\"xstate\").AnyActor; }, \"pending\" | \"storing\" | \"cleaning\" | \"rejected\" | \"received\" | \"orphan-cleaned\", string, unknown, undefined, { type: string; }, never, { input: undefined; } & { id: \"email_inbound_delivery.state\"; } & { initial: \"pending\"; } & { states: { readonly pending: { input: undefined; }; readonly storing: { input: undefined; }; readonly cleaning: { input: undefined; }; readonly received: { input: undefined; }; readonly rejected: { input: undefined; } & { type: \"final\"; }; readonly 'orphan-cleaned': { input: undefined; }; }; } & { schemas: { events: Omit<{}, \"CLAIM_STORAGE\" | \"CLAIM_CLEANUP\" | \"REJECT\" | \"RELEASE_LEASE\" | \"RECEIVE\" | \"COMPLETE_CLEANUP\"> & { readonly CLAIM_STORAGE: import(\"xstate\").TypeSchema<{}>; readonly CLAIM_CLEANUP: import(\"xstate\").TypeSchema<{}>; readonly REJECT: import(\"xstate\").TypeSchema<{}>; readonly RELEASE_LEASE: import(\"xstate\").TypeSchema<{}>; readonly RECEIVE: import(\"xstate\").TypeSchema<{}>; readonly COMPLETE_CLEANUP: import(\"xstate\").TypeSchema<{}>; }; }; }, {}, {}, {}, {}, never, never> & { readonly id: \"email_inbound_delivery.state\"; readonly version: undefined; }"
@@ -3534,6 +3534,9 @@
 		],
 		"typeof packages/worker/src/run-records/run-started-by.ts:runStartedByClientValues": [
 			"readonly [\"session\", \"mcp\", \"cli\", \"api-token\", \"package-app\", \"schedule\", \"webhook\", \"inbound-email\", \"platform-event\", \"execution-context\"]"
+		],
+		"typeof packages/worker/src/run-records/run-state.ts:runState.values": [
+			"readonly (\"error\" | \"running\" | \"success\")[]"
 		],
 		"typeof packages/worker/src/run-records/types.ts:runErrorTriageFilterValues": [
 			"readonly [\"open\", \"ignored\", \"resolved\", \"all\"]"

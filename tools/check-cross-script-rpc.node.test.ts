@@ -5,13 +5,29 @@ import { readRpcContract, readRpcMethods } from './check-cross-script-rpc.ts'
 
 const entry = path.resolve('rpc-entry.ts')
 
-function createProgram(source: string) {
-	const options = { noLib: true, types: [], strict: true }
+function createProgram(source: string, modules: Record<string, string> = {}) {
+	const options = {
+		noLib: true,
+		types: [],
+		strict: true,
+		module: ts.ModuleKind.ESNext,
+		moduleResolution: ts.ModuleResolutionKind.Bundler,
+	}
+	const files = new Map([
+		[entry, source],
+		...Object.entries(modules).map(
+			([name, contents]) =>
+				[path.join(path.dirname(entry), name), contents] as const,
+		),
+	])
 	const host = ts.createCompilerHost(options)
-	host.getSourceFile = (name, version) =>
-		name === entry
-			? ts.createSourceFile(name, source, version, true)
+	host.fileExists = (name) => files.has(path.normalize(name))
+	host.getSourceFile = (name, version) => {
+		const contents = files.get(path.normalize(name))
+		return contents !== undefined
+			? ts.createSourceFile(name, contents, version, true)
 			: undefined
+	}
 	return ts.createProgram([entry], options, host)
 }
 
@@ -115,4 +131,52 @@ test('changing an inferred schema behind a typeof query changes the RPC manifest
 	expect(after.types['typeof rpc-entry.ts:replySchema']?.[0]).toContain(
 		'revision: string',
 	)
+})
+
+test('qualified typeof queries keep both instantiations of a shared member from different modules', () => {
+	const manifest = (mailboxStatus: string) =>
+		readRpcContract(
+			createProgram(
+				`
+					import type { MailboxStatus } from './mailbox.ts'
+					import type { RunStatus } from './run.ts'
+					export class Ledger {
+						writeMailbox(status: MailboxStatus) {}
+						writeRun(status: RunStatus) {}
+					}
+				`,
+				{
+					'shared.ts':
+						'export declare function state<T>(value: T): { values: T }',
+					'mailbox.ts': `
+						import { state as createState } from './shared.ts'
+						const state = createState('${mailboxStatus}' as const)
+						export type MailboxStatus = typeof state.values
+					`,
+					'run.ts': `
+						import { state as createState } from './shared.ts'
+						const state = createState('running' as const)
+						export type RunStatus = typeof state.values
+					`,
+				},
+			),
+			path.dirname(entry),
+			[
+				{
+					entry: 'rpc-entry.ts',
+					exportName: 'Ledger',
+					kind: 'service',
+					caller: 'origin',
+					script: 'platform',
+					binding: 'LEDGER',
+					environment: 'production',
+				},
+			],
+		)
+	const before = manifest('stored')
+	const after = manifest('persisted')
+	expect(before.types['typeof mailbox.ts:state.values']).toEqual(['"stored"'])
+	expect(after.types['typeof mailbox.ts:state.values']).toEqual(['"persisted"'])
+	expect(before.types['typeof run.ts:state.values']).toEqual(['"running"'])
+	expect(after.types['typeof run.ts:state.values']).toEqual(['"running"'])
 })

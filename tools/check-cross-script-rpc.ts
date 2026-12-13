@@ -156,13 +156,15 @@ function collectRpcTypes(program: ts.Program, root: string) {
 	}
 
 	function valueQueryKey(name: ts.EntityName): string | undefined {
-		const symbol = resolveSymbol(checker.getSymbolAtLocation(name))
-		const declaration = symbol?.valueDeclaration
-		const key = symbol && declaration && projectSymbolKey(symbol, declaration)
-		if (key) return key
 		if (ts.isQualifiedName(name)) {
+			// A member declaration may be shared by distinct instances of a generic.
 			const parent = valueQueryKey(name.left)
 			if (parent) return `${parent}.${name.right.text}`
+		}
+		const symbol = resolveSymbol(checker.getSymbolAtLocation(name))
+		const declaration = symbol?.valueDeclaration
+		if (symbol && declaration && !ts.isSourceFile(declaration)) {
+			return projectSymbolKey(symbol, declaration)
 		}
 	}
 
