@@ -1,5 +1,6 @@
 import type * as ArtifactsModule from '#worker/repo/artifacts.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -253,12 +254,19 @@ function createClaimsDb() {
 		started_at TEXT NOT NULL,
 		expires_at TEXT NOT NULL,
 		PRIMARY KEY (owner_id, listing_id)
-	);
-	CREATE TABLE committed_org_transfer_artifact_publications (
-		source_id TEXT NOT NULL,
-		published_commit TEXT NOT NULL,
-		transfer_id TEXT NOT NULL
 	)`)
+	for (const migration of [
+		'0417-org-transfer-staging.sql',
+		'0418-org-transfer-artifacts.sql',
+		'0420-org-transfer-reconciliation.sql',
+	]) {
+		sqlite.exec(
+			readFileSync(
+				new URL(`../../migrations/${migration}`, import.meta.url),
+				'utf8',
+			),
+		)
+	}
 	return createD1FromSqlite(sqlite)
 }
 
