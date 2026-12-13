@@ -1795,19 +1795,18 @@ async function servePackageAppRequestWithId(input: {
 	try {
 		// The supplier flag depends only on the owning org, so it runs beside
 		// the manifest and billing reads instead of after them.
-		const suppliersEnabledPending = pushServerTiming(
-			serverTiming,
-			'credentialSuppliers',
-			() =>
-				isPackageCredentialSuppliersEnabled({
-					db: env.APP_DB,
-					orgId: owner.userId,
-					request,
-					...(input.admissionSupplierFlag && {
-						admissionFlag: input.admissionSupplierFlag,
+		const suppliersEnabledPending = input.prewarmCommit
+			? Promise.resolve(false)
+			: pushServerTiming(serverTiming, 'credentialSuppliers', () =>
+					isPackageCredentialSuppliersEnabled({
+						db: env.APP_DB,
+						orgId: owner.userId,
+						request,
+						...(input.admissionSupplierFlag && {
+							admissionFlag: input.admissionSupplierFlag,
+						}),
 					}),
-				}),
-		)
+				)
 		// Settled below or abandoned on refusal; never an unhandled rejection.
 		suppliersEnabledPending.catch(() => {})
 		const refusal = refuseUnapprovedAnonymousServe({
@@ -1848,19 +1847,21 @@ async function servePackageAppRequestWithId(input: {
 				source: await sourceRead,
 			}),
 		)
-		const needsRead = sourceRead.then((source) =>
-			pushServerTiming(serverTiming, 'credentialNeeds', () =>
-				loadPublishedCredentialNeeds({
-					env,
-					userId: owner.userId,
-					sourceId: savedPackage.sourceId,
-					source,
-					loadManifest: async () => (await manifestRead).manifest,
-					supplierSemanticsEnabled: true,
-					packageAppCache: true,
-				}),
-			),
-		)
+		const needsRead = input.prewarmCommit
+			? Promise.resolve(null)
+			: sourceRead.then((source) =>
+					pushServerTiming(serverTiming, 'credentialNeeds', () =>
+						loadPublishedCredentialNeeds({
+							env,
+							userId: owner.userId,
+							sourceId: savedPackage.sourceId,
+							source,
+							loadManifest: async () => (await manifestRead).manifest,
+							supplierSemanticsEnabled: true,
+							packageAppCache: true,
+						}),
+					),
+				)
 		needsRead.catch(() => {}) // Observed below for supplier checks or an anonymous visit.
 		const [packageManifest, { callerContext, usageRead }] = await Promise.all([
 			manifestRead,
